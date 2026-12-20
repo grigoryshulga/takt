@@ -18,6 +18,7 @@ import {
   selectPostAtcActionableFindings,
   selectSapPrByNumber,
   useSapStore,
+  visiblePrChecks,
   type SapApiClient,
   type SapAtcFinding,
   type SapCallerContext,
@@ -498,14 +499,14 @@ export async function rerunSapPrPostAtc(
   return result;
 }
 
-export function openSapPrAtcFinding(input: {
+export async function openSapPrAtcFinding(input: {
   readonly environmentId: EnvironmentId;
   readonly workspaceId: string;
   readonly profileId?: string | undefined;
   readonly finding: SapAtcFinding;
   readonly threadRef?: ScopedThreadRef | null | undefined;
   readonly deps?: SapPrActionDeps | undefined;
-}): void {
+}): Promise<void> {
   const client = resolveClient(input.environmentId, input.deps);
   if (!client) return;
   const context = createSapLinkDispatchContext({
@@ -514,11 +515,11 @@ export function openSapPrAtcFinding(input: {
     cwd: undefined,
   });
   const nav = {
-    openLocalFile: (relativePath: string, line?: number | undefined) => {
+    openLocalFile: (relativePath: string, line?: number | undefined): boolean => {
       const threadRef = input.threadRef ?? null;
-      if (threadRef) {
-        useRightPanelStore.getState().openFile(threadRef, relativePath, line);
-      }
+      if (!threadRef) return false;
+      useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+      return true;
     },
     openObjectDefinition: (target: { readonly type: string; readonly name: string }) => {
       void dispatchSapLink(
@@ -532,7 +533,7 @@ export function openSapPrAtcFinding(input: {
       );
     },
   };
-  void openAtcFindingSource({
+  await openAtcFindingSource({
     client,
     nav,
     workspaceId: input.workspaceId,
@@ -725,7 +726,7 @@ function buildFixSapPrPrompt(pr: SapPullRequest): string {
       .join("\n");
     lines.push(`Невыполненные шаги (${remainingSteps.length}):\n${formatted}`);
   }
-  const failedChecks = (pr.checks ?? []).filter(
+  const failedChecks = visiblePrChecks(pr.checks).filter(
     (check) => check.status === "failure" || check.status === "action-required",
   );
   if (failedChecks.length > 0) {
@@ -736,7 +737,7 @@ function buildFixSapPrPrompt(pr: SapPullRequest): string {
         return summary ? `- ${name}: ${summary}` : `- ${name}`;
       })
       .join("\n");
-    lines.push(`Упавшие проверки / ATC:\n${formattedChecks}`);
+    lines.push(`Упавшие проверки:\n${formattedChecks}`);
   }
   lines.push(
     "Подготовь исправление в этом же SAP PR, обнови коммит и проверь готовность к публикации.",
@@ -816,23 +817,15 @@ export async function fixSapPrWithAgent(input: {
 
   const threadShell = readThreadShell(targetRef);
   const dispatchMode = resolveSapTurnDispatchMode(threadShell);
-  const postAtc = input.postAtc ?? input.pr.postAtc;
+  const postAtc = input.postAtc;
   const postAtcFindings = input.findings?.length
     ? input.findings
     : postAtc
       ? selectPostAtcActionableFindings(postAtc)
       : [];
-  const usePostAtcPrompt = Boolean(
-    postAtc &&
-    (input.findings?.length ||
-      postAtcFindings.length > 0 ||
-      postAtc.status === "warning" ||
-      postAtc.status === "action_required"),
-  );
-  const promptText =
-    usePostAtcPrompt && postAtc
-      ? buildPostAtcFixPrompt(input.pr, postAtc, postAtcFindings)
-      : buildFixSapPrPrompt(input.pr);
+  const promptText = postAtc
+    ? buildPostAtcFixPrompt(input.pr, postAtc, postAtcFindings)
+    : buildFixSapPrPrompt(input.pr);
   const turnInput: StartThreadTurnInput = {
     threadId: targetRef.threadId,
     message: {
@@ -871,8 +864,8 @@ export async function fixSapPrWithAgent(input: {
     }
     toastManager.add({
       type: "success",
-      title: usePostAtcPrompt ? "Замечания ATC переданы агенту" : "Передано агенту",
-      description: usePostAtcPrompt
+      title: postAtc ? "Замечания ATC переданы агенту" : "Передано агенту",
+      description: postAtc
         ? `Замечания ATC по SAP PR #${input.pr.number} отправлены в тред.`
         : `Контекст SAP PR #${input.pr.number} отправлен напрямую в тред.`,
     });

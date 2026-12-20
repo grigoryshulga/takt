@@ -10,7 +10,6 @@ export {
   buildAtcCheckRpcPayload,
   buildAtcFixActionEvent,
   extractAtcCheckId,
-  extractBatchAtcGateResult,
   filterAtcFindings,
   formatAtcDisplayEnv,
   formatAtcErrorMessage,
@@ -22,6 +21,7 @@ export {
   formatPostAtcSummaryCounts,
   isAtcCheckableObjectType,
   isAtcUnavailableError,
+  isPostAtcRenderable,
   isPostAtcSkippedWithoutTargets,
   normalizeAtcCheckResult,
   normalizeAtcFinding,
@@ -38,7 +38,6 @@ export {
   sortAtcFindings,
   summarizeAtcFindings,
   type AtcPriorityFilter,
-  type BatchAtcGateSnapshot,
   type BuildAtcCheckRpcPayloadInput,
   type ComputedAtcSummary,
 } from "./atcModel";

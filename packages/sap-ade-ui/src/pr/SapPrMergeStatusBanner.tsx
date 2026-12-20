@@ -11,7 +11,11 @@ import {
   XCircleIcon,
 } from "lucide-react";
 import { useState } from "react";
-import { formatBlockedByPostAtcMessage, PostAtcSummaryCard } from "../atc/index";
+import {
+  formatBlockedByPostAtcMessage,
+  isPostAtcRenderable,
+  PostAtcSummaryCard,
+} from "../atc/index";
 import type {
   SapAtcFinding,
   SapBackgroundJob,
@@ -26,7 +30,6 @@ import {
   formatCheckDisplayName,
   formatSapPrEnv,
   hasFatalUnsupportedPrError,
-  isPostAtcRenderable,
   resolvePrAttentionReason,
   resolvePrTransportCode,
   summarizePrChecks,
@@ -173,6 +176,7 @@ export function SapPrMergeStatusBanner({
 
   const stackMembership = pr.stack?.membership;
   const postAtcBlocker = pr.blockedByPostAtc;
+  const blockedReasonId = postAtcBlocker ? `sap-post-atc-blocked-pr-${pr.number}` : undefined;
   const stackCheck = pr.checks?.find((check) => (check.kind ?? check.name) === "stack_dependency");
   const parentPrNumber = stackMembership?.parentPrNumber ?? pr.dependsOnNumber;
   const isParentClosed =
@@ -321,6 +325,7 @@ export function SapPrMergeStatusBanner({
   } else if (hasZeroMutationOpenRetry) {
     const attemptSuffix =
       resumeAttempt && maxResumeAttempts ? ` (попытки ${resumeAttempt}/${maxResumeAttempts})` : "";
+
     blocks.push(
       <div
         className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-muted/40 px-3 py-2.5"
@@ -329,19 +334,25 @@ export function SapPrMergeStatusBanner({
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="font-medium text-foreground text-xs">
-            {`SAP недоступен${attemptSuffix}`}
-          </div>
-          <div className="text-xs text-muted-foreground">
             {postAtcBlocker
-              ? `Заблокировано ATC из PR #${postAtcBlocker.prNumber}: ${formatBlockedByPostAtcMessage(postAtcBlocker, "pending")}`
-              : "В SAP ничего не записано. Можно безопасно повторить публикацию."}
+              ? `Публикация заблокирована ATC${attemptSuffix}`
+              : `SAP недоступен${attemptSuffix}`}
           </div>
+          {!postAtcBlocker ? (
+            <div className="text-xs text-muted-foreground">
+              В SAP ничего не записано. Можно безопасно повторить публикацию.
+            </div>
+          ) : null}
         </div>
         {onMerge ? (
           <SapButton
             actionStatus={mergeAction.status}
-            disabled={Boolean(postAtcBlocker)}
-            onClick={() => void mergeAction.run()}
+            aria-describedby={blockedReasonId}
+            aria-disabled={postAtcBlocker ? "true" : undefined}
+            onClick={() => {
+              if (postAtcBlocker) return;
+              void mergeAction.run();
+            }}
             pending={mergeAction.pending}
             pendingLabel="Публикуем…"
             size="compact"
@@ -593,7 +604,7 @@ export function SapPrMergeStatusBanner({
       >
         <div className="flex min-w-0 items-center gap-1.5 text-error-foreground">
           <LayersIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 break-words">
+          <span id={blockedReasonId} className="min-w-0 break-words">
             {formatBlockedByPostAtcMessage(postAtcBlocker, "child")}
           </span>
         </div>

@@ -1,5 +1,5 @@
 import { AlertTriangleIcon, LayersIcon, LoaderCircleIcon, PackageIcon } from "lucide-react";
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import { PostAtcBlockedNotice } from "../atc/index";
 import { isNewTransportSentinel, relativeTimeRu } from "../core/models";
 import type { SapBackgroundJob, SapPullRequest } from "../core/sapRpcTypes";
@@ -158,14 +158,6 @@ export function PrPendingCard({
     void openPrAction.run();
   };
 
-  const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      handleCardClick();
-    }
-  };
-
   const handleDiffClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     if (openPrAction.pending) return;
@@ -180,18 +172,16 @@ export function PrPendingCard({
 
   return (
     <article
-      aria-label={`Открыть SAP PR #${pr.number}: ${pr.title}`}
+      aria-label={`SAP PR #${pr.number}: ${pr.title}`}
       className={cn(
-        "flex min-w-0 cursor-pointer flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3 text-left text-foreground transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-w-0 cursor-pointer flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3 text-left text-foreground transition-colors hover:border-border",
         className,
       )}
       data-pr-number={pr.number}
       data-pr-state={pr.state}
       data-slot="sap-pr-pending-card"
       onClick={handleCardClick}
-      onKeyDown={handleCardKeyDown}
-      role="button"
-      tabIndex={0}
+      role="group"
     >
       <div className="flex min-w-0 items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-start gap-1.5">
@@ -321,12 +311,11 @@ export function PrPendingCard({
       ) : null}
 
       {blockedByPostAtc ? (
-        <div
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          <PostAtcBlockedNotice blocker={blockedByPostAtc} onOpenPr={onOpenBlockedPr} />
-        </div>
+        <PostAtcBlockedNotice
+          blocker={blockedByPostAtc}
+          id={`sap-post-atc-pending-pr-${pr.number}`}
+          onOpenPr={onOpenBlockedPr}
+        />
       ) : null}
 
       <div className="flex items-center justify-between gap-2 pt-1">

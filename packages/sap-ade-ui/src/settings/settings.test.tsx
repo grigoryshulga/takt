@@ -1058,7 +1058,7 @@ describe("takt #115 settings sections S1-S5", () => {
       />,
     );
     expect(checksHtml).toContain("Проверки SAP PR");
-    expect(checksHtml).toContain("ATC после активации");
+    expect(checksHtml).toContain("ATC после публикации");
     expect(checksHtml).toContain("Архитектурные правила");
     expect(checksHtml).toContain("ABAP Unit");
     expect(checksHtml).not.toContain("sap-folded-settings-section");
@@ -1072,7 +1072,7 @@ describe("takt #115 settings sections S1-S5", () => {
     );
     expect(automationHtml).toContain("Автоматизация и агент");
     expect(automationHtml).toContain("Инструкции для текстов SAP PR");
-    expect(automationHtml).not.toContain("ATC после активации");
+    expect(automationHtml).not.toContain("ATC после публикации");
 
     const reportingHtml = renderToStaticMarkup(
       <SapSettingsPage

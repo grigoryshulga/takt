@@ -3,6 +3,7 @@ import { formatPostAtcSummaryCounts } from "../atc/atcModel";
 import type { SapBackgroundJob, SapPullRequest } from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
+import { SapLiveStatus } from "../core/ui/SapLiveStatus";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import {
@@ -10,12 +11,12 @@ import {
   formatSapPrEnv,
   formatSapPrTime,
   formatStackLayerBadge,
-  isPostAtcRenderable,
   resolvePrAttentionReason,
   resolvePrDiffTotals,
   resolvePrTransportCode,
   summarizePrChecks,
 } from "./sapPrFormatting";
+import { isPostAtcRenderable } from "../atc/atcModel";
 
 export interface SapPrChatAnchorCardProps {
   readonly pr: SapPullRequest;
@@ -267,6 +268,7 @@ export function SapPrChatAnchorCard({
       data-pr-state={pr.state}
       data-slot="sap-pr-chat-anchor-card"
     >
+      <SapLiveStatus message={postAtcCompact?.text ?? ""} />
       <header className="flex min-w-0 items-center justify-between gap-2 text-xs">
         <div className="flex min-w-0 items-center gap-1.5">
           {statusHeader.icon}

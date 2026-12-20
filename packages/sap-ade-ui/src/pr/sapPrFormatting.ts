@@ -1,7 +1,6 @@
 import { isFatalUnsupportedPrErrorCode } from "../core/models";
 import type {
   SapBackgroundJob,
-  SapPostAtcResult,
   SapPrBaseEnv,
   SapPrCheck,
   SapPrCommit,
@@ -142,19 +141,6 @@ export function formatCheckDisplayName(check: SapPrCheck): string {
     default:
       return check.name ?? check.kind ?? "Проверка";
   }
-}
-
-export function isPostAtcRenderable(
-  postAtc: Pick<SapPostAtcResult, "status" | "targets" | "scope"> | null | undefined,
-): boolean {
-  if (!postAtc) return false;
-  if (postAtc.status !== "skipped") return true;
-  const hasTargets = Array.isArray(postAtc.targets) && postAtc.targets.length > 0;
-  const scope = postAtc.scope;
-  const hasScopeTarget = Boolean(
-    scope?.trkorr?.trim() || scope?.objectName?.trim() || scope?.package?.trim(),
-  );
-  return hasTargets || hasScopeTarget;
 }
 
 export function formatStackLayerBadge(pr: Pick<SapPullRequest, "stack">): string | null {

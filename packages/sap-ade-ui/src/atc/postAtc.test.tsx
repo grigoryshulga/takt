@@ -4,7 +4,9 @@ import type { SapAtcFinding, SapPostAtcResult, SapPostAtcStatus } from "../core/
 import { AtcSummaryCard } from "./AtcSummaryCard";
 import { PostAtcSummaryCard } from "./PostAtcSummaryCard";
 import {
+  formatAtcDisplayEnv,
   formatBlockedByPostAtcMessage,
+  isPostAtcSkippedWithoutTargets,
   formatPostAtcErrorMessage,
   postAtcToCheckResult,
   resolvePostAtcTargetLabel,
@@ -76,11 +78,15 @@ function makePostAtc(overrides: Partial<SapPostAtcResult> = {}): SapPostAtcResul
   };
 }
 
-function renderSummary(overrides: Partial<SapPostAtcResult> = {}): string {
+function renderSummary(
+  overrides: Partial<SapPostAtcResult> = {},
+  options: { readonly retry?: boolean } = {},
+): string {
   const postAtc = makePostAtc(overrides);
   return renderToStaticMarkup(
     <PostAtcSummaryCard
       onFixWithAgent={() => {}}
+      onRetryExternal={options.retry === false ? undefined : () => {}}
       postAtc={postAtc}
       profile={{ system: "DEV", client: "100", label: "DEV" }}
       pr={{ id: "pr-1", number: 2, workspaceId: "ws-1", profileId: "dev" }}
@@ -121,6 +127,7 @@ describe("post-publish ATC summary UI", () => {
     expect(warning).toContain("Открыть все 4");
     expect(warning).toContain("Исправить с агентом (2)");
     expect(warning).toContain("Повторить ATC");
+    expect(warning).toContain('data-slot="sap-live-status"');
     expect(warning).toContain("ZCL_ORDER_SERVICE:118");
     expect(warning).toContain("SELECT внутри LOOP");
     expect(warning).not.toContain("ZIF_PRICING_ENGINE:19");
@@ -210,12 +217,14 @@ describe("post-publish ATC summary UI", () => {
     ).toBe("Объекты публикации");
   });
 
-  it("renders embedded AtcSummaryCard directly without post-ATC lifecycle", () => {
+  it("renders AtcSummaryCard directly without post-ATC lifecycle and normalizes PROD to PRD", () => {
+    expect(formatAtcDisplayEnv("PROD")).toBe("PRD");
+    expect(formatAtcDisplayEnv("PRD")).toBe("PRD");
+    expect(formatAtcDisplayEnv("TEST")).toBe("TEST");
+    expect(formatAtcDisplayEnv("DEV")).toBe("DEV");
     const html = renderToStaticMarkup(
       <AtcSummaryCard
-        embedded
         onOpenAll={() => {}}
-        onFixP1={() => {}}
         onOpenFinding={() => {}}
         profile={{ system: "DEV", client: "100", label: "DEV" }}
         result={postAtcToCheckResult(makePostAtc())}
@@ -229,9 +238,68 @@ describe("post-publish ATC summary UI", () => {
     expect(html).toContain("ZCL_ORDER_SERVICE:118");
     expect(html).toContain("SELECT внутри LOOP");
     expect(html).toContain("Открыть все 4");
-    expect(html).toContain("Исправить P1 (2)");
+    expect(html).not.toContain("Исправить P1");
     expect(html).toContain("flex-wrap");
     expect(html).not.toContain("rounded-[var(--control-radius)]");
+  });
+
+  it("omits dead retry actions without a retry path and disables the quiet-row probe", () => {
+    const passedWithoutRetry = renderSummary({ status: "passed", findings: [] }, { retry: false });
+    expect(passedWithoutRetry).not.toContain('data-slot="sap-atc-summary-retry"');
+    expect(passedWithoutRetry).not.toContain("Повторить ATC");
+
+    const warningWithoutRetry = renderSummary({ status: "warning" }, { retry: false });
+    expect(warningWithoutRetry).not.toContain("Повторить ATC");
+
+    const quietWithoutHandler = renderToStaticMarkup(
+      <PostAtcSummaryCard
+        postAtc={undefined}
+        profile={{ system: "DEV", client: "100", label: "DEV" }}
+        pr={{ id: "pr-1", number: 2, workspaceId: "ws-1", profileId: "dev" }}
+        showEmptyRow
+        source="pr"
+        workspaceId="ws-1"
+      />,
+    );
+    expect(quietWithoutHandler).toContain("ATC не запускалась");
+    expect(quietWithoutHandler).toContain("Проверить ATC");
+    expect(quietWithoutHandler).toMatch(/data-slot="sap-atc-summary-retry"[^>]*disabled=""/);
+  });
+
+  it("shows inline open-all only when hidden findings exist and exposes a live status region", () => {
+    const overflow = renderSummary({
+      status: "warning",
+      findings: FINDINGS,
+      scope: { kind: "transport", trkorr: "$TMP" },
+      targetLabel: undefined,
+    });
+    expect(overflow).toContain('data-slot="sap-atc-summary-open-all"');
+    expect(overflow).toContain("Открыть все 4");
+    expect(overflow).toContain('role="status"');
+    expect(overflow).toContain('aria-live="polite"');
+    expect(overflow).toContain('data-slot="sap-live-status"');
+
+    const noOverflow = renderSummary({
+      status: "warning",
+      violatingCount: 1,
+      violatingSummary: { p1: 1, p2: 0, p3: 0, total: 1 },
+      summary: { p1: 2, p2: 0, p3: 0, total: 2 },
+      findings: FINDINGS.slice(0, 2),
+      scope: { kind: "transport", trkorr: "$TMP" },
+      targetLabel: undefined,
+    });
+    expect(noOverflow).not.toContain('data-slot="sap-atc-summary-open-all"');
+    expect(noOverflow).not.toContain("Открыть все");
+
+    const transportWithoutWorkspace = renderToStaticMarkup(
+      <PostAtcSummaryCard
+        postAtc={makePostAtc({ findings: FINDINGS })}
+        profile={{ system: "DEV", client: "100", label: "DEV" }}
+        source="embedded"
+      />,
+    );
+    expect(transportWithoutWorkspace).toContain("DEVK900184");
+    expect(transportWithoutWorkspace).toContain("Открыть все 4");
   });
 
   it("selects actionable findings, formats blocked messages, and parses ATC errors", () => {
@@ -287,4 +355,17 @@ describe("post-publish ATC summary UI", () => {
       expect(() => renderSummary({ status })).not.toThrow();
     }
   });
+});
+
+it("does not treat package labels or $TMP as transport targets", () => {
+  for (const kind of ["object", "package"] as const) {
+    expect(
+      resolvePostAtcTransport(makePostAtc({ scope: { kind }, targetLabel: "ZORDER" })),
+    ).toBeUndefined();
+  }
+  expect(
+    isPostAtcSkippedWithoutTargets(
+      makePostAtc({ status: "skipped", scope: { kind: "transport", trkorr: "$TMP" }, targets: [] }),
+    ),
+  ).toBe(true);
 });

@@ -425,9 +425,7 @@ export function SapWorkflowSettingsSections({
           ariaLabel="Реакция проверки ATC"
           className="h-8 max-w-full border border-border/60"
           items={
-            disabled
-              ? atcActionItems.map((item) => ({ ...item, disabled: true }))
-              : atcActionItems
+            disabled ? atcActionItems.map((item) => ({ ...item, disabled: true })) : atcActionItems
           }
           onValueChange={(id) =>
             onWorkflowChange(applyAtcActionChange(atcPolicy, id as SapAtcGateAction))

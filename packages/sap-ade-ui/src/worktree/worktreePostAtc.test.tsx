@@ -112,6 +112,7 @@ const INSPECT: SapTransportsInspectResult = {
 describe("post-publish ATC transport visibility", () => {
   it("collects transports of pending and partial batches only", () => {
     const plans: readonly Plan[] = [
+      { id: "other", name: "other", state: "pending", preview: {}, createdTransport: "DEVK900005" },
       {
         id: "p1",
         kind: "batch",
@@ -123,13 +124,16 @@ describe("post-publish ATC transport visibility", () => {
       },
       {
         id: "p2",
+        kind: "batch",
+        createdTransport: "DEVK900002",
         name: "sap_publish",
         state: "partial_stopped",
         preview: {},
-        summary: { transports: ["DEVK900002"] },
+        summary: { transports: ["DEVK900004"] },
       },
       {
         id: "p3",
+        kind: "batch",
         name: "sap_publish",
         state: "confirmed",
         preview: {},

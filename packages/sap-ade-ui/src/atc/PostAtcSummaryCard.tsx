@@ -114,10 +114,12 @@ export function PostAtcBlockedNotice({
   blocker,
   onOpenPr,
   className,
+  id,
 }: {
   readonly blocker: SapPostAtcBlocker;
   readonly onOpenPr?: ((prNumber: number) => void) | undefined;
   readonly className?: string | undefined;
+  readonly id?: string | undefined;
 }) {
   return (
     <div
@@ -127,6 +129,7 @@ export function PostAtcBlockedNotice({
       )}
       data-pr-number={blocker.prNumber}
       data-slot="sap-post-atc-blocked-notice"
+      id={id}
     >
       <span className="min-w-0 break-words">
         {formatBlockedByPostAtcMessage(blocker, "pending")}
@@ -135,7 +138,10 @@ export function PostAtcBlockedNotice({
         <SapButton
           className="shrink-0"
           data-slot="sap-post-atc-open-pr"
-          onClick={() => onOpenPr(blocker.prNumber)}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenPr(blocker.prNumber);
+          }}
           size="xs"
           variant="outline"
         >
@@ -195,9 +201,13 @@ export function PostAtcSummaryCard({
 
   const resolvedWorkspaceId = workspaceId ?? pr?.workspaceId ?? "";
   const retryVariantName = effectivePostAtc?.variant?.trim() || undefined;
+  const hasRetryPath =
+    Boolean(onRetryExternal) ||
+    (Boolean(client) &&
+      ((source === "publication" && Boolean(entryId)) || (source === "pr" && Boolean(pr))));
 
   const handleRetry = async () => {
-    if (retrying) return;
+    if (retrying || !hasRetryPath) return;
     setRetrying(true);
     setRetryErrorState(null);
     try {
@@ -326,18 +336,19 @@ export function PostAtcSummaryCard({
   const findingHandler =
     onOpenFinding || (client && nav && resolvedWorkspaceId) ? handleOpenFinding : undefined;
   const openAllHandler =
-    transport && renderedPostAtc ? () => handleOpenAll(renderedPostAtc) : undefined;
+    transport && renderedPostAtc && (onOpenAll || resolvedWorkspaceId)
+      ? () => handleOpenAll(renderedPostAtc)
+      : undefined;
   const fixHandler = onFixWithAgent || (source === "publication" && nav) ? handleFix : undefined;
 
   return (
     <AtcSummaryCard
       className={className}
-      embedded
       fixBusy={fixBusy}
       onFixWithAgent={fixHandler}
       onOpenAll={openAllHandler}
       onOpenFinding={findingHandler}
-      onRetry={() => void handleRetry()}
+      onRetry={hasRetryPath ? () => void handleRetry() : undefined}
       postAtc={renderedPostAtc}
       profile={profile}
       retrying={retrying}

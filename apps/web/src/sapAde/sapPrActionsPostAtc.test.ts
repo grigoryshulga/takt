@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   toastAdd: vi.fn(),
   readThreadShell: vi.fn(),
   readProjects: vi.fn(),
+  dispatchSapLink: vi.fn(),
 }));
 
 vi.mock(import("../components/ui/toast"), async (importOriginal) => ({
@@ -37,7 +38,12 @@ vi.mock(import("../sapAde"), async (importOriginal) => ({
   readSapActiveWorkspaceId: () => "ws-1",
 }));
 
-import { fixSapPrWithAgent, rerunSapPrPostAtc } from "./sapPrActions";
+vi.mock(import("./sapLinks"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  dispatchSapLink: mocks.dispatchSapLink,
+}));
+
+import { fixSapPrWithAgent, openSapPrAtcFinding, rerunSapPrPostAtc } from "./sapPrActions";
 
 const envId = EnvironmentId.make("env-1");
 const projectId = ProjectId.make("proj-1");
@@ -135,6 +141,7 @@ describe("post-publish ATC PR actions", () => {
     const sendTurn = vi.fn().mockResolvedValue({ _tag: "Success" as const });
     const pr = makePr();
     const res = await fixSapPrWithAgent({
+      postAtc: pr.postAtc,
       environmentId: envId,
       pr,
       threadRef,
@@ -165,6 +172,65 @@ describe("post-publish ATC PR actions", () => {
     expect(text).toContain("ATC до публикации не вызывать");
     expect(mocks.toastAdd).toHaveBeenCalledWith(
       expect.objectContaining({ type: "success", title: "Замечания ATC переданы агенту" }),
+    );
+  });
+
+  it("omits legacy atc/atc_gate checks from the publication fix prompt", async () => {
+    const sendTurn = vi.fn().mockResolvedValue({ _tag: "Success" as const });
+    const pr = makePr({
+      state: "needs_attention",
+      checks: [
+        { kind: "atc_gate", name: "ATC Gate", status: "failure", summary: "legacy ATC finding" },
+        { kind: "atc", name: "atc", status: "failure", summary: "old atc check" },
+        { kind: "syntax", name: "Синтаксис", status: "failure", summary: "syntax broken" },
+      ],
+    });
+    const res = await fixSapPrWithAgent({
+      environmentId: envId,
+      pr,
+      threadRef,
+      deps: { hasOperateScope: () => true, sendTurn },
+    });
+    expect(res).toEqual({ ok: true });
+    const text = sendTurn.mock.calls[0]![0].input.message.text as string;
+    expect(text).toContain("Упавшие проверки:");
+    expect(text).toContain("syntax broken");
+    expect(text).not.toContain("Упавшие проверки / ATC");
+    expect(text).not.toContain("legacy ATC finding");
+    expect(text).not.toContain("old atc check");
+  });
+
+  it("falls back to object definition when finding source cannot open a local file without a thread", async () => {
+    const request = vi.fn().mockImplementation(async (method: string) => {
+      if (method === "sap.openLocal") return { path: "src/zcl_order_service.clas.abap" };
+      if (method === "sap.repository.openSource") return {};
+      return {};
+    });
+    const client = {
+      environmentId: envId,
+      request,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(),
+    } as unknown as SapApiClient;
+    await openSapPrAtcFinding({
+      environmentId: envId,
+      workspaceId: "ws-1",
+      finding: makePostAtc().findings[0]!,
+      threadRef: null,
+      deps: {
+        readConnection: () => connection,
+        createClient: () => client,
+      },
+    });
+    expect(request).toHaveBeenCalledWith("sap.openLocal", expect.anything(), expect.anything());
+    expect(mocks.dispatchSapLink).toHaveBeenCalledWith(
+      {
+        kind: "object",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_SERVICE",
+        view: "definition",
+      },
+      expect.anything(),
     );
   });
 

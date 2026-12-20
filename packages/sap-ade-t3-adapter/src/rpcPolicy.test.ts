@@ -17,9 +17,9 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 171 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(171);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(171);
+  it("covers exactly the 173 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(173);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(173);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {

@@ -361,7 +361,6 @@ export {
   PostAtcSummaryCard,
   buildAtcFixActionEvent,
   extractAtcCheckId,
-  extractBatchAtcGateResult,
   filterAtcFindings,
   formatAtcDisplayEnv,
   formatAtcErrorMessage,
@@ -373,6 +372,7 @@ export {
   formatPostAtcSummaryCounts,
   isAtcCheckableObjectType,
   isAtcUnavailableError,
+  isPostAtcRenderable,
   isPostAtcSkippedWithoutTargets,
   normalizeAtcCheckResult,
   normalizeAtcFinding,
@@ -390,7 +390,6 @@ export {
   type AtcChecksPaneProps,
   type AtcPriorityFilter,
   type AtcSummaryCardProps,
-  type BatchAtcGateSnapshot,
   type ComputedAtcSummary,
   type PostAtcSummaryCardProps,
 } from "./atc/index";
@@ -518,6 +517,12 @@ export {
   CollisionRadarBanner,
   type CollisionRadarBannerProps,
 } from "./worktree/CollisionRadarBanner";
+export { WorktreeObjectsTab, type WorktreeObjectsTabProps } from "./worktree/WorktreeObjectsTab";
+export {
+  WorktreeTransportsTab,
+  type WorktreeTransportsTabProps,
+} from "./worktree/WorktreeTransportsTab";
+export { PrPendingCard, type PrPendingCardProps } from "./worktree/PrPendingCard";
 export {
   useWorktreeAction,
   type WorktreeAction,

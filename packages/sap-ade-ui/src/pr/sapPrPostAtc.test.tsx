@@ -1,19 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
-import type {
-  SapAtcFinding,
-  SapPostAtcResult,
-  SapPublicationHistoryEntry,
-  SapPublicationsHistoryResult,
-  SapPullRequest,
-} from "../core/sapRpcTypes";
-import { PublicationsHistorySection } from "../worktree/PublicationsHistorySection";
-import { BatchApprovalCard } from "../worktree/BatchApprovalCard";
+import type { SapAtcFinding, SapPostAtcResult, SapPullRequest } from "../core/sapRpcTypes";
 import { PrPendingCard } from "../worktree/PrPendingCard";
 import { SapPrChatAnchorCard } from "./SapPrChatAnchorCard";
 import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
 import { SapPrRowProgressPill } from "./SapPrProgressPills";
 import { formatCheckDisplayName, isLegacyAtcPrCheck, summarizePrChecks } from "./sapPrFormatting";
+import { DEFAULT_SAP_PR_LIST_FILTERS, filterAndSortSapPrList } from "./sapPrListFilterModel";
 
 const noop = () => {};
 
@@ -101,53 +94,6 @@ function makePr(overrides: Partial<SapPullRequest> = {}): SapPullRequest {
   };
 }
 
-function makeHistoryEntry(
-  overrides: Partial<SapPublicationHistoryEntry> = {},
-): SapPublicationHistoryEntry {
-  return {
-    id: "entry-1",
-    kind: "operation",
-    status: "published",
-    timestamp: "2026-12-16T09:00:00.000Z",
-    title: "Публикация ZCL_ORDER_SERVICE",
-    description: "DEVK900184",
-    operation: "sap_publish",
-    objectType: "CLAS",
-    objectName: "ZCL_ORDER_SERVICE",
-    method: null,
-    blocks: [],
-    transport: "DEVK900184",
-    task: null,
-    localPath: null,
-    diffPlanId: null,
-    diffAvailable: false,
-    diffStats: null,
-    errorMessage: null,
-    steps: [],
-    ...overrides,
-  };
-}
-
-function makeHistory(entries: readonly SapPublicationHistoryEntry[]): SapPublicationsHistoryResult {
-  return {
-    workspaceId: "ws-1",
-    worktreeName: "wt",
-    branch: "feat",
-    system: "DEV",
-    client: "100",
-    summary: {
-      publishedCount: entries.length,
-      errorCount: 0,
-      rejectedCount: 0,
-      objectCount: 0,
-      objects: [],
-      transports: [],
-      markdown: "",
-    },
-    entries,
-  };
-}
-
 describe("pre-publish ATC cleanup", () => {
   it("filters legacy atc_gate/atc checks from summaries and renames them for legacy display", () => {
     const checks = [
@@ -203,6 +149,28 @@ describe("pre-publish ATC cleanup", () => {
       />,
     );
     expect(pendingHtml).not.toContain("Ошибки проверок");
+
+    const prWithLegacyFailure = makePr({
+      id: "pr-legacy",
+      number: 11,
+      state: "open",
+      checks: [
+        { kind: "atc_gate", status: "failure" },
+        { kind: "syntax", status: "success" },
+      ],
+    });
+    expect(
+      filterAndSortSapPrList([prWithLegacyFailure], {
+        ...DEFAULT_SAP_PR_LIST_FILTERS,
+        checks: "failing",
+      }),
+    ).toHaveLength(0);
+    expect(
+      filterAndSortSapPrList([prWithLegacyFailure], {
+        ...DEFAULT_SAP_PR_LIST_FILTERS,
+        checks: "passing",
+      }),
+    ).toHaveLength(1);
   });
 });
 
@@ -210,6 +178,7 @@ describe("post-publish ATC in PR detail and chat card", () => {
   it("renders merged DEV post-ATC strip for passed, warning, action_required, error, pending, and missing postATC", () => {
     const passed = renderToStaticMarkup(
       <SapPrMergeStatusBanner
+        onPostAtcRerun={noop}
         pr={makePr({
           postAtc: makePostAtc({
             status: "passed",
@@ -262,6 +231,7 @@ describe("post-publish ATC in PR detail and chat card", () => {
 
     const error = renderToStaticMarkup(
       <SapPrMergeStatusBanner
+        onPostAtcRerun={noop}
         pr={makePr({
           postAtc: makePostAtc({ status: "error", errorCode: "SAP_ATC_UNAVAILABLE" }),
         })}
@@ -283,6 +253,21 @@ describe("post-publish ATC in PR detail and chat card", () => {
     const noPostAtc = renderToStaticMarkup(<SapPrMergeStatusBanner pr={makePr()} />);
     expect(noPostAtc).toContain("ATC не запускалась");
     expect(noPostAtc).toContain("Проверить ATC");
+    expect(noPostAtc).toMatch(/data-slot="sap-atc-summary-retry"[^>]*disabled=""/);
+
+    const noRetryPath = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        pr={makePr({
+          postAtc: makePostAtc({
+            status: "passed",
+            summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+            findings: [],
+          }),
+        })}
+      />,
+    );
+    expect(noRetryPath).not.toContain('data-slot="sap-atc-summary-retry"');
+    expect(noRetryPath).not.toContain("Повторить ATC");
 
     const tmp = renderToStaticMarkup(
       <SapPrMergeStatusBanner
@@ -317,6 +302,8 @@ describe("post-publish ATC in PR detail and chat card", () => {
       <SapPrChatAnchorCard onOpenPr={noop} pr={makePr({ postAtc: makePostAtc() })} />,
     );
     expect(warning).toContain('data-slot="sap-pr-post-atc-status"');
+    expect(warning).toContain('role="status"');
+    expect(warning).toContain('aria-live="polite"');
     expect(warning).toContain("ATC: есть замечания · 1 P1 · 2 P2 · 1 P3");
     expect(warning.match(/<button/g)).toHaveLength(1);
     expect(warning).not.toContain("ZCL_ORDER_SERVICE");
@@ -391,12 +378,18 @@ describe("post-ATC blockers in child PR, pending PR, pending batch, and history"
     expect(html).toContain("Ждёт исправления ATC в PR #1: 2 P1 · 1 P2");
     expect(html).toContain("Открыть PR #1");
     expect(html).toContain("bg-error/8");
-    expect(html).toContain("Заблокировано ATC из PR #1");
+    expect(html).toContain("Публикация заблокирована ATC");
+    expect(html).not.toContain("SAP недоступен");
+    expect(html).not.toContain("Сначала исправьте");
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain('aria-describedby="sap-post-atc-blocked-pr-2"');
+    expect(html).toContain('id="sap-post-atc-blocked-pr-2"');
+    expect(html).toContain('title="Заблокировано ATC из PR #1"');
     expect(html).toContain("Опубликовать в SAP");
-    expect(html).toMatch(/data-slot="sap-button"[^>]*disabled=""/);
+    expect(html).not.toMatch(/data-slot="sap-button"[^>]*disabled=""/);
   });
 
-  it("renders blocked notice/badge in PrPendingCard and BatchApprovalCard with disabled confirm", () => {
+  it("renders blocked notice/badge in PrPendingCard", () => {
     const blocker = {
       prId: "pr-1",
       prNumber: 1,
@@ -417,116 +410,7 @@ describe("post-ATC blockers in child PR, pending PR, pending batch, and history"
     expect(pending).toContain("Сначала исправьте замечания ATC в PR #1: 2 P1 · 1 P2");
     expect(pending).toContain("Открыть PR #1");
     expect(pending).toContain("bg-error/8");
-
-    const batch = renderToStaticMarkup(
-      <BatchApprovalCard
-        busy={false}
-        checked={false}
-        onCheckedChange={noop}
-        onCloseBatch={noop}
-        onConfirm={noop}
-        onDiff={noop}
-        onInspect={noop}
-        onOpenBlockedPr={noop}
-        onPrepareRemaining={noop}
-        onResolve={noop}
-        onStartReject={noop}
-        plan={{
-          id: "batch-blocked",
-          kind: "batch",
-          name: "sap_propose_publish_batch",
-          state: "pending",
-          preview: {},
-          blockedByPostAtc: blocker,
-          steps: [],
-        }}
-        profile={{ system: "DEV", client: "100", label: "DEV" }}
-        proof={null}
-      />,
-    );
-    expect(batch).toContain("Сначала исправьте замечания ATC в PR #1: 2 P1 · 1 P2");
-    expect(batch).toContain("Открыть PR #1");
-    expect(batch).toContain("Заблокировано ATC из PR #1");
-    expect(batch).toMatch(/title="Заблокировано ATC из PR #1"/);
-    expect(batch).toMatch(/disabled=""/);
-  });
-
-  it("renders embedded post-ATC section or quiet row in PublicationsHistorySection", () => {
-    const nav = {
-      openDiff: noop,
-      openInspector: noop,
-      openTable: noop,
-      openHistory: noop,
-      openObjectDefinition: noop,
-      openWorktreeTab: noop,
-      openOperations: noop,
-      openRepository: noop,
-      openLocalFile: noop,
-      openSettings: noop,
-      insertChatReference: noop,
-      requestMaximize: noop,
-      refreshShellMetrics: () => Promise.resolve(),
-    };
-    const withPostAtc = renderToStaticMarkup(
-      <PublicationsHistorySection
-        filter=""
-        history={makeHistory([
-          makeHistoryEntry({
-            postAtc: makePostAtc({ status: "action_required", action: "block" }),
-          }),
-        ])}
-        nav={nav}
-        onOpenDiff={noop}
-        view="confirmed"
-      />,
-    );
-    expect(withPostAtc).toContain('data-slot="sap-publication-post-atc"');
-    expect(withPostAtc).toContain("border-border/50 border-t pt-2");
-    expect(withPostAtc).toContain("Требует исправления ATC");
-    expect(withPostAtc).toContain("Открыть все 4");
-    expect(withPostAtc).toContain("Исправить с агентом");
-
-    const withoutPostAtc = renderToStaticMarkup(
-      <PublicationsHistorySection
-        filter=""
-        history={makeHistory([makeHistoryEntry()])}
-        nav={nav}
-        onOpenDiff={noop}
-        view="confirmed"
-      />,
-    );
-    expect(withoutPostAtc).toContain("ATC не запускалась");
-    expect(withoutPostAtc).toContain("Проверить ATC");
-
-    const skippedWithoutTargets = renderToStaticMarkup(
-      <PublicationsHistorySection
-        filter=""
-        history={makeHistory([
-          makeHistoryEntry({
-            postAtc: makePostAtc({
-              status: "skipped",
-              findings: [],
-              targets: [],
-              scope: { kind: "object" },
-            }),
-          }),
-        ])}
-        nav={nav}
-        onOpenDiff={noop}
-        view="confirmed"
-      />,
-    );
-    expect(skippedWithoutTargets).not.toContain('data-slot="sap-publication-post-atc"');
-
-    const summaryView = renderToStaticMarkup(
-      <PublicationsHistorySection
-        filter=""
-        history={makeHistory([makeHistoryEntry({ postAtc: makePostAtc() })])}
-        nav={nav}
-        onOpenDiff={noop}
-        view="summary"
-      />,
-    );
-    expect(summaryView).not.toContain('data-slot="sap-publication-post-atc"');
+    expect(pending).toContain('role="group"');
+    expect(pending).not.toContain('role="button"');
   });
 });

@@ -1,5 +1,5 @@
 import type { SapLaneNavigation } from "../core/laneContracts";
-import { asJsonObject, normalizeAbapObjectTarget, objectTypeCode, type Plan } from "../core/models";
+import { normalizeAbapObjectTarget, objectTypeCode } from "../core/models";
 import {
   normalizeSapLandscapeEnv,
   type SapAgentActionEvent,
@@ -12,9 +12,6 @@ import type {
   SapAtcCheckRequest,
   SapAtcCheckResult,
   SapAtcFinding,
-  SapAtcGateAction,
-  SapAtcGateMode,
-  SapAtcGateThreshold,
   SapAtcPriority,
   SapAtcScope,
   SapAtcScopeKind,
@@ -26,7 +23,6 @@ import type {
 } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import type { SapAtcOpenTarget } from "../core/sapViews";
-import { parseAtcGateAction, parseAtcGateThreshold } from "../settings/atcGatePolicy";
 
 export type AtcPriorityFilter = "all" | SapAtcPriority;
 
@@ -90,8 +86,11 @@ function normalizeAtcEnv(value: unknown): "DEV" | "TEST" | "PRD" {
 export function formatAtcDisplayEnv(
   env: string | null | undefined,
   profile?: SapProfileLike | null | undefined,
-): SapLandscapeEnv {
-  return normalizeSapLandscapeEnv(env, profile) ?? "DEV";
+): "DEV" | "TEST" | "PRD" {
+  const normalized = normalizeSapLandscapeEnv(env, profile);
+  if (normalized === "PROD") return "PRD";
+  if (normalized === "TEST") return "TEST";
+  return "DEV";
 }
 
 export function extractAtcCheckId(
@@ -442,86 +441,6 @@ export function buildAtcFixActionEvent(input: {
   };
 }
 
-export interface BatchAtcGateSnapshot {
-  readonly result: SapAtcCheckResult;
-  readonly mode?: SapAtcGateMode | undefined;
-  readonly threshold?: SapAtcGateThreshold | undefined;
-  readonly action?: SapAtcGateAction | undefined;
-  readonly violatingFindings?: readonly SapAtcFinding[] | undefined;
-  readonly status?: "passed" | "warn" | "blocked" | undefined;
-  readonly warning?: string | undefined;
-}
-
-export function extractBatchAtcGateResult(plan: Plan): BatchAtcGateSnapshot | null {
-  const sources = [asJsonObject(plan.summary), asJsonObject(plan.preview)].filter(
-    (entry): entry is NonNullable<typeof entry> => entry !== undefined && entry !== null,
-  );
-  for (const source of sources) {
-    const rawAtc = asJsonObject(source.atcGate) ?? asJsonObject(source.atc);
-    if (!rawAtc) continue;
-    const rawFindings = Array.isArray(rawAtc.findings)
-      ? rawAtc.findings
-      : Array.isArray(rawAtc.violatingFindings)
-        ? rawAtc.violatingFindings
-        : Array.isArray(rawAtc.p1Findings)
-          ? rawAtc.p1Findings
-          : [];
-    const hasSummary = isRecord(rawAtc.summary);
-    if (!hasSummary && rawFindings.length === 0) continue;
-
-    const firstTarget = Array.isArray(rawAtc.targets)
-      ? (rawAtc.targets.find((item) => isRecord(item)) as
-          | Readonly<Record<string, unknown>>
-          | undefined)
-      : undefined;
-    const fallbackScope: SapAtcScope = {
-      kind:
-        firstTarget?.kind === "transport" ||
-        firstTarget?.kind === "package" ||
-        firstTarget?.kind === "object"
-          ? firstTarget.kind
-          : "transport",
-      ...(cleanString(firstTarget?.trkorr) ? { trkorr: cleanString(firstTarget?.trkorr) } : {}),
-      ...(cleanString(firstTarget?.package) ? { package: cleanString(firstTarget?.package) } : {}),
-      ...(cleanString(firstTarget?.objectType)
-        ? { objectType: cleanString(firstTarget?.objectType) }
-        : {}),
-      ...(cleanString(firstTarget?.objectName)
-        ? { objectName: cleanString(firstTarget?.objectName) }
-        : {}),
-    };
-    const result = normalizeAtcCheckResult({ ...rawAtc, findings: rawFindings }, fallbackScope);
-    const mode =
-      rawAtc.mode === "off" || rawAtc.mode === "warn" || rawAtc.mode === "block"
-        ? rawAtc.mode
-        : undefined;
-    const threshold = parseAtcGateThreshold(rawAtc.threshold);
-    const action = parseAtcGateAction(rawAtc.action);
-    const violatingFindings = Array.isArray(rawAtc.violatingFindings)
-      ? sortAtcFindings(
-          rawAtc.violatingFindings
-            .map(normalizeAtcFinding)
-            .filter((item): item is SapAtcFinding => item !== null),
-        )
-      : undefined;
-    const status =
-      rawAtc.status === "passed" || rawAtc.status === "warn" || rawAtc.status === "blocked"
-        ? rawAtc.status
-        : undefined;
-    const warning = cleanString(rawAtc.warning) || undefined;
-    return {
-      result,
-      ...(mode ? { mode } : {}),
-      ...(threshold ? { threshold } : {}),
-      ...(action ? { action } : {}),
-      ...(violatingFindings !== undefined ? { violatingFindings } : {}),
-      ...(status ? { status } : {}),
-      ...(warning ? { warning } : {}),
-    };
-  }
-  return null;
-}
-
 export interface BuildAtcCheckRpcPayloadInput {
   readonly workspaceId: string;
   readonly scopeKind: SapAtcScopeKind;
@@ -613,12 +532,8 @@ const TRANSPORT_CODE_PATTERN = /^[A-Z][A-Z0-9]{3,19}$/;
 export function resolvePostAtcTransport(
   postAtc: Pick<SapPostAtcResult, "scope" | "targetLabel"> | null | undefined,
 ): string | undefined {
-  if (!postAtc) return undefined;
-  const candidates = [
-    postAtc.scope?.kind === "transport" ? postAtc.scope.trkorr : undefined,
-    postAtc.scope?.trkorr,
-    postAtc.targetLabel,
-  ];
+  if (postAtc?.scope?.kind !== "transport") return undefined;
+  const candidates = [cleanString(postAtc.scope.trkorr) || postAtc.targetLabel];
   for (const raw of candidates) {
     const trimmed = cleanString(raw).toUpperCase();
     if (!trimmed || trimmed.startsWith("$")) continue;
@@ -642,9 +557,19 @@ export function isPostAtcSkippedWithoutTargets(
   const hasTargets = Array.isArray(postAtc.targets) && postAtc.targets.length > 0;
   const scope = postAtc.scope;
   const hasScopeTarget = Boolean(
-    cleanString(scope?.trkorr) || cleanString(scope?.objectName) || cleanString(scope?.package),
+    resolvePostAtcTransport(postAtc) ||
+    [scope?.objectName, scope?.package].some(
+      (value) => cleanString(value) && cleanString(value).toUpperCase() !== "$TMP",
+    ),
   );
   return !hasTargets && !hasScopeTarget;
+}
+
+export function isPostAtcRenderable(
+  postAtc: Pick<SapPostAtcResult, "status" | "targets" | "scope"> | null | undefined,
+): boolean {
+  if (!postAtc) return false;
+  return postAtc.status !== "skipped" || !isPostAtcSkippedWithoutTargets(postAtc);
 }
 
 export function normalizePostAtcSummary(value: unknown): SapAtcSummary {
@@ -766,7 +691,14 @@ export function formatPostAtcErrorMessage(postAtc: {
 
 export async function openAtcFindingSource(input: {
   readonly client: Pick<SapApiClient, "request">;
-  readonly nav: Pick<SapLaneNavigation, "openLocalFile" | "openObjectDefinition">;
+  readonly nav: {
+    readonly openLocalFile: (relativePath: string, line?: number | undefined) => boolean | void;
+    readonly openObjectDefinition: (target: {
+      readonly type: string;
+      readonly name: string;
+      readonly profileId?: string | null | undefined;
+    }) => void;
+  };
   readonly workspaceId: string;
   readonly profileId?: string | undefined;
   readonly finding: SapAtcFinding;
@@ -793,8 +725,8 @@ export async function openAtcFindingSource(input: {
         },
       );
       if (local?.path) {
-        input.nav.openLocalFile(local.path, line);
-        return;
+        const handled = input.nav.openLocalFile(local.path, line);
+        if (handled !== false) return;
       }
     } catch {
       if (input.signal?.aborted) return;
@@ -820,8 +752,8 @@ export async function openAtcFindingSource(input: {
       },
     );
     if (remote?.path) {
-      input.nav.openLocalFile(remote.path, line);
-      return;
+      const handled = input.nav.openLocalFile(remote.path, line);
+      if (handled !== false) return;
     }
   } catch {
     if (input.signal?.aborted) return;

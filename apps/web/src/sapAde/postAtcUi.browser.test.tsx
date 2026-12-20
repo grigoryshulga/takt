@@ -1,7 +1,6 @@
 import {
   PostAtcSummaryCard,
   PrPendingCard,
-  PublicationsHistorySection,
   SapPrChatAnchorCard,
   SapPrMergeStatusBanner,
   SapWorkflowSettingsSections,
@@ -12,12 +11,17 @@ import {
   type SapApiClient,
   type SapAtcFinding,
   type SapPostAtcResult,
-  type SapPublicationHistoryEntry,
-  type SapPublicationsHistoryResult,
   type SapPullRequest,
   type SapUiPreferences,
   type SapWorkflowSettings,
 } from "@sap-ade/ui";
+
+import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../test/render";
+import { TooltipProvider } from "../components/ui/tooltip";
 
 const UI_PREFS: SapUiPreferences = {
   diffLayout: "unified",
@@ -40,12 +44,6 @@ const WORKFLOW_SETTINGS: SapWorkflowSettings = {
   agentSyncEnabled: true,
   concurrentEditMode: "pause_warn",
 };
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
-
-import "~/index.css";
-import { render } from "../../test/render";
-import { TooltipProvider } from "../components/ui/tooltip";
 
 const FINDINGS: readonly SapAtcFinding[] = [
   {
@@ -141,56 +139,6 @@ function makePr(overrides: Partial<SapPullRequest> = {}): SapPullRequest {
   };
 }
 
-function makeHistory(
-  workspaceId: string,
-  entries: readonly SapPublicationHistoryEntry[],
-): SapPublicationsHistoryResult {
-  return {
-    workspaceId,
-    worktreeName: "wt",
-    branch: "feat",
-    system: "DEV",
-    client: "100",
-    summary: {
-      publishedCount: entries.length,
-      errorCount: 0,
-      rejectedCount: 0,
-      objectCount: 0,
-      objects: [],
-      transports: [],
-      markdown: "",
-    },
-    entries,
-  };
-}
-
-function makeHistoryEntry(
-  overrides: Partial<SapPublicationHistoryEntry> = {},
-): SapPublicationHistoryEntry {
-  return {
-    id: "entry-1",
-    kind: "operation",
-    status: "published",
-    timestamp: "2026-12-16T09:00:00.000Z",
-    title: "Публикация ZCL_ORDER_SERVICE",
-    description: "DEVK900184",
-    operation: "sap_publish",
-    objectType: "CLAS",
-    objectName: "ZCL_ORDER_SERVICE",
-    method: null,
-    blocks: [],
-    transport: "DEVK900184",
-    task: null,
-    localPath: null,
-    diffPlanId: null,
-    diffAvailable: false,
-    diffStats: null,
-    errorMessage: null,
-    steps: [],
-    ...overrides,
-  };
-}
-
 const nav = {
   openDiff: () => {},
   openInspector: () => {},
@@ -276,26 +224,11 @@ describe("post-publish ATC UI in Chromium", () => {
                   },
                 })}
               />
-              <PublicationsHistorySection
-                filter=""
-                history={makeHistory("ws-1", [
-                  makeHistoryEntry({
-                    postAtc: makePostAtc({
-                      scope: { kind: "transport", trkorr: "DEVK900184" },
-                    }),
-                  }),
-                ])}
-                nav={nav}
-                onOpenDiff={() => {}}
-                view="confirmed"
-                workspaceId="ws-1"
-              />
             </div>
           </TooltipProvider>,
         );
         const root = screen.container.querySelector('[data-testid="post-atc-root"]')!;
         assertNoOverflow(root);
-        expect(root.textContent).toContain("Объекты публикации");
         expect(root.textContent).not.toContain("$TMP");
         expect(root.textContent).toContain("Требует исправления ATC");
         expect(root.textContent).toContain("Ждёт исправления ATC в #1");
@@ -317,146 +250,6 @@ describe("post-publish ATC UI in Chromium", () => {
         }
       }
     }
-  });
-
-  it("retries post-ATC via RPC with the same variant, keeps counters during run, and shows error on failure", async () => {
-    let resolveRequest!: (value: { postAtc: SapPostAtcResult }) => void;
-    const request = vi.fn(
-      () =>
-        new Promise<{ postAtc: SapPostAtcResult }>((resolve) => {
-          resolveRequest = resolve;
-        }),
-    );
-    const client = {
-      environmentId: "test",
-      getHealth: vi.fn(),
-      subscribeEvents: () => () => {},
-      request,
-    } as unknown as SapApiClient;
-    await using screen = await render(
-      <TooltipProvider>
-        <div className="bg-background p-2" style={{ width: "400px" }}>
-          <PublicationsHistorySection
-            client={client}
-            filter=""
-            history={makeHistory("ws-1", [
-              makeHistoryEntry({
-                postAtc: makePostAtc({
-                  status: "action_required",
-                  scope: { kind: "transport", trkorr: "DEVK900184" },
-                }),
-              }),
-            ])}
-            nav={nav}
-            onOpenDiff={() => {}}
-            view="confirmed"
-            workspaceId="ws-1"
-          />
-        </div>
-      </TooltipProvider>,
-    );
-    const retry = Array.from(screen.container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent?.includes("Повторить ATC"),
-    );
-    expect(retry).toBeTruthy();
-    await userEvent.click(retry!);
-    await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Проверяем…");
-      expect(retry!.disabled).toBe(true);
-    });
-    expect(screen.container.textContent).toContain("2 P1");
-    expect(request).toHaveBeenCalledWith("sap.publications.postAtcRerun", {
-      workspaceId: "ws-1",
-      entryId: "entry-1",
-      variant: "Z_TAKT_STRICT",
-    });
-    resolveRequest({ postAtc: makePostAtc({ status: "passed", findings: [] }) });
-    await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("ATC пройдена");
-    });
-
-    const rejectingRequest = vi.fn().mockRejectedValue(new Error("SAP ATC failed"));
-    const failingClient = {
-      environmentId: "test",
-      getHealth: vi.fn(),
-      subscribeEvents: () => () => {},
-      request: rejectingRequest,
-    } as unknown as SapApiClient;
-    await screen.rerender(
-      <TooltipProvider>
-        <div className="bg-background p-2" style={{ width: "400px" }}>
-          <PublicationsHistorySection
-            client={failingClient}
-            filter=""
-            history={makeHistory("ws-1", [
-              makeHistoryEntry({
-                id: "entry-2",
-                postAtc: makePostAtc({
-                  status: "action_required",
-                  scope: { kind: "transport", trkorr: "DEVK900184" },
-                }),
-              }),
-            ])}
-            nav={nav}
-            onOpenDiff={() => {}}
-            view="confirmed"
-            workspaceId="ws-1"
-          />
-        </div>
-      </TooltipProvider>,
-    );
-    const failRetry = Array.from(
-      screen.container.querySelectorAll<HTMLButtonElement>("button"),
-    ).find((button) => button.textContent?.includes("Повторить ATC"));
-    await userEvent.click(failRetry!);
-    await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Не удалось выполнить ATC после публикации");
-      expect(screen.container.textContent).toContain("SAP ATC failed");
-      expect(screen.container.textContent).toContain("Повторить ATC");
-    });
-  });
-
-  it("renders quiet Публикации row and runs Проверить ATC for legacy published entries", async () => {
-    const request = vi.fn().mockResolvedValue({
-      postAtc: makePostAtc({
-        status: "passed",
-        findings: [],
-        scope: { kind: "transport", trkorr: "DEVK900184" },
-      }),
-    });
-    const client = {
-      environmentId: "test",
-      getHealth: vi.fn(),
-      subscribeEvents: () => () => {},
-      request,
-    } as unknown as SapApiClient;
-    await using screen = await render(
-      <TooltipProvider>
-        <div className="bg-background p-2" style={{ width: "400px" }}>
-          <PublicationsHistorySection
-            client={client}
-            filter=""
-            history={makeHistory("ws-1", [makeHistoryEntry()])}
-            nav={nav}
-            onOpenDiff={() => {}}
-            view="confirmed"
-            workspaceId="ws-1"
-          />
-        </div>
-      </TooltipProvider>,
-    );
-    expect(screen.container.textContent).toContain("ATC не запускалась");
-    const check = Array.from(screen.container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent?.includes("Проверить ATC"),
-    );
-    await userEvent.click(check!);
-    await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("ATC пройдена");
-    });
-    expect(request).toHaveBeenCalledWith("sap.publications.postAtcRerun", {
-      workspaceId: "ws-1",
-      entryId: "entry-1",
-    });
   });
 
   it("hides Проверить ATC in the worktree object menu and shows the publication hint only for ATC types", async () => {
