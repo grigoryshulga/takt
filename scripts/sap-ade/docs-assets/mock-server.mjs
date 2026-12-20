@@ -13,17 +13,24 @@ import {
   buildDumpDetail,
   buildDumpsList,
   buildLegacyDiffPayload,
+  buildNativePrDetail,
+  buildNativePrListResult,
   buildPendingBatchPlan,
   buildPublicationsHistory,
+  buildSapPullRequests,
+  buildSapSettingsSnapshot,
   buildServerProviders,
   buildShellProjects,
   buildStmsImportHistory,
   buildTableDocument,
   buildThreadProjection,
   buildThreadShells,
+  buildTransportsInspect,
+  buildTransportsSearch,
   ENV_ID,
   NOW_ISO,
   PROFILE_ID,
+  PROJECT_ID,
   SAP_PROFILE,
   THREAD_IDS,
   WORKSPACE_ID,
@@ -175,6 +182,10 @@ export async function startDocsMockServer({ webDistDir }) {
     tableDoc: buildTableDocument(),
     abapUnit: buildAbapUnitResult(),
     stms: buildStmsImportHistory(),
+    sapPrs: buildSapPullRequests(),
+    sapSettings: buildSapSettingsSnapshot(),
+    transportsInspect: buildTransportsInspect(),
+    transportsSearch: buildTransportsSearch(),
     statusOverrides: {},
     rolledBack: false,
     terminalLines: [
@@ -183,7 +194,7 @@ export async function startDocsMockServer({ webDistDir }) {
       "src/zif_task_document.intf.abap     \u001b[32mOK\u001b[0m",
       "src/zcl_order_service.clas.abap     \u001b[32mOK (0 issues)\u001b[0m",
       "\u001b[32mDEVUSER@takt-dev\u001b[0m:\u001b[36m~/sap-orders-dev\u001b[0m$ sap-ade check --transport E01K900142",
-      "DEV/100 syntax check: 3 objects ready (deferred_upstream: 2)",
+      "DEV syntax check: 3 objects ready (deferred_upstream: 2)",
     ],
   };
 
@@ -191,7 +202,6 @@ export async function startDocsMockServer({ webDistDir }) {
   const rpcWsClients = new Set();
   const shellSubs = new Map();
   const threadSubs = new Map();
-  const terminalSubs = new Map();
   const observedRpcTags = new Set();
   const observedSapMethods = new Set();
 
@@ -293,9 +303,8 @@ export async function startDocsMockServer({ webDistDir }) {
               workspaceId: WORKSPACE_ID,
               worktreePath: WORKTREE_ORDER_PATH,
               profileId: PROFILE_ID,
-              profileLabel: "DEV/100",
+              profileLabel: "ERP DEV",
               systemId: "DEV",
-              client: "100",
               environmentTone: "dev",
               readOnly: false,
               transports: [
@@ -325,7 +334,6 @@ export async function startDocsMockServer({ webDistDir }) {
             available: true,
             allAvailable: true,
             system: "DEV",
-            client: "100",
             tools: [
               { name: "sap_read_source", available: true },
               { name: "sap_update_class_source", available: true },
@@ -509,7 +517,7 @@ export async function startDocsMockServer({ webDistDir }) {
           data: {
             id: state.batchPlan.id,
             state: "confirmed",
-            message: `Опубликовано в DEV/100 · транспорт ${SYNTHETIC_ENTITIES.transport}`,
+            message: `Записано в DEV · транспорт ${SYNTHETIC_ENTITIES.transport}`,
             transport: SYNTHETIC_ENTITIES.transport,
             task: "E01K900143",
           },
@@ -598,22 +606,157 @@ export async function startDocsMockServer({ webDistDir }) {
       case "sap.unit.run":
         return { ok: true, data: state.abapUnit };
       case "sap.settings":
+        return { ok: true, data: state.sapSettings };
+      case "sap.settingsSetBugReporting":
+        state.sapSettings = {
+          ...state.sapSettings,
+          revision: (state.sapSettings.revision ?? 1) + 1,
+          bugReporting: {
+            mode: params.mode ?? "consent",
+            gitlabHost: params.gitlabHost ?? "gl.example.invalid",
+            gitlabProject: params.gitlabProject ?? "demo-sap/takt",
+          },
+        };
         return {
           ok: true,
           data: {
-            revision: 1,
-            profiles: [SAP_PROFILE],
-            defaultProfileId: PROFILE_ID,
-            systems: [{ id: PROFILE_ID, ...SAP_PROFILE }],
-            projects: [],
-            protection: { protected: true, backend: "keychain" },
+            revision: state.sapSettings.revision,
+            bugReporting: state.sapSettings.bugReporting,
+            snapshot: state.sapSettings,
+          },
+        };
+      case "sap.bugReports.checkGlab":
+        return {
+          ok: true,
+          data: {
+            ok: true,
+            status: "ok",
+            username: "devuser",
+            gitlabHost: params.gitlabHost ?? "gl.example.invalid",
+            gitlabProject: params.gitlabProject ?? "demo-sap/takt",
+            message: "Подключён к GitLab",
+          },
+        };
+      case "sap.bugReports.list":
+        return { ok: true, data: { items: [], total: 0 } };
+      case "sap.diagnostics.collect":
+        return {
+          ok: true,
+          data: {
+            generatedAt: NOW_ISO,
+            app: { appVersion: "1.4.0", adapterVersion: "1.4.0", hostMode: "web" },
+            os: { platform: "linux", release: "6.x", arch: "x64" },
+            runtime: { node: "22.x" },
+            sidecar: { available: true, version: "1.4.0" },
+            secrets: { backend: "keychain", protected: true },
+            profiles: { available: true, total: 1, byEnvironment: { DEV: 1, TEST: 1, PRD: 1 } },
+            recentErrors: [],
+            markdown: "## Takt Diagnostics\n- Version: 1.4.0\n- Profiles: 1 (DEV/TEST/PRD)",
+          },
+        };
+      case "sap.binding.get":
+        return {
+          ok: true,
+          data: {
+            threadId: params.threadId ?? THREAD_IDS.main,
+            profileId: PROFILE_ID,
+            version: 1,
+            source: "manual",
+            mode: "bound",
+            mixed: false,
+          },
+        };
+      case "sap.binding.set":
+        return {
+          ok: true,
+          data: {
+            threadId: params.threadId ?? THREAD_IDS.main,
+            profileId: params.profileId ?? PROFILE_ID,
+            version: 2,
+            source: "manual",
+            mode: "bound",
+            mixed: false,
+          },
+        };
+      case "sap.pr.list":
+        return {
+          ok: true,
+          data: {
+            prs: state.sapPrs,
+            total: state.sapPrs.length,
+          },
+        };
+      case "sap.pr.get": {
+        const found =
+          state.sapPrs.find(
+            (pr) => pr.id === params.prId || (params.prNumber && pr.number === params.prNumber),
+          ) ?? state.sapPrs[0];
+        return { ok: true, data: { pr: found } };
+      }
+      case "sap.pr.activity":
+        return { ok: true, data: { comments: [], events: [] } };
+      case "sap.pr.diff": {
+        const diffDoc = buildBatchDiffPayload({ approved: false });
+        return { ok: true, data: diffDoc };
+      }
+      case "sap.pr.postAtcRerun": {
+        const target = state.sapPrs.find((pr) => pr.number === params.prNumber) ?? state.sapPrs[0];
+        sendSapEvent("sap.pr.changed", {
+          pr: target,
+          prId: target.id,
+          prNumber: target.number,
+          workspaceId: WORKSPACE_ID,
+          state: target.state,
+          reason: "post_atc",
+        });
+        return { ok: true, data: { pr: target } };
+      }
+      case "sap.jobs.list":
+        return { ok: true, data: { jobs: [] } };
+      case "sap.transports.inspect":
+        return { ok: true, data: state.transportsInspect };
+      case "sap.transports.search":
+        return { ok: true, data: state.transportsSearch };
+      case "sap.transportOptions":
+        return {
+          ok: true,
+          data: {
+            transports: state.transportsSearch.items.map((item) => ({
+              number: item.trkorr,
+              text: item.description,
+            })),
+            limitReached: false,
+            truncated: false,
+          },
+        };
+      case "sap.atc.variants":
+        return {
+          ok: true,
+          data: {
+            env: "DEV",
+            system: "DEV",
+            client: "",
+            defaultVariant: "Z_TAKT_STRICT",
+            count: 2,
+            variants: [
+              {
+                name: "Z_TAKT_STRICT",
+                description: "Строгая проверка Takt",
+                isDefault: true,
+              },
+              {
+                name: "DEFAULT",
+                description: "Базовый профиль",
+                isDefault: false,
+              },
+            ],
           },
         };
       case "sap.projectSettings.get":
         return {
           ok: true,
           data: {
-            projectId: "proj-sap-orders",
+            projectId: PROJECT_ID,
             workspaceRoot: WORKSPACE_ROOT,
             isSapRepository: true,
             defaultProfileId: PROFILE_ID,
@@ -632,9 +775,22 @@ export async function startDocsMockServer({ webDistDir }) {
           ok: true,
           data: {
             number: SYNTHETIC_ENTITIES.transport,
-            description: "LT-4821 · Валидация позиций заказа",
+            text: "LT-4821 · Валидация позиций заказа",
             status: "D",
-            owner: SYNTHETIC_ENTITIES.user,
+            offset: 0,
+            total: 3,
+            pageSize: 50,
+            bound: true,
+            currentUser: SYNTHETIC_ENTITIES.user,
+            tasks: [
+              {
+                number: "E01K900143",
+                owner: SYNTHETIC_ENTITIES.user,
+                type: "S",
+                status: "D",
+                text: "Разработка LT-4821",
+              },
+            ],
             objects: [
               { type: "TABL", name: SYNTHETIC_ENTITIES.structureName },
               { type: "INTF", name: SYNTHETIC_ENTITIES.interfaceName },
@@ -786,6 +942,16 @@ export async function startDocsMockServer({ webDistDir }) {
         );
         return;
       }
+      case "orchestration.getTurnItem": {
+        const threadId = payload?.threadId ?? THREAD_IDS.main;
+        const projection = buildThreadProjection(threadId, {
+          statusOverrides: state.statusOverrides,
+          rolledBack: state.rolledBack,
+        });
+        const item = projection.turnItems.find((entry) => entry.id === payload?.itemId) ?? null;
+        replySuccess({ item });
+        return;
+      }
       case "orchestration.getThreadFamily":
         replySuccess({ threads: [] });
         return;
@@ -901,11 +1067,8 @@ export async function startDocsMockServer({ webDistDir }) {
         });
         return;
       }
-      case "terminal.subscribe": {
-        if (!terminalSubs.has(ws)) terminalSubs.set(ws, new Set());
-        terminalSubs.get(ws).add(requestId);
+      case "terminal.subscribe":
         return;
-      }
       case "terminal.write":
       case "terminal.resize":
       case "terminal.clear":
@@ -930,6 +1093,116 @@ export async function startDocsMockServer({ webDistDir }) {
       case "issues.list":
       case "issues.linkedThreads":
         replySuccess({ items: [], threads: [] });
+        return;
+      case "pullRequests.list": {
+        const result = buildNativePrListResult();
+        const hostFilter = typeof payload?.host === "string" ? payload.host.trim() : "";
+        const filteredEntries = hostFilter
+          ? result.entries.filter((entry) => entry.host === hostFilter)
+          : result.entries;
+        replySuccess({ ...result, entries: filteredEntries });
+        return;
+      }
+      case "pullRequests.listStats":
+        replySuccess({
+          stats: (payload?.refs ?? []).map((ref) => ({
+            projectId: ref.projectId ?? PROJECT_ID,
+            host: ref.host ?? "sap-pr.local",
+            repository: ref.repository ?? "sap-pr/erp-dev",
+            number: ref.number ?? 42,
+            additions: 19,
+            deletions: 2,
+          })),
+        });
+        return;
+      case "pullRequests.filterOptions":
+        replySuccess({
+          labels: [{ name: "DEV", color: "238f83", description: null }],
+          authors: [{ login: "anna", name: "Анна К.", avatarUrl: null }],
+          references: [],
+          truncated: false,
+        });
+        return;
+      case "pullRequests.summary": {
+        const detail = buildNativePrDetail(payload?.number ?? 42);
+        replySuccess({
+          provider: detail.provider,
+          projectId: detail.projectId,
+          repository: detail.repository,
+          number: detail.number,
+          title: detail.title,
+          url: detail.url,
+          state: detail.state,
+          isDraft: detail.isDraft,
+          headBranch: detail.headBranch,
+          baseBranch: detail.baseBranch,
+          updatedAt: detail.updatedAt,
+          author: detail.author,
+          additions: detail.additions,
+          deletions: detail.deletions,
+          changedFiles: detail.changedFiles,
+          checksState: "failing",
+        });
+        return;
+      }
+      case "pullRequests.detail":
+        replySuccess(buildNativePrDetail(payload?.number ?? 42));
+        return;
+      case "pullRequests.checks": {
+        const detail = buildNativePrDetail(payload?.number ?? 42);
+        replySuccess({ state: detail.state, checks: detail.checks });
+        return;
+      }
+      case "pullRequests.activity":
+        replySuccess({
+          author: { login: "anna", name: "Анна К.", avatarUrl: null },
+          reviewers: [],
+          comments: [],
+          commentCount: 0,
+          commentsTruncated: false,
+          reviewThreads: [],
+          commits: [
+            {
+              oid: "b7c1e91a",
+              messageHeadline: "DDIC PRIORITY_FLAG + ZIF_TASK_DOCUMENT",
+              committedDate: NOW_ISO,
+              authors: [{ login: "anna", name: "Анна К.", avatarUrl: null }],
+            },
+          ],
+        });
+        return;
+      case "pullRequests.stack":
+        replySuccess(null);
+        return;
+      case "pullRequests.linkedThreads":
+        replySuccess({
+          threads: [
+            {
+              id: THREAD_IDS.main,
+              projectId: PROJECT_ID,
+              title: "LT-4821 · Валидация позиций ZCL_ORDER_SERVICE",
+              archivedAt: null,
+            },
+          ],
+        });
+        return;
+      case "pullRequests.routing":
+        replySuccess({
+          accountId: "sap-ade-local",
+          host: "sap-pr.local",
+          provider: "sap-ade",
+          viewer: "DEVUSER",
+          projectTitle: "sap-orders-dev",
+          workspaceRoot: WORKSPACE_ROOT,
+        });
+        return;
+      case "pullRequests.routingIdentity":
+        replySuccess({
+          accountId: "sap-ade-local",
+          host: "sap-pr.local",
+          provider: "sap-ade",
+          viewer: "DEVUSER",
+        });
         return;
       default:
         replySuccess({});
@@ -1100,7 +1373,6 @@ export async function startDocsMockServer({ webDistDir }) {
         rpcWsClients.delete(ws);
         shellSubs.delete(ws);
         threadSubs.delete(ws);
-        terminalSubs.delete(ws);
       });
       return;
     }
@@ -1125,22 +1397,13 @@ export async function startDocsMockServer({ webDistDir }) {
         batchPlan: buildPendingBatchPlan(),
         publications: buildPublicationsHistory(),
         collisions: buildCollisions(),
+        sapSettings: buildSapSettingsSnapshot(),
+        transportsInspect: buildTransportsInspect(),
+        transportsSearch: buildTransportsSearch(),
         statusOverrides: {},
         rolledBack: false,
         ...overrides,
       };
-    },
-    setBatchSteps(steps) {
-      state.batchPlan = buildPendingBatchPlan(steps);
-      sendSapEvent("sap.operations.changed", { workspaceId: WORKSPACE_ID });
-    },
-    pushSapProgress(progress) {
-      sendSapEvent("sap.operations.progress", {
-        workspaceId: WORKSPACE_ID,
-        planId: state.batchPlan.id,
-        kind: "batch",
-        ...progress,
-      });
     },
     pushSapViewOpened(viewKind, viewId, document) {
       sendSapEvent("sap.view.opened", {
