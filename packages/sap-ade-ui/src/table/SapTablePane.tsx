@@ -85,7 +85,8 @@ export function mergeQueryResult(
     tableName: resultTableName || snapshot.tableName,
     ...(tooLarge ? { data: undefined } : {}),
   };
-  return { snapshot: next, columns: requestedColumns };
+  const columns = requestedColumns.length > 0 ? requestedColumns : initialColumns(next);
+  return { snapshot: next, columns };
 }
 
 function limitOptions() {
@@ -144,9 +145,39 @@ function TableSession({
   hideTitle = false,
 }: TableSessionProps) {
   const defaultSe16Limit = useSapStore((state) => state.uiPreferences.se16RowLimit);
+  const [prevDocument, setPrevDocument] = useState(document);
   const [snapshot, setSnapshot] = useState<TableViewDocument>(document);
   const [mode, setMode] = useState<TableMode>(initialMode(document));
   const [columns, setColumns] = useState<readonly string[]>(initialColumns(document));
+  if (prevDocument !== document) {
+    setPrevDocument(document);
+    let nextSnapshot = snapshot;
+    if (snapshot === prevDocument) {
+      nextSnapshot = document;
+    } else if (
+      (snapshot.definition === undefined && document.definition !== undefined) ||
+      (snapshot.data === undefined && document.data !== undefined)
+    ) {
+      nextSnapshot = {
+        ...snapshot,
+        ...(snapshot.definition === undefined && document.definition !== undefined
+          ? { definition: document.definition }
+          : {}),
+        ...(snapshot.data === undefined && document.data !== undefined
+          ? { data: document.data }
+          : {}),
+      };
+    }
+    if (nextSnapshot !== snapshot) {
+      setSnapshot(nextSnapshot);
+    }
+    if (columns.length === 0) {
+      const defaults = initialColumns(nextSnapshot);
+      if (defaults.length > 0) {
+        setColumns(defaults);
+      }
+    }
+  }
   const [where, setWhere] = useState(() => initialWhere(document));
   const [limit, setLimit] = useState(() => initialLimit(document, defaultSe16Limit));
   const [targetEnv, setTargetEnv] = useState<SapEnvironment>("DEV");
