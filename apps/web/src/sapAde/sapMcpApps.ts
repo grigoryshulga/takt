@@ -551,6 +551,7 @@ export interface SapAbapUnitEntry {
   readonly name: string;
   readonly status: "passed" | "failed";
   readonly detail: string;
+  readonly objectType?: string | undefined;
   readonly target?: string | undefined;
   readonly line?: number | undefined;
   readonly href?: string | undefined;
@@ -558,6 +559,7 @@ export interface SapAbapUnitEntry {
 
 export interface SapAbapUnitPayload {
   readonly objectName: string;
+  readonly objectType?: string | undefined;
   readonly env?: string | undefined;
   readonly passedCount: number;
   readonly failedCount: number;
@@ -568,6 +570,7 @@ export interface SapAbapUnitPayload {
 export interface SapSt22DumpEntry {
   readonly exception: string;
   readonly detail: string;
+  readonly objectType?: string | undefined;
   readonly target?: string | undefined;
   readonly line?: number | undefined;
   readonly href?: string | undefined;
@@ -575,6 +578,7 @@ export interface SapSt22DumpEntry {
 
 export interface SapSt22DumpPayload {
   readonly objectName: string;
+  readonly objectType?: string | undefined;
   readonly env?: string | undefined;
   readonly dumps: ReadonlyArray<SapSt22DumpEntry>;
   readonly openHref?: string | undefined;
@@ -640,11 +644,9 @@ export function parseSapTablePayload(
     : Array.isArray(data.sampleRows)
       ? data.sampleRows
       : null;
-  if (!rawRows || rawRows.length === 0) return null;
+  if (!rawRows) return null;
 
   const firstObj = rawRows.find(isRecord);
-  if (!firstObj) return null;
-
   const declaredCols = Array.isArray(data.columns) ? data.columns : undefined;
   const columns: SapMcpTableColumn[] = [];
   if (declaredCols && declaredCols.length > 0) {
@@ -664,12 +666,18 @@ export function parseSapTablePayload(
       }
     }
   }
-  if (columns.length === 0) {
+  if (columns.length === 0 && firstObj) {
     for (const key of Object.keys(firstObj)) {
       columns.push({ key, label: key });
     }
   }
-  if (columns.length === 0) return null;
+
+  const explicitTableName =
+    asNonEmptyText(data.table) ??
+    asNonEmptyText(data.name) ??
+    asNonEmptyText(metadata?.table) ??
+    asNonEmptyText(args?.table);
+  if (rawRows.length === 0 && columns.length === 0 && !explicitTableName) return null;
 
   const rows: Record<string, string>[] = [];
   for (const rawRow of rawRows) {
@@ -680,15 +688,9 @@ export function parseSapTablePayload(
     }
     rows.push(row);
   }
-  if (rows.length === 0) return null;
+  if (rawRows.length > 0 && (columns.length === 0 || rows.length === 0)) return null;
 
-  const tableName = (
-    asNonEmptyText(data.table) ??
-    asNonEmptyText(data.name) ??
-    asNonEmptyText(metadata?.table) ??
-    asNonEmptyText(args?.table) ??
-    "TABLE"
-  ).toUpperCase();
+  const tableName = (explicitTableName ?? "TABLE").toUpperCase();
   const env =
     asNonEmptyText(data.env) ??
     asNonEmptyText(data.targetEnv) ??
@@ -741,6 +743,11 @@ export function parseSapAbapUnitPayload(
     asNonEmptyText(args?.name) ??
     "ABAP_UNIT"
   ).toUpperCase();
+  const objectType = (
+    asNonEmptyText(data.objectType) ??
+    asNonEmptyText(args?.objectType) ??
+    "CLAS"
+  ).toUpperCase();
   const env =
     asNonEmptyText(data.env) ??
     asNonEmptyText(data.targetEnv) ??
@@ -773,6 +780,7 @@ export function parseSapAbapUnitPayload(
       name,
       status,
       detail,
+      objectType: (asNonEmptyText(item.objectType) ?? objectType).toUpperCase(),
       target: asNonEmptyText(item.target) ?? objectName,
       line,
       href: asNonEmptyText(item.href),
@@ -790,6 +798,7 @@ export function parseSapAbapUnitPayload(
 
   return {
     objectName,
+    objectType,
     env,
     passedCount,
     failedCount,
@@ -813,6 +822,11 @@ export function parseSapSt22DumpPayload(
     asNonEmptyText(args?.name) ??
     "ST22"
   ).toUpperCase();
+  const inferredType =
+    asNonEmptyText(data.objectType) ??
+    asNonEmptyText(args?.objectType) ??
+    (asNonEmptyText(data.program) && !asNonEmptyText(data.className) ? "PROG" : "CLAS");
+  const objectType = inferredType.toUpperCase();
   const env =
     asNonEmptyText(data.env) ??
     asNonEmptyText(data.targetEnv) ??
@@ -833,6 +847,7 @@ export function parseSapSt22DumpPayload(
     dumps.push({
       exception,
       detail,
+      objectType: (asNonEmptyText(item.objectType) ?? objectType).toUpperCase(),
       target: asNonEmptyText(item.target) ?? asNonEmptyText(item.method) ?? objectName,
       line,
       href: asNonEmptyText(item.href),
@@ -841,6 +856,7 @@ export function parseSapSt22DumpPayload(
 
   return {
     objectName,
+    objectType,
     env,
     dumps,
     openHref: asNonEmptyText(data.openHref),

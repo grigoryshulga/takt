@@ -424,5 +424,24 @@ describe("sapMcpApps", () => {
     });
     expect(dump?.dumps).toHaveLength(1);
     expect(dump?.dumps[0]?.exception).toBe("CX_SY_ZERODIVIDE");
+    expect(dump?.objectType).toBe("CLAS");
+
+    const progDump = parseSapSt22DumpPayload({
+      structuredContent: {
+        program: "ZREPORT_DISCOUNT",
+        dumps: [{ exception: "COMPUTE_INT_ZERODIVIDE", detail: "Zero divisor" }],
+      },
+    });
+    expect(progDump?.objectType).toBe("PROG");
+
+    const emptyTable = parseSapTablePayload({
+      structuredContent: {
+        table: "zsd_contract_disc",
+        columns: ["CONTRACT", "KUNNR"],
+        rows: [],
+      },
+    });
+    expect(emptyTable?.tableName).toBe("ZSD_CONTRACT_DISC");
+    expect(emptyTable?.rows).toEqual([]);
   });
 });

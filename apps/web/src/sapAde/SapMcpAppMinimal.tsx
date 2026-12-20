@@ -40,6 +40,21 @@ const ENV_DOT_CLASSES: Readonly<Record<SapMcpAppEnv, string>> = {
   PRD: "bg-[var(--sap-env-prd)]",
 };
 
+export const SAP_ABAP_UNIT_TITLE = "ABAP Unit";
+export const SAP_ST22_DUMP_TITLE = "Дамп ST22";
+
+function withUniqueKeys<T>(
+  items: ReadonlyArray<T>,
+  getBaseKey: (item: T) => string,
+): ReadonlyArray<{ readonly item: T; readonly key: string }> {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base = getBaseKey(item);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return { item, key: count === 0 ? base : `${base}#${count}` };
+  });
+}
 function MinimalEnvBadge({ env }: { readonly env: SapMcpAppEnv }) {
   return (
     <SapBadge
@@ -127,6 +142,7 @@ export function McpAppFrameMinimal({
         isError ? "border-error/60" : "border-border/70",
         className,
       )}
+      data-sap-mcp-app-expanded={expanded ? "true" : "false"}
       data-sap-mcp-app-frame="minimal"
       data-sap-mcp-app-kind={kind}
       data-sap-mcp-app-state={state}
@@ -244,9 +260,39 @@ function downloadCsvFile(fileName: string, csv: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+function buildSapTableCellHref(
+  tableName: string,
+  columnKey: string,
+  value: string,
+  env?: string,
+): string {
+  const params = new URLSearchParams();
+  params.set("mode", "data");
+  if (value.trim() !== "") {
+    params.set("where", `${columnKey} = '${value.replaceAll("'", "''")}'`);
+  }
+  if (env) {
+    params.set("env", env);
+  }
+  return `sap://table/${encodeURIComponent(tableName)}?${params.toString()}`;
+}
+
+function buildSapObjectHref(
+  objectType: string | undefined,
+  objectName: string,
+  line?: number,
+): string {
+  const safeType = (objectType?.trim() || "CLAS").toUpperCase();
+  const hash = line ? `#L${line}` : "";
+  return `sap://object/${encodeURIComponent(safeType)}/${encodeURIComponent(objectName)}${hash}`;
+}
+
 export interface SapMcpAppTableViewProps {
   readonly payload: SapMcpTablePayload;
   readonly pageSize?: number | undefined;
+  readonly collapsible?: boolean | undefined;
+  readonly expanded?: boolean | undefined;
+  readonly onToggle?: (() => void) | undefined;
   readonly onOpenInPanel?: (() => void) | undefined;
   readonly onFullscreen?: (() => void) | undefined;
   readonly onOpenLink?: ((href: string) => void) | undefined;
@@ -258,6 +304,9 @@ export interface SapMcpAppTableViewProps {
 export function SapMcpAppTableView({
   payload,
   pageSize = 25,
+  collapsible,
+  expanded,
+  onToggle,
   onOpenInPanel,
   onFullscreen,
   onOpenLink,
@@ -267,15 +316,16 @@ export function SapMcpAppTableView({
 }: SapMcpAppTableViewProps) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ readonly key: string; readonly dir: "asc" | "desc" } | null>(
-    () => (payload.columns[0] ? { key: payload.columns[0].key, dir: "asc" } : null),
+    null,
   );
   const [visibleCount, setVisibleCount] = useState(pageSize);
 
   const normalizedQuery = query.trim().toLowerCase();
+  const indexedRows = payload.rows.map((row, index) => ({ row, index }));
   const baseRows =
     normalizedQuery === ""
-      ? payload.rows
-      : payload.rows.filter((row) =>
+      ? indexedRows
+      : indexedRows.filter(({ row }) =>
           payload.columns.some((col) =>
             (row[col.key] ?? "").toLowerCase().includes(normalizedQuery),
           ),
@@ -285,8 +335,8 @@ export function SapMcpAppTableView({
     const colMeta = payload.columns.find((col) => col.key === sort.key);
     const direction = sort.dir === "asc" ? 1 : -1;
     return [...baseRows].sort((a, b) => {
-      const av = a[sort.key] ?? "";
-      const bv = b[sort.key] ?? "";
+      const av = a.row[sort.key] ?? "";
+      const bv = b.row[sort.key] ?? "";
       if (colMeta?.numeric) {
         const an = Number(av.replace(/[^\d.-]/g, ""));
         const bn = Number(bv.replace(/[^\d.-]/g, ""));
@@ -301,7 +351,7 @@ export function SapMcpAppTableView({
     normalizedQuery === "" ? Math.max(payload.totalRows, filteredRows.length) : filteredRows.length;
   const hasMore =
     visibleRows.length < filteredRows.length ||
-    (normalizedQuery === "" && payload.totalRows > payload.rows.length);
+    (onLoadMore !== undefined && normalizedQuery === "" && payload.totalRows > payload.rows.length);
 
   const handleSort = (key: string) => {
     setSort((prev) => {
@@ -313,7 +363,10 @@ export function SapMcpAppTableView({
   };
 
   const handleExport = () => {
-    const csv = formatSapTableCsv(payload.columns, filteredRows);
+    const csv = formatSapTableCsv(
+      payload.columns,
+      filteredRows.map((entry) => entry.row),
+    );
     const fileName = `${payload.tableName.toLowerCase()}.csv`;
     if (onExportCsv) {
       onExportCsv(csv, fileName);
@@ -333,11 +386,14 @@ export function SapMcpAppTableView({
   return (
     <McpAppFrameMinimal
       className={className}
+      collapsible={collapsible}
       env={payload.env}
+      expanded={expanded}
       icon={<Table2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
       kind="table-preview"
       onFullscreen={onFullscreen}
       onOpenInPanel={onOpenInPanel}
+      onToggle={onToggle}
       state={payload.rows.length === 0 ? "empty" : "ready"}
       title={payload.tableName}
     >
@@ -364,16 +420,18 @@ export function SapMcpAppTableView({
               value={query}
             />
           </label>
-          {payload.filters.map((chip) => (
-            <SapBadge
-              key={`${chip.key}=${chip.value}`}
-              className="h-5 shrink-0 rounded-sm border-transparent bg-warning/15 px-1.5 font-mono text-3xs text-warning-foreground"
-              data-slot="sap-mcp-table-filter-chip"
-              variant="outline"
-            >
-              {chip.key} = {chip.value}
-            </SapBadge>
-          ))}
+          {withUniqueKeys(payload.filters, (chip) => `${chip.key}=${chip.value}`).map(
+            ({ item: chip, key }) => (
+              <SapBadge
+                key={key}
+                className="h-5 shrink-0 rounded-sm border-transparent bg-warning/15 px-1.5 font-mono text-3xs text-warning-foreground"
+                data-slot="sap-mcp-table-filter-chip"
+                variant="outline"
+              >
+                {chip.key} = {chip.value}
+              </SapBadge>
+            ),
+          )}
         </div>
 
         <Button
@@ -436,10 +494,10 @@ export function SapMcpAppTableView({
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((row) => (
+              {visibleRows.map(({ row, index }) => (
                 <tr
                   className="border-b border-border/40 last:border-b-0 hover:bg-muted/30"
-                  key={payload.columns.map((col) => row[col.key] ?? "").join("\u001f")}
+                  key={index}
                 >
                   {payload.columns.map((col, colIdx) => {
                     const value = row[col.key] ?? "";
@@ -457,9 +515,15 @@ export function SapMcpAppTableView({
                         {isKeyLink && onOpenLink ? (
                           <button
                             className="cursor-pointer text-warning-foreground hover:underline"
+                            data-slot={`sap-mcp-table-cell-link-${col.key}`}
                             onClick={() =>
                               onOpenLink(
-                                `sap://table/${encodeURIComponent(payload.tableName)}/${encodeURIComponent(value)}`,
+                                buildSapTableCellHref(
+                                  payload.tableName,
+                                  col.key,
+                                  value,
+                                  payload.env,
+                                ),
                               )
                             }
                             type="button"
@@ -533,6 +597,7 @@ export function SapAbapUnitCard({
     <McpAppFrameMinimal
       className={className}
       collapsible
+      emptyMessage="Тесты ABAP Unit не найдены."
       env={payload.env}
       expanded={expanded}
       headerExtra={
@@ -563,68 +628,73 @@ export function SapAbapUnitCard({
       }
       onToggle={() => setExpanded((prev) => !prev)}
       openInPanelLabel="Открыть в панели"
-      title="ABAP Unit"
+      state={payload.tests.length === 0 ? "empty" : "ready"}
+      title={SAP_ABAP_UNIT_TITLE}
     >
       <div className="divide-y divide-border/50" data-slot="sap-abap-unit-list">
-        {payload.tests.map((test) => {
-          const isFailed = test.status === "failed";
-          const lineLabel = test.line ? `:${test.line}` : "";
-          const fullTarget = test.target ? `${test.target} : ${test.line ?? ""}`.trim() : lineLabel;
-          return (
-            <div
-              className="flex items-start justify-between gap-2 px-3 py-2"
-              data-status={test.status}
-              key={`${test.name}-${test.line ?? 0}`}
-            >
-              <div className="flex min-w-0 items-start gap-2">
-                <span
-                  aria-hidden
-                  className={cn(
-                    "mt-1.5 size-1.5 shrink-0 rounded-full",
-                    isFailed ? "bg-error" : "bg-success",
-                  )}
-                />
-                <SapBadge
-                  className={cn(
-                    "mt-0.5 h-4 shrink-0 rounded-sm border-transparent px-1 font-mono text-3xs",
-                    isFailed
-                      ? "bg-error-surface text-error-foreground"
-                      : "bg-success/12 text-success-foreground",
-                  )}
-                  variant="outline"
-                >
-                  UNIT
-                </SapBadge>
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-xs text-foreground">{test.name}</div>
-                  {test.detail ? (
-                    <div className="text-2xs text-muted-foreground">{test.detail}</div>
-                  ) : null}
+        {withUniqueKeys(payload.tests, (test) => `${test.name}:${test.line ?? "n"}`).map(
+          ({ item: test, key }) => {
+            const isFailed = test.status === "failed";
+            const lineLabel = test.line ? `:${test.line}` : "Открыть";
+            const fullTarget = test.target
+              ? test.line
+                ? `${test.target} : ${test.line}`
+                : test.target
+              : lineLabel;
+            const resolvedHref =
+              test.href ??
+              (test.target
+                ? buildSapObjectHref(test.objectType ?? payload.objectType, test.target, test.line)
+                : undefined);
+            return (
+              <div
+                className="flex items-start justify-between gap-2 px-3 py-2"
+                data-status={test.status}
+                key={key}
+              >
+                <div className="flex min-w-0 items-start gap-2">
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "mt-1.5 size-1.5 shrink-0 rounded-full",
+                      isFailed ? "bg-error" : "bg-success",
+                    )}
+                  />
+                  <SapBadge
+                    className={cn(
+                      "mt-0.5 h-4 shrink-0 rounded-sm border-transparent px-1 font-mono text-3xs",
+                      isFailed
+                        ? "bg-error-surface text-error-foreground"
+                        : "bg-success/12 text-success-foreground",
+                    )}
+                    variant="outline"
+                  >
+                    UNIT
+                  </SapBadge>
+                  <div className="min-w-0">
+                    <div className="truncate font-mono text-xs text-foreground">{test.name}</div>
+                    {test.detail ? (
+                      <div className="text-2xs text-muted-foreground">{test.detail}</div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
 
-              {test.line ? (
-                <button
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-mono text-2xs text-warning-foreground hover:underline"
-                  onClick={() => {
-                    if (test.href && onOpenLink) {
-                      onOpenLink(test.href);
-                    } else if (test.target && onOpenLink) {
-                      onOpenLink(
-                        `sap://object/CLAS/${encodeURIComponent(test.target)}#L${test.line}`,
-                      );
-                    }
-                  }}
-                  type="button"
-                >
-                  <span className="hidden @[440px]:inline">{fullTarget}</span>
-                  <span className="@[440px]:hidden">{lineLabel}</span>
-                  <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-                </button>
-              ) : null}
-            </div>
-          );
-        })}
+                {resolvedHref && onOpenLink ? (
+                  <button
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-mono text-2xs text-warning-foreground hover:underline"
+                    data-slot="sap-abap-unit-link"
+                    onClick={() => onOpenLink(resolvedHref)}
+                    type="button"
+                  >
+                    <span className="hidden @[440px]:inline">{fullTarget}</span>
+                    <span className="@[440px]:hidden">{lineLabel}</span>
+                    <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                  </button>
+                ) : null}
+              </div>
+            );
+          },
+        )}
       </div>
     </McpAppFrameMinimal>
   );
@@ -649,6 +719,7 @@ export function SapSt22DumpCard({
   return (
     <McpAppFrameMinimal
       className={className}
+      emptyMessage="Дампы ST22 не найдены."
       env={payload.env}
       headerExtra={
         <span className="flex shrink-0 items-center gap-1">
@@ -669,55 +740,63 @@ export function SapSt22DumpCard({
         (payload.openHref && onOpenLink ? () => onOpenLink(payload.openHref!) : undefined)
       }
       openInPanelLabel="Открыть дамп"
-      title="Дамп ST22"
+      state={dumpCount === 0 ? "empty" : "ready"}
+      title={SAP_ST22_DUMP_TITLE}
     >
       <div className="divide-y divide-border/50" data-slot="sap-st22-dump-list">
-        {payload.dumps.map((dump, idx) => {
-          const lineLabel = dump.line ? `:${dump.line}` : "";
-          const fullTarget = dump.target ? `${dump.target} : ${dump.line ?? ""}`.trim() : lineLabel;
-          return (
-            <div
-              className="flex items-start justify-between gap-2 px-3 py-2"
-              key={`${dump.exception}-${dump.line ?? idx}`}
-            >
-              <div className="flex min-w-0 items-start gap-2">
-                <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-error" />
-                <SapBadge
-                  className="mt-0.5 h-4 shrink-0 rounded-sm border-transparent bg-error-surface px-1 font-mono text-3xs text-error-foreground"
-                  variant="outline"
-                >
-                  ST22
-                </SapBadge>
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-xs text-foreground">{dump.exception}</div>
-                  {dump.detail ? (
-                    <div className="text-2xs text-muted-foreground">{dump.detail}</div>
-                  ) : null}
+        {withUniqueKeys(payload.dumps, (dump) => `${dump.exception}:${dump.line ?? "n"}`).map(
+          ({ item: dump, key }) => {
+            const lineLabel = dump.line ? `:${dump.line}` : "Открыть";
+            const fullTarget = dump.target
+              ? dump.line
+                ? `${dump.target} : ${dump.line}`
+                : dump.target
+              : lineLabel;
+            const resolvedHref =
+              dump.href ??
+              (payload.objectName
+                ? buildSapObjectHref(
+                    dump.objectType ?? payload.objectType,
+                    payload.objectName,
+                    dump.line,
+                  )
+                : undefined);
+            return (
+              <div className="flex items-start justify-between gap-2 px-3 py-2" key={key}>
+                <div className="flex min-w-0 items-start gap-2">
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-error" />
+                  <SapBadge
+                    className="mt-0.5 h-4 shrink-0 rounded-sm border-transparent bg-error-surface px-1 font-mono text-3xs text-error-foreground"
+                    variant="outline"
+                  >
+                    ST22
+                  </SapBadge>
+                  <div className="min-w-0">
+                    <div className="truncate font-mono text-xs text-foreground">
+                      {dump.exception}
+                    </div>
+                    {dump.detail ? (
+                      <div className="text-2xs text-muted-foreground">{dump.detail}</div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
 
-              {dump.line ? (
-                <button
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-mono text-2xs text-warning-foreground hover:underline"
-                  onClick={() => {
-                    if (dump.href && onOpenLink) {
-                      onOpenLink(dump.href);
-                    } else if (payload.objectName && onOpenLink) {
-                      onOpenLink(
-                        `sap://object/CLAS/${encodeURIComponent(payload.objectName)}#L${dump.line}`,
-                      );
-                    }
-                  }}
-                  type="button"
-                >
-                  <span className="hidden @[440px]:inline">{fullTarget}</span>
-                  <span className="@[440px]:hidden">{lineLabel}</span>
-                  <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-                </button>
-              ) : null}
-            </div>
-          );
-        })}
+                {resolvedHref && onOpenLink ? (
+                  <button
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-mono text-2xs text-warning-foreground hover:underline"
+                    data-slot="sap-st22-dump-link"
+                    onClick={() => onOpenLink(resolvedHref)}
+                    type="button"
+                  >
+                    <span className="hidden @[440px]:inline">{fullTarget}</span>
+                    <span className="@[440px]:hidden">{lineLabel}</span>
+                    <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                  </button>
+                ) : null}
+              </div>
+            );
+          },
+        )}
       </div>
     </McpAppFrameMinimal>
   );

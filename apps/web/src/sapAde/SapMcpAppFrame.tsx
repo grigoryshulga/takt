@@ -67,7 +67,14 @@ import {
   parseSapTablePayload,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
 } from "~/sapAde/sapMcpApps";
-import { SapAbapUnitCard, SapMcpAppTableView, SapSt22DumpCard } from "~/sapAde/SapMcpAppMinimal";
+import {
+  McpAppFrameMinimal,
+  SAP_ABAP_UNIT_TITLE,
+  SAP_ST22_DUMP_TITLE,
+  SapAbapUnitCard,
+  SapMcpAppTableView,
+  SapSt22DumpCard,
+} from "~/sapAde/SapMcpAppMinimal";
 import {
   isLatestCollapsibleSapMcpApp,
   makeSapMcpAppCollapseKey,
@@ -362,46 +369,135 @@ function dispatchSapHrefForProps(props: SapMcpAppFrameProps) {
   };
 }
 
+function useFallbackSapMcpEnv() {
+  return useSapStore((state) => {
+    const wsId = state.activeWorkspaceId;
+    if (!wsId) return undefined;
+    const profile = state.byWorkspaceId[wsId]?.workspace?.profile;
+    if (!profile) return undefined;
+    return normalizeSapMcpAppEnv(`${profile.system} ${profile.label ?? ""}`);
+  });
+}
+
+function extractToolErrorMessage(result: unknown): string | undefined {
+  if (!isPlainObject(result)) return undefined;
+  const content = result.content;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (isPlainObject(block) && block.type === "text" && typeof block.text === "string") {
+        const trimmed = block.text.trim();
+        if (trimmed.length > 0) return trimmed;
+      }
+    }
+  }
+  const structured = result.structuredContent;
+  if (isPlainObject(structured) && typeof structured.error === "string") {
+    const trimmed = structured.error.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return undefined;
+}
+
 function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
+  const fallbackEnv = useFallbackSapMcpEnv();
   const detail = useTurnItemDetail({
     environmentId: props.environmentId,
     threadId: props.threadId,
     itemId: props.itemId,
     revision: props.revision,
   });
+  if (detail.isPending) {
+    return (
+      <McpAppFrameMinimal
+        env={fallbackEnv}
+        kind="abap-unit"
+        state="loading"
+        title={SAP_ABAP_UNIT_TITLE}
+      />
+    );
+  }
   const storedItem = detail.data?.item;
   const toolCall =
     storedItem?.type === "dynamic_tool"
       ? {
           arguments: storedItem.input,
-          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
+            | McpAppCallToolResult
+            | undefined,
         }
       : undefined;
+  if (toolCall?.result?.isError === true) {
+    return (
+      <McpAppFrameMinimal
+        env={fallbackEnv}
+        errorMessage={extractToolErrorMessage(toolCall.result)}
+        kind="abap-unit"
+        onRetry={() => detail.refresh()}
+        state="error"
+        title={SAP_ABAP_UNIT_TITLE}
+      />
+    );
+  }
   const dispatchHref = dispatchSapHrefForProps(props);
   const payload = parseSapAbapUnitPayload(toolCall?.result, toolCall?.arguments);
   if (!payload) return <SapMcpAppIframeFrame {...props} />;
-  return <SapAbapUnitCard onOpenLink={dispatchHref} payload={payload} />;
+  return (
+    <SapAbapUnitCard
+      onOpenLink={dispatchHref}
+      payload={{ ...payload, env: payload.env ?? fallbackEnv }}
+    />
+  );
 }
 
 function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
+  const fallbackEnv = useFallbackSapMcpEnv();
   const detail = useTurnItemDetail({
     environmentId: props.environmentId,
     threadId: props.threadId,
     itemId: props.itemId,
     revision: props.revision,
   });
+  if (detail.isPending) {
+    return (
+      <McpAppFrameMinimal
+        env={fallbackEnv}
+        kind="st22-dump"
+        state="loading"
+        title={SAP_ST22_DUMP_TITLE}
+      />
+    );
+  }
   const storedItem = detail.data?.item;
   const toolCall =
     storedItem?.type === "dynamic_tool"
       ? {
           arguments: storedItem.input,
-          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
+            | McpAppCallToolResult
+            | undefined,
         }
       : undefined;
+  if (toolCall?.result?.isError === true) {
+    return (
+      <McpAppFrameMinimal
+        env={fallbackEnv}
+        errorMessage={extractToolErrorMessage(toolCall.result)}
+        kind="st22-dump"
+        onRetry={() => detail.refresh()}
+        state="error"
+        title={SAP_ST22_DUMP_TITLE}
+      />
+    );
+  }
   const dispatchHref = dispatchSapHrefForProps(props);
   const payload = parseSapSt22DumpPayload(toolCall?.result, toolCall?.arguments);
   if (!payload) return <SapMcpAppIframeFrame {...props} />;
-  return <SapSt22DumpCard onOpenLink={dispatchHref} payload={payload} />;
+  return (
+    <SapSt22DumpCard
+      onOpenLink={dispatchHref}
+      payload={{ ...payload, env: payload.env ?? fallbackEnv }}
+    />
+  );
 }
 
 export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
@@ -455,13 +551,44 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     setHasBeenExpanded(true);
   }
 
-  const fallbackEnv = useSapStore((state) => {
-    const wsId = state.activeWorkspaceId;
-    if (!wsId) return undefined;
-    const profile = state.byWorkspaceId[wsId]?.workspace?.profile;
-    if (!profile) return undefined;
-    return normalizeSapMcpAppEnv(`${profile.system} ${profile.label ?? ""}`);
+  const fallbackEnv = useFallbackSapMcpEnv();
+
+  const detail = useTurnItemDetail({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    revision: props.revision,
   });
+  const storedItem = detail.data?.item;
+  const toolCall =
+    storedItem?.type === "dynamic_tool"
+      ? {
+          arguments: storedItem.input,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
+            | McpAppCallToolResult
+            | undefined,
+        }
+      : undefined;
+
+  const isItemInProgress =
+    storedItem?.status === "pending" ||
+    storedItem?.status === "running" ||
+    storedItem?.status === "waiting";
+  const isTableApp = meta.kind === "table-preview" || meta.kind === "data-explorer";
+  const inlineTablePayload =
+    displayMode !== "fullscreen" &&
+    !detail.isPending &&
+    !isItemInProgress &&
+    toolCall?.result?.isError !== true &&
+    isTableApp
+      ? parseSapTablePayload(toolCall?.result, toolCall?.arguments)
+      : null;
+  const inlineTableError =
+    displayMode !== "fullscreen" &&
+    !detail.isPending &&
+    !isItemInProgress &&
+    toolCall?.result?.isError === true &&
+    isTableApp;
 
   const attachBox = (box: HTMLDivElement) => {
     boxRef.current = box;
@@ -491,32 +618,14 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     mcpAppDocumentId: documentId,
   };
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
-  const asset = useLongLivedAssetUrl(
-    hasBeenExpanded && appDocument === null ? props.environmentId : null,
-    resource,
-  );
+  const shouldFetchIframeAsset =
+    hasBeenExpanded && appDocument === null && inlineTablePayload === null && !inlineTableError;
+  const asset = useLongLivedAssetUrl(shouldFetchIframeAsset ? props.environmentId : null, resource);
   if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     const url = new URL(asset.url);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
     setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof });
   }
-
-  const detail = useTurnItemDetail({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-    itemId: props.itemId,
-    revision: props.revision,
-  });
-  const storedItem = detail.data?.item;
-  const toolCall =
-    storedItem?.type === "dynamic_tool"
-      ? {
-          arguments: storedItem.input,
-          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
-            | McpAppCallToolResult
-            | undefined,
-        }
-      : undefined;
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
@@ -1007,11 +1116,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   }
 
   const fullscreen = displayMode === "fullscreen";
-  const isItemInProgress =
-    storedItem?.status === "pending" ||
-    storedItem?.status === "running" ||
-    storedItem?.status === "waiting";
-  const isAssetLoading = hasBeenExpanded && appDocument === null && asset._tag !== "Failure";
+  const isAssetLoading = shouldFetchIframeAsset && asset._tag !== "Failure";
   const isLoading = detail.isPending || isItemInProgress || isAssetLoading;
   const summary = extractSapMcpAppSummary({
     meta,
@@ -1045,25 +1150,41 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     setDisplayMode("fullscreen");
   };
 
-  const inlineTablePayload =
-    !fullscreen &&
-    !isLoading &&
-    toolCall?.result?.isError !== true &&
-    (meta.kind === "table-preview" || meta.kind === "data-explorer")
-      ? parseSapTablePayload(toolCall?.result, toolCall?.arguments)
-      : null;
+  if (inlineTableError) {
+    return (
+      <McpAppFrameMinimal
+        collapsible
+        env={summary.env ?? fallbackEnv}
+        errorMessage={extractToolErrorMessage(toolCall?.result)}
+        expanded={expanded}
+        kind={meta.kind}
+        onRetry={() => detail.refresh()}
+        onToggle={handleToggle}
+        state="error"
+        title={summary.title || meta.title}
+      />
+    );
+  }
 
   if (inlineTablePayload) {
+    const resolvedTableEnv = inlineTablePayload.env ?? fallbackEnv;
+    const openTableParams = new URLSearchParams({ mode: "data" });
+    if (resolvedTableEnv) openTableParams.set("env", resolvedTableEnv);
     return (
       <SapMcpAppTableView
+        collapsible
+        expanded={expanded}
         onFullscreen={canOpenFullscreen ? handleHeaderFullscreen : undefined}
         onOpenInPanel={() =>
-          dispatchHref(`sap://table/${encodeURIComponent(inlineTablePayload.tableName)}`)
+          dispatchHref(
+            `sap://table/${encodeURIComponent(inlineTablePayload.tableName)}?${openTableParams.toString()}`,
+          )
         }
         onOpenLink={dispatchHref}
+        onToggle={handleToggle}
         payload={{
           ...inlineTablePayload,
-          env: inlineTablePayload.env ?? fallbackEnv,
+          env: resolvedTableEnv,
         }}
       />
     );
