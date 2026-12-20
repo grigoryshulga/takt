@@ -628,6 +628,195 @@
             "RELTYPE": "1"
           }
         ]
+      },
+      "E070": {
+        "kind": "table",
+        "packageName": "SCTS_REQ",
+        "description": "Заголовки запросов и задач CTS",
+        "fields": [
+          {
+            "position": "0001",
+            "fieldname": "TRKORR",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "20",
+            "decimals": "0",
+            "domname": "TRKORR",
+            "rollname": "TRKORR",
+            "description": "Запрос/задача"
+          },
+          {
+            "position": "0002",
+            "fieldname": "TRFUNCTION",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "1",
+            "decimals": "0",
+            "domname": "TRFUNCTION",
+            "rollname": "TRFUNCTION",
+            "description": "Тип запроса/задачи"
+          },
+          {
+            "position": "0003",
+            "fieldname": "TRSTATUS",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "1",
+            "decimals": "0",
+            "domname": "TRSTATUS",
+            "rollname": "TRSTATUS",
+            "description": "Статус запроса/задачи"
+          },
+          {
+            "position": "0004",
+            "fieldname": "TARSYSTEM",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "10",
+            "decimals": "0",
+            "domname": "TR_TARGET",
+            "rollname": "TR_TARGET",
+            "description": "Целевая система переноса"
+          },
+          {
+            "position": "0005",
+            "fieldname": "AS4USER",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "12",
+            "decimals": "0",
+            "domname": "AS4USER",
+            "rollname": "AS4USER",
+            "description": "Владелец запроса/задачи"
+          },
+          {
+            "position": "0006",
+            "fieldname": "AS4DATE",
+            "keyflag": "",
+            "datatype": "DATS",
+            "leng": "8",
+            "decimals": "0",
+            "domname": "AS4DATE",
+            "rollname": "AS4DATE",
+            "description": "Дата последнего изменения"
+          },
+          {
+            "position": "0007",
+            "fieldname": "AS4TIME",
+            "keyflag": "",
+            "datatype": "TIMS",
+            "leng": "6",
+            "decimals": "0",
+            "domname": "AS4TIME",
+            "rollname": "AS4TIME",
+            "description": "Время последнего изменения"
+          },
+          {
+            "position": "0008",
+            "fieldname": "STRKORR",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "20",
+            "decimals": "0",
+            "domname": "TRKORR",
+            "rollname": "STRKORR",
+            "description": "Вышестоящий запрос"
+          }
+        ],
+        "rows": []
+      },
+      "TDEVC": {
+        "kind": "table",
+        "packageName": "S_PACK",
+        "description": "Пакеты разработки",
+        "fields": [
+          {
+            "position": "0001",
+            "fieldname": "DEVCLASS",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "30",
+            "decimals": "0",
+            "domname": "DEVCLASS",
+            "rollname": "DEVCLASS",
+            "description": "Пакет"
+          },
+          {
+            "position": "0002",
+            "fieldname": "PARENTCL",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "30",
+            "decimals": "0",
+            "domname": "DEVCLASS",
+            "rollname": "PACKPARENT",
+            "description": "Родительский пакет"
+          },
+          {
+            "position": "0003",
+            "fieldname": "PDEVCLASS",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "4",
+            "decimals": "0",
+            "domname": "TR_TARGET",
+            "rollname": "PDEVCLASS",
+            "description": "Уровень переноса"
+          }
+        ],
+        "rows": []
+      },
+      "TADIR": {
+        "kind": "table",
+        "packageName": "SCTS_CAT",
+        "description": "Каталог объектов репозитория",
+        "fields": [
+          {
+            "position": "0001",
+            "fieldname": "PGMID",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "4",
+            "decimals": "0",
+            "domname": "PGMID",
+            "rollname": "PGMID",
+            "description": "ИД программы в запросах и задачах"
+          },
+          {
+            "position": "0002",
+            "fieldname": "OBJECT",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "4",
+            "decimals": "0",
+            "domname": "TROBJTYPE",
+            "rollname": "TROBJTYPE",
+            "description": "Тип объекта"
+          },
+          {
+            "position": "0003",
+            "fieldname": "OBJ_NAME",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "40",
+            "decimals": "0",
+            "domname": "SOBJ_NAME",
+            "rollname": "SOBJ_NAME",
+            "description": "Имя объекта в каталоге"
+          },
+          {
+            "position": "0004",
+            "fieldname": "DEVCLASS",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "30",
+            "decimals": "0",
+            "domname": "DEVCLASS",
+            "rollname": "DEVCLASS",
+            "description": "Пакет"
+          }
+        ],
+        "rows": []
       }
     },
     "messageClasses": {

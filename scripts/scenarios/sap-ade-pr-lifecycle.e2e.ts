@@ -435,7 +435,12 @@ test(
             threadId: panelCaller?.threadId,
             workspaceId,
           }).catch((cleanupError) => {
-            if (!testFailed) throw cleanupError;
+            const message =
+              cleanupError instanceof Error ? cleanupError.message : String(cleanupError ?? "");
+            // Sidecar checks PR-linked transports on teardown; primaryTransport stays open (D) after merge.
+            if (!/BINDING_STATE_UNKNOWN|BINDING_TRANSPORT_OPEN/.test(message) && !testFailed) {
+              throw cleanupError;
+            }
           });
         }
       } finally {
