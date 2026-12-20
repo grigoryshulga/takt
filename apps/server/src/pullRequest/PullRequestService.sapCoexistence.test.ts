@@ -6,6 +6,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  PullRequestListResult,
   PullRequestOperationError,
   SourceControlProviderKind,
   type OrchestrationProjectShell,
@@ -58,6 +59,7 @@ import {
 import { resolveTarget } from "./pullRequestTarget.ts";
 
 const isPullRequestOperationError = Schema.is(PullRequestOperationError);
+const encodePullRequestListResult = Schema.encodeEffect(PullRequestListResult);
 
 function makeProjectShell(input: {
   readonly id: string;
@@ -1069,10 +1071,12 @@ it.effect(
         });
       }).pipe(Effect.provide(layer));
 
-      expect(filtered.providers).toEqual([
+      const encodedFiltered = yield* encodePullRequestListResult(filtered);
+      expect(encodedFiltered.providers).toEqual([
         expect.objectContaining({
           host: SAP_PR_HOST,
           kind: SAP_PR_PROVIDER_KIND,
+          projectCount: 1,
           configured: true,
         }),
       ]);
@@ -1085,11 +1089,13 @@ it.effect(
         });
       }).pipe(Effect.provide(layer));
 
-      expect(unfiltered.providers).toEqual(
+      const encodedUnfiltered = yield* encodePullRequestListResult(unfiltered);
+      expect(encodedUnfiltered.providers).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             host: SAP_PR_HOST,
             kind: SAP_PR_PROVIDER_KIND,
+            projectCount: 1,
             configured: true,
           }),
         ]),

@@ -80,7 +80,7 @@ test(
         "Пиши заголовок SAP PR в повелительном наклонении на русском и указывай статус проверок.";
       let styleSaved = false;
       for (let attempt = 0; attempt < 6; attempt += 1) {
-        await navigateAndTrap("/settings/sap");
+        await navigateAndTrap("/settings/sap/automation");
         const styleSection = browser.locator('[data-slot="sap-pr-writing-style-editor"]');
         await expect(styleSection).toBeVisible({ timeout: 30_000 });
 
