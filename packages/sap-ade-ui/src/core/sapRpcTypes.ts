@@ -304,6 +304,13 @@ export type SapServerEvent =
   | {
       readonly topic: "sap.binding.changed";
       readonly workspaceId?: string | undefined;
+      readonly threadId?: string | undefined;
+      readonly profileId?: string | undefined;
+      readonly source?: SapThreadBindingSource | undefined;
+    }
+  | {
+      readonly topic: "sap.settings.changed";
+      readonly workspaceId?: string | undefined;
     }
   | {
       readonly topic: "sap.agent.changed";
@@ -3452,6 +3459,9 @@ export const SAP_RPC_METHODS = [
   "sap.pr.resumeMerge",
   "sap.pr.acceptSapState",
   "sap.settingsSetPrWritingStyle",
+  "sap.binding.get",
+  "sap.binding.set",
+  "sap.binding.assignOwner",
 ] as const satisfies readonly (keyof SapRpcMethodMap)[];
 
 export type SapRpcMethod = (typeof SAP_RPC_METHODS)[number];
@@ -3868,6 +3878,18 @@ export interface SapRpcMethodMap {
   readonly "sap.settingsSetPrWritingStyle": {
     readonly input: SapSettingsSetPrWritingStyleParams;
     readonly output: SapSettingsSetPrWritingStyleResult;
+  };
+  readonly "sap.binding.get": {
+    readonly input: SapThreadBindingGetParams;
+    readonly output: SapThreadBinding;
+  };
+  readonly "sap.binding.set": {
+    readonly input: SapThreadBindingSetParams;
+    readonly output: SapThreadBindingSetResult;
+  };
+  readonly "sap.binding.assignOwner": {
+    readonly input: SapThreadBindingAssignOwnerParams;
+    readonly output: SapThreadBindingAssignOwnerResult;
   };
 }
 
@@ -4537,4 +4559,45 @@ export interface SapPrReviewSubmittedEvent {
   readonly prNumber?: number | undefined;
   readonly workspaceId?: string | undefined;
   readonly review: SapPrReview;
+}
+
+export type SapThreadBindingSource = "auto" | "manual";
+
+export type SapThreadBindingMode = "bound" | "mixed" | "unbound";
+
+export type SapThreadBindingDiagnostic = "missing" | "ambiguous" | "unverified";
+
+export interface SapThreadBinding {
+  readonly threadId: string;
+  readonly version: number;
+  readonly profileId: string;
+  readonly source: SapThreadBindingSource;
+  readonly mode: SapThreadBindingMode;
+  readonly mixed: boolean;
+  readonly diagnostic?: SapThreadBindingDiagnostic | undefined;
+}
+
+export interface SapThreadBindingGetParams {
+  readonly threadId: string;
+}
+
+export interface SapThreadBindingSetParams {
+  readonly threadId: string;
+  readonly profileId: string;
+  readonly expectedVersion?: number | undefined;
+}
+
+export interface SapThreadBindingSetResult extends SapThreadBinding {
+  readonly undoUntil?: number | undefined;
+}
+
+export interface SapThreadBindingAssignOwnerParams {
+  readonly threadId: string;
+  readonly workId: string;
+  readonly ownerThreadId: string;
+}
+
+export interface SapThreadBindingAssignOwnerResult {
+  readonly workId: string;
+  readonly ownerThreadId: string;
 }

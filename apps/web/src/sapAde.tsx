@@ -60,6 +60,7 @@ import {
   type SapLinkDispatchContext,
 } from "./sapAde/sapLinks";
 import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
+import { SapProfileSlot, type SapProfileContext } from "./sapAde/SapProfileSlot";
 import { SapSidebarHoverRowsContent } from "./sapAde/sapSidebarBadge";
 import { SapSubagentBadgeContent } from "./sapAde/sapSubagentBadge";
 import { environmentAtomList, environmentIdsKey } from "./state/environmentAtomList";
@@ -1055,6 +1056,39 @@ export function startSapNotifications(
     if (registeredSapRouter === router) registeredSapRouter = null;
     stop();
   };
+}
+
+function SapProfileSlotHost(props: SapProfileContext) {
+  const availability = useSapAdeAvailability(props.environmentId);
+  const connection = useSapAdeConnection(props.environmentId);
+  if (availability !== "enabled" || connection === null) return null;
+  return (
+    <SapProfileSlot
+      connection={connection}
+      environmentId={props.environmentId}
+      projectId={props.projectId}
+      threadId={props.threadId}
+      worktreePath={props.worktreePath}
+    />
+  );
+}
+
+/** Pure, hook-free seam helper that pins the thread SAP profile row above `blocks.branch`. */
+export function withSapProfile(context: SapProfileContext, branch: ReactNode): ReactNode {
+  if (!context.isServerThread) return branch;
+  return (
+    <>
+      <SapProfileSlotHost
+        key={`${context.environmentId}\n${context.threadId}`}
+        environmentId={context.environmentId}
+        isServerThread={context.isServerThread}
+        projectId={context.projectId}
+        threadId={context.threadId}
+        worktreePath={context.worktreePath}
+      />
+      {branch}
+    </>
+  );
 }
 
 export function SapSettingsNavSlot(props: {

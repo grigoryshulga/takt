@@ -17,15 +17,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 166 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(166);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(166);
+  it("covers exactly the 169 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(169);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(169);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(71);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(95);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(166);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(72);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(97);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(169);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -98,6 +98,12 @@ describe("SAP ADE RPC policy", () => {
 
   it("treats readSnapshot, bindings.summary, publications.history, and projectSettings.get as reads and publications.objectDiff / projectSettings.set as operate", () => {
     expect(classifySapAdeRpc("sap.diff.readSnapshot")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.binding.get")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.binding.set")).toBe("operate");
+    expect(classifySapAdeRpc("sap.binding.assignOwner")).toBe("operate");
+    expect(isSapAdeHumanOnlyRpc("sap.binding.assignOwner")).toBe(true);
+    expect(isSapAdeHumanOnlyRpc("sap.binding.set")).toBe(false);
+    expect(isSapAdeHumanOnlyRpc("sap.binding.get")).toBe(false);
     expect(classifySapAdeRpc("sap.bindings.summary")).toBe("read-only");
     expect(classifySapAdeRpc("sap.publications.history")).toBe("read-only");
     expect(classifySapAdeRpc("sap.publications.objectDiff")).toBe("operate");

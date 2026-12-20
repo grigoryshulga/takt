@@ -1221,4 +1221,121 @@ describe("sapApiClient WebSocket", () => {
       "/api/sap-ade/rpc/sap.bugReports.checkGlab",
     ]);
   });
+
+  it("decodes 3-field sap.binding.changed events including empty profileId unbind and skips focus fallback on sap.binding.*", async () => {
+    const events: unknown[] = [];
+    const client = createSapApiClient(
+      {
+        ...connection,
+        getFocusedWorkspaceId: () => "ws-focused",
+        getFocusedThreadId: () => "thread-focused",
+      },
+      {
+        createWebSocket: (url) => new FakeSocket(url),
+        fetch: async (input, init) => {
+          const url = String(input);
+          const body = init?.body ? JSON.parse(String(init.body)) : {};
+          if (url.endsWith("/sap.binding.get")) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                data: {
+                  threadId: body.params?.threadId,
+                  version: 1,
+                  profileId: "",
+                  source: "manual",
+                  mode: "unbound",
+                  mixed: false,
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ ok: true, data: { ok: true } }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    );
+
+    const unsubscribe = client.subscribeEvents((event) => events.push(event));
+    await flushMicrotasks();
+    const socket = FakeSocket.instances.at(-1)!;
+    socket.emit({
+      type: "event",
+      topic: "sap.binding.changed",
+      payload: { threadId: "t-1", profileId: "erp-dev", source: "manual" },
+      timestamp: 10,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.binding.changed",
+      payload: { threadId: "t-1", profileId: "", source: "manual" },
+      timestamp: 11,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.binding.changed",
+      payload: { workspaceId: "ws-legacy" },
+      timestamp: 12,
+    });
+
+    expect(events).toEqual([
+      { topic: "sap.binding.changed", threadId: "t-1", profileId: "erp-dev", source: "manual" },
+      { topic: "sap.binding.changed", threadId: "t-1", profileId: "", source: "manual" },
+      { topic: "sap.binding.changed", workspaceId: "ws-legacy" },
+    ]);
+    unsubscribe();
+
+    const capturedCallers: Array<Record<string, unknown>> = [];
+    let getCalls = 0;
+    const isolatedClient = createSapApiClient(
+      {
+        ...connection,
+        getFocusedWorkspaceId: () => "ws-wrong",
+        getFocusedThreadId: () => "thread-wrong",
+      },
+      {
+        fetch: async (_input, init) => {
+          getCalls += 1;
+          const body = init?.body ? JSON.parse(String(init.body)) : {};
+          capturedCallers.push((body.caller ?? {}) as Record<string, unknown>);
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                threadId: "t-card",
+                version: getCalls,
+                profileId: "erp-dev",
+                source: "auto",
+                mode: "bound",
+                mixed: false,
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+    );
+
+    const [first, second] = await Promise.all([
+      isolatedClient.bindingGet!(
+        { threadId: "t-card" },
+        { caller: { surface: "panel", contributionId: "sap", threadId: "t-card" } },
+      ),
+      isolatedClient.bindingGet!(
+        { threadId: "t-card" },
+        { caller: { surface: "panel", contributionId: "sap", threadId: "t-card" } },
+      ),
+    ]);
+
+    expect(getCalls).toBe(2);
+    expect(first.version).not.toBe(second.version);
+    expect(capturedCallers[0]).toEqual({
+      surface: "panel",
+      contributionId: "sap",
+      threadId: "t-card",
+    });
+  });
 });

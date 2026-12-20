@@ -13,6 +13,20 @@ export { SapBadgeIndicator, type SapBadgeIndicatorProps } from "./shell/SapBadge
 
 export { loadVerifiedProfiles, matchSapProfileQuery } from "./core/ui/SapReadProfileSwitcher";
 export {
+  SAP_PROFILE_UNDO_MS,
+  SapProfileSwitcher,
+  describeSapBindingError,
+  projectProfileChoices,
+  remainingUndoMs,
+  shouldInvalidateUndoOnBinding,
+  type SapProfileBlockActionKind,
+  type SapProfileChoice,
+  type SapProfileErrorDescriptor,
+  type SapProfileNotification,
+  type SapProfileSwitcherProps,
+  type SapProfileUndoState,
+} from "./core/ui/SapProfileSwitcher";
+export {
   SapEnvSwitcher,
   evaluateSapEnvAvailability,
   extractProfileLandscapeEnvironments,
@@ -819,5 +833,14 @@ export type {
   SapPullRequest,
   SapSettingsSetPrWritingStyleParams,
   SapSettingsSetPrWritingStyleResult,
+  SapThreadBinding,
+  SapThreadBindingAssignOwnerParams,
+  SapThreadBindingAssignOwnerResult,
+  SapThreadBindingDiagnostic,
+  SapThreadBindingGetParams,
+  SapThreadBindingMode,
+  SapThreadBindingSetParams,
+  SapThreadBindingSetResult,
+  SapThreadBindingSource,
 } from "./core/sapRpcTypes";
 export type * from "./core/wave1Contracts";
