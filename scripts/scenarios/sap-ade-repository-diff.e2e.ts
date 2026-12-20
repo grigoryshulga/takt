@@ -108,10 +108,10 @@ test(
       // 5. Return from Repository / Diff by clicking a main tab in the SAP header.
       await browser
         .locator('[aria-label="Разделы SAP"]')
-        .getByRole("tab", /Сводка/)
+        .getByRole("tab", /Объекты/)
         .tap();
       await expect(browser.locator('[aria-label="Репозиторий SAP"]')).toHaveCount(0);
-      await expect(browser.locator('[data-slot="sap-publications-summary"]')).toBeVisible();
+      await expect(browser.locator('[data-slot="worktree-objects-toolbar"]')).toBeVisible();
 
       expect(sapMock.unhandledRequests).toEqual([]);
       expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);

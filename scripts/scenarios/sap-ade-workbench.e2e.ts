@@ -34,7 +34,7 @@ test(
       });
 
       // 1. Verify the server runs with the real compiled Go sidecar and create an SAP profile in UI.
-      await t3.open("/settings/sap");
+      await t3.open("/settings/sap/landscape");
 
       const health = (await browser.evaluate(async () => {
         const response = await fetch("/api/sap-ade/health", { credentials: "include" });
@@ -137,12 +137,12 @@ test(
       await expect(browser.locator('[data-testid="sap-sidebar-badge"]')).toHaveCount(0);
       await openSapPanel();
 
-      // Worktree must be auto-attached without manual attach UI and show the 3-tab SAP header.
+      // Worktree must be auto-attached without manual attach UI and show the 2-tab SAP header.
       const sapTabs = browser.locator('[aria-label="Разделы SAP"]');
       await expect(sapTabs).toBeVisible({ timeout: 30_000 });
-      await expect(sapTabs.getByRole("tab", /Ожидающие/)).toBeVisible();
-      await expect(sapTabs.getByRole("tab", /Подтверждённые/)).toBeVisible();
-      await expect(sapTabs.getByRole("tab", /Сводка/)).toBeVisible();
+      await expect(sapTabs.getByRole("tab", /Объекты/)).toBeVisible();
+      await expect(sapTabs.getByRole("tab", /Транспорты/)).toBeVisible();
+      await expect(sapTabs.getByRole("tab", /Сводка|Ожидающие|Подтверждённые/)).toHaveCount(0);
       await expect(browser.locator('[aria-label="Разделы SAP Worktree"]')).toHaveCount(0);
       await expect(screen.getByText("Привязать к SAP")).toHaveCount(0);
 
@@ -159,63 +159,36 @@ test(
         },
       );
 
-      // Modify src/zcl_order_service.clas.abap in the thread worktree so Сводка surfaces it as a changed object.
+      // Modify src/zcl_order_service.clas.abap in the thread worktree so Objects surfaces it as a changed object.
       NodeFS.writeFileSync(
         NodePath.join(thread.worktreePath, "src/zcl_order_service.clas.abap"),
         `${LOCAL_MODIFIED_CLASS_SOURCE}\n" E2E local change in worktree\n`,
         "utf8",
       );
 
-      // Reload thread (SAP panel stays persisted open): Summary and Confirmed tabs must load
-      // cleanly without stuck skeletons and reflect bound transport + changed class ZCL_ORDER_SERVICE.
+      // Reload thread (SAP panel stays persisted open): Objects and Transports tabs must load
+      // cleanly without stuck skeletons and reflect changed class ZCL_ORDER_SERVICE + bound transport.
       await t3.open(thread);
       const reloadedTabs = browser.locator('[aria-label="Разделы SAP"]');
       await expect(reloadedTabs).toBeVisible({ timeout: 45_000 });
       await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
 
-      await reloadedTabs.getByRole("tab", /Сводка/).tap();
-      await expect(browser.locator('[data-slot="sap-publications-summary"]')).toBeVisible({
+      await reloadedTabs.getByRole("tab", /Объекты/).tap();
+      await expect(browser.locator('[data-slot="worktree-objects-toolbar"]')).toBeVisible({
         timeout: 30_000,
       });
-      await expect(screen.getByText(sapMock.primaryTransport).first()).toBeVisible();
       await expect(screen.getByText(/ZCL_ORDER_SERVICE/).first()).toBeVisible();
-      await browser.locator('[data-slot="sap-object-chain-toggle"]').first().tap();
-      await expect(browser.locator('[data-slot="sap-object-state-chain"]').first()).toContainText(
-        "Исходная версия",
-      );
-      await expect(browser.locator('[data-slot="sap-object-state-chain"]').first()).toContainText(
-        "Текущие правки",
-      );
       await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
 
-      await reloadedTabs.getByRole("tab", /Подтверждённые/).tap();
+      await reloadedTabs.getByRole("tab", /Транспорты/).tap();
+      await expect(
+        browser.locator(
+          `[data-slot="bound-transport-card"][data-cts-trkorr="${sapMock.primaryTransport}"]`,
+        ),
+      ).toBeVisible({ timeout: 30_000 });
       await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
-      await expect(screen.getByText("Нет подтверждённых публикаций").first()).toBeVisible();
-
-      // 4. Propose a sap_create_transport plan and verify Ожидающие tab shows badge and plan without SAP_JOURNAL_INVALID.
-      await sapRpc(
-        "sap.operations.prepare",
-        {
-          workspaceId,
-          name: "sap_create_transport",
-          args: { text: "E2E planned transport", packageName: "ZPKG_ORDERS" },
-          title: "Создать транспорт для E2E",
-          description: "Проверка плана sap_create_transport во вкладке Ожидающие",
-        },
-        {
-          surface: "panel",
-          contributionId: "sap",
-          workspaceId,
-          threadId: thread.threadId,
-        },
-      );
-
-      const pendingTab = reloadedTabs.getByRole("tab", /Ожидающие/);
-      await pendingTab.tap();
-      await expect(screen.getByText("Создать транспорт для E2E").first()).toBeVisible();
-      await expect(pendingTab).toContainText("1");
       await expect(screen.getByText(/SAP_JOURNAL_INVALID/i)).toHaveCount(0);
-      await app.screenshot("sap-workbench-approvals");
+      await app.screenshot("sap-workbench-transports");
 
       expect(sapMock.unhandledRequests).toEqual([]);
       expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
