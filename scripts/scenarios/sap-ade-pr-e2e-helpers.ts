@@ -16,7 +16,7 @@ export interface SapPrCommitOutput {
 }
 
 export interface SapPrListOutput {
-  readonly pullRequests: ReadonlyArray<{
+  readonly prs: ReadonlyArray<{
     readonly id: string;
     readonly number: number;
     readonly state: string;

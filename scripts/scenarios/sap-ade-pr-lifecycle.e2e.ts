@@ -134,7 +134,7 @@ test(
         { workspaceId },
         panelCaller,
       );
-      expect(Array.isArray(initialPrList.pullRequests)).toBe(true);
+      expect(Array.isArray(initialPrList.prs)).toBe(true);
 
       const initialJobs = await sapRpc<SapJobsListOutput>(
         "sap.jobs.list",
@@ -308,7 +308,7 @@ test(
         await assertFlatUiAndNoQas(browser, "main");
 
         // Switch to another route and come back — background merge must keep running uninterrupted
-        await navigateAndTrap("/settings/sap");
+        await navigateAndTrap("/settings/sap/automation");
         await expect(screen.getByText("Инструкции для текстов SAP PR").first()).toBeVisible({
           timeout: 30_000,
         });
@@ -352,9 +352,7 @@ test(
         panelCaller,
       );
       expect(
-        prListAfterMerge.pullRequests.some(
-          (item) => item.id === pr1Commit1.prId && item.state === "merged",
-        ),
+        prListAfterMerge.prs.some((item) => item.id === pr1Commit1.prId && item.state === "merged"),
       ).toBe(true);
       const jobsAfterMerge = await sapRpc<SapJobsListOutput>(
         "sap.jobs.list",
@@ -394,35 +392,16 @@ test(
       expect(pr1HistoryEntry?.objectType ?? null).toBeNull();
       expect(pr1HistoryEntry?.objectName ?? null).toBeNull();
 
+      // Opening the transport from the bound thread's Transports tab mounts CTS TransportDetailPane inside Takt
       await navigateAndTrap(thread);
       await openSapPanel();
       const sapTabs = browser.locator('[aria-label="Разделы SAP"]');
-      await sapTabs.getByRole("tab", /Подтверждённые/).tap();
-      const historyContainer = browser.locator('[data-slot="sap-publications-history"]');
-      await expect(historyContainer).toBeVisible({ timeout: 30_000 });
-      await expect(historyContainer).toContainText("Обновить генерацию номера заказа");
-      const historyCardText = (await browser.evaluate(() => {
-        const container = document.querySelector('[data-slot="sap-publications-history"]');
-        if (!container) return "";
-        const entries = Array.from(
-          container.querySelectorAll('[data-slot="sap-publication-entry"]'),
-        );
-        const match = entries.find((el) =>
-          (el.textContent ?? "").includes("Обновить генерацию номера заказа"),
-        );
-        return match ? ((match as HTMLElement).innerText ?? match.textContent ?? "") : "";
-      })) as string;
-      expect(historyCardText).toContain("Обновить генерацию номера заказа");
-      expect(historyCardText).not.toMatch(ABAP_OBJECT_LEAK_PATTERN);
-      await assertFlatUiAndNoQas(browser, '[data-slot="sap-publications-history"]');
-
-      // Opening the transport from the bound thread's Summary tab mounts CTS TransportDetailPane inside Takt
-      await sapTabs.getByRole("tab", /Сводка/).tap();
-      const transportChip = browser.locator(
-        `[data-slot="sap-summary-transport-chip"][aria-label="Открыть CTS-запрос ${sapMock.primaryTransport}"]`,
+      await sapTabs.getByRole("tab", /Транспорты/).tap();
+      const transportDetailButton = browser.locator(
+        `[data-slot="sap-cts-open-detail"][aria-label="Открыть CTS-запрос ${sapMock.primaryTransport}"]`,
       );
-      await expect(transportChip).toBeVisible({ timeout: 20_000 });
-      await transportChip.tap();
+      await expect(transportDetailButton).toBeVisible({ timeout: 30_000 });
+      await transportDetailButton.tap();
       const ctsPane = browser.locator(
         `[data-slot="sap-transport-detail-pane"][data-cts-trkorr="${sapMock.primaryTransport}"]`,
       );
