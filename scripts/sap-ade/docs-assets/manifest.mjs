@@ -18,10 +18,10 @@ export const SECTION_SPECS = {
     themes: ["light", "dark"],
     formats: ["png", "webp"],
     slots: [
-      { id: "hero-01-batch-diff", title: "Batch Diff & Approval" },
-      { id: "hero-02-st22", title: "ST22 Dumps Diagnostics" },
-      { id: "hero-03-transport", title: "Transport STMS & Snapshots" },
-      { id: "hero-04-outline", title: "Class Overview 34/66 Split" },
+      { id: "hero-01-sap-objects", title: "SAP Objects Panel & Minimal MCP App" },
+      { id: "hero-02-sap-transports", title: "SAP Transports (CTS) & STMS Route" },
+      { id: "hero-03-class-viewer", title: "Unified Class Viewer" },
+      { id: "hero-04-pr-post-atc", title: "Native SAP PR Filter & Post-Publish ATC" },
     ],
   },
   sap: {
@@ -34,8 +34,8 @@ export const SECTION_SPECS = {
     themes: ["dark"],
     formats: ["mp4", "gif", "png"],
     slots: [
-      { id: "sap-01-approval", title: "Diff Review & Manual Approval" },
-      { id: "sap-02-dependency-order", title: "Dependency-Ordered Batch Activation" },
+      { id: "sap-01-pr-post-atc", title: "Native SAP PR & Post-Publish ATC" },
+      { id: "sap-02-objects-transports", title: "Objects & Transports (CTS) Switching" },
       { id: "sap-03-legacy-diff", title: "Legacy Diff Context Expansion" },
       { id: "sap-04-radar-st22-unit", title: "Collision Radar, ST22 & ABAP Unit" },
     ],
@@ -66,10 +66,13 @@ export const SECTION_SPECS = {
     themes: ["light", "dark"],
     formats: ["png", "webp"],
     slots: [
-      { id: "docs-sap-panel", title: "SAP Right Panel Tabs" },
-      { id: "docs-diff-comment", title: "Inline Diff Comment" },
-      { id: "docs-se16-table", title: "SE16 Table Inspector" },
-      { id: "docs-st22-dump", title: "ST22 Dump Inspector" },
+      { id: "docs-sap-panel", title: "SAP Panel Objects & Transports" },
+      { id: "docs-se16-table", title: "SE16 / DDIC Table Viewer" },
+      { id: "docs-mcp-app", title: "Minimal Interactive MCP App in Chat" },
+      { id: "docs-pr-post-atc", title: "Native SAP PR Filter & Post-Publish ATC" },
+      { id: "docs-settings-sap", title: "Settings / SAP Landscape & Profiles" },
+      { id: "docs-settings-reporting", title: "Settings / SAP Error Reporting" },
+      { id: "docs-profile-switcher", title: "Thread SAP Profile Switcher" },
     ],
   },
 };
@@ -81,14 +84,19 @@ export const SYNTHETIC_ENTITIES = {
   transport: "E01K900142",
   issueKey: "LT-4821",
   user: "DEVUSER",
-  systems: ["DEV/100", "TEST", "PRD"],
+  systems: ["DEV", "TEST", "PRD"],
 };
 
 export const FORBIDDEN_LEAK_PATTERNS = [
   { name: "legacy QAS system label", regex: /\bQAS\b/ },
   {
+    name: "SAP client number label",
+    regex: /\b(?:DEV|TEST|PRD|PROD)\s*(?:\/|-)\s*\d{3}\b|["']?client["']?\s*:\s*["']\d{3}["']/i,
+  },
+  {
     name: "internal corporate domain",
-    regex: /\bhttps?:\/\/[a-z0-9.-]+\.(?:corp|internal|local|lan)\b/i,
+    regex:
+      /\bhttps?:\/\/(?!sap-pr\.local(?:\/|$|[:?#]))[a-z0-9.-]+\.(?:corp|internal|local|lan)\b/i,
   },
   { name: "corporate sap host", regex: /\bsap-(?:dev|prd|erp)\.[a-z0-9.-]+\.[a-z]{2,}\b/i },
   {

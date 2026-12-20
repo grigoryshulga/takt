@@ -11,9 +11,11 @@ import * as NodeURL from "node:url";
 import {
   buildAbapUnitResult,
   buildClassOverview,
+  buildLegacyDiffPayload,
   buildTableDocument,
   ENV_ID,
   PROFILE_ID,
+  PROJECT_ID,
   THREAD_IDS,
 } from "./fixtures.mjs";
 import {
@@ -35,6 +37,12 @@ import { formatValidationReport, validateAssetsDirectory } from "./validate.mjs"
 const THIS_DIR = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const REPO_ROOT = NodePath.resolve(THIS_DIR, "../../..");
 const WEB_DIST_DIR = NodePath.join(REPO_ROOT, "apps/web/dist");
+
+const SAP_PR_DETAIL_ROUTE = `/pull-requests?host=sap-pr.local&selectedUrl=${encodeURIComponent(
+  "https://sap-pr.local/sap-pr/erp-dev/42",
+)}&repository=${encodeURIComponent(
+  "sap-pr/erp-dev",
+)}&number=42&selectedProjectId=${PROJECT_ID}&selectedHost=sap-pr.local&selectedEnvironmentId=${ENV_ID}`;
 
 export function expandHomeDir(rawPath, homeDir = NodeOS.homedir()) {
   if (rawPath === "~") return homeDir;
@@ -184,9 +192,12 @@ async function openTaktContext({
   if (openSapPanel) {
     await page.locator('button[aria-label="Показать/скрыть правую панель"]').click();
     await page.getByText("SAP", { exact: true }).click();
-    await page.waitForFunction(() => document.body.innerText.includes("DEV / 100"), {
-      timeout: 10_000,
-    });
+    await page.waitForFunction(
+      () =>
+        Boolean(document.querySelector('[data-slot="sap-target-badge"]')) ||
+        document.body.innerText.includes("Объекты"),
+      { timeout: 10_000 },
+    );
     await page.waitForTimeout(350);
   }
 
@@ -222,13 +233,52 @@ async function openTaktContext({
   return { context, page };
 }
 
+async function openRouteContext({
+  browser,
+  baseUrl,
+  routePath,
+  theme,
+  viewport,
+  deviceScaleFactor = 2,
+  readyText = null,
+}) {
+  const context = await browser.newContext({
+    viewport,
+    deviceScaleFactor,
+    locale: "ru-RU",
+    colorScheme: theme,
+  });
+  const page = await context.newPage();
+
+  await page.addInitScript(
+    ({ mode }) => {
+      localStorage.setItem("t3code:theme", "takt-classic");
+      localStorage.setItem("t3code:theme-appearance-mode", mode);
+      localStorage.setItem("t3code:theme-follow-system", "false");
+      localStorage.setItem("t3code:client-settings:v1", JSON.stringify({ language: "ru" }));
+    },
+    { mode: theme },
+  );
+
+  await page.goto(`${baseUrl}${routePath}`, { waitUntil: "domcontentloaded" });
+  if (readyText) {
+    await page.waitForFunction((needle) => document.body.innerText.includes(needle), readyText, {
+      timeout: 15_000,
+    });
+  }
+  await page.waitForTimeout(550);
+  return { context, page };
+}
+
 async function setRightPanelWidth(page, widthPx) {
   await page.evaluate((targetWidth) => {
     const panels = [...document.querySelectorAll('[data-slot="right-panel"], aside')];
     for (const el of panels) {
       if (
         el.innerText &&
-        (el.innerText.includes("DEV / 100") || el.innerText.includes("Ожидающие"))
+        (el.innerText.includes("Объекты") ||
+          el.innerText.includes("Транспорты") ||
+          el.querySelector('[data-slot="sap-target-badge"]'))
       ) {
         el.style.width = `${targetWidth}px`;
         el.style.minWidth = `${targetWidth}px`;
@@ -339,7 +389,7 @@ async function saveStaticPair(page, outDir, section, slotId, theme) {
 async function captureHeroSection({ browser, mockServer, outDir }) {
   const spec = SECTION_SPECS.hero;
   for (const theme of spec.themes) {
-    // 1. hero-01-batch-diff: Full 3-column Takt with Batch Diff + Approval bar
+    // 1. hero-01-sap-objects: Full 3-column Takt with Объекты tab, profile switcher & MCP App
     {
       mockServer.resetState({ diffMode: "batch", approved: false });
       const { context, page } = await openTaktContext({
@@ -348,40 +398,19 @@ async function captureHeroSection({ browser, mockServer, outDir }) {
         theme,
         viewport: spec.viewport,
         openSapPanel: true,
-        rightPanelWidth: 500,
+        rightPanelWidth: 460,
       });
-      await setRightPanelWidth(page, 500);
-      const checkBtn = page.getByRole("button", { name: "Проверить" }).first();
-      if (await checkBtn.isVisible()) {
-        await checkBtn.click();
-        await page.waitForTimeout(700);
+      await setRightPanelWidth(page, 460);
+      const objectsTab = page.getByRole("tab", { name: /Объекты/i }).first();
+      if (await objectsTab.isVisible()) {
+        await objectsTab.click();
+        await page.waitForTimeout(400);
       }
-      await saveStaticPair(page, outDir, "hero", "hero-01-batch-diff", theme);
+      await saveStaticPair(page, outDir, "hero", "hero-01-sap-objects", theme);
       await context.close();
     }
 
-    // 2. hero-02-st22: Full 3-column Takt with ST22 Dumps view open
-    {
-      mockServer.resetState();
-      const { context, page } = await openTaktContext({
-        browser,
-        baseUrl: mockServer.baseUrl,
-        theme,
-        viewport: spec.viewport,
-        openSapPanel: true,
-        rightPanelWidth: 500,
-      });
-      await setRightPanelWidth(page, 500);
-      const dumpsBtn = page.getByRole("button", { name: /Дампы/i }).first();
-      if (await dumpsBtn.isVisible()) {
-        await dumpsBtn.click();
-        await page.waitForTimeout(700);
-      }
-      await saveStaticPair(page, outDir, "hero", "hero-02-st22", theme);
-      await context.close();
-    }
-
-    // 3. hero-03-transport: Full 3-column Takt with Summary tab, STMS DEV->TEST->PRD & snapshots
+    // 2. hero-02-sap-transports: Full 3-column Takt with Транспорты (CTS) tab & STMS DEV->TEST->PRD
     {
       mockServer.resetState();
       const { context, page } = await openTaktContext({
@@ -393,28 +422,22 @@ async function captureHeroSection({ browser, mockServer, outDir }) {
         rightPanelWidth: 480,
       });
       await setRightPanelWidth(page, 480);
-      const summaryTab = page.getByRole("tab", { name: /Сводка/i }).first();
-      if (await summaryTab.isVisible()) {
-        await summaryTab.click();
-        await page.waitForTimeout(650);
+      const transportsTab = page.getByRole("tab", { name: /Транспорты/i }).first();
+      if (await transportsTab.isVisible()) {
+        await transportsTab.click();
+        await page.waitForTimeout(600);
       } else {
-        const summaryBtn = page.getByText("Сводка", { exact: true }).first();
-        if (await summaryBtn.isVisible()) {
-          await summaryBtn.click();
-          await page.waitForTimeout(650);
+        const transportsBtn = page.getByText("Транспорты", { exact: true }).first();
+        if (await transportsBtn.isVisible()) {
+          await transportsBtn.click();
+          await page.waitForTimeout(600);
         }
       }
-      // Expand snapshot timeline on CLAS ZCL_ORDER_SERVICE.
-      const clasRow = page.getByText("ZCL_ORDER_SERVICE", { exact: false }).last();
-      if (await clasRow.isVisible()) {
-        await clasRow.click().catch(() => {});
-        await page.waitForTimeout(350);
-      }
-      await saveStaticPair(page, outDir, "hero", "hero-03-transport", theme);
+      await saveStaticPair(page, outDir, "hero", "hero-02-sap-transports", theme);
       await context.close();
     }
 
-    // 4. hero-04-outline: Expanded Class Overview 34/66 split alongside sidebar
+    // 3. hero-03-class-viewer: Unified Class Viewer alongside sidebar
     {
       mockServer.resetState();
       const { context, page } = await openTaktContext({
@@ -432,12 +455,35 @@ async function captureHeroSection({ browser, mockServer, outDir }) {
         objectName: SYNTHETIC_ENTITIES.className,
         profileId: PROFILE_ID,
         system: "DEV",
-        client: "100",
-        profileLabel: "DEV / 100",
+        profileLabel: "ERP DEV",
         overview: buildClassOverview(),
       });
       await page.waitForTimeout(900);
-      await saveStaticPair(page, outDir, "hero", "hero-04-outline", theme);
+      await saveStaticPair(page, outDir, "hero", "hero-03-class-viewer", theme);
+      await context.close();
+    }
+
+    // 4. hero-04-pr-post-atc: Native /pull-requests with SAP PR filter & PR #42 post-publish ATC
+    {
+      mockServer.resetState();
+      const { context, page } = await openRouteContext({
+        browser,
+        baseUrl: mockServer.baseUrl,
+        routePath: SAP_PR_DETAIL_ROUTE,
+        theme,
+        viewport: spec.viewport,
+        readyText: "LT-4821",
+      });
+      await page
+        .waitForFunction(
+          () =>
+            document.body.innerText.includes("Требует исправления ATC") ||
+            document.body.innerText.includes("CI_LOOP_SELECT"),
+          { timeout: 8_000 },
+        )
+        .catch(() => {});
+      await page.waitForTimeout(500);
+      await saveStaticPair(page, outDir, "hero", "hero-04-pr-post-atc", theme);
       await context.close();
     }
   }
@@ -469,40 +515,55 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
   const sapViewport = { width: 870, height: 555 };
   const sapScale = 1.6;
 
-  // 1. sap-01-approval: Diff close-up + manual approval click -> confirmed E01K900142
+  // 1. sap-01-pr-post-atc: Native /pull-requests filtered by SAP PR + open PR detail
   {
     mockServer.resetState({ diffMode: "batch", approved: false });
-    const framesDir = NodePath.join(tempRoot, "sap-01-approval");
-    const { context, page } = await openTaktContext({
+    const framesDir = NodePath.join(tempRoot, "sap-01-pr-post-atc");
+    const { context, page } = await openRouteContext({
       browser,
       baseUrl: mockServer.baseUrl,
+      routePath: "/pull-requests",
       theme: "dark",
-      viewport: sapViewport,
-      deviceScaleFactor: sapScale,
-      openSapPanel: true,
-      collapseSidebar: true,
-      maximizeRightPanel: true,
+      viewport: { width: 1160, height: 740 },
+      deviceScaleFactor: 1.2,
+      readyText: "LT-4821",
     });
-    await isolateRightPanelFullFrame(page, 1);
-    const checkBtn = page.getByRole("button", { name: "Проверить" }).first();
-    if (await checkBtn.isVisible()) {
-      await checkBtn.click();
-      await page.waitForTimeout(750);
-    }
     await installCursorOverlay(page);
     const recorder = createFrameRecorder({ framesDir, page });
-    await setCursorPos(page, 220, 180, false);
+    await setCursorPos(page, 220, 140, false);
     await recorder.capture(28);
-    await glideCursor(page, recorder, 420, 260, 12);
-    await recorder.capture(20);
-    const approveBtn = page.getByRole("button", { name: /Опубликовать в SAP/i }).first();
-    if (await approveBtn.isVisible()) {
-      await glideAndClickLocator(page, recorder, approveBtn, 14);
-      await page.waitForTimeout(500);
-    } else {
-      await glideCursor(page, recorder, 720, 505, 14);
+    const providerTrigger = page
+      .getByRole("button", { name: /Фильтр по провайдеру|Filter by provider/i })
+      .first();
+    if (await providerTrigger.isVisible()) {
+      await glideAndClickLocator(page, recorder, providerTrigger, 12);
+      await page.waitForTimeout(220);
+      const sapOption = page.getByRole("menuitemradio", { name: "SAP PR" }).first();
+      if (await sapOption.isVisible()) {
+        await glideAndClickLocator(page, recorder, sapOption, 10);
+        await page.waitForTimeout(200);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(350);
+      }
     }
-    const posterIdx = 35;
+    const prRow = page
+      .getByRole("button")
+      .filter({ hasText: "LT-4821 · Валидация позиций" })
+      .filter({ hasText: "sap-pr/erp-dev" })
+      .first();
+    if (await prRow.isVisible()) {
+      await glideAndClickLocator(page, recorder, prRow, 12);
+      await page
+        .waitForFunction(
+          () =>
+            document.body.innerText.includes("Требует исправления ATC") ||
+            document.body.innerText.includes("CI_LOOP_SELECT"),
+          { timeout: 8_000 },
+        )
+        .catch(() => {});
+      await page.waitForTimeout(450);
+    }
+    const posterIdx = recorder.count + 1;
     await recorder.capture(48);
     while (recorder.count < 150) {
       recorder.hold(1);
@@ -510,20 +571,20 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
     await finalizeVideoSlot({
       framesDir,
       recorder,
-      posterFrameIndex: posterIdx,
+      posterFrameIndex: Math.min(posterIdx, recorder.count),
       outDir,
       section: "sap",
-      slotId: "sap-01-approval",
+      slotId: "sap-01-pr-post-atc",
       width: spec.pixelWidth,
       height: spec.pixelHeight,
     });
     await context.close();
   }
 
-  // 2. sap-02-dependency-order: DDIC -> INTF -> CLAS live activation status transitions
+  // 2. sap-02-objects-transports: Switching between Объекты and Транспорты (CTS) tabs
   {
     mockServer.resetState({ diffMode: "batch", approved: false });
-    const framesDir = NodePath.join(tempRoot, "sap-02-dependency-order");
+    const framesDir = NodePath.join(tempRoot, "sap-02-objects-transports");
     const { context, page } = await openTaktContext({
       browser,
       baseUrl: mockServer.baseUrl,
@@ -535,86 +596,38 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
       maximizeRightPanel: true,
     });
     await isolateRightPanelFullFrame(page, 1);
-    const stepsTrigger = page.locator('[data-slot="sap-batch-steps-trigger"]').first();
-    if (await stepsTrigger.isVisible()) {
-      await stepsTrigger.click();
-      await page.waitForTimeout(200);
-    }
     await installCursorOverlay(page);
     const recorder = createFrameRecorder({ framesDir, page });
-    await setCursorPos(page, 240, 210, false);
+    await setCursorPos(page, 180, 120, false);
     await recorder.capture(30);
 
-    // Step 1 running: TABL ZTASK_DOCUMENT_ITEM_S
-    mockServer.pushSapProgress({
-      phase: "step_running",
-      state: "submitting",
-      stepIndex: 0,
-      totalSteps: 4,
-      objectType: "TABL",
-      objectName: SYNTHETIC_ENTITIES.structureName,
-      stepStates: ["running", "pending", "pending", "pending"],
-      pct: 25,
-    });
-    await page.waitForTimeout(260);
-    await glideCursor(page, recorder, 310, 290, 8);
-    await recorder.capture(22);
-
-    // Step 2 running: INTF ZIF_TASK_DOCUMENT (syntax check unblocked)
-    mockServer.pushSapProgress({
-      phase: "step_running",
-      state: "submitting",
-      stepIndex: 1,
-      totalSteps: 4,
-      objectType: "INTF",
-      objectName: SYNTHETIC_ENTITIES.interfaceName,
-      stepStates: ["confirmed", "running", "pending", "pending"],
-      pct: 55,
-    });
-    await page.waitForTimeout(260);
+    const transportsTab = page.getByRole("tab", { name: /Транспорты/i }).first();
+    if (await transportsTab.isVisible()) {
+      await glideAndClickLocator(page, recorder, transportsTab, 12);
+      await page.waitForTimeout(450);
+    } else {
+      await glideCursor(page, recorder, 320, 96, 12);
+    }
     const posterIdx = recorder.count + 1;
-    await glideCursor(page, recorder, 430, 290, 8);
-    await recorder.capture(24);
+    await recorder.capture(44);
 
-    // Step 3 running: CLAS ZCL_ORDER_SERVICE
-    mockServer.pushSapProgress({
-      phase: "step_running",
-      state: "submitting",
-      stepIndex: 2,
-      totalSteps: 4,
-      objectType: "CLAS",
-      objectName: SYNTHETIC_ENTITIES.className,
-      stepStates: ["confirmed", "confirmed", "running", "pending"],
-      pct: 80,
-    });
-    await page.waitForTimeout(260);
-    await glideCursor(page, recorder, 560, 290, 8);
-    await recorder.capture(24);
-
-    // Settled: all 4 steps confirmed
-    mockServer.pushSapProgress({
-      phase: "settled",
-      state: "confirmed",
-      stepIndex: 3,
-      totalSteps: 4,
-      objectType: "ACTIVATE",
-      objectName: SYNTHETIC_ENTITIES.transport,
-      stepStates: ["confirmed", "confirmed", "confirmed", "confirmed"],
-      pct: 100,
-    });
-    await page.waitForTimeout(260);
-    await recorder.capture(34);
-    while (recorder.count < 165) {
+    const objectsTab = page.getByRole("tab", { name: /Объекты/i }).first();
+    if (await objectsTab.isVisible()) {
+      await glideAndClickLocator(page, recorder, objectsTab, 12);
+      await page.waitForTimeout(400);
+    }
+    await recorder.capture(36);
+    while (recorder.count < 150) {
       recorder.hold(1);
     }
 
     await finalizeVideoSlot({
       framesDir,
       recorder,
-      posterFrameIndex: posterIdx,
+      posterFrameIndex: Math.min(posterIdx, recorder.count),
       outDir,
       section: "sap",
-      slotId: "sap-02-dependency-order",
+      slotId: "sap-02-objects-transports",
       width: spec.pixelWidth,
       height: spec.pixelHeight,
     });
@@ -636,11 +649,13 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
       maximizeRightPanel: true,
     });
     await isolateRightPanelFullFrame(page, 1);
-    const checkBtn = page.getByRole("button", { name: "Проверить" }).first();
-    if (await checkBtn.isVisible()) {
-      await checkBtn.click();
-      await page.waitForTimeout(750);
-    }
+    mockServer.pushSapViewOpened("diff", "diff:legacy-zcl-order-service", buildLegacyDiffPayload());
+    await page
+      .locator('[data-slot="sap-diff-toolbar-overflow-trigger"]')
+      .first()
+      .waitFor({ state: "visible", timeout: 8_000 })
+      .catch(() => {});
+    await page.waitForTimeout(550);
     await installCursorOverlay(page);
     const recorder = createFrameRecorder({ framesDir, page });
     await setCursorPos(page, 260, 220, false);
@@ -723,8 +738,7 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
       objectName: SYNTHETIC_ENTITIES.className,
       profileId: PROFILE_ID,
       system: "DEV",
-      client: "100",
-      profileLabel: "DEV / 100",
+      profileLabel: "ERP DEV",
       unit: buildAbapUnitResult(),
     });
     await page.waitForTimeout(600);
@@ -1001,12 +1015,14 @@ async function captureT3VideoSection({ browser, mockServer, outDir, tempRoot }) 
 
 async function captureDocsSection({ browser, mockServer, outDir }) {
   const spec = SECTION_SPECS.docs;
-  // 800x500 @ 1.8x = exact 1440x900 desktop-mode close-up (>= 768px avoids mobile sheet overlay).
+  // 800x500 @ 1.8x = exact 1440x900 for compact close-ups; 1152x720 @ 1.25x = exact 1440x900 for wide desktop views.
   const docsViewport = { width: 800, height: 500 };
   const docsScale = 1.8;
+  const docsWideViewport = { width: 1152, height: 720 };
+  const docsWideScale = 1.25;
 
   for (const theme of spec.themes) {
-    // 1. docs-sap-panel: Clean close-up of the SAP right panel (Pending + Pipeline + Deferred + Radar)
+    // 1. docs-sap-panel: Clean close-up of the SAP right panel (Объекты / Транспорты, DEV badge)
     {
       mockServer.resetState({ diffMode: "batch", approved: false });
       const { context, page } = await openTaktContext({
@@ -1020,61 +1036,28 @@ async function captureDocsSection({ browser, mockServer, outDir }) {
         maximizeRightPanel: true,
       });
       await isolateRightPanelFullFrame(page, 1);
-      await page.waitForTimeout(400);
+      await page
+        .waitForFunction(
+          () =>
+            document.body.innerText.includes("ZCL_ORDER_SERVICE") ||
+            document.body.innerText.includes("ZORD_CORE"),
+          { timeout: 10_000 },
+        )
+        .catch(() => {});
+      await page.waitForTimeout(450);
       await saveStaticPair(page, outDir, "docs", "docs-sap-panel", theme);
       await context.close();
     }
 
-    // 2. docs-diff-comment: Clean close-up of SAP Diff with inline line comment anchored on ABAP line
-    {
-      mockServer.resetState({ diffMode: "batch", approved: false });
-      const { context, page } = await openTaktContext({
-        browser,
-        baseUrl: mockServer.baseUrl,
-        theme,
-        viewport: docsViewport,
-        deviceScaleFactor: docsScale,
-        openSapPanel: true,
-        collapseSidebar: true,
-        maximizeRightPanel: true,
-      });
-      await isolateRightPanelFullFrame(page, 1);
-      const checkBtn = page.getByRole("button", { name: "Проверить" }).first();
-      if (await checkBtn.isVisible()) {
-        await checkBtn.click();
-        await page.waitForTimeout(800);
-      }
-      // Click a line number in the diff view to open inline comment composer and type comment.
-      const gutterNum = page
-        .locator('[data-slot="sap-diff-code-view"] [data-line-number], [data-column-number]')
-        .first();
-      if (await gutterNum.isVisible()) {
-        await gutterNum.click().catch(() => {});
-        await page.waitForTimeout(300);
-      }
-      const commentBox = page.locator('textarea[aria-label="Текст замечания по строке"]').first();
-      if (await commentBox.isVisible()) {
-        await commentBox.evaluate((el) => {
-          el.setAttribute("spellcheck", "false");
-        });
-        await commentBox.fill(
-          "Уточни код сообщения ZORD/021 для приоритетных позиций без резерва (LT-4821).",
-        );
-        await page.waitForTimeout(250);
-      }
-      await saveStaticPair(page, outDir, "docs", "docs-diff-comment", theme);
-      await context.close();
-    }
-
-    // 3. docs-se16-table: Clean close-up of SE16 Table inspector (ZTASK_DOCUMENT_ITEM_S)
+    // 2. docs-se16-table: Clean close-up of updated SE16 / DDIC viewer (ZTASK_DOCUMENT_ITEM_S)
     {
       mockServer.resetState();
       const { context, page } = await openTaktContext({
         browser,
         baseUrl: mockServer.baseUrl,
         theme,
-        viewport: docsViewport,
-        deviceScaleFactor: docsScale,
+        viewport: docsWideViewport,
+        deviceScaleFactor: docsWideScale,
         openSapPanel: true,
         collapseSidebar: true,
         maximizeRightPanel: true,
@@ -1090,7 +1073,7 @@ async function captureDocsSection({ browser, mockServer, outDir }) {
       await context.close();
     }
 
-    // 4. docs-st22-dump: Clean close-up of ST22 Dump inspector (DEV/100, DEVUSER, CX_SY_ZERODIVIDE)
+    // 3. docs-mcp-app: Minimal interactive MCP App in chat
     {
       mockServer.resetState();
       const { context, page } = await openTaktContext({
@@ -1099,23 +1082,117 @@ async function captureDocsSection({ browser, mockServer, outDir }) {
         theme,
         viewport: docsViewport,
         deviceScaleFactor: docsScale,
-        openSapPanel: true,
+        openSapPanel: false,
         collapseSidebar: true,
-        maximizeRightPanel: true,
       });
-      await isolateRightPanelFullFrame(page, 1);
-      const dumpsBtn = page.getByRole("button", { name: /Дампы/i }).first();
-      if (await dumpsBtn.isVisible()) {
-        await dumpsBtn.click();
-        await page.waitForTimeout(600);
-        // Click into the first dump to show detailed stack + source extract.
-        const firstDump = page.getByText(/COMPUTE_INT_ZERODIVIDE/i).first();
-        if (await firstDump.isVisible()) {
-          await firstDump.click();
-          await page.waitForTimeout(650);
-        }
+      await page.waitForTimeout(550);
+      const mcpFrame = page.locator('[data-sap-mcp-app-frame="minimal"]').first();
+      await mcpFrame.waitFor({ state: "visible", timeout: 8_000 }).catch(() => {});
+      if (await mcpFrame.isVisible().catch(() => false)) {
+        await mcpFrame.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(400);
       }
-      await saveStaticPair(page, outDir, "docs", "docs-st22-dump", theme);
+      await saveStaticPair(page, outDir, "docs", "docs-mcp-app", theme);
+      await context.close();
+    }
+
+    // 4. docs-pr-post-atc: Native /pull-requests with SAP PR filter & PR #42 post-publish ATC
+    {
+      mockServer.resetState();
+      const { context, page } = await openRouteContext({
+        browser,
+        baseUrl: mockServer.baseUrl,
+        routePath: SAP_PR_DETAIL_ROUTE,
+        theme,
+        viewport: docsWideViewport,
+        deviceScaleFactor: docsWideScale,
+        readyText: "LT-4821",
+      });
+      await page
+        .waitForFunction(
+          () =>
+            document.body.innerText.includes("Требует исправления ATC") ||
+            document.body.innerText.includes("CI_LOOP_SELECT"),
+          { timeout: 8_000 },
+        )
+        .catch(() => {});
+      await page.waitForTimeout(500);
+      await saveStaticPair(page, outDir, "docs", "docs-pr-post-atc", theme);
+      await context.close();
+    }
+
+    // 5. docs-settings-sap: Settings / SAP landscape & profiles (DEV, TEST, PRD)
+    {
+      mockServer.resetState();
+      const { context, page } = await openRouteContext({
+        browser,
+        baseUrl: mockServer.baseUrl,
+        routePath: "/settings/sap/landscape",
+        theme,
+        viewport: docsWideViewport,
+        deviceScaleFactor: docsWideScale,
+        readyText: "Профили и ландшафт",
+      });
+      await page
+        .getByText("Профили и ландшафт")
+        .first()
+        .scrollIntoViewIfNeeded()
+        .catch(() => {});
+      await page.waitForTimeout(450);
+      await saveStaticPair(page, outDir, "docs", "docs-settings-sap", theme);
+      await context.close();
+    }
+
+    // 6. docs-settings-reporting: Settings / SAP Reporting (Делиться ошибками)
+    {
+      mockServer.resetState();
+      const { context, page } = await openRouteContext({
+        browser,
+        baseUrl: mockServer.baseUrl,
+        routePath: "/settings/sap/reporting",
+        theme,
+        viewport: docsWideViewport,
+        deviceScaleFactor: docsWideScale,
+        readyText: "Отчётность об ошибках",
+      });
+      await page
+        .getByText("Отчётность об ошибках")
+        .first()
+        .scrollIntoViewIfNeeded()
+        .catch(() => {});
+      await page.waitForTimeout(450);
+      await saveStaticPair(page, outDir, "docs", "docs-settings-reporting", theme);
+      await context.close();
+    }
+
+    // 7. docs-profile-switcher: Thread SAP profile switcher inside Thread details popover
+    {
+      mockServer.resetState();
+      const { context, page } = await openTaktContext({
+        browser,
+        baseUrl: mockServer.baseUrl,
+        theme,
+        viewport: docsWideViewport,
+        deviceScaleFactor: docsWideScale,
+        openSapPanel: false,
+        collapseSidebar: false,
+      });
+      const detailsBtn = page
+        .getByRole("button", {
+          name: /Показать\/скрыть панель сведений о треде|Toggle thread details/i,
+        })
+        .first();
+      if (await detailsBtn.isVisible().catch(() => false)) {
+        await detailsBtn.click();
+        await page.waitForTimeout(450);
+      }
+      const switcherTrigger = page.locator('[data-slot="sap-profile-trigger"]').first();
+      await switcherTrigger.waitFor({ state: "visible", timeout: 8_000 }).catch(() => {});
+      if (await switcherTrigger.isVisible().catch(() => false)) {
+        await switcherTrigger.click();
+        await page.waitForTimeout(350);
+      }
+      await saveStaticPair(page, outDir, "docs", "docs-profile-switcher", theme);
       await context.close();
     }
   }
@@ -1127,6 +1204,7 @@ export async function runCapture(options) {
     NodePath.join(THIS_DIR, "fixtures.mjs"),
     NodePath.join(THIS_DIR, "mock-server.mjs"),
     NodePath.join(THIS_DIR, "capture.mjs"),
+    NodePath.join(THIS_DIR, "README.md"),
   ];
 
   if (validateOnly) {

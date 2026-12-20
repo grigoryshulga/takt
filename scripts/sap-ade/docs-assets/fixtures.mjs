@@ -1,4 +1,4 @@
-// 100% synthetic Takt + SAP ADE fixtures (zero corporate leaks; DEV/100 -> TEST -> PRD only).
+// 100% synthetic Takt + SAP ADE fixtures (zero corporate leaks; DEV -> TEST -> PRD only).
 import { SYNTHETIC_ENTITIES } from "./manifest.mjs";
 
 export const ENV_ID = "env-takt-demo";
@@ -7,7 +7,7 @@ export const WORKSPACE_ROOT = "/workspace/sap-orders-dev";
 export const WORKTREE_ORDER_PATH = "/workspace/sap-orders-dev/.worktrees/lt-4821-order-validation";
 export const WORKTREE_BATCH_PATH = "/workspace/sap-orders-dev/.worktrees/lt-4835-batch-retry";
 export const WORKSPACE_ID = `${ENV_ID}:${WORKTREE_ORDER_PATH}`;
-export const PROFILE_ID = "dev-100";
+export const PROFILE_ID = "erp-dev";
 
 export const THREAD_IDS = {
   main: "thread-lt-4821-main",
@@ -34,9 +34,14 @@ export const LEGACY_REVIEW_DIGEST = "c".repeat(64);
 
 export const SAP_PROFILE = {
   id: PROFILE_ID,
-  label: "DEV / 100",
+  label: "ERP DEV",
   system: "DEV",
-  client: "100",
+  client: "",
+  host: "erp-dev.example.invalid",
+  verified: true,
+  availableEnvs: ["DEV", "TEST", "PRD"],
+  readOnly: false,
+  isDefault: true,
 };
 
 export const ABAP_CLASS_SOURCE = [
@@ -351,7 +356,7 @@ export function buildBatchDiffPayload({ approved = false, planId = "plan-batch-l
           kind: "operation",
           canApprove: true,
           environmentTone: "dev",
-          systemLabel: "DEV/100",
+          systemLabel: "DEV",
           transport: SYNTHETIC_ENTITIES.transport,
         },
   };
@@ -395,7 +400,7 @@ export function buildLegacyDiffPayload() {
       kind: "operation",
       canApprove: true,
       environmentTone: "dev",
-      systemLabel: "DEV/100",
+      systemLabel: "DEV",
       transport: SYNTHETIC_ENTITIES.transport,
     },
   };
@@ -408,8 +413,8 @@ export function buildLegacyDiffPayload() {
   };
 }
 
-export function buildPendingBatchPlan(stepOverrides = null) {
-  const defaultSteps = [
+export function buildPendingBatchPlan() {
+  const steps = [
     {
       id: "step-ddic",
       index: 0,
@@ -469,7 +474,6 @@ export function buildPendingBatchPlan(stepOverrides = null) {
       transport: SYNTHETIC_ENTITIES.transport,
     },
   ];
-  const steps = stepOverrides ?? defaultSteps;
   return {
     id: "plan-batch-lt-4821",
     kind: "batch",
@@ -478,7 +482,6 @@ export function buildPendingBatchPlan(stepOverrides = null) {
     createdAt: NOW_ISO,
     scope: {
       system: "DEV",
-      client: "100",
       transport: SYNTHETIC_ENTITIES.transport,
       profileId: PROFILE_ID,
     },
@@ -506,7 +509,7 @@ export function buildPendingBatchPlan(stepOverrides = null) {
           reason: "Сигнатура VALIDATE_ITEMS обновляется на шаге #2",
         },
       ],
-      summary: "3 объекта · DEV/100 · запрос E01K900142",
+      summary: "3 объекта · DEV · запрос E01K900142",
     },
     diffStats: { added: 19, deleted: 2, files: 3 },
     steps,
@@ -521,7 +524,6 @@ export function buildPublicationsHistory() {
     worktreeName: "lt-4821-order-validation",
     branch: "feat/lt-4821-order-validation",
     system: "DEV",
-    client: "100",
     summary: {
       publishedCount: 2,
       errorCount: 0,
@@ -561,7 +563,7 @@ export function buildPublicationsHistory() {
             },
             {
               id: "snap-tabl-1",
-              label: "Публикация #1",
+              label: "Запись в SAP #1",
               kind: "published",
               timestamp: isoMinutesAgo(18),
               transport: SYNTHETIC_ENTITIES.transport,
@@ -612,7 +614,7 @@ export function buildPublicationsHistory() {
             },
             {
               id: "snap-clas-1",
-              label: "Публикация #1",
+              label: "Запись в SAP #1",
               kind: "published",
               timestamp: isoMinutesAgo(16),
               transport: SYNTHETIC_ENTITIES.transport,
@@ -620,7 +622,7 @@ export function buildPublicationsHistory() {
             },
             {
               id: "snap-clas-2",
-              label: "Публикация #2",
+              label: "Запись в SAP #2",
               kind: "published",
               timestamp: isoMinutesAgo(6),
               transport: SYNTHETIC_ENTITIES.transport,
@@ -630,8 +632,8 @@ export function buildPublicationsHistory() {
         },
       ],
       markdown: [
-        "### Сводка изменений LT-4821",
-        "- Система: `DEV/100`",
+        "### Обзор изменений LT-4821",
+        "- Система: `DEV`",
         `- Транспорт: \`${SYNTHETIC_ENTITIES.transport}\``,
         `- Объекты: \`TABL ${SYNTHETIC_ENTITIES.structureName}\`, \`INTF ${SYNTHETIC_ENTITIES.interfaceName}\`, \`CLAS ${SYNTHETIC_ENTITIES.className}\``,
       ].join("\n"),
@@ -746,7 +748,7 @@ export function buildStmsImportHistory() {
         steps: [
           {
             step: "Экспорт запроса",
-            description: "Экспорт из DEV/100 выполнен без предупреждений",
+            description: "Экспорт из DEV выполнен без предупреждений",
             rc: 0,
             timestamp: "2026-04-14T09:22:00.000Z",
           },
@@ -791,7 +793,6 @@ export function buildDumpsList() {
   return {
     available: true,
     system: "DEV",
-    client: "100",
     defaultUser: SYNTHETIC_ENTITIES.user,
     date: dateKey,
     error: null,
@@ -844,7 +845,6 @@ export function buildDumpDetail() {
     id: "dump-001",
     available: true,
     system: "DEV",
-    client: "100",
     date: todaySapDate(),
     time: "093412",
     user: SYNTHETIC_ENTITIES.user,
@@ -1020,57 +1020,81 @@ export function buildTableDocument() {
     {
       fieldname: "DOC_ID",
       keyflag: "X",
+      rollname: "ZORDER_DOC_ID",
+      domname: "CHAR12",
       datatype: "CHAR",
       leng: "12",
+      description: "Номер документа",
       ddtext: "Номер документа",
     },
     {
       fieldname: "ITEM_NO",
       keyflag: "X",
+      rollname: "POSNR",
+      domname: "NUMC6",
       datatype: "NUMC",
       leng: "6",
+      description: "Позиция",
       ddtext: "Позиция",
     },
     {
       fieldname: "MATNR",
       keyflag: "",
+      rollname: "MATNR",
+      domname: "MATNR",
       datatype: "CHAR",
       leng: "18",
+      description: "Материал",
       ddtext: "Материал",
     },
     {
       fieldname: "WERKS",
       keyflag: "",
+      rollname: "WERKS_D",
+      domname: "WERKS",
       datatype: "CHAR",
       leng: "4",
+      description: "Завод",
       ddtext: "Завод",
     },
     {
       fieldname: "QUANTITY",
       keyflag: "",
+      rollname: "MENGE_D",
+      domname: "MENG13",
       datatype: "QUAN",
       leng: "13",
+      description: "Количество",
       ddtext: "Количество",
     },
     {
       fieldname: "NET_AMOUNT",
       keyflag: "",
+      rollname: "NETWR",
+      domname: "WERTV7",
       datatype: "CURR",
       leng: "15",
+      description: "Сумма нетто",
       ddtext: "Сумма нетто",
     },
     {
       fieldname: "PRIORITY_FLAG",
       keyflag: "",
+      rollname: "ABAP_BOOL",
+      domname: "BOOLE",
       datatype: "CHAR",
       leng: "1",
+      description: "Приоритет",
       ddtext: "Приоритет",
     },
     {
       fieldname: "CHANGED_BY",
       keyflag: "",
+      rollname: "UNAME",
+      domname: "CHAR12",
       datatype: "CHAR",
       leng: "12",
+      description: "Изменил",
       ddtext: "Изменил",
     },
   ];
@@ -1132,12 +1156,11 @@ export function buildTableDocument() {
     tableName: SYNTHETIC_ENTITIES.structureName,
     table: SYNTHETIC_ENTITIES.structureName,
     title: SYNTHETIC_ENTITIES.structureName,
-    description: "Позиции документа заказа (SE16 · DEV/100)",
+    description: "Позиции документа заказа (SE16 · DEV)",
     where: "WERKS = '1000' AND PRIORITY_FLAG = 'X'",
     profileId: PROFILE_ID,
     system: "DEV",
-    client: "100",
-    profileLabel: "DEV / 100",
+    profileLabel: "ERP DEV",
     mode: "both",
     maxRows: 100,
     tooLarge: false,
@@ -1426,7 +1449,7 @@ export function buildThreadShells(statusOverrides = {}) {
       latestVisibleMessage: {
         id: "msg-main-4",
         role: "assistant",
-        text: "Пакет DDIC → INTF → CLAS готов к проверке Diff и публикации в DEV/100 (E01K900142).",
+        text: "Пакет DDIC → INTF → CLAS готов к проверке в SAP PR #42 и записи в DEV (E01K900142).",
         updatedAt: isoMinutesAgo(4),
       },
       latestUserMessageAt: isoMinutesAgo(10),
@@ -1478,7 +1501,7 @@ export function buildThreadShells(statusOverrides = {}) {
       latestVisibleMessage: {
         id: "msg-retry-2",
         role: "assistant",
-        text: "Сверяю статус активации в DEV/100 и готовлю продолжение пакета…",
+        text: "Сверяю статус активации в DEV и готовлю продолжение пакета…",
         updatedAt: isoMinutesAgo(2),
       },
       latestUserMessageAt: isoMinutesAgo(5),
@@ -1574,7 +1597,7 @@ export function buildThreadShells(statusOverrides = {}) {
       latestVisibleMessage: {
         id: "msg-unit-2",
         role: "assistant",
-        text: "Все 4 теста LTC_ORDER_SERVICE зелёные в DEV/100.",
+        text: "Все 4 теста LTC_ORDER_SERVICE зелёные в DEV.",
         updatedAt: isoMinutesAgo(62),
       },
       latestUserMessageAt: isoMinutesAgo(70),
@@ -1605,7 +1628,7 @@ export function buildThreadProjection(threadId = THREAD_IDS.main, options = {}) 
       runId: "run-main-1",
       nodeId: "node-main-1",
       role: "user",
-      text: "По задаче LT-4821 добавь поле PRIORITY_FLAG в структуру ZTASK_DOCUMENT_ITEM_S, обнови интерфейс ZIF_TASK_DOCUMENT и добавь проверку складского резерва в ZCL_ORDER_SERVICE=>VALIDATE_ITEMS. Используй транспорт E01K900142 в DEV/100.",
+      text: "По задаче LT-4821 добавь поле PRIORITY_FLAG в структуру ZTASK_DOCUMENT_ITEM_S, обнови интерфейс ZIF_TASK_DOCUMENT и добавь проверку складского резерва в ZCL_ORDER_SERVICE=>VALIDATE_ITEMS. Используй транспорт E01K900142 в DEV.",
       attachments: [],
       streaming: false,
       createdAt: "2026-04-14T09:10:00.000Z",
@@ -1620,7 +1643,7 @@ export function buildThreadProjection(threadId = THREAD_IDS.main, options = {}) 
       nodeId: "node-main-1",
       role: "assistant",
       text: [
-        "Прочитал объекты в **DEV/100** и подготовил локальные изменения без переформатирования старого кода:",
+        "Прочитал объекты в **DEV** и подготовил локальные изменения без переформатирования старого кода:",
         "",
         "1. [TABL ZTASK_DOCUMENT_ITEM_S](sap://table/ZTASK_DOCUMENT_ITEM_S) — добавлено поле `PRIORITY_FLAG TYPE ABAP_BOOL`.",
         "2. [INTF ZIF_TASK_DOCUMENT](sap://object/INTF/ZIF_TASK_DOCUMENT) — расширена сигнатура `VALIDATE_ITEMS` параметром `IV_STRICT_MODE DEFAULT ABAP_TRUE`.",
@@ -1662,7 +1685,7 @@ export function buildThreadProjection(threadId = THREAD_IDS.main, options = {}) 
               "",
               "- **ABAP Unit (`LTC_ORDER_SERVICE`)**: 4/4 теста пройдены без ошибок.",
               "- **Точечное форматирование**: затронуты только 19 добавленных строк.",
-              "- **Готово к утверждению**: откройте Diff в правой панели SAP и подтвердите публикацию в `DEV/100` (`E01K900142`).",
+              "- **Готово к ревью**: откройте SAP PR #42 и проверьте результаты ATC в `DEV` (`E01K900142`).",
             ].join("\n"),
             attachments: [],
             streaming: false,
@@ -1772,6 +1795,90 @@ export function buildThreadProjection(threadId = THREAD_IDS.main, options = {}) 
       : []),
   ];
 
+  const mcpAppItem = {
+    id: "ti-mcp-table-preview",
+    threadId: shell.id,
+    runId: "run-main-2",
+    nodeId: "node-main-2",
+    providerThreadId: shell.activeProviderThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 5,
+    status: "completed",
+    title: "SAP Table Preview",
+    startedAt: "2026-04-14T09:34:00.000Z",
+    completedAt: "2026-04-14T09:34:02.000Z",
+    updatedAt: "2026-04-14T09:34:02.000Z",
+    type: "dynamic_tool",
+    toolName: "sap-ade.sap_table_data",
+    input: { table: SYNTHETIC_ENTITIES.structureName, env: "DEV", where: "PRIORITY_FLAG = 'X'" },
+    output: {
+      t3McpApp: {
+        attachmentId: "att-mcp-table-preview",
+        server: "sap-ade",
+        tool: "sap_table_data",
+        resourceUri: "ui://sap-ade/table-preview",
+      },
+      result: {
+        content: [],
+        structuredContent: {
+          table: SYNTHETIC_ENTITIES.structureName,
+          env: "DEV",
+          totalRows: 5,
+          filters: [
+            { key: "WERKS", value: "1000" },
+            { key: "PRIORITY_FLAG", value: "X" },
+          ],
+          columns: [
+            { key: "DOC_ID", label: "DOC_ID", link: true },
+            { key: "ITEM_NO", label: "ITEM_NO" },
+            { key: "MATNR", label: "MATNR" },
+            { key: "QUANTITY", label: "QUANTITY", numeric: true },
+            { key: "NET_AMOUNT", label: "NET_AMOUNT", numeric: true },
+          ],
+          rows: [
+            {
+              DOC_ID: "ORD-004821",
+              ITEM_NO: "000010",
+              MATNR: "MAT-4821-A",
+              QUANTITY: "12.000",
+              NET_AMOUNT: "48200.00",
+            },
+            {
+              DOC_ID: "ORD-004821",
+              ITEM_NO: "000020",
+              MATNR: "MAT-4821-B",
+              QUANTITY: "5.000",
+              NET_AMOUNT: "14500.00",
+            },
+            {
+              DOC_ID: "ORD-004822",
+              ITEM_NO: "000010",
+              MATNR: "MAT-4835-C",
+              QUANTITY: "24.000",
+              NET_AMOUNT: "91400.00",
+            },
+            {
+              DOC_ID: "ORD-004823",
+              ITEM_NO: "000030",
+              MATNR: "MAT-4840-D",
+              QUANTITY: "8.000",
+              NET_AMOUNT: "22150.00",
+            },
+            {
+              DOC_ID: "ORD-004824",
+              ITEM_NO: "000010",
+              MATNR: "MAT-4845-E",
+              QUANTITY: "16.000",
+              NET_AMOUNT: "64800.00",
+            },
+          ],
+        },
+      },
+    },
+  };
+
   const turnItems = messages.map((message, idx) =>
     message.role === "user"
       ? {
@@ -1819,6 +1926,13 @@ export function buildThreadProjection(threadId = THREAD_IDS.main, options = {}) 
           streaming: false,
         },
   );
+
+  if (options.includeMcpApp !== false && shell.id === THREAD_IDS.main) {
+    turnItems.push(mcpAppItem);
+    turnItems.forEach((item, idx) => {
+      item.ordinal = idx + 1;
+    });
+  }
 
   const visibleTurnItems = turnItems.map((item, idx) => ({
     position: idx,
@@ -1901,5 +2015,642 @@ export function buildThreadProjection(threadId = THREAD_IDS.main, options = {}) 
     contextTransfers: [],
     visibleTurnItems,
     updatedAt: shell.updatedAt,
+  };
+}
+
+export function buildSapPostAtcResult() {
+  return {
+    status: "action_required",
+    threshold: "p1",
+    action: "block",
+    summary: { p1: 1, p2: 1, p3: 0, total: 2 },
+    violatingSummary: { p1: 1, p2: 0, p3: 0, total: 1 },
+    violatingCount: 1,
+    variant: "Z_TAKT_STRICT",
+    scope: { kind: "transport", trkorr: SYNTHETIC_ENTITIES.transport },
+    env: "DEV",
+    findings: [
+      {
+        priority: "P1",
+        checkTitle: "CI_LOOP_SELECT",
+        checkId: "CI_LOOP_SELECT",
+        message: "Выборка SELECT внутри цикла LOOP по позициям заказа",
+        objectType: "CLAS",
+        objectName: SYNTHETIC_ENTITIES.className,
+        line: 41,
+        column: 6,
+        sapUri: "",
+        suppressible: true,
+      },
+      {
+        priority: "P2",
+        checkTitle: "CHECK_CODE_PAL",
+        checkId: "CHECK_CODE_PAL",
+        message: "Рекомендуется вынести расчёт резерва в отдельный метод",
+        objectType: "CLAS",
+        objectName: SYNTHETIC_ENTITIES.className,
+        line: 52,
+        column: 4,
+        sapUri: "",
+        suppressible: true,
+      },
+    ],
+  };
+}
+
+export function buildSapPullRequests() {
+  const postAtc = buildSapPostAtcResult();
+  return [
+    {
+      id: "pr-42",
+      number: 42,
+      repository: "sap-pr/erp-dev",
+      workspaceId: WORKSPACE_ID,
+      profileId: PROFILE_ID,
+      baseEnv: "DEV",
+      title: "LT-4821 · Валидация позиций ZCL_ORDER_SERVICE",
+      body: "Добавление поля PRIORITY_FLAG в ZTASK_DOCUMENT_ITEM_S, расширение ZIF_TASK_DOCUMENT и проверка резерва в ZCL_ORDER_SERVICE.",
+      state: "open",
+      isDraft: false,
+      transport: SYNTHETIC_ENTITIES.transport,
+      resolvedTransport: SYNTHETIC_ENTITIES.transport,
+      headBranch: "feat/lt-4821-order-validation",
+      baseBranch: "main",
+      author: { kind: "user", name: "Анна К.", login: "anna" },
+      checks: [
+        { id: "syntax", kind: "syntax", status: "success" },
+        { id: "unit", kind: "unit", status: "success" },
+        { id: "atc", kind: "atc", status: "failure" },
+      ],
+      postAtc,
+      unitSummary: "Unit 4/4",
+      createdAt: isoMinutesAgo(48),
+      updatedAt: isoMinutesAgo(4),
+      commits: [
+        {
+          oid: "b7c1e91",
+          seq: 1,
+          title: "DDIC PRIORITY_FLAG + ZIF_TASK_DOCUMENT",
+          additions: 7,
+          deletions: 1,
+          changedFiles: 2,
+          touchedObjects: [
+            { objectType: "TABL", objectName: SYNTHETIC_ENTITIES.structureName },
+            { objectType: "INTF", objectName: SYNTHETIC_ENTITIES.interfaceName },
+          ],
+        },
+        {
+          oid: "d4a2f08",
+          seq: 2,
+          title: "ZCL_ORDER_SERVICE проверка резерва и нулевой суммы",
+          additions: 12,
+          deletions: 1,
+          changedFiles: 1,
+          touchedObjects: [{ objectType: "CLAS", objectName: SYNTHETIC_ENTITIES.className }],
+        },
+      ],
+    },
+    {
+      id: "pr-45",
+      number: 45,
+      repository: "sap-pr/erp-dev",
+      workspaceId: WORKSPACE_ID,
+      profileId: PROFILE_ID,
+      baseEnv: "DEV",
+      title: "LT-4835 · Черновик повторного запуска пакета",
+      body: "Подготовка повторного запуска при сетевом обрыве.",
+      state: "open",
+      isDraft: true,
+      transport: "$NEW_TRANSPORT",
+      headBranch: "feat/lt-4835-batch-retry",
+      baseBranch: "main",
+      author: { kind: "user", name: "Дмитрий В.", login: "dmitry" },
+      checks: [],
+      createdAt: isoMinutesAgo(20),
+      updatedAt: isoMinutesAgo(10),
+      commits: [],
+    },
+    {
+      id: "pr-34",
+      number: 34,
+      repository: "sap-pr/erp-dev",
+      workspaceId: WORKSPACE_ID,
+      profileId: PROFILE_ID,
+      baseEnv: "DEV",
+      title: "LT-4809 · Защита от деления на ноль в CALC_NET_AMOUNT",
+      body: "Добавлена проверка количества перед расчётом удельной стоимости.",
+      state: "merged",
+      isDraft: false,
+      transport: "E01K900138",
+      resolvedTransport: "E01K900138",
+      headBranch: "fix/lt-4809-zerodivide",
+      baseBranch: "main",
+      author: { kind: "user", name: "Анна К.", login: "anna" },
+      checks: [{ id: "atc", kind: "atc", status: "success" }],
+      stmsRoute: [
+        {
+          env: "DEV",
+          state: "ok",
+          rc: 0,
+          importedAt: isoMinutesAgo(180),
+          system: "DEV",
+          available: true,
+          capabilityBlocked: false,
+        },
+        {
+          env: "TEST",
+          state: "ok",
+          rc: 0,
+          importedAt: isoMinutesAgo(90),
+          system: "TEST",
+          available: true,
+          capabilityBlocked: false,
+        },
+        {
+          env: "PRD",
+          state: "pending",
+          rc: null,
+          importedAt: null,
+          system: "PRD",
+          available: true,
+          capabilityBlocked: false,
+        },
+      ],
+      createdAt: isoMinutesAgo(240),
+      updatedAt: isoMinutesAgo(90),
+      commits: [],
+    },
+  ];
+}
+
+export function buildNativePrListResult() {
+  return {
+    viewers: {
+      "sap-pr.local": "DEVUSER",
+      "gl.example.invalid": "devuser",
+    },
+    providers: [
+      {
+        host: "sap-pr.local",
+        kind: "sap-ade",
+        searchesOnHost: false,
+        actions: ["merge", "close", "ready", "draft"],
+        projectCount: 1,
+        projectIds: [PROJECT_ID],
+        configured: true,
+        detail: null,
+      },
+      {
+        host: "gl.example.invalid",
+        kind: "gitlab",
+        searchesOnHost: true,
+        actions: ["merge", "close", "ready", "draft"],
+        projectCount: 1,
+        projectIds: [PROJECT_ID],
+        configured: true,
+        detail: null,
+      },
+    ],
+    entries: [
+      {
+        provider: "sap-ade",
+        host: "sap-pr.local",
+        projectId: PROJECT_ID,
+        projectTitle: "sap-orders-dev",
+        repository: "sap-pr/erp-dev",
+        number: 42,
+        title: "LT-4821 · Валидация позиций ZCL_ORDER_SERVICE",
+        url: "https://sap-pr.local/sap-pr/erp-dev/42",
+        author: { login: "anna", name: "Анна К.", avatarUrl: null },
+        headBranch: "feat/lt-4821-order-validation",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+        mergeability: "mergeable",
+        additions: 19,
+        deletions: 2,
+        createdAt: isoMinutesAgo(48),
+        updatedAt: isoMinutesAgo(4),
+        viewerReviewRequested: true,
+        labels: [{ name: "DEV", color: "238f83", description: null }],
+        checksState: "failing",
+      },
+      {
+        provider: "sap-ade",
+        host: "sap-pr.local",
+        projectId: PROJECT_ID,
+        projectTitle: "sap-orders-dev",
+        repository: "sap-pr/erp-dev",
+        number: 45,
+        title: "LT-4835 · Черновик повторного запуска пакета",
+        url: "https://sap-pr.local/sap-pr/erp-dev/45",
+        author: { login: "dmitry", name: "Дмитрий В.", avatarUrl: null },
+        headBranch: "feat/lt-4835-batch-retry",
+        baseBranch: "main",
+        state: "open",
+        isDraft: true,
+        mergeability: "mergeable",
+        additions: 6,
+        deletions: 0,
+        createdAt: isoMinutesAgo(20),
+        updatedAt: isoMinutesAgo(10),
+        viewerReviewRequested: false,
+        labels: [{ name: "draft", color: "6b7280", description: null }],
+      },
+      {
+        provider: "gitlab",
+        host: "gl.example.invalid",
+        projectId: PROJECT_ID,
+        projectTitle: "sap-orders-dev",
+        repository: "demo-sap/orders-docs",
+        number: 18,
+        title: "Обновление документации сценариев LT-4821",
+        url: "https://gl.example.invalid/demo-sap/orders-docs/-/merge_requests/18",
+        author: { login: "devuser", name: "DEVUSER", avatarUrl: null },
+        headBranch: "docs/lt-4821",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+        mergeability: "mergeable",
+        additions: 24,
+        deletions: 4,
+        createdAt: isoMinutesAgo(90),
+        updatedAt: isoMinutesAgo(30),
+        viewerReviewRequested: false,
+        labels: [{ name: "docs", color: "4b5563", description: null }],
+        checksState: "passing",
+      },
+    ],
+    errors: [],
+    truncated: false,
+    nextCursors: {},
+  };
+}
+
+export function buildNativePrDetail(number = 42) {
+  return {
+    provider: "sap-ade",
+    capabilities: {
+      diff: true,
+      comment: true,
+      actions: ["merge", "close", "ready", "draft"],
+      mergeMethods: ["merge"],
+      search: false,
+      review: {
+        inlineComment: true,
+        reply: true,
+        resolve: true,
+        verdicts: ["approve", "comment", "request-changes"],
+      },
+      reviewers: {
+        listCandidates: false,
+        request: false,
+      },
+      labels: false,
+    },
+    viewerPermissions: {
+      actions: ["merge", "close", "ready", "draft"],
+      comment: true,
+      resolve: true,
+      verdicts: ["approve", "comment", "request-changes"],
+      requestReviewers: false,
+      labels: false,
+      editChangeRequest: false,
+    },
+    projectId: PROJECT_ID,
+    projectTitle: "sap-orders-dev",
+    workspaceRoot: WORKSPACE_ROOT,
+    repository: "sap-pr/erp-dev",
+    number,
+    title: "LT-4821 · Валидация позиций ZCL_ORDER_SERVICE",
+    body: "Добавление поля `PRIORITY_FLAG` в `ZTASK_DOCUMENT_ITEM_S`, расширение `ZIF_TASK_DOCUMENT` и проверка складского резерва в `ZCL_ORDER_SERVICE=>VALIDATE_ITEMS`.\n\nТранспорт: `E01K900142` (DEV → TEST → PRD).",
+    url: `https://sap-pr.local/sap-pr/erp-dev/${number}`,
+    author: { login: "anna", name: "Анна К.", avatarUrl: null },
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: 19,
+    deletions: 2,
+    changedFiles: 3,
+    headBranch: "feat/lt-4821-order-validation",
+    baseBranch: "main",
+    createdAt: isoMinutesAgo(48),
+    updatedAt: isoMinutesAgo(4),
+    mergedAt: null,
+    closedAt: null,
+    reviewers: [],
+    labels: [{ name: "DEV", color: "238f83", description: null }],
+    checks: [
+      { name: "ABAP Syntax", status: "success", description: "OK", url: null },
+      { name: "ABAP Unit (4/4)", status: "success", description: "4/4 passed", url: null },
+      {
+        name: "ATC post-publish (P1: 1)",
+        status: "action-required",
+        description: "CI_LOOP_SELECT (P1)",
+        url: null,
+      },
+    ],
+    mergeCapabilities: {
+      merge: true,
+      squash: false,
+      rebase: false,
+    },
+    viewer: "DEVUSER",
+  };
+}
+
+export function buildSapSettingsSnapshot() {
+  return {
+    revision: 4,
+    timeoutSeconds: 60,
+    agentMcp: true,
+    keyringAvailable: true,
+    defaultGit: { enabled: true },
+    legacyCount: 0,
+    legacyError: null,
+    projects: [
+      {
+        projectId: PROJECT_ID,
+        workspaceRoot: WORKSPACE_ROOT,
+        isSapRepository: true,
+        defaultProfileId: PROFILE_ID,
+        autoAttachWorktrees: true,
+        updatedAt: NOW_ISO,
+      },
+    ],
+    projectsTruncated: false,
+    profiles: [
+      {
+        id: PROFILE_ID,
+        label: "ERP DEV",
+        system: "DEV",
+        description: "Основной ландшафт обработки заказов",
+        baseUrl: "https://erp-dev.example.invalid",
+        verification: "verified",
+        credentialMode: "stored",
+        isDefault: true,
+        verified: true,
+        defaultTargetEnv: "DEV",
+        availableEnvs: ["DEV", "TEST", "PRD"],
+        environments: {
+          DEV: {
+            env: "DEV",
+            system: "DEV",
+            baseUrl: "https://erp-dev.example.invalid",
+            url: "https://erp-dev.example.invalid",
+            user: SYNTHETIC_ENTITIES.user,
+            enabled: true,
+            accessMode: "read-write",
+            writable: true,
+            credentialMode: "stored",
+            hasPassword: true,
+            readOnly: false,
+            verified: true,
+            capabilities: {
+              st22Dumps: true,
+              stmsStatus: true,
+              se16Read: true,
+              readSource: true,
+            },
+          },
+          TEST: {
+            env: "TEST",
+            system: "TEST",
+            baseUrl: "https://erp-test.example.invalid",
+            url: "https://erp-test.example.invalid",
+            user: SYNTHETIC_ENTITIES.user,
+            enabled: true,
+            accessMode: "read-only",
+            writable: false,
+            credentialMode: "stored",
+            hasPassword: true,
+            readOnly: true,
+            verified: true,
+            capabilities: {
+              st22Dumps: true,
+              stmsStatus: true,
+              se16Read: true,
+              readSource: true,
+            },
+          },
+          PRD: {
+            env: "PRD",
+            system: "PRD",
+            baseUrl: "https://erp-prd.example.invalid",
+            url: "https://erp-prd.example.invalid",
+            user: SYNTHETIC_ENTITIES.user,
+            enabled: true,
+            accessMode: "restricted",
+            writable: false,
+            credentialMode: "stored",
+            hasPassword: true,
+            readOnly: true,
+            verified: true,
+            capabilities: {
+              st22Dumps: true,
+              stmsStatus: true,
+              se16Read: false,
+              readSource: true,
+              dumpsRead: true,
+              sourceRead: true,
+            },
+          },
+        },
+      },
+      {
+        id: "erp-sandbox",
+        label: "ERP Sandbox",
+        system: "DEV",
+        description: "Песочница для прототипов и проверок",
+        baseUrl: "https://erp-sbx.example.invalid",
+        verification: "verified",
+        credentialMode: "stored",
+        isDefault: false,
+        verified: true,
+        defaultTargetEnv: "DEV",
+        availableEnvs: ["DEV"],
+        environments: {
+          DEV: {
+            env: "DEV",
+            system: "DEV",
+            baseUrl: "https://erp-sbx.example.invalid",
+            url: "https://erp-sbx.example.invalid",
+            user: SYNTHETIC_ENTITIES.user,
+            enabled: true,
+            accessMode: "read-write",
+            writable: true,
+            credentialMode: "stored",
+            hasPassword: true,
+            readOnly: false,
+            verified: true,
+            capabilities: {
+              st22Dumps: true,
+              stmsStatus: false,
+              se16Read: true,
+              readSource: true,
+            },
+          },
+        },
+      },
+    ],
+    defaultProfileId: PROFILE_ID,
+    systems: [{ id: PROFILE_ID, ...SAP_PROFILE }],
+    protection: { protected: true, backend: "keychain" },
+    bugReporting: {
+      mode: "consent",
+      gitlabHost: "gl.example.invalid",
+      gitlabProject: "demo-sap/takt",
+    },
+    prWritingStyle: "Короткие заголовки в формате <ISSUE> · <суть изменения>.",
+    effectivePrWritingStyle: "Короткие заголовки в формате <ISSUE> · <суть изменения>.",
+  };
+}
+
+function buildDefaultStmsRoute() {
+  return [
+    {
+      env: "DEV",
+      state: "ok",
+      rc: 0,
+      importedAt: isoMinutesAgo(18),
+      system: "DEV",
+      available: true,
+      capabilityBlocked: false,
+    },
+    {
+      env: "TEST",
+      state: "pending",
+      rc: null,
+      importedAt: null,
+      system: "TEST",
+      available: true,
+      capabilityBlocked: false,
+    },
+    {
+      env: "PRD",
+      state: "pending",
+      rc: null,
+      importedAt: null,
+      system: "PRD",
+      available: true,
+      capabilityBlocked: false,
+    },
+  ];
+}
+
+export function buildTransportsInspect() {
+  const objects = [
+    {
+      pgmid: "R3TR",
+      objectType: "TABL",
+      objectName: SYNTHETIC_ENTITIES.structureName,
+      lockFlag: true,
+      sapUri: `/sap/bc/adt/ddic/structures/${SYNTHETIC_ENTITIES.structureName.toLowerCase()}`,
+      taskTrkorr: "E01K900143",
+      description: "Позиция документа задачи",
+      navigable: true,
+    },
+    {
+      pgmid: "R3TR",
+      objectType: "INTF",
+      objectName: SYNTHETIC_ENTITIES.interfaceName,
+      lockFlag: true,
+      sapUri: `/sap/bc/adt/oo/interfaces/${SYNTHETIC_ENTITIES.interfaceName.toLowerCase()}`,
+      taskTrkorr: "E01K900143",
+      description: "Интерфейс документа задачи",
+      navigable: true,
+    },
+    {
+      pgmid: "R3TR",
+      objectType: "CLAS",
+      objectName: SYNTHETIC_ENTITIES.className,
+      lockFlag: true,
+      sapUri: `/sap/bc/adt/oo/classes/${SYNTHETIC_ENTITIES.className.toLowerCase()}`,
+      taskTrkorr: "E01K900143",
+      description: "Сервис валидации заказов",
+      navigable: true,
+    },
+  ];
+  return {
+    viewer: SYNTHETIC_ENTITIES.user,
+    env: "DEV",
+    writable: true,
+    trkorr: SYNTHETIC_ENTITIES.transport,
+    description: "LT-4821 · Валидация позиций заказа",
+    owner: SYNTHETIC_ENTITIES.user,
+    status: "Modifiable",
+    statusCode: "D",
+    type: "workbench",
+    requestType: "K",
+    requestTypeLabel: "Workbench",
+    targetSystem: "TEST",
+    createdAt: isoMinutesAgo(55),
+    changedAt: isoMinutesAgo(6),
+    isOwn: true,
+    tasks: [
+      {
+        trkorr: "E01K900143",
+        owner: SYNTHETIC_ENTITIES.user,
+        status: "Modifiable",
+        statusCode: "D",
+        description: "Разработка LT-4821",
+        isOwn: true,
+        objectCount: objects.length,
+        objects,
+      },
+    ],
+    objects,
+    objectCount: objects.length,
+    objectsTruncated: false,
+    route: buildDefaultStmsRoute(),
+  };
+}
+
+export function buildTransportsSearch() {
+  const items = [
+    {
+      trkorr: SYNTHETIC_ENTITIES.transport,
+      description: "LT-4821 · Валидация позиций заказа",
+      owner: SYNTHETIC_ENTITIES.user,
+      status: "Modifiable",
+      statusCode: "D",
+      type: "workbench",
+      requestType: "K",
+      requestTypeLabel: "Workbench",
+      targetSystem: "TEST",
+      createdAt: isoMinutesAgo(55),
+      changedAt: isoMinutesAgo(6),
+      isOwn: true,
+      hasOwnTask: true,
+      taskCount: 1,
+      objectCount: 3,
+      route: buildDefaultStmsRoute(),
+    },
+    {
+      trkorr: "E01K900150",
+      description: "LT-4835 · Повторный запуск пакета",
+      owner: SYNTHETIC_ENTITIES.user,
+      status: "Modifiable",
+      statusCode: "D",
+      type: "workbench",
+      requestType: "K",
+      requestTypeLabel: "Workbench",
+      targetSystem: "TEST",
+      createdAt: isoMinutesAgo(90),
+      changedAt: isoMinutesAgo(35),
+      isOwn: true,
+      hasOwnTask: true,
+      taskCount: 0,
+      objectCount: 1,
+      route: buildDefaultStmsRoute(),
+    },
+  ];
+  return {
+    viewer: SYNTHETIC_ENTITIES.user,
+    env: "DEV",
+    items,
+    total: items.length,
+    nextCursor: null,
+    truncated: false,
   };
 }
