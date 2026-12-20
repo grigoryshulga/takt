@@ -3,6 +3,7 @@ import { ArrowLeftIcon, BugIcon, RefreshCwIcon, SearchIcon, SettingsIcon } from 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   extractSapPrList,
+  hasSapPrListPayload,
   loadDiffSnapshotPayload,
   type SapConnectionConfig,
 } from "../core/sapApiClient";
@@ -254,9 +255,8 @@ export function SapRightPanel({
           { signal },
         );
         if (!isCurrent()) return;
-        const prs = extractSapPrList(result);
-        if (result && (prs.length > 0 || Array.isArray(result.prs))) {
-          useSapStore.getState().hydratePrs(prs, { workspaceId });
+        if (hasSapPrListPayload(result)) {
+          useSapStore.getState().hydratePrs(extractSapPrList(result), { workspaceId });
         }
       })
       .catch(() => {

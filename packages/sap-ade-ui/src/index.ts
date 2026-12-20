@@ -210,6 +210,7 @@ export {
   createSapApiClient,
   extractSapPr,
   extractSapPrList,
+  hasSapPrListPayload,
   loadDiffSnapshotPayload,
   SAP_SETTINGS_CACHE_TTL_MS,
   SapRpcError,

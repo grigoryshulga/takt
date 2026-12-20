@@ -338,7 +338,7 @@ const UNMOUNT_SAFE_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.pr.resumeMerge",
 ]);
 
-/** Settings mutation RPCs that invalidate the client-side `sap.settings` TTL cache on success. */
+/** Settings mutation RPCs that invalidate the client-side `sap.settings` TTL cache on completion. */
 const SETTINGS_MUTATION_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.settings.save",
   "sap.settingsDetach",
@@ -355,6 +355,22 @@ const SETTINGS_MUTATION_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.settingsSetBugReporting",
   "sap.settingsSetPrWritingStyle",
 ]);
+
+export function hasSapPrListPayload(
+  result:
+    | {
+        readonly prs?: unknown;
+        readonly items?: unknown;
+        readonly pullRequests?: unknown;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!result) return false;
+  return (
+    Array.isArray(result.prs) || Array.isArray(result.items) || Array.isArray(result.pullRequests)
+  );
+}
 
 export function extractSapPrList<T>(
   result:
@@ -1002,6 +1018,11 @@ export function createSapApiClient(
   const invalidateSettingsCache = (): void => {
     settingsCacheEpoch += 1;
     settingsCache.clear();
+    for (const key of inFlightReadRequests.keys()) {
+      if (key.startsWith("sap.settings\0")) {
+        inFlightReadRequests.delete(key);
+      }
+    }
   };
 
   async function executeRequest<M extends keyof SapRpcMethodMap>(
@@ -1161,19 +1182,21 @@ export function createSapApiClient(
     const callerSignal = UNMOUNT_SAFE_RPC_METHODS.has(methodName) ? undefined : options?.signal;
 
     if (!SINGLEFLIGHT_READ_ONLY_RPC_METHODS.has(methodName)) {
-      const result = await executeRequest(
-        method,
-        params,
-        callerSignal,
-        timeoutMs,
-        caller,
-        callerWorkspaceId,
-        callerThreadId,
-      );
-      if (SETTINGS_MUTATION_RPC_METHODS.has(methodName)) {
-        invalidateSettingsCache();
+      try {
+        return await executeRequest(
+          method,
+          params,
+          callerSignal,
+          timeoutMs,
+          caller,
+          callerWorkspaceId,
+          callerThreadId,
+        );
+      } finally {
+        if (SETTINGS_MUTATION_RPC_METHODS.has(methodName)) {
+          invalidateSettingsCache();
+        }
       }
-      return result;
     }
 
     if (callerSignal?.aborted) {

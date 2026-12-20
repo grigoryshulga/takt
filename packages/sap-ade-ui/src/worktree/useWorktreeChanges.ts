@@ -237,11 +237,89 @@ export async function fetchWorkspacePackageTree(
 export const WORKTREE_PACKAGES_POLL_TTL_MS = 90_000;
 export const WORKTREE_POLL_BASE_INTERVAL_MS = 60_000;
 export const WORKTREE_POLL_MAX_INTERVAL_MS = 300_000;
-const WORKTREE_FOCUS_REFRESH_THROTTLE_MS = 1_000;
+export const WORKTREE_FOCUS_REFRESH_THROTTLE_MS = 1_000;
 
 export function nextWorktreePollDelayMs(idleTicks: number): number {
   const step = Math.max(0, Math.floor(idleTicks));
   return Math.min(WORKTREE_POLL_MAX_INTERVAL_MS, WORKTREE_POLL_BASE_INTERVAL_MS * 2 ** step);
+}
+
+export interface WorktreePollController {
+  readonly start: () => void;
+  readonly stop: () => void;
+  readonly resetBackoff: () => void;
+  readonly handleVisibilityChange: () => void;
+  readonly handleWindowFocus: () => void;
+}
+
+export function createWorktreePollController(options: {
+  readonly onTick: () => void;
+  readonly isVisible?: (() => boolean) | undefined;
+  readonly isActive?: (() => boolean) | undefined;
+  readonly now?: (() => number) | undefined;
+}): WorktreePollController {
+  const isVisible = options.isVisible ?? isWorktreeDocumentVisible;
+  const isActive = options.isActive ?? (() => true);
+  // oxlint-disable-next-line effecttsgo/global-date -- browser-side polling timestamp for focus/wake deduplication
+  const now = options.now ?? (() => Date.now());
+  let idleTicks = 0;
+  let lastWakeRefreshAt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let wasHidden = !isVisible();
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const scheduleNext = () => {
+    clearTimer();
+    if (!isVisible()) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!isActive() || !isVisible()) return;
+      lastWakeRefreshAt = now();
+      options.onTick();
+      idleTicks += 1;
+      scheduleNext();
+    }, nextWorktreePollDelayMs(idleTicks));
+  };
+
+  const refreshOnWake = () => {
+    idleTicks = 0;
+    const currentNow = now();
+    if (currentNow - lastWakeRefreshAt >= WORKTREE_FOCUS_REFRESH_THROTTLE_MS) {
+      lastWakeRefreshAt = currentNow;
+      options.onTick();
+    }
+    scheduleNext();
+  };
+
+  return {
+    start: scheduleNext,
+    stop: clearTimer,
+    resetBackoff: () => {
+      idleTicks = 0;
+      if (isVisible()) scheduleNext();
+    },
+    handleVisibilityChange: () => {
+      if (!isVisible()) {
+        wasHidden = true;
+        clearTimer();
+        return;
+      }
+      if (!wasHidden) return;
+      wasHidden = false;
+      refreshOnWake();
+    },
+    handleWindowFocus: () => {
+      if (!isVisible()) return;
+      wasHidden = false;
+      refreshOnWake();
+    },
+  };
 }
 
 export function isWorktreeDocumentVisible(): boolean {
@@ -637,18 +715,6 @@ export function useWorktreeData({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- push-first worktree sync with visibility/focus refresh and backoff safety-net polling while visible
   useEffect(() => {
     if (!bound || !visible) return;
-    let idleTicks = 0;
-    let lastWakeRefreshAt = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let wasHidden = !isWorktreeDocumentVisible();
-
-    const clearTimer = () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-
     const runPollTick = () => {
       if (!isWorktreeDocumentVisible()) return;
       void refreshObjectChanges();
@@ -664,71 +730,27 @@ export function useWorktreeData({
       }
     };
 
-    const scheduleNext = () => {
-      clearTimer();
-      if (!isWorktreeDocumentVisible()) return;
-      timer = setTimeout(() => {
-        timer = null;
-        if (!mounted.current || !isWorktreeDocumentVisible()) return;
-        // oxlint-disable-next-line effecttsgo/global-date -- records safety-net tick timestamp to suppress duplicate focus bursts
-        lastWakeRefreshAt = Date.now();
-        runPollTick();
-        idleTicks += 1;
-        scheduleNext();
-      }, nextWorktreePollDelayMs(idleTicks));
-    };
-
-    const resetBackoff = () => {
-      idleTicks = 0;
-      if (isWorktreeDocumentVisible()) scheduleNext();
-    };
-
-    const refreshOnWake = () => {
-      idleTicks = 0;
-      // oxlint-disable-next-line effecttsgo/global-date -- deduplicates simultaneous visibilitychange and focus events
-      const now = Date.now();
-      if (now - lastWakeRefreshAt >= WORKTREE_FOCUS_REFRESH_THROTTLE_MS) {
-        lastWakeRefreshAt = now;
-        runPollTick();
-      }
-      scheduleNext();
-    };
-
-    pollResetRef.current = resetBackoff;
-    scheduleNext();
-
-    const handleVisibilityChange = () => {
-      const nowVisible = isWorktreeDocumentVisible();
-      if (!nowVisible) {
-        wasHidden = true;
-        clearTimer();
-        return;
-      }
-      if (!wasHidden) return;
-      wasHidden = false;
-      refreshOnWake();
-    };
-
-    const handleWindowFocus = () => {
-      if (!isWorktreeDocumentVisible()) return;
-      wasHidden = false;
-      refreshOnWake();
-    };
+    const controller = createWorktreePollController({
+      onTick: runPollTick,
+      isActive: () => mounted.current,
+    });
+    pollResetRef.current = controller.resetBackoff;
+    controller.start();
 
     if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleVisibilityChange);
+      document.addEventListener("visibilitychange", controller.handleVisibilityChange);
     }
     if (typeof window !== "undefined") {
-      window.addEventListener("focus", handleWindowFocus);
+      window.addEventListener("focus", controller.handleWindowFocus);
     }
     return () => {
       pollResetRef.current = null;
-      clearTimer();
+      controller.stop();
       if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
+        document.removeEventListener("visibilitychange", controller.handleVisibilityChange);
       }
       if (typeof window !== "undefined") {
-        window.removeEventListener("focus", handleWindowFocus);
+        window.removeEventListener("focus", controller.handleWindowFocus);
       }
     };
   }, [

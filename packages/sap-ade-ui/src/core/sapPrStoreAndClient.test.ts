@@ -3,6 +3,7 @@ import {
   createSapApiClient,
   extractSapPr,
   extractSapPrList,
+  hasSapPrListPayload,
   SAP_SETTINGS_CACHE_TTL_MS,
   stableStringify,
   type SapWebSocketLike,
@@ -370,7 +371,7 @@ describe("sapApiClient sap.settings TTL cache & canonical PR helpers", () => {
     unsub();
   });
 
-  it("does not populate sap.settings cache with a stale in-flight response after invalidation", async () => {
+  it("does not coalesce or populate sap.settings cache with a stale in-flight response after invalidation", async () => {
     const fake = createFakeSocket();
     const firstGate = deferred<Response>();
     const firstFetched = deferred<void>();
@@ -396,20 +397,60 @@ describe("sapApiClient sap.settings TTL cache & canonical PR helpers", () => {
 
     const unsub = client.subscribeEvents(() => {});
     await wsConnected.promise;
-    const pending = client.request("sap.settings", {});
+    const pendingOld = client.request("sap.settings", {});
     await firstFetched.promise;
 
     fake.emitFrame({ type: "event", topic: "sap.settings.changed", payload: {} });
+    // Calling sap.settings immediately while the stale request is still in flight must start a new RPC.
+    const freshAfterInvalidation = await client.request("sap.settings", {});
+    expect(freshAfterInvalidation).toEqual({ version: 2 });
+    expect(settingsCalls).toBe(2);
+
+    // Late resolution of the stale request must not overwrite the fresh cache entry.
     firstGate.resolve(jsonOk({ version: 1 }));
-    await pending;
+    expect(await pendingOld).toEqual({ version: 1 });
 
     expect(await client.request("sap.settings", {})).toEqual({ version: 2 });
     expect(settingsCalls).toBe(2);
     unsub();
   });
 
+  it("invalidates sap.settings cache even when a settings mutation rejects", async () => {
+    let settingsCalls = 0;
+    const client = createSapApiClient(
+      { environmentId: "env-1", httpBaseUrl: "http://localhost:3774" },
+      {
+        fetch: async (url) => {
+          if (String(url).includes("sap.settingsSaveProfile")) {
+            return new Response(
+              JSON.stringify({ ok: false, code: "revision_conflict", error: "Conflict" }),
+              { status: 409, headers: { "content-type": "application/json" } },
+            );
+          }
+          settingsCalls += 1;
+          return jsonOk({ version: settingsCalls });
+        },
+      },
+    );
+
+    expect(await client.request("sap.settings", {})).toEqual({ version: 1 });
+    expect(await client.request("sap.settings", {})).toEqual({ version: 1 });
+    expect(settingsCalls).toBe(1);
+
+    await expect(client.request("sap.settingsSaveProfile", {} as never)).rejects.toThrow();
+    expect(await client.request("sap.settings", {})).toEqual({ version: 2 });
+    expect(settingsCalls).toBe(2);
+  });
+
   it("extracts canonical prs/pr with fallback to legacy items/pullRequests/pullRequest fields", () => {
     const pr = samplePr();
+    expect(hasSapPrListPayload({ prs: [] })).toBe(true);
+    expect(hasSapPrListPayload({ items: [] })).toBe(true);
+    expect(hasSapPrListPayload({ pullRequests: [] })).toBe(true);
+    expect(hasSapPrListPayload({})).toBe(false);
+    expect(hasSapPrListPayload(null)).toBe(false);
+    expect(hasSapPrListPayload(undefined)).toBe(false);
+
     expect(extractSapPrList({ prs: [pr] })).toEqual([pr]);
     expect(extractSapPrList({ items: [pr] })).toEqual([pr]);
     expect(extractSapPrList({ pullRequests: [pr] })).toEqual([pr]);
