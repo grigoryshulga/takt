@@ -57,7 +57,7 @@ export interface SapPullRequestIndexedRepo {
 
 export interface SapPullRequestProjectsAccumulator {
   readonly registry: PullRequestProviderRegistry.PullRequestProviderRegistry["Service"];
-  readonly supported: Array<SupportedProject>;
+  readonly supported: Array<Omit<SupportedProject, "credentialScope">>;
   readonly viewerRoots: Map<string, Array<string>>;
   readonly projectIdsByRepoKey: Map<string, Array<ProjectId>>;
   readonly reposByProjectId: Map<ProjectId, Array<SapPullRequestIndexedRepo>>;

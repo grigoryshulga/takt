@@ -195,7 +195,7 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
 
           const flags: FeatureFlags.FeatureFlagValues & { readonly sapAde: boolean } = {
             secretProviders: false,
-            tanstackSource: false,
+            homeWidgets: false,
             githubAppClientId: Option.none(),
             sapAde: true,
           };

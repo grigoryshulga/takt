@@ -1,7 +1,6 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type {
   SapApiClient,
-  SapConnectionConfig,
   SapProjectSettings,
   SapSettingsSnapshot,
   SettingsProfile,
@@ -14,47 +13,9 @@ import { render } from "../../test/render";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
 import {
   SapProjectSettingsCard,
-  SapProjectSettingsSection,
+  AvailableSapProjectSettings,
   type SapProjectCheckoutDescriptor,
 } from "./sapProjectSettings";
-
-const sapAdeState = vi.hoisted(() => ({
-  availabilityByEnv: new Map<string, "checking" | "enabled" | "disabled">(),
-  connectionByEnv: new Map<string, SapConnectionConfig>(),
-  navigateMock: vi.fn(),
-  connectedEnvs: new Set<string>(),
-  canOperateEnvs: new Set<string>(),
-  fetchByEnv: new Map<string, typeof fetch>(),
-}));
-
-vi.mock(import("@tanstack/react-router"), async (original) => ({
-  ...(await original()),
-  useNavigate: () => sapAdeState.navigateMock,
-}));
-
-vi.mock(import("../sapAde"), async (original) => ({
-  ...(await original()),
-  useSapAdeAvailability: (environmentId: EnvironmentId | null) =>
-    environmentId ? (sapAdeState.availabilityByEnv.get(environmentId) ?? "disabled") : "disabled",
-  useSapAdeConnection: (environmentId: EnvironmentId | null) =>
-    environmentId ? (sapAdeState.connectionByEnv.get(environmentId) ?? null) : null,
-}));
-
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironments: (() => ({
-    environments: Array.from(sapAdeState.connectedEnvs).map((environmentId) => ({
-      environmentId,
-      connection: { phase: "connected" },
-    })),
-  })) as never,
-}));
-
-vi.mock(import("../state/session"), async (original) => ({
-  ...(await original()),
-  useEnvironmentScope: (environmentId: EnvironmentId | null) =>
-    environmentId !== null && sapAdeState.canOperateEnvs.has(environmentId),
-}));
 
 function makeFakeApiClient(input: {
   readonly environmentId: string;
@@ -310,26 +271,10 @@ describe("SapProjectSettingsCard", () => {
   });
 });
 
-describe("SapProjectSettingsSection multi-environment gating", () => {
+describe("AvailableSapProjectSettings multi-environment gating", () => {
   it("renders only for checkouts whose environment has SAP ADE enabled and queries each environment's own endpoint", async () => {
     const envCallibri = EnvironmentId.make("env-callibri");
     const envPhoenix = EnvironmentId.make("env-phoenix");
-    sapAdeState.availabilityByEnv.clear();
-    sapAdeState.connectionByEnv.clear();
-    sapAdeState.connectedEnvs.clear();
-    sapAdeState.canOperateEnvs.clear();
-    sapAdeState.navigateMock.mockReset();
-
-    sapAdeState.availabilityByEnv.set(envCallibri, "enabled");
-    sapAdeState.availabilityByEnv.set(envPhoenix, "disabled");
-    sapAdeState.connectedEnvs.add(envCallibri);
-    sapAdeState.connectedEnvs.add(envPhoenix);
-    sapAdeState.canOperateEnvs.add(envCallibri);
-    sapAdeState.connectionByEnv.set(envCallibri, {
-      environmentId: envCallibri,
-      httpBaseUrl: "http://callibri.test",
-    });
-
     const fetchedUrls: string[] = [];
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
@@ -398,7 +343,25 @@ describe("SapProjectSettingsSection multi-environment gating", () => {
         }),
       ] as unknown as readonly SidebarProjectGroupMember[];
 
-      await using screen = await render(<SapProjectSettingsSection members={members} />);
+      await using screen = await render(
+        <>
+          {members.map((member) => (
+            <AvailableSapProjectSettings
+              key={member.physicalProjectKey}
+              member={member}
+              availability={member.environmentId === envCallibri ? "enabled" : "disabled"}
+              connection={{
+                environmentId: member.environmentId,
+                httpBaseUrl: "http://" + member.environmentLabel + ".test",
+              }}
+              isConnected
+              canOperate={member.environmentId === envCallibri}
+              showCheckout
+              onNavigateSapSettings={vi.fn()}
+            />
+          ))}
+        </>,
+      );
 
       await expect.element(screen.getByText("SAP ADE Settings")).toBeVisible();
       await expect.element(screen.getByText(/callibri · \/repos\/callibri-sap/)).toBeVisible();

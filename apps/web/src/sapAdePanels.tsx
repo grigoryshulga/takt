@@ -75,7 +75,12 @@ import {
   subscribeSapEnvironmentEvents,
 } from "./sapAde/sapBindingsStore";
 import { appendSapTextToComposer, dispatchSapActionToAgent } from "./sapAde/sapChatBridge";
-import { readProjects, readThreadShell, useThreadShell, useThreadShells } from "./state/entities";
+import {
+  readProjects,
+  readThreadShell,
+  useThreadShell,
+  useQuietThreadShells,
+} from "./state/entities";
 import { useEnvironments } from "./state/environments";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { threadEnvironment } from "./state/threads";
@@ -408,7 +413,7 @@ export function SapRightPanelHost(props: {
   readonly onOpenFile: (relativePath: string, line?: number | undefined) => void;
 }) {
   const navigate = useNavigate();
-  const threadShells = useThreadShells();
+  const threadShells = useQuietThreadShells(true);
   const codeThemes = useSapCodeThemesValue();
   const { connection, workspaceId } = useResolvedSapPanelWorkspace(
     props.environmentId,

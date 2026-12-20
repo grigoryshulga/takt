@@ -33,7 +33,7 @@ import type { ThreadPr } from "../components/ThreadStatusIndicators";
 import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "../components/chat/rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
-import type { EnvironmentPullRequestEntry } from "../components/pullRequest/pullRequestList.logic";
+import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { cn } from "../lib/utils";
 import type { PullRequestDetailTab } from "../rightPanelStore";
 

@@ -86,6 +86,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const Cause = await import("effect/Cause");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
   const serviceDeskDetail = {
@@ -132,6 +133,9 @@ vi.mock(import("~/state/issues"), async (original) => {
       truncated: false,
     }),
   );
+  const failedAtom = Atom.make(
+    AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
+  );
   const allowed = Atom.make(true);
   return {
     ...actual,
@@ -144,7 +148,9 @@ vi.mock(import("~/state/issues"), async (original) => {
             ? otherIssueAtom
             : input.key === "DEVK900102"
               ? transportAtom
-              : detailAtom) as never,
+              : input.key === "404"
+                ? failedAtom
+                : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -337,5 +343,19 @@ describe("IssueDetailPanel", () => {
       "https://github.com/owner/repo/issues/7",
       expect.objectContaining({ event: expect.anything() }),
     );
+  });
+
+  it("offers the issue on GitHub when it fails to load", async () => {
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, host: "github.com", key: "404" }}
+        url="https://github.com/owner/repo/issues/404#issuecomment-1"
+      />,
+    );
+    await expect.element(page.getByText("Could not load this issue")).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Open on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
   });
 });

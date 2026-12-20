@@ -145,7 +145,7 @@ const makeHost = (options: {
 const flagsLayer = () => {
   const flags: FeatureFlags.FeatureFlagValues & { readonly sapAde: boolean } = {
     secretProviders: false,
-    tanstackSource: false,
+    homeWidgets: false,
     githubAppClientId: Option.none(),
     sapAde: true,
   };

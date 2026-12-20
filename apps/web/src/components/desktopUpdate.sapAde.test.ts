@@ -1,3 +1,4 @@
+import { getMessages } from "gt-react";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import { GTProvider, initializeGT } from "gt-react/testing";
 import { createElement, isValidElement, type ReactNode } from "react";
@@ -163,6 +164,7 @@ describe("desktopUpdate releaseTag URL resolution (SAP ADE #83)", () => {
           },
         ],
       },
+      await getMessages(),
     );
 
     expect(addSpy).toHaveBeenCalledTimes(1);

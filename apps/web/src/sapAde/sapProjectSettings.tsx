@@ -345,10 +345,9 @@ function CheckoutSapProjectSettings({
     "connected";
   const canOperate = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
 
-  if (availability !== "enabled" || connection === null) return null;
-
   return (
-    <SapProjectSettingsCard
+    <AvailableSapProjectSettings
+      availability={availability}
       member={member}
       connection={connection}
       isConnected={isConnected}
@@ -362,6 +361,18 @@ function CheckoutSapProjectSettings({
       }}
     />
   );
+}
+
+export function AvailableSapProjectSettings({
+  availability,
+  connection,
+  ...props
+}: Omit<SapProjectSettingsCardProps, "connection"> & {
+  readonly availability: ReturnType<typeof useSapAdeAvailability>;
+  readonly connection: SapConnectionConfig | null;
+}) {
+  if (availability !== "enabled" || connection === null) return null;
+  return <SapProjectSettingsCard {...props} connection={connection} />;
 }
 
 /** SAP ADE project-level configuration rendered inside ProjectSettingsPanel. */

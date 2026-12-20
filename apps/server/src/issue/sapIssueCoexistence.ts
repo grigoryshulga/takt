@@ -143,7 +143,9 @@ export const wrapIssueService = Effect.fnUntraced(function* (
     const identity =
       project.repositoryIdentity != null
         ? project.repositoryIdentity
-        : yield* repositoryIdentities.resolve(project.workspaceRoot);
+        : yield* repositoryIdentities
+            .resolve(project.workspaceRoot)
+            .pipe(Effect.orElseSucceed(() => null));
     const candidates = sourceControlDefinitions.issueBindings(identity);
     for (const candidate of candidates) {
       const tracker = IssueTrackerKind.make(candidate.tracker);

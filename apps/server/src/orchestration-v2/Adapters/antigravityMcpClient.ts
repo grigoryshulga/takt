@@ -93,13 +93,13 @@ export interface AntigravityMcpClientServices {
 }
 
 export interface AntigravityMcpAppsHandle {
-  readonly mcpApps: ProviderAdapter.ProviderAdapterV2McpApps;
+  readonly mcpApps: ProviderAdapter.ProviderAdapterMcpApps;
   readonly listToolsCached: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;
   }) => Effect.Effect<
-    ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>,
-    ProviderAdapter.ProviderAdapterV2Error
+    ReadonlyArray<ProviderAdapter.ProviderAdapterMcpTool>,
+    ProviderAdapter.ProviderAdapterError
   >;
 }
 
@@ -107,14 +107,14 @@ interface AntigravityMcpClient {
   readonly scope: Scope.Closeable;
   readonly isAlive: () => boolean;
   readonly listTools: () => Effect.Effect<
-    ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>,
+    ReadonlyArray<ProviderAdapter.ProviderAdapterMcpTool>,
     ProviderAdapter.ProviderAdapterProtocolError
   >;
   readonly callTool: (
     tool: string,
     args: Readonly<Record<string, unknown>>,
   ) => Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2McpCallToolResult,
+    ProviderAdapter.ProviderAdapterMcpCallToolResult,
     ProviderAdapter.ProviderAdapterProtocolError
   >;
   readonly readResource: (
@@ -169,11 +169,11 @@ function formatRpcError(error: unknown): string {
   }
 }
 
-function normalizeMcpTool(value: unknown): ProviderAdapter.ProviderAdapterV2McpTool | undefined {
+function normalizeMcpTool(value: unknown): ProviderAdapter.ProviderAdapterMcpTool | undefined {
   if (!Predicate.isObject(value) || typeof value.name !== "string" || value.name.trim() === "") {
     return undefined;
   }
-  const tool: ProviderAdapter.ProviderAdapterV2McpTool & { readonly description?: string } = {
+  const tool: ProviderAdapter.ProviderAdapterMcpTool & { readonly description?: string } = {
     name: value.name,
     ...(typeof value.description === "string" ? { description: value.description } : {}),
     inputSchema: Predicate.isObject(value.inputSchema) ? value.inputSchema : { type: "object" },
@@ -183,9 +183,7 @@ function normalizeMcpTool(value: unknown): ProviderAdapter.ProviderAdapterV2McpT
   return tool;
 }
 
-function normalizeCallToolResult(
-  value: unknown,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult {
+function normalizeCallToolResult(value: unknown): ProviderAdapter.ProviderAdapterMcpCallToolResult {
   if (!Predicate.isObject(value)) {
     return { content: value === undefined ? [] : [{ type: "text", text: String(value) }] };
   }
@@ -400,7 +398,7 @@ function makeMcpOperations(
   ) => Effect.Effect<JsonRpcEnvelope, ProviderAdapter.ProviderAdapterProtocolError>,
 ): AntigravityMcpClient {
   const listTools = Effect.fn("AntigravityMcpClient.listTools")(function* () {
-    const tools: Array<ProviderAdapter.ProviderAdapterV2McpTool> = [];
+    const tools: Array<ProviderAdapter.ProviderAdapterMcpTool> = [];
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
 
@@ -774,7 +772,7 @@ export const makeAntigravityMcpApps = Effect.fn("AntigravityMcpClient.makeMcpApp
     const clients = new Map<string, AntigravityMcpClient>();
     const cachedToolsByKey = new Map<
       string,
-      ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>
+      ReadonlyArray<ProviderAdapter.ProviderAdapterMcpTool>
     >();
 
     const cacheKey = (appThreadId: ThreadId, server: string) => `${appThreadId}\0${server}`;
@@ -814,7 +812,7 @@ export const makeAntigravityMcpApps = Effect.fn("AntigravityMcpClient.makeMcpApp
       );
     });
 
-    const listTools: ProviderAdapter.ProviderAdapterV2McpApps["listTools"] = Effect.fn(
+    const listTools: ProviderAdapter.ProviderAdapterMcpApps["listTools"] = Effect.fn(
       "AntigravityMcpApps.listTools",
     )(function* ({ providerThread, server }) {
       const appThreadId = yield* requireAppThreadId(providerThread);
@@ -834,14 +832,14 @@ export const makeAntigravityMcpApps = Effect.fn("AntigravityMcpClient.makeMcpApp
       return yield* listTools({ providerThread, server });
     });
 
-    const callTool: ProviderAdapter.ProviderAdapterV2McpApps["callTool"] = Effect.fn(
+    const callTool: ProviderAdapter.ProviderAdapterMcpApps["callTool"] = Effect.fn(
       "AntigravityMcpApps.callTool",
     )(function* ({ providerThread, server, tool, arguments: args }) {
       const client = yield* getClient(providerThread, server);
       return yield* client.callTool(tool, args);
     });
 
-    const readResource: ProviderAdapter.ProviderAdapterV2McpApps["readResource"] = Effect.fn(
+    const readResource: ProviderAdapter.ProviderAdapterMcpApps["readResource"] = Effect.fn(
       "AntigravityMcpApps.readResource",
     )(function* ({ providerThread, server, uri }) {
       const client = yield* getClient(providerThread, server);
