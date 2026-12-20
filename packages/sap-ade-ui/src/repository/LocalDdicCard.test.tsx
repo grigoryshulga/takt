@@ -84,7 +84,7 @@ const DOMA_XML = `<abapGit version="v1.0.0">
 </abapGit>`;
 
 describe("LocalDdicCard", () => {
-  it("renders transparent TABL card with PK badge, clickable data elements, SE16 button, and clean env", () => {
+  it("renders transparent TABL card with key glyph, unified header, inline tabs search/columns, resize handles, SE16 button, and clean env", () => {
     const html = renderToStaticMarkup(
       <LocalDdicCard
         env="DEV"
@@ -96,6 +96,15 @@ describe("LocalDdicCard", () => {
 
     expect(html).toContain('data-slot="local-ddic-card"');
     expect(html).toContain('data-ddic-kind="TABL"');
+    expect(html.match(/data-surface-subheader/g)).toHaveLength(1);
+    expect(html).toContain('data-slot="local-ddic-tabs-row"');
+    expect(html).toContain('aria-label="Поиск по полям"');
+    expect(html).toContain('data-slot="columns-popover-trigger"');
+    expect(html).toContain("Колонки");
+    expect(html).toContain('data-slot="column-resize-handle"');
+    expect(html).toContain('data-slot="sap-key-glyph"');
+    expect(html).toContain('data-key-field="true"');
+    expect(html).not.toContain(">PK<");
     expect(html).toContain("ZTAKT_ORD_HDR");
     expect(html).toContain("Локальный worktree");
     expect(html).toContain("DEV");
@@ -105,7 +114,6 @@ describe("LocalDdicCard", () => {
     expect(html).toContain("Прозрачная таблица");
     expect(html).toContain("Класс поставки A");
     expect(html).toContain("Пакет ZTAKT_CORE");
-    expect(html).toContain("PK");
     expect(html).toContain('data-ddic-link="DTEL:ZDE_ORDER_STATUS"');
     expect(html).not.toMatch(/\b100\b|\b800\b|border-l-[234]|emerald|amber|rose|\bQAS\b/);
   });

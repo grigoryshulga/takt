@@ -429,6 +429,11 @@ describe("table lane", () => {
 
     expect(html).toContain("data-surface-subheader");
     expect(html).toContain('data-slot="sap-table-header"');
+    expect(html).toContain('data-slot="sap-table-tabs-row"');
+    expect(html).toContain('data-slot="columns-popover-trigger"');
+    expect(html).toContain('data-slot="sap-key-glyph"');
+    expect(html).toContain('data-slot="column-resize-handle"');
+    expect(html).toContain("Колонки");
     expect(html).toContain("h-auto");
     expect(html).toContain("in-data-[preview-panel-mode=inline]:h-auto");
     expect(html).toContain("flex-wrap");

@@ -1,12 +1,27 @@
-import { ArrowUpRightIcon, Code2Icon, CornerDownRightIcon, Table2Icon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  Code2Icon,
+  CornerDownRightIcon,
+  Table2Icon,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { formatEnvLabel, normalizeSapEnvironmentTone, type SapEnvironment } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { cn } from "../core/ui/cn";
+import { SapSearchInput } from "../core/ui/SapInput";
+import { SapObjectIcon } from "../core/ui/SapObjectIcon";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
+import {
+  ColumnResizeHandle,
+  ColumnVisibilityPopover,
+  SapKeyGlyph,
+  useResizableColumns,
+  type ColumnVisibilityItem,
+} from "../table/ColumnsPopover";
 import {
   parseLocalDdicXml,
   type LocalDdicKind,
@@ -40,6 +55,7 @@ export interface LocalDdicCardProps {
     | undefined;
   readonly onOpenSe16?: ((tableName: string) => void) | undefined;
   readonly onOpenXmlFile?: ((filePath: string) => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -120,14 +136,46 @@ function findRelatedFile(
   return null;
 }
 
-function pluralizeRu(count: number, one: string, few: string, many: string): string {
-  const mod100 = Math.abs(count) % 100;
-  const mod10 = mod100 % 10;
-  if (mod100 > 10 && mod100 < 20) return `${count} ${many}`;
-  if (mod10 > 1 && mod10 < 5) return `${count} ${few}`;
-  if (mod10 === 1) return `${count} ${one}`;
-  return `${count} ${many}`;
-}
+type LocalTablColumnId =
+  | "fieldName"
+  | "key"
+  | "rollName"
+  | "domainName"
+  | "dataType"
+  | "length"
+  | "decimals"
+  | "description";
+
+const LOCAL_TABL_COLUMN_ITEMS: readonly ColumnVisibilityItem[] = [
+  { id: "fieldName", label: "Поле", locked: true },
+  { id: "key", label: "Ключ" },
+  { id: "rollName", label: "Элемент данных" },
+  { id: "domainName", label: "Домен" },
+  { id: "dataType", label: "Тип" },
+  { id: "length", label: "Длина" },
+  { id: "decimals", label: "Дес." },
+  { id: "description", label: "Описание" },
+];
+
+const DEFAULT_LOCAL_TABL_COLUMNS: readonly LocalTablColumnId[] = [
+  "fieldName",
+  "key",
+  "rollName",
+  "dataType",
+  "length",
+  "description",
+];
+
+const DEFAULT_LOCAL_TABL_WIDTHS: Readonly<Record<LocalTablColumnId, number>> = {
+  fieldName: 140,
+  key: 52,
+  rollName: 152,
+  domainName: 144,
+  dataType: 64,
+  length: 68,
+  decimals: 56,
+  description: 200,
+};
 
 export function LocalDdicCard({
   xml,
@@ -139,9 +187,15 @@ export function LocalDdicCard({
   onNavigateObject,
   onOpenSe16,
   onOpenXmlFile,
+  onClose,
   className,
 }: LocalDdicCardProps) {
   const [showXml, setShowXml] = useState(false);
+  const [fieldFilter, setFieldFilter] = useState("");
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState<readonly LocalTablColumnId[]>(
+    DEFAULT_LOCAL_TABL_COLUMNS,
+  );
   const [nestedTarget, setNestedTarget] = useState<{
     readonly kind: LocalDdicKind;
     readonly name: string;
@@ -203,17 +257,35 @@ export function LocalDdicCard({
     setShowXml((prev) => !prev);
   };
 
+  const toggleColumn = (id: string, checked: boolean) => {
+    const colId = id as LocalTablColumnId;
+    if (colId === "fieldName") return;
+    setVisibleColumns((prev) =>
+      checked
+        ? prev.includes(colId)
+          ? prev
+          : [...prev, colId]
+        : prev.filter((item) => item !== colId),
+    );
+  };
+
   return (
     <div
       className={cn(
-        "flex min-h-0 min-w-0 flex-col gap-2.5 overflow-hidden rounded-lg border border-border bg-background text-foreground",
+        "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground",
         className,
       )}
       data-ddic-kind={obj.kind}
       data-slot="local-ddic-card"
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b px-3 py-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <div
+        className={cn(
+          SAP_SURFACE_SUBHEADER_CLASS,
+          "h-10 min-h-10 shrink-0 justify-between gap-2 overflow-hidden px-2.5",
+        )}
+        data-surface-subheader
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {showHistoryControls ? (
             <>
               <SapNavigationHistoryControls
@@ -226,14 +298,38 @@ export function LocalDdicCard({
               />
               <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
             </>
+          ) : onClose ? (
+            <>
+              <SapButton className="shrink-0 px-1.5" onClick={onClose} size="xs" variant="ghost">
+                <ArrowLeftIcon aria-hidden className="size-3.5" />
+                Назад
+              </SapButton>
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+            </>
           ) : null}
-          <SapBadge className="font-mono" size="sm" variant="outline">
-            {obj.kind}
-          </SapBadge>
-          <span className="min-w-0 truncate font-mono font-semibold text-foreground text-xs">
+          <SapObjectIcon type={obj.kind} />
+          <span className="shrink-0 font-mono font-semibold text-foreground text-xs">
             {objectName}
           </span>
-          <SapBadge size="sm" variant="secondary">
+          {obj.description ? (
+            <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
+              {obj.description}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {packageName ? (
+            <SapBadge className="hidden font-mono sm:inline-flex" size="sm" variant="outline">
+              {packageName}
+            </SapBadge>
+          ) : null}
+          {obj.kind === "TABL" && obj.tabClass ? (
+            <SapBadge className="hidden md:inline-flex" size="sm" variant="secondary">
+              {TAB_CLASS_LABELS[obj.tabClass] ?? obj.tabClass}
+            </SapBadge>
+          ) : null}
+          <SapBadge className="sr-only sm:not-sr-only" size="sm" variant="secondary">
             Локальный worktree
           </SapBadge>
           {env && envStyle ? (
@@ -249,9 +345,6 @@ export function LocalDdicCard({
               <span>{formatEnvLabel(env)}</span>
             </span>
           ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
           {canOpenSe16 ? (
             <SapButton
               data-slot="local-ddic-se16-button"
@@ -276,8 +369,59 @@ export function LocalDdicCard({
         </div>
       </div>
 
+      {!showXml && obj.kind === "TABL" ? (
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b px-2.5 py-1"
+          data-slot="local-ddic-tabs-row"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="inline-flex h-6 items-center gap-1.5 border-b-2 border-foreground/80 px-1 font-medium text-foreground text-xs"
+              data-slot="local-ddic-fields-tab"
+            >
+              <span>Поля</span>
+              <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                {obj.fieldCount}
+              </span>
+            </span>
+            {obj.deliveryClass ? (
+              <span className="hidden text-3xs text-muted-foreground md:inline">
+                Класс поставки {obj.deliveryClass}
+              </span>
+            ) : null}
+            {packageName ? (
+              <span className="hidden text-3xs text-muted-foreground lg:inline">
+                Пакет {packageName}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5">
+            <SapSearchInput
+              aria-label="Поиск по полям"
+              className="h-6 rounded-md text-xs"
+              onChange={(event) => setFieldFilter(event.currentTarget.value)}
+              placeholder="Поиск по полям…"
+              size="compact"
+              value={fieldFilter}
+              wrapperClassName="min-w-28 max-w-52 flex-1"
+            />
+            <ColumnVisibilityPopover
+              items={LOCAL_TABL_COLUMN_ITEMS}
+              onOpenChange={setColumnsOpen}
+              onToggle={toggleColumn}
+              open={columnsOpen}
+              title="Колонки таблицы"
+              triggerAriaLabel={`Колонки (${visibleColumns.length})`}
+              triggerLabel="Колонки"
+              visibleIds={visibleColumns}
+            />
+          </div>
+        </div>
+      ) : null}
+
       {showXml ? (
-        <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+        <div className="min-h-0 flex-1 overflow-auto p-3">
           <pre
             className="overflow-auto rounded-md border border-border/60 bg-code p-2.5 font-mono text-2xs text-foreground"
             data-slot="local-ddic-xml-source"
@@ -286,9 +430,19 @@ export function LocalDdicCard({
           </pre>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-3 pb-3">
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-auto",
+            obj.kind === "TABL" ? "p-0" : "gap-2.5 p-3",
+          )}
+        >
           {obj.kind === "TABL" ? (
-            <LocalTablBody onNavigateDdic={navigateDdic} packageName={packageName} tabl={obj} />
+            <LocalTablBody
+              filter={fieldFilter}
+              onNavigateDdic={navigateDdic}
+              tabl={obj}
+              visibleColumns={visibleColumns}
+            />
           ) : obj.kind === "DTEL" ? (
             <LocalDtelBody dtel={obj} onNavigateDdic={navigateDdic} relatedFiles={relatedFiles} />
           ) : (
@@ -296,13 +450,15 @@ export function LocalDdicCard({
           )}
 
           {nestedTarget ? (
-            <NestedLocalDdicPreview
-              content={nestedTarget.content}
-              filePath={nestedTarget.filePath}
-              onClose={() => setNestedTarget(null)}
-              onNavigateDdic={navigateDdic}
-              relatedFiles={relatedFiles}
-            />
+            <div className={obj.kind === "TABL" ? "p-3 pt-2" : undefined}>
+              <NestedLocalDdicPreview
+                content={nestedTarget.content}
+                filePath={nestedTarget.filePath}
+                onClose={() => setNestedTarget(null)}
+                onNavigateDdic={navigateDdic}
+                relatedFiles={relatedFiles}
+              />
+            </div>
           ) : null}
         </div>
       )}
@@ -312,106 +468,200 @@ export function LocalDdicCard({
 
 function LocalTablBody({
   tabl,
-  packageName,
+  filter = "",
+  visibleColumns = DEFAULT_LOCAL_TABL_COLUMNS,
   onNavigateDdic,
 }: {
   readonly tabl: ParsedLocalDdicTabl;
-  readonly packageName?: string | undefined;
+  readonly filter?: string | undefined;
+  readonly visibleColumns?: readonly LocalTablColumnId[] | undefined;
   readonly onNavigateDdic: (type: LocalDdicKind, name: string) => void;
 }) {
-  const metaParts: string[] = [];
-  if (tabl.tabClass) {
-    metaParts.push(TAB_CLASS_LABELS[tabl.tabClass] ?? tabl.tabClass);
-  }
-  if (tabl.deliveryClass) {
-    metaParts.push(`Класс поставки ${tabl.deliveryClass}`);
-  }
-  if (packageName) {
-    metaParts.push(`Пакет ${packageName}`);
-  }
-  metaParts.push(pluralizeRu(tabl.fieldCount, "поле", "поля", "полей"));
-  if (tabl.keyCount > 0) {
-    metaParts.push(pluralizeRu(tabl.keyCount, "ключ", "ключа", "ключей"));
-  }
+  const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
+  const { widths, getWidth, startResize } = useResizableColumns(DEFAULT_LOCAL_TABL_WIDTHS);
+  const normalizedFilter = filter.trim().toLocaleLowerCase();
+  const fields = useMemo(() => {
+    if (!normalizedFilter) return tabl.fields;
+    return tabl.fields.filter((field) =>
+      `${field.fieldName} ${field.rollName ?? ""} ${field.domainName ?? ""} ${field.dataType ?? ""} ${field.description ?? ""}`
+        .toLocaleLowerCase()
+        .includes(normalizedFilter),
+    );
+  }, [tabl.fields, normalizedFilter]);
+
+  const activeSet = new Set(visibleColumns);
+  const columns = LOCAL_TABL_COLUMN_ITEMS.filter(
+    (item) => item.locked || activeSet.has(item.id as LocalTablColumnId),
+  );
 
   return (
-    <>
-      <div className="flex flex-col gap-0.5">
-        <p className="text-2xs text-muted-foreground" data-slot="local-ddic-meta">
-          {metaParts.join(" · ")}
-        </p>
-        {tabl.description ? <p className="text-foreground text-xs">{tabl.description}</p> : null}
-      </div>
-
-      <div className="overflow-auto rounded-md border border-border/60">
-        <table className="w-full caption-bottom border-collapse text-xs">
-          <thead className="border-border/60 border-b bg-muted/35 text-left text-2xs text-muted-foreground">
-            <tr>
-              <th className="h-7 px-2 font-medium">Ключ</th>
-              <th className="h-7 px-2 font-medium">Поле</th>
-              <th className="h-7 px-2 font-medium">Элемент данных</th>
-              <th className="h-7 px-2 font-medium">Тип</th>
-              <th className="h-7 px-2 text-right font-medium">Длина</th>
-              <th className="h-7 px-2 font-medium">Описание</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tabl.fields.map((field) => (
-              <tr
-                className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/40"
-                key={`${field.fieldName}:${field.precField ?? ""}:${field.rollName ?? ""}`}
+    <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
+      <table className="w-full table-fixed caption-bottom border-collapse text-2xs">
+        <colgroup>
+          {columns.map((column, index) => {
+            const isLast = index === columns.length - 1;
+            const explicitWidth = widths[column.id];
+            const width = isLast && explicitWidth === undefined ? undefined : getWidth(column.id);
+            return <col key={column.id} style={width ? { width: `${width}px` } : undefined} />;
+          })}
+        </colgroup>
+        <thead className="sticky top-0 z-10 border-border/60 border-b bg-muted/55 text-left text-3xs text-muted-foreground backdrop-blur-xs">
+          <tr className="h-7">
+            {columns.map((column) => (
+              <th
+                className={cn(
+                  "relative h-7 whitespace-nowrap px-2.5 align-middle font-medium",
+                  column.id === "key"
+                    ? "text-center"
+                    : column.id === "length" || column.id === "decimals"
+                      ? "text-right"
+                      : undefined,
+                )}
+                key={column.id}
               >
-                <td className="px-2 py-1.5">
-                  {field.isKey ? (
-                    <SapBadge className="font-mono" size="sm" variant="warning">
-                      PK
-                    </SapBadge>
-                  ) : (
-                    <span className="text-muted-foreground">·</span>
-                  )}
-                </td>
-                <td className="px-2 py-1.5 font-medium font-mono text-foreground">
-                  {field.fieldName}
-                </td>
-                <td className="px-2 py-1.5 font-mono">
-                  {field.isInclude && field.precField ? (
-                    <button
-                      aria-label={`TABL ${field.precField}`}
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-info-foreground text-xs underline-offset-2 transition-colors hover:bg-info/10 hover:underline"
-                      data-ddic-link={`TABL:${field.precField}`}
-                      onClick={() => onNavigateDdic("TABL", field.precField!)}
-                      type="button"
-                    >
-                      <span>{field.precField}</span>
-                      <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
-                    </button>
-                  ) : field.rollName ? (
-                    <button
-                      aria-label={`DTEL ${field.rollName}${field.dataType ? ` · ${formatTypeSpec(field.dataType, field.length, field.decimals)}` : ""}`}
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[var(--sap-obj-tabl)] text-xs underline-offset-2 transition-colors hover:bg-muted/70 hover:underline"
-                      data-ddic-link={`DTEL:${field.rollName}`}
-                      onClick={() => onNavigateDdic("DTEL", field.rollName!)}
-                      type="button"
-                    >
-                      <span>{field.rollName}</span>
-                    </button>
-                  ) : (
-                    <span className="text-muted-foreground">-</span>
-                  )}
-                </td>
-                <td className="px-2 py-1.5 font-mono text-muted-foreground">
-                  {field.dataType ?? "-"}
-                </td>
-                <td className="px-2 py-1.5 text-right font-mono text-muted-foreground tabular-nums">
-                  {formatFieldLength(field.length, field.decimals)}
-                </td>
-                <td className="px-2 py-1.5 text-muted-foreground">{field.description ?? "-"}</td>
-              </tr>
+                <span className="block truncate">{column.label}</span>
+                <ColumnResizeHandle
+                  columnLabel={column.label}
+                  onPointerDown={(event) =>
+                    startResize(column.id, event, column.id === "key" ? 44 : 56)
+                  }
+                />
+              </th>
             ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+          </tr>
+        </thead>
+        <tbody>
+          {fields.map((field) => {
+            const rowKey = `${field.fieldName}:${field.precField ?? ""}:${field.rollName ?? ""}`;
+            const active = selectedRowKey === rowKey;
+            return (
+              <tr
+                className={cn(
+                  "h-8 cursor-pointer border-border/50 border-b transition-colors last:border-b-0",
+                  active ? "bg-accent/65 text-foreground" : "hover:bg-muted/40",
+                )}
+                data-state={active ? "selected" : undefined}
+                key={rowKey}
+                onClick={() => setSelectedRowKey((current) => (current === rowKey ? null : rowKey))}
+              >
+                {columns.map((column) => {
+                  const id = column.id as LocalTablColumnId;
+                  switch (id) {
+                    case "fieldName":
+                      return (
+                        <td
+                          className="h-8 truncate whitespace-nowrap px-2.5 py-0 align-middle font-medium font-mono text-foreground"
+                          key={id}
+                        >
+                          {field.fieldName}
+                        </td>
+                      );
+                    case "key":
+                      return (
+                        <td
+                          className="h-8 whitespace-nowrap px-2 py-0 text-center align-middle"
+                          data-key-field={field.isKey ? "true" : undefined}
+                          key={id}
+                        >
+                          {field.isKey ? <SapKeyGlyph className="mx-auto" /> : null}
+                        </td>
+                      );
+                    case "rollName":
+                      return (
+                        <td
+                          className="h-8 truncate whitespace-nowrap px-2.5 py-0 align-middle font-mono"
+                          key={id}
+                        >
+                          {field.isInclude && field.precField ? (
+                            <button
+                              aria-label={`TABL ${field.precField}`}
+                              className="inline-flex h-6 max-w-full items-center gap-1 truncate rounded px-1 font-mono text-2xs text-info-foreground underline-offset-2 transition-colors hover:bg-info/10 hover:underline"
+                              data-ddic-link={`TABL:${field.precField}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onNavigateDdic("TABL", field.precField!);
+                              }}
+                              type="button"
+                            >
+                              <span className="truncate">{field.precField}</span>
+                              <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
+                            </button>
+                          ) : field.rollName ? (
+                            <button
+                              aria-label={`DTEL ${field.rollName}${field.dataType ? ` · ${formatTypeSpec(field.dataType, field.length, field.decimals)}` : ""}`}
+                              className="inline-flex h-6 max-w-full items-center truncate rounded px-1 font-mono text-2xs text-[var(--sap-obj-tabl)] underline-offset-2 transition-colors hover:bg-muted/70 hover:underline"
+                              data-ddic-link={`DTEL:${field.rollName}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onNavigateDdic("DTEL", field.rollName!);
+                              }}
+                              type="button"
+                            >
+                              <span className="truncate">{field.rollName}</span>
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground">-</span>
+                          )}
+                        </td>
+                      );
+                    case "domainName":
+                      return (
+                        <td
+                          className="h-8 truncate whitespace-nowrap px-2.5 py-0 align-middle font-mono text-[var(--sap-obj-intf)]"
+                          key={id}
+                        >
+                          {field.domainName ?? "-"}
+                        </td>
+                      );
+                    case "dataType":
+                      return (
+                        <td
+                          className="h-8 truncate whitespace-nowrap px-2.5 py-0 align-middle font-mono text-muted-foreground"
+                          key={id}
+                        >
+                          {field.dataType ?? "-"}
+                        </td>
+                      );
+                    case "length":
+                      return (
+                        <td
+                          className="h-8 truncate whitespace-nowrap px-2.5 py-0 text-right align-middle font-mono text-muted-foreground tabular-nums"
+                          key={id}
+                        >
+                          {visibleColumns.includes("decimals")
+                            ? (field.length ?? "-")
+                            : formatFieldLength(field.length, field.decimals)}
+                        </td>
+                      );
+                    case "decimals":
+                      return (
+                        <td
+                          className="h-8 truncate whitespace-nowrap px-2.5 py-0 text-right align-middle font-mono text-muted-foreground tabular-nums"
+                          key={id}
+                        >
+                          {field.decimals ?? 0}
+                        </td>
+                      );
+                    case "description":
+                      return (
+                        <td
+                          className="h-8 truncate whitespace-nowrap px-2.5 py-0 align-middle text-muted-foreground"
+                          key={id}
+                        >
+                          {field.description ?? "-"}
+                        </td>
+                      );
+                  }
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {fields.length === 0 ? (
+        <p className="px-3 py-4 text-muted-foreground text-xs">Совпадений нет.</p>
+      ) : null}
+    </div>
   );
 }
 
