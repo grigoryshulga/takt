@@ -168,6 +168,68 @@ describe("table lane", () => {
     expect(merged.snapshot.data?.rows).toHaveLength(1);
   });
 
+  it("initializes default columns when first SE16 query populates an initially empty snapshot", () => {
+    const emptyDocument: TableViewDocument = {
+      viewKind: "table",
+      viewId: "table-t000",
+      tableName: "T000",
+      kind: "table",
+      maxRows: 100,
+    };
+    const t000Fields = [
+      { fieldname: "MANDT", datatype: "CLNT", leng: "3", keyflag: "X", description: "Мандант" },
+      { fieldname: "MTEXT", datatype: "CHAR", leng: "25", keyflag: "", description: "Описание" },
+      { fieldname: "ORT01", datatype: "CHAR", leng: "25", keyflag: "", description: "Город" },
+      { fieldname: "MWAER", datatype: "CUKY", leng: "5", keyflag: "", description: "Валюта" },
+      { fieldname: "ADRNR", datatype: "CHAR", leng: "10", keyflag: "", description: "Адрес" },
+    ];
+    const queryResult: TableViewDocument = {
+      viewKind: "table",
+      tableName: "T000",
+      kind: "table",
+      definition: { fields: t000Fields },
+      data: {
+        fields: ["MANDT", "MTEXT", "ORT01", "MWAER", "ADRNR"],
+        rows: [
+          { MANDT: "000", MTEXT: "SAP AG", ORT01: "Walldorf", MWAER: "EUR", ADRNR: "0000000001" },
+        ],
+      },
+    };
+
+    const mergedWithDataFields = mergeQueryResult(emptyDocument, queryResult, []);
+    expect(mergedWithDataFields.columns).toEqual(["MANDT", "MTEXT", "ORT01", "MWAER", "ADRNR"]);
+
+    const mergedWithDefinitionOnly = mergeQueryResult(
+      emptyDocument,
+      {
+        definition: { fields: t000Fields },
+        data: { rows: [{ MANDT: "000", MTEXT: "SAP AG" }] },
+      },
+      [],
+    );
+    expect(mergedWithDefinitionOnly.columns).toEqual(["MANDT", "MTEXT", "ORT01", "MWAER", "ADRNR"]);
+
+    const mergedWithRowsOnly = mergeQueryResult(
+      emptyDocument,
+      {
+        data: { rows: [{ MANDT: "000", MTEXT: "SAP AG" }] },
+      },
+      [],
+    );
+    expect(mergedWithRowsOnly.columns).toEqual(["MANDT", "MTEXT"]);
+
+    const mergedOnTooLarge = mergeQueryResult(
+      emptyDocument,
+      {
+        tooLarge: true,
+        definition: { fields: t000Fields },
+      },
+      [],
+    );
+    expect(mergedOnTooLarge.snapshot.data).toBeUndefined();
+    expect(mergedOnTooLarge.columns).toEqual(["MANDT", "MTEXT", "ORT01", "MWAER", "ADRNR"]);
+  });
+
   it("renders a structure document without a data mode switch", () => {
     const html = renderToStaticMarkup(
       <SapTablePane

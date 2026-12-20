@@ -5,6 +5,7 @@ import {
   type SapViewSurfacePaneProps,
   type TableViewDocument,
 } from "@sap-ade/ui";
+import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -446,5 +447,158 @@ describe("SapTablePane toolbar Chromium geometry", () => {
     expect(screen.container.querySelector("thead")?.textContent).not.toContain("Домен");
     await userEvent.keyboard("{Escape}");
     expect(document.querySelector('[data-slot="columns-popover-menu"]')).toBeNull();
+  });
+});
+
+describe("SapTablePane SE16 default column initialization", () => {
+  const t000Fields = [
+    { fieldname: "MANDT", datatype: "CLNT", leng: "3", keyflag: "X", description: "Мандант" },
+    { fieldname: "MTEXT", datatype: "CHAR", leng: "25", keyflag: "", description: "Описание" },
+    { fieldname: "ORT01", datatype: "CHAR", leng: "25", keyflag: "", description: "Город" },
+    { fieldname: "MWAER", datatype: "CUKY", leng: "5", keyflag: "", description: "Валюта" },
+    { fieldname: "ADRNR", datatype: "CHAR", leng: "10", keyflag: "", description: "Адрес" },
+  ] as const;
+
+  const emptyT000: TableViewDocument = {
+    viewKind: "table",
+    viewId: "table-t000-empty",
+    tableName: "T000",
+    kind: "table",
+    maxRows: 100,
+  };
+
+  const t000Data = {
+    fields: ["MANDT", "MTEXT", "ORT01", "MWAER", "ADRNR"],
+    rows: [
+      {
+        MANDT: "000",
+        MTEXT: "SAP AG",
+        ORT01: "Walldorf",
+        MWAER: "EUR",
+        ADRNR: "0000000001",
+      },
+    ],
+  };
+
+  function makeT000Client(): SapApiClient {
+    const getHealth: SapApiClient["getHealth"] = () =>
+      Promise.reject(new Error("RPC getHealth is unavailable in SE16 column init test"));
+    const request = ((method: string) => {
+      if (method === "sap.view.queryTable" || method === "sap.table.data") {
+        return Promise.resolve({
+          viewKind: "table",
+          tableName: "T000",
+          kind: "table",
+          definition: { fields: t000Fields },
+          data: t000Data,
+          tooLarge: false,
+        });
+      }
+      return Promise.reject(new Error(`RPC ${method} is unavailable in SE16 column init test`));
+    }) as SapApiClient["request"];
+    return {
+      environmentId: "test",
+      getHealth,
+      request,
+      subscribeEvents: () => () => {},
+    };
+  }
+
+  it("initializes default columns immediately when first Выполнить returns definition and rows", async () => {
+    await using screen = await render(
+      <TooltipProvider>
+        <div className="flex h-[640px] w-[720px] flex-col overflow-hidden bg-background text-foreground">
+          <SapViewSurfacePane
+            client={makeT000Client()}
+            nav={stubNav()}
+            view={{
+              kind: "table",
+              viewKey: "table:T000",
+              title: "T000",
+              document: emptyT000,
+              revision: 1,
+            }}
+            viewKey="table:T000"
+            workspace={testWorkspace}
+            workspaceId={testWorkspace.workspaceId}
+          />
+        </div>
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="columns-popover-trigger"]',
+    );
+    expect(trigger?.getAttribute("aria-label")).toBe("Колонки (0)");
+
+    const executeButton = queryControlByText(screen.container, "Выполнить");
+    await userEvent.click(executeButton);
+
+    await expect.element(screen.container.querySelector<HTMLElement>("tbody tr")!).toBeVisible();
+    expect(trigger?.getAttribute("aria-label")).toBe("Колонки (5)");
+    const headerText = screen.container.querySelector("thead")?.textContent ?? "";
+    for (const col of t000Data.fields) {
+      expect(headerText).toContain(col);
+    }
+    const bodyText = screen.container.querySelector("tbody")?.textContent ?? "";
+    expect(bodyText).toContain("SAP AG");
+    expect(bodyText).toContain("Walldorf");
+  });
+
+  it("initializes columns on async document definition update and preserves user column selection", async () => {
+    function Harness() {
+      const [doc, setDoc] = useState<TableViewDocument>(emptyT000);
+      return (
+        <div className="flex h-[640px] w-[720px] flex-col overflow-hidden bg-background text-foreground">
+          <button
+            onClick={() => setDoc({ ...emptyT000, definition: { fields: t000Fields } })}
+            type="button"
+          >
+            load-definition
+          </button>
+          <SapViewSurfacePane
+            client={makeT000Client()}
+            nav={stubNav()}
+            view={{
+              kind: "table",
+              viewKey: "table:T000",
+              title: "T000",
+              document: doc,
+              revision: 1,
+            }}
+            viewKey="table:T000"
+            workspace={testWorkspace}
+            workspaceId={testWorkspace.workspaceId}
+          />
+        </div>
+      );
+    }
+
+    await using screen = await render(
+      <TooltipProvider>
+        <Harness />
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="columns-popover-trigger"]',
+    );
+    expect(trigger?.getAttribute("aria-label")).toBe("Колонки (0)");
+
+    await userEvent.click(queryControlByText(screen.container, "load-definition"));
+    expect(trigger?.getAttribute("aria-label")).toBe("Колонки (5)");
+
+    // User manually unchecks ORT01
+    await userEvent.click(trigger!);
+    const ortOption = document.querySelector<HTMLElement>('[data-column-option="ORT01"]');
+    expect(ortOption).not.toBeNull();
+    await userEvent.click(ortOption!);
+    await userEvent.keyboard("{Escape}");
+    expect(trigger?.getAttribute("aria-label")).toBe("Колонки (4)");
+
+    // Re-applying definition prop keeps the user's chosen 4 columns
+    await userEvent.click(queryControlByText(screen.container, "load-definition"));
+    expect(trigger?.getAttribute("aria-label")).toBe("Колонки (4)");
+    expect(screen.container.querySelector("thead")?.textContent).not.toContain("ORT01");
   });
 });
