@@ -48,7 +48,7 @@ import {
   setSapBindingsStoreDepsForTests,
   type SapBindingsWsLike,
 } from "./sapBindingsStore";
-import { resetSapAgentDeduplicator } from "./sapChatBridge";
+import { resetSapAgentDeduplicator, dispatchSapActionToAgent } from "./sapChatBridge";
 import {
   createSapNotificationPresenter,
   SAP_HYDRATE_JOBS_LIST_LIMIT,
@@ -958,6 +958,72 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       });
       expect(useSapBugReportStore.getState().byEnvironmentId[envId]?.pendingCount).toBe(1);
       expect(toastAddMock).toHaveBeenCalledTimes(1);
+      const pendingToast = toastAddMock.mock.calls[0]?.[0] as unknown as { title: string };
+      expect(pendingToast.title).toBe("Отчёт об ошибке SAP ADE");
+      expect(pendingToast.title).not.toContain("·");
+
+      // 4. Shared dedup between WS sap.bugReport.updated and RPC-side dispatchSapActionToAgent
+      sendTurn.mockClear();
+      const sharedUpdatedAt = "2026-12-20T11:00:00.000Z";
+      ws.emit({
+        type: "event",
+        topic: "sap.bugReport.updated",
+        payload: {
+          reportId: "rep-dedup-ws-rpc",
+          status: "failed",
+          mode: "consent",
+          threadId: targetThreadId,
+          workspaceId: "ws-bug",
+          error: "not configured",
+          updatedAt: sharedUpdatedAt,
+          agentSignal: "Не удалось отправить отчёт rep-dedup-ws-rpc.",
+          metadata: { taktVersion: "1.4.0", sidecarVersion: "1.4.0", os: "Linux x86_64" },
+        },
+        timestamp: 304,
+      });
+      await dispatchSapActionToAgent(
+        scopeThreadRef(envId, targetThreadId),
+        {
+          kind: "bug_report_decision",
+          reportId: "rep-dedup-ws-rpc",
+          status: "failed",
+          error: "not configured",
+          updatedAt: sharedUpdatedAt,
+          agentSignal: "Не удалось отправить отчёт rep-dedup-ws-rpc.",
+          explicit: true,
+        },
+        {
+          threadShell: {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            status: "idle",
+          },
+          sendTurn: (input) => sendTurn({ environmentId: envId, input }),
+          allowComposerFallback: false,
+        },
+      );
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(1);
+
+      // 5. Retry with new updatedAt delivers exactly once more
+      ws.emit({
+        type: "event",
+        topic: "sap.bugReport.updated",
+        payload: {
+          reportId: "rep-dedup-ws-rpc",
+          status: "failed",
+          mode: "consent",
+          threadId: targetThreadId,
+          workspaceId: "ws-bug",
+          error: "not configured",
+          updatedAt: "2026-12-20T11:00:10.000Z",
+          agentSignal: "Не удалось отправить отчёт rep-dedup-ws-rpc (повтор).",
+          metadata: { taktVersion: "1.4.0", sidecarVersion: "1.4.0", os: "Linux x86_64" },
+        },
+        timestamp: 305,
+      });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(2);
 
       stop();
     } finally {

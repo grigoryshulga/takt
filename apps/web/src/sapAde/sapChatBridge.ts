@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  WORKTREE_COLLISION_DEDUP_WINDOW_MS,
   createSapAgentEventDeduplicator,
   deriveSapAgentActionEventKey,
   formatSapAgentActionMessage,
@@ -95,6 +96,55 @@ export interface DispatchSapActionOptions {
   readonly allowComposerFallback?: boolean | undefined;
 }
 
+const COLLISION_DEDUP_STORAGE_PREFIX = "takt:sap:collision-dedup:";
+
+export function acquireCrossTabCollisionLease(
+  environmentId: string,
+  threadId: string,
+  eventKey: string,
+  ttlMs = WORKTREE_COLLISION_DEDUP_WINDOW_MS,
+): { readonly acquired: boolean; readonly storageKey: string } {
+  const storageKey = `${COLLISION_DEDUP_STORAGE_PREFIX}${environmentId}:${threadId}:${eventKey}`;
+  if (typeof globalThis.localStorage === "undefined") {
+    return { acquired: true, storageKey };
+  }
+  try {
+    const storage = globalThis.localStorage;
+    const now = Date.now();
+    const expiredKeys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (!key || !key.startsWith(COLLISION_DEDUP_STORAGE_PREFIX)) continue;
+      const raw = storage.getItem(key);
+      const expiresAt = raw ? Number(raw) : Number.NaN;
+      if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+        expiredKeys.push(key);
+      }
+    }
+    for (const key of expiredKeys) {
+      storage.removeItem(key);
+    }
+    const existingRaw = storage.getItem(storageKey);
+    const existingExpiresAt = existingRaw ? Number(existingRaw) : Number.NaN;
+    if (Number.isFinite(existingExpiresAt) && existingExpiresAt > now) {
+      return { acquired: false, storageKey };
+    }
+    storage.setItem(storageKey, String(now + ttlMs));
+    return { acquired: true, storageKey };
+  } catch {
+    return { acquired: true, storageKey };
+  }
+}
+
+export function releaseCrossTabCollisionLease(storageKey: string): void {
+  if (typeof globalThis.localStorage === "undefined") return;
+  try {
+    globalThis.localStorage.removeItem(storageKey);
+  } catch {
+    // Ignore storage access failures.
+  }
+}
+
 const defaultSapAgentDeduplicator = createSapAgentEventDeduplicator();
 
 export function resetSapAgentDeduplicator(): void {
@@ -126,6 +176,20 @@ export async function dispatchSapActionToAgent(
   if (!deduplicator.tryAcquire(scopedKey)) {
     return { status: "deduplicated", text, eventKey };
   }
+
+  const crossTabLease =
+    event.kind === "bug_report_decision"
+      ? acquireCrossTabCollisionLease(target.environmentId, target.threadId, eventKey)
+      : null;
+  if (crossTabLease && !crossTabLease.acquired) {
+    deduplicator.complete(scopedKey, true);
+    return { status: "deduplicated", text, eventKey };
+  }
+  const releaseLeaseOnFailure = () => {
+    if (crossTabLease) {
+      releaseCrossTabCollisionLease(crossTabLease.storageKey);
+    }
+  };
 
   const recordAction =
     options.recordAction ??
@@ -176,6 +240,7 @@ export async function dispatchSapActionToAgent(
     if (!allowComposerFallback) {
       rememberAction();
       deduplicator.complete(scopedKey, false);
+      releaseLeaseOnFailure();
       return { status: "context_only", text, eventKey, reason: "thread_not_ready" };
     }
     appendSapTextToComposer(target, text);
@@ -211,6 +276,7 @@ export async function dispatchSapActionToAgent(
       createdAt: new Date().toISOString(),
     });
     if (result._tag === "Failure") {
+      releaseLeaseOnFailure();
       if (!allowComposerFallback) {
         deduplicator.complete(scopedKey, false);
         return {
@@ -240,6 +306,7 @@ export async function dispatchSapActionToAgent(
     deduplicator.complete(scopedKey, true);
     return { status: "sent", text, eventKey, dispatchMode };
   } catch {
+    releaseLeaseOnFailure();
     if (!allowComposerFallback) {
       deduplicator.complete(scopedKey, false);
       return {

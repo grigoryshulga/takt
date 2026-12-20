@@ -192,6 +192,12 @@ export interface SapBugReportListResult {
   readonly reports: readonly BugReportRecord[];
   readonly pendingCount: number;
   readonly config: BugReportingConfig;
+  readonly transportConfigured?: boolean | undefined;
+  readonly transportKind?: string | undefined;
+  readonly transportErrorCode?: BugReportErrorCode | undefined;
+  readonly transportHint?: string | undefined;
+  readonly effectiveGitlabHost?: string | undefined;
+  readonly effectiveGitlabProject?: string | undefined;
 }
 
 export interface SapBugReportEvent {
@@ -215,6 +221,12 @@ export interface SapBugReportEvent {
   readonly hint?: string | undefined;
   readonly reason?: string | undefined;
   readonly agentSignal?: string | undefined;
+  readonly transportConfigured?: boolean | undefined;
+  readonly transportKind?: string | undefined;
+  readonly transportErrorCode?: BugReportErrorCode | undefined;
+  readonly transportHint?: string | undefined;
+  readonly effectiveGitlabHost?: string | undefined;
+  readonly effectiveGitlabProject?: string | undefined;
   readonly createdAt?: string | undefined;
   readonly updatedAt?: string | undefined;
   readonly workspaceId?: string | undefined;

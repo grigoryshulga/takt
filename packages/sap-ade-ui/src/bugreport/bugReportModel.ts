@@ -113,12 +113,27 @@ export function formatBugReportIssueLabel(
 }
 
 const REDACTION_LABELS: Readonly<Record<string, string>> = {
+  // Go sidecar canonical redaction categories
+  pem_private_key: "приватные ключи PEM",
+  diff: "фрагменты diff",
+  abap_source: "исходный код ABAP",
+  table_dump: "дампы таблиц",
+  credentials: "учётные данные",
+  token: "токены",
+  secret: "секреты и пароли",
+  email: "адреса email",
+  local_path: "локальные пути",
+  url: "внутренние URL",
+  sap_client: "манданты SAP",
+  ipv4: "IPv4-адреса",
+  ipv6: "IPv6-адреса",
+  sap_transport: "номера запросов STMS",
+  sap_system: "идентификаторы систем SAP",
+  // Legacy aliases kept for backwards compatibility
   secrets: "токены и пароли",
   tokens: "токены",
   passwords: "пароли",
-  credentials: "учётные данные",
   sap_data: "бизнес-данные SAP",
-  sap_client: "манданты SAP",
   urls: "внутренние URL",
   emails: "адреса email",
   paths: "локальные пути",
@@ -150,6 +165,26 @@ export function formatBugReportRedactionsSummary(
   return `${capitalized} удалены`;
 }
 
+export const BUG_REPORT_NOT_CONFIGURED_MESSAGE =
+  "Получатель отчётов об ошибках не настроен. Укажите хост и проект GitLab в разделе «Настройки → SAP ADE → Отчётность об ошибках».";
+
+export function isBugReportSettingsErrorCode(code?: BugReportRecord["errorCode"]): boolean {
+  return (
+    code === "not_configured" ||
+    code === "glab_not_authenticated" ||
+    code === "project_inaccessible" ||
+    code === "glab_not_installed"
+  );
+}
+
+export function normalizeBugReportNotConfiguredHint(hint?: string | null): string {
+  const trimmed = hint?.trim();
+  if (!trimmed || /settings\s*(?:→|->)\s*bug\s*reporting/i.test(trimmed)) {
+    return BUG_REPORT_NOT_CONFIGURED_MESSAGE;
+  }
+  return trimmed;
+}
+
 export interface BugReportFailureView {
   readonly prefix: string;
   readonly command?: string | undefined;
@@ -177,8 +212,7 @@ export function describeBugReportFailure(
       };
     case "not_configured":
       return {
-        prefix:
-          record.hint ?? record.error ?? "Не указаны хост или проект GitLab в настройках SAP ADE.",
+        prefix: normalizeBugReportNotConfiguredHint(record.hint),
       };
     case "project_inaccessible":
       return {

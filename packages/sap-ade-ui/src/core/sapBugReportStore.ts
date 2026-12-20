@@ -121,16 +121,18 @@ export function parseSapBugReportEvent(
     ? payload.redactionsApplied.filter((item): item is string => typeof item === "string")
     : undefined;
   const rawErrorCode = payload.errorCode;
-  const errorCode: BugReportErrorCode | undefined =
-    rawErrorCode === "not_configured" ||
-    rawErrorCode === "glab_not_installed" ||
-    rawErrorCode === "glab_not_authenticated" ||
-    rawErrorCode === "project_inaccessible" ||
-    rawErrorCode === "network_error" ||
-    rawErrorCode === "timeout" ||
-    rawErrorCode === "rate_limited"
-      ? rawErrorCode
+  const parseErrorCode = (value: unknown): BugReportErrorCode | undefined =>
+    value === "not_configured" ||
+    value === "glab_not_installed" ||
+    value === "glab_not_authenticated" ||
+    value === "project_inaccessible" ||
+    value === "network_error" ||
+    value === "timeout" ||
+    value === "rate_limited"
+      ? value
       : undefined;
+  const errorCode = parseErrorCode(rawErrorCode);
+  const transportErrorCode = parseErrorCode(payload.transportErrorCode);
 
   const fingerprint = asNonEmptyString(payload.fingerprint);
   const title = asNonEmptyString(payload.title);
@@ -142,6 +144,10 @@ export function parseSapBugReportEvent(
   const hint = asNonEmptyString(payload.hint);
   const reason = asNonEmptyString(payload.reason);
   const agentSignal = asNonEmptyString(payload.agentSignal);
+  const transportKind = asNonEmptyString(payload.transportKind);
+  const transportHint = asNonEmptyString(payload.transportHint);
+  const effectiveGitlabHost = asNonEmptyString(payload.effectiveGitlabHost);
+  const effectiveGitlabProject = asNonEmptyString(payload.effectiveGitlabProject);
   const createdAt = asNonEmptyString(payload.createdAt);
   const updatedAt = asNonEmptyString(payload.updatedAt);
   const workspaceId = asNonEmptyString(payload.workspaceId);
@@ -168,6 +174,14 @@ export function parseSapBugReportEvent(
     ...(hint ? { hint } : {}),
     ...(reason ? { reason } : {}),
     ...(agentSignal ? { agentSignal } : {}),
+    ...(typeof payload.transportConfigured === "boolean"
+      ? { transportConfigured: payload.transportConfigured }
+      : {}),
+    ...(transportKind ? { transportKind } : {}),
+    ...(transportErrorCode ? { transportErrorCode } : {}),
+    ...(transportHint ? { transportHint } : {}),
+    ...(effectiveGitlabHost ? { effectiveGitlabHost } : {}),
+    ...(effectiveGitlabProject ? { effectiveGitlabProject } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(updatedAt ? { updatedAt } : {}),
     ...(workspaceId ? { workspaceId } : {}),
@@ -180,8 +194,41 @@ export interface EnvironmentBugReportsState {
   readonly reportOrder: readonly string[];
   readonly pendingCount: number;
   readonly config: BugReportingConfig;
+  readonly transportConfigured?: boolean | undefined;
+  readonly transportKind?: string | undefined;
+  readonly transportErrorCode?: BugReportErrorCode | undefined;
+  readonly transportHint?: string | undefined;
+  readonly effectiveGitlabHost?: string | undefined;
+  readonly effectiveGitlabProject?: string | undefined;
   readonly dismissedIds: Readonly<Record<string, true>>;
   readonly hydrated: boolean;
+}
+
+export function isBugReportTransportConfigured(
+  config: BugReportingConfig,
+  explicitConfigured?: boolean | undefined,
+): boolean {
+  if (typeof explicitConfigured === "boolean") return explicitConfigured;
+  return Boolean(
+    (config.gitlabHost?.trim() && config.gitlabProject?.trim()) || config.endpointUrl?.trim(),
+  );
+}
+
+let bugReportSettingsOpener: (() => void) | null = null;
+
+export function registerBugReportSettingsOpener(opener: (() => void) | null): () => void {
+  bugReportSettingsOpener = opener;
+  return () => {
+    if (bugReportSettingsOpener === opener) {
+      bugReportSettingsOpener = null;
+    }
+  };
+}
+
+export function openBugReportSettings(): boolean {
+  if (!bugReportSettingsOpener) return false;
+  bugReportSettingsOpener();
+  return true;
 }
 
 export const EMPTY_BUG_REPORT_CONFIG: BugReportingConfig = {
@@ -370,6 +417,11 @@ export function createSapBugReportStore() {
           reportsById[report.reportId] = report;
           reportOrder.push(report.reportId);
         }
+        const nextConfig = result.config ?? prev.config;
+        const nextTransportConfigured = isBugReportTransportConfigured(
+          nextConfig,
+          result.transportConfigured,
+        );
         return {
           byEnvironmentId: {
             ...state.byEnvironmentId,
@@ -381,7 +433,13 @@ export function createSapBugReportStore() {
                 typeof result.pendingCount === "number"
                   ? result.pendingCount
                   : countPending(reportsById),
-              config: result.config ?? prev.config,
+              config: nextConfig,
+              transportConfigured: nextTransportConfigured,
+              transportKind: result.transportKind,
+              transportErrorCode: result.transportErrorCode,
+              transportHint: result.transportHint,
+              effectiveGitlabHost: result.effectiveGitlabHost,
+              effectiveGitlabProject: result.effectiveGitlabProject,
               hydrated: true,
             },
           },
@@ -410,6 +468,26 @@ export function createSapBugReportStore() {
               reportsById,
               reportOrder,
               pendingCount: countPending(reportsById),
+              ...(event.transportConfigured !== undefined
+                ? { transportConfigured: event.transportConfigured }
+                : {}),
+              ...(event.transportKind !== undefined ? { transportKind: event.transportKind } : {}),
+              ...(event.transportErrorCode !== undefined
+                ? { transportErrorCode: event.transportErrorCode }
+                : event.transportConfigured === true
+                  ? { transportErrorCode: undefined }
+                  : {}),
+              ...(event.transportHint !== undefined
+                ? { transportHint: event.transportHint }
+                : event.transportConfigured === true
+                  ? { transportHint: undefined }
+                  : {}),
+              ...(event.effectiveGitlabHost !== undefined
+                ? { effectiveGitlabHost: event.effectiveGitlabHost }
+                : {}),
+              ...(event.effectiveGitlabProject !== undefined
+                ? { effectiveGitlabProject: event.effectiveGitlabProject }
+                : {}),
             },
           },
         };
@@ -476,12 +554,19 @@ export function createSapBugReportStore() {
     setConfig: (environmentId, config) => {
       set((state) => {
         const current = state.byEnvironmentId[environmentId] ?? EMPTY_ENVIRONMENT_BUG_REPORTS;
+        const transportConfigured = isBugReportTransportConfigured(config);
         return {
           byEnvironmentId: {
             ...state.byEnvironmentId,
             [environmentId]: {
               ...current,
               config,
+              transportConfigured,
+              effectiveGitlabHost: config.gitlabHost?.trim() || undefined,
+              effectiveGitlabProject: config.gitlabProject?.trim() || undefined,
+              ...(transportConfigured
+                ? { transportErrorCode: undefined, transportHint: undefined }
+                : {}),
             },
           },
         };
