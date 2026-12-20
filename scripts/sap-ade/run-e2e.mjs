@@ -15,6 +15,7 @@ const SCRIPTS_DIR = NodePath.join(REPO_ROOT, "scripts");
 const DEFAULT_MAX_WORKERS = 3;
 const LOW_CPU_MAX_WORKERS = 2;
 const LOW_CPU_CORE_THRESHOLD = 3;
+const SHARDED_MAX_WORKERS = 1;
 
 export function buildMissingSidecarMessage(
   sidecarPath,
@@ -95,6 +96,7 @@ export function buildSapAdeE2eArgs(
 
   let hasTarget = false;
   let hasWorkers = false;
+  let hasShard = false;
   let hasVideo = false;
   let hasTrace = false;
   const positionalSpecs = [];
@@ -108,6 +110,7 @@ export function buildSapAdeE2eArgs(
 
     if (arg === "--target" || arg.startsWith("--target=")) hasTarget = true;
     if (arg === "--workers" || arg === "-j" || arg.startsWith("--workers=")) hasWorkers = true;
+    if (arg === "--shard" || arg.startsWith("--shard=")) hasShard = true;
     if (arg === "--video" || arg.startsWith("--video=")) hasVideo = true;
     if (arg === "--trace" || arg.startsWith("--trace=")) hasTrace = true;
 
@@ -128,8 +131,11 @@ export function buildSapAdeE2eArgs(
   const hasExplicitSpecs = positionalSpecs.length > 0;
   const selectedSpecs = hasExplicitSpecs ? positionalSpecs : [...discoveredSpecs];
   const envWorkers = parsePositiveInt(env.SAP_ADE_E2E_WORKERS);
-  const maxDefaultWorkers =
-    availableParallelism <= LOW_CPU_CORE_THRESHOLD ? LOW_CPU_MAX_WORKERS : DEFAULT_MAX_WORKERS;
+  const maxDefaultWorkers = hasShard
+    ? SHARDED_MAX_WORKERS
+    : availableParallelism <= LOW_CPU_CORE_THRESHOLD
+      ? LOW_CPU_MAX_WORKERS
+      : DEFAULT_MAX_WORKERS;
   const defaultWorkers =
     envWorkers ?? Math.max(1, Math.min(selectedSpecs.length, maxDefaultWorkers));
 
