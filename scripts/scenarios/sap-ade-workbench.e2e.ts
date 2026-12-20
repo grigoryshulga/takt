@@ -16,7 +16,7 @@ import { startSapMockServer } from "./sap-ade-mock-server.ts";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "SAP ADE workbench: Settings UI, auto-attach worktree, transports, and approvals",
+  "SAP ADE workbench: Settings UI, thread profile binding, objects, and transports",
   WEB,
   async ({ t3, app, browser, screen }) => {
     await assertGoSidecarEngine();
@@ -26,6 +26,7 @@ test(
     const { openSapPanel } = createSapUiHelpers(browser, screen);
     let savedThreadId: string | undefined;
     let savedWorkspaceId: string | undefined;
+    let savedTransportBound = false;
 
     let testFailed = false;
     try {
@@ -83,61 +84,47 @@ test(
       await expect(screen.getByText(sapMock.label, { exact: true }).first()).toBeVisible();
       expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
 
-      // 2. Bind profile to the project and confirm autoAttachWorktrees turns on.
-      await t3.open("/settings/projects");
-      const projectBtn = screen.getByRole("button", /^sap-orders-workbench\b/);
-      await expect(projectBtn).toBeVisible({ timeout: 45_000 });
-      await projectBtn.tap();
-      const sapSection = browser.locator("#project-sap-ade");
-      await expect(sapSection).toBeVisible();
-
-      const repoSwitch = browser.locator('#project-sap-ade [aria-label="SAP-репозиторий"]');
-      await repoSwitch.tap();
-
-      const profileTrigger = browser.locator(
-        '#project-sap-ade [aria-label="Профиль SAP по умолчанию"]',
-      );
-      await expect(profileTrigger).toBeVisible();
-      await profileTrigger.tap();
-      await screen.getByRole("option", new RegExp(sapMock.label)).tap();
-
-      const autoAttachSwitch = browser.locator(
-        '#project-sap-ade [aria-label="Автоматически привязывать новые worktree"]',
-      );
-      await expect(autoAttachSwitch).toBeVisible();
-      await expect(autoAttachSwitch).toHaveAttribute("aria-checked", "true");
-
-      // 3. Create a worktree thread -> automatic worktree attachment happens via autoAttachWorktrees.
+      // 2. Create a worktree thread and bind the SAP profile strictly at thread scope.
       const thread = await createWorktreeThread(projectPath, "Orders SAP Workbench");
       savedThreadId = thread.threadId;
       savedWorkspaceId = thread.worktreePath;
       await t3.open(thread);
 
-      let workspaceId = "";
-      await expect
-        .poll(
-          async () => {
-            const bindingsSummary =
-              await sapRpc<
-                Readonly<
-                  Record<string, { readonly workspaceId: string; readonly worktreePath: string }>
-                >
-              >("sap.bindings.summary");
-            const boundWorkspace =
-              bindingsSummary[thread.worktreePath] ??
-              Object.values(bindingsSummary).find(
-                (entry) => entry.worktreePath === thread.worktreePath,
-              );
-            workspaceId = boundWorkspace?.workspaceId ?? "";
-            return workspaceId.length > 0;
-          },
-          { timeout: 60_000 },
-        )
-        .toBe(true);
+      const threadProfileTrigger = browser.locator('[data-slot="sap-profile-trigger"]');
+      await expect(threadProfileTrigger).toBeVisible({ timeout: 30_000 });
+      await threadProfileTrigger.tap();
+      const threadProfileMenu = browser.locator('[data-slot="sap-profile-menu"]');
+      await expect(threadProfileMenu).toBeVisible();
+      await browser
+        .locator('[data-slot="sap-profile-menu"] [data-slot="sap-profile-option"]')
+        .filter({ hasText: sapMock.label })
+        .tap();
+      await expect(threadProfileTrigger).toContainText(sapMock.label, { timeout: 30_000 });
+
+      const context = await sapRpc<{
+        readonly workspace?: { readonly id?: string; readonly workspaceId?: string };
+        readonly workspaceId?: string;
+      }>(
+        "sap.context",
+        { workspaceId: thread.worktreePath },
+        {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: thread.worktreePath,
+          threadId: thread.threadId,
+        },
+      );
+      const workspaceId =
+        context.workspace?.id ??
+        context.workspace?.workspaceId ??
+        context.workspaceId ??
+        thread.worktreePath;
+      savedWorkspaceId = workspaceId;
+
       await expect(browser.locator('[data-testid="sap-sidebar-badge"]')).toHaveCount(0);
       await openSapPanel();
 
-      // Worktree must be auto-attached without manual attach UI and show the 2-tab SAP header.
+      // Thread must show the 2-tab SAP header without manual worktree attach UI.
       const sapTabs = browser.locator('[aria-label="Разделы SAP"]');
       await expect(sapTabs).toBeVisible({ timeout: 30_000 });
       await expect(sapTabs.getByRole("tab", /Объекты/)).toBeVisible();
@@ -158,6 +145,7 @@ test(
           threadId: thread.threadId,
         },
       );
+      savedTransportBound = true;
 
       // Modify src/zcl_order_service.clas.abap in the thread worktree so Objects surfaces it as a changed object.
       NodeFS.writeFileSync(
@@ -197,6 +185,24 @@ test(
       throw error;
     } finally {
       try {
+        if (savedTransportBound && savedWorkspaceId && savedThreadId) {
+          await sapRpc(
+            "sap.unbindTransport",
+            { workspaceId: savedWorkspaceId, number: sapMock.primaryTransport },
+            {
+              surface: "panel",
+              contributionId: "sap",
+              workspaceId: savedWorkspaceId,
+              threadId: savedThreadId,
+            },
+          ).catch((unbindError) => {
+            const message =
+              unbindError instanceof Error ? unbindError.message : String(unbindError ?? "");
+            if (!testFailed && !/not_found|not found|не привязан/i.test(message)) {
+              throw unbindError;
+            }
+          });
+        }
         await cleanupSapProfile(sapRpc, {
           label: sapMock.label,
           threadId: savedThreadId,
