@@ -79,6 +79,10 @@
       "types": "./src/server/managedProvider.ts",
       "import": "./src/server/managedProvider.ts"
     },
+    "./server/mcpApps": {
+      "types": "./src/server/mcpApps.ts",
+      "import": "./src/server/mcpApps.ts"
+    },
     "./server/McpProviderSessions": {
       "types": "./src/server/McpProviderSessions.ts",
       "import": "./src/server/McpProviderSessions.ts"

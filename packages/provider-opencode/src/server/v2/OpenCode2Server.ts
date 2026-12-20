@@ -65,6 +65,13 @@ const serverEnvironment = (
 ): NodeJS.ProcessEnv => {
   const { OPENCODE_SERVER_PASSWORD: _inherited, ...rest } = environment;
   const env: NodeJS.ProcessEnv = { ...rest, OPENCODE_PASSWORD: Redacted.value(password) };
+  const existingFlags = rest.OPENCODE_FLAGS?.trim() ?? "";
+  env.OPENCODE_FLAGS =
+    existingFlags.length === 0
+      ? "mcp_apps"
+      : existingFlags.split(",").at(-1)?.trim() === "mcp_apps"
+        ? existingFlags
+        : `${existingFlags},mcp_apps`;
   // OpenCode 2.3.1+ precomputes by default. When enabled, leave its own config
   // (including explicit opt-outs) alone. Never replace unrecognized inline config.
   if (disableBackgroundCompaction) {

@@ -62,6 +62,7 @@ import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -82,6 +83,7 @@ import {
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
@@ -116,6 +118,7 @@ import {
   openCodeToolTurnItem,
   stripOpenCodeReturnedSentMessage,
 } from "../toolItems.ts";
+import { makeOpenCode2McpApps } from "./mcpApps.ts";
 
 const NativeGoal = Schema.NullOr(
   Schema.Struct({
@@ -202,6 +205,7 @@ interface ActiveTurn {
   // Reconnects replay finished tools, so each nested html_render / send_to_user takes its record only once.
   readonly takenPages: Set<string>;
   readonly takenSentMessages: Map<string, string | null>;
+  readonly takenMcpApps: Set<string>;
   heldEnd: TurnTerminal | undefined;
   awaitingStart: boolean;
   /** Scope child tool IDs because model-generated IDs can repeat parent IDs. */
@@ -811,6 +815,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -861,6 +866,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     let client = connection.client;
     const sessionScope = yield* Effect.scope;
     const platform = yield* HostProcess.Platform;
+    const hostEnvironment = yield* HostProcess.Environment;
+    const resolveExecutable = yield* SpawnExecutableResolution;
     const directoryKey = (directory: string) => {
       const normalized =
         platform === "win32" ? directory.replaceAll("\\", "/").toLowerCase() : directory;
@@ -982,6 +989,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (sessionId == null) return effect;
         return sessionGates.withLock(sessionId, effect);
       };
+    const mcpAppsHandle = yield* makeOpenCode2McpApps({
+      sessionScope,
+      driver,
+      fileSystem,
+      attachmentsDir: host.paths.attachmentsDir,
+      services: {
+        mcpSessions,
+        childProcessSpawner,
+        resolveExecutable,
+        hostPlatform: platform,
+        hostEnvironment,
+      },
+      getCwd: (appThreadId) =>
+        [...threads.values()].find((state) => state.providerThread.appThreadId === appThreadId)
+          ?.directory ??
+        input.runtimePolicy.cwd ??
+        host.paths.cwd,
+      getProcessEnvironment: () => hostEnvironment,
+      userMcpPrefixFor,
+    });
     const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
       Queue.offer(events, event).pipe(Effect.asVoid);
     const settleSteer = (state: ThreadState, turn: ActiveTurn, id: string) => {
@@ -1512,6 +1539,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly output: string | undefined;
         readonly nativeTaskId?: string;
         readonly metadata: unknown;
+        readonly content?: ReadonlyArray<unknown>;
         readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }>;
       },
     ) {
@@ -1636,8 +1664,52 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : undefined,
         },
       );
-      yield* emit({ type: "turn_item.updated", driver, turnItem });
+      const mcpProviderThread =
+        state.providerThread.appThreadId === mcpOwnerThreadId
+          ? state.providerThread
+          : { ...state.providerThread, appThreadId: mcpOwnerThreadId };
+      const emittedTurnItem = yield* mcpAppsHandle.captureDirectTurnItem({
+        turnItem,
+        providerThread: mcpProviderThread,
+        ownerThreadId: mcpOwnerThreadId,
+        threadId: turn.input.threadId,
+        toolName: tool.name,
+        input: tool.input,
+        output: result?.output,
+        content: result?.content,
+        metadata: result?.metadata,
+      });
+      yield* emit({ type: "turn_item.updated", driver, turnItem: emittedTurnItem });
       if (status === "running" || mcpServerName === undefined) return;
+      if (settled === "completed" && tool.name === "execute") {
+        const nestedApps = yield* mcpAppsHandle.captureCodeMode({
+          providerThread: mcpProviderThread,
+          ownerThreadId: mcpOwnerThreadId,
+          threadId: turn.input.threadId,
+          nativeId,
+          output: result?.output,
+          content: result?.content,
+          metadata: result?.metadata,
+          isIndexTaken: (index) => turn.takenMcpApps.has(`${nativeId}:mcpApp:${index}`),
+        });
+        for (const app of nestedApps) {
+          const itemId = `${nativeId}:mcpApp:${app.index}`;
+          if (turn.takenMcpApps.has(itemId)) continue;
+          turn.takenMcpApps.add(itemId);
+          yield* emitNode(state, turn, itemId, "tool_call", "completed", startedAt, updatedAt);
+          yield* emit({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...itemBase(state, turn, itemId, "completed", startedAt, updatedAt, updatedAt),
+              type: "dynamic_tool",
+              toolName: app.toolName,
+              input: app.input,
+              output: app.output,
+            },
+          });
+        }
+      }
       // A script that returns the reference already renders through its own item.
       const returnedPage =
         turnItem.type === "dynamic_tool" ? htmlRenderFromToolItem(turnItem) : undefined;
@@ -1849,6 +1921,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       settledInbox: new Set(),
       takenPages: new Set(),
       takenSentMessages: new Map(),
+      takenMcpApps: new Set(),
       heldEnd: undefined,
       awaitingStart: options.awaitingStart,
       scope: options.scope,
@@ -3217,6 +3290,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* emitTool(state, turn, event.data.id, "completed", {
             output,
             files: event.data.content.flatMap((part) => (part.type === "file" ? [part] : [])),
+            content: event.data.content,
             metadata: event.data.metadata,
           });
           if (
@@ -4020,6 +4094,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   files: part.state.content.flatMap((content) =>
                     content.type === "file" ? [content] : [],
                   ),
+                  content: part.state.content,
                   metadata: part.state.metadata,
                 });
                 if (
@@ -5407,6 +5482,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       get providerSession() {
         return session;
       },
+      mcpApps: mcpAppsHandle.mcpApps,
       events: Stream.fromQueue(events),
       // Idle release must wait for background children and held wakes after parent settlement.
       hasPendingBackgroundWork: Effect.sync(() => [...threads.values()].some(owesWork)),
