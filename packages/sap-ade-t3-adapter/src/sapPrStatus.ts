@@ -1,0 +1,446 @@
+import type { SapBackgroundJob, SapPullRequest } from "@sap-ade/core/ports";
+
+export interface SapPrStatusError {
+  readonly code: string;
+  readonly message: string;
+  readonly action: string;
+  readonly sourceCode?: string | undefined;
+}
+
+export interface SapPrStatusBinding {
+  readonly threadId?: string | undefined;
+  readonly version?: number | undefined;
+  readonly profileId: string;
+  readonly source?: string | undefined;
+  readonly mode?: string | undefined;
+  readonly mixed?: boolean | undefined;
+  readonly diagnostic?: string | undefined;
+  readonly system: string | null;
+  readonly environment: string | null;
+  readonly readOnly: boolean;
+}
+
+export type SapPrGeneralCommentAnswerState = "answered" | "unanswered" | "unknown";
+
+export const sapPrRecovery = "Create a new SAP PR with sap_pr_commit and createNew: true.";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const asNonEmptyString = (value: unknown): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+
+const asNumber = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+interface NormalizedCheckEntry {
+  readonly kind: string;
+  readonly status: string;
+  readonly commitOid: string | null;
+  readonly blocking: boolean;
+  readonly summary: string | null;
+  readonly reason: string | null;
+  readonly updatedAt: string | null;
+  readonly details: Record<string, unknown> | null;
+}
+
+const normalizeCheckEntry = (raw: unknown): NormalizedCheckEntry | null => {
+  if (!isRecord(raw)) return null;
+  const kind =
+    asNonEmptyString(raw.kind) ?? asNonEmptyString(raw.id) ?? asNonEmptyString(raw.name) ?? "check";
+  const rawStatus = asNonEmptyString(raw.status) ?? asNonEmptyString(raw.conclusion) ?? "pending";
+  const status =
+    rawStatus === "warning" ? "neutral" : rawStatus === "running" ? "pending" : rawStatus;
+  const blocking =
+    typeof raw.blocking === "boolean"
+      ? raw.blocking
+      : typeof raw.required === "boolean"
+        ? raw.required
+        : false;
+  const summary =
+    asNonEmptyString(raw.summary) ??
+    asNonEmptyString(raw.description) ??
+    asNonEmptyString(raw.log) ??
+    null;
+  const reason = asNonEmptyString(raw.reason) ?? asNonEmptyString(raw.errorCode) ?? null;
+  const commitOid = asNonEmptyString(raw.commitOid) ?? asNonEmptyString(raw.headCommitOid) ?? null;
+  const updatedAt = asNonEmptyString(raw.updatedAt) ?? asNonEmptyString(raw.finishedAt) ?? null;
+  const details = isRecord(raw.details) ? raw.details : null;
+  return { kind, status, commitOid, blocking, summary, reason, updatedAt, details };
+};
+
+const normalizeAtcSummary = (
+  atcCheck: NormalizedCheckEntry | undefined,
+  fallbackAtcGateMode: string | null,
+) => {
+  const details = atcCheck?.details ?? null;
+  const rawPriorities = details && isRecord(details.priorities) ? details.priorities : null;
+  const p1 = rawPriorities ? asNumber(rawPriorities.p1) : null;
+  const p2 = rawPriorities ? asNumber(rawPriorities.p2) : null;
+  const p3 = rawPriorities ? asNumber(rawPriorities.p3) : null;
+  const hasPriorities = p1 !== null || p2 !== null || p3 !== null;
+  const savedMode = details ? asNonEmptyString(details.atcGateMode ?? details.mode) : null;
+  return {
+    atcGateMode: savedMode ?? fallbackAtcGateMode ?? null,
+    threshold: details ? asNonEmptyString(details.threshold) : null,
+    action: details ? asNonEmptyString(details.action) : null,
+    variant: details ? asNonEmptyString(details.variant) : null,
+    priorities: hasPriorities ? { p1, p2, p3 } : null,
+    verdict: details ? asNonEmptyString(details.verdict) : (atcCheck?.status ?? null),
+    policySource:
+      savedMode !== null ? "check" : fallbackAtcGateMode !== null ? "settings" : "unknown",
+  };
+};
+
+const isAtcCheck = (check: NormalizedCheckEntry): boolean =>
+  check.kind === "atc" || check.kind === "atc_gate" || check.kind.toLowerCase().includes("atc");
+
+const hasRecordedWritesOf = (
+  pr: SapPullRequest,
+  jobs: readonly SapBackgroundJob[],
+): boolean | null => {
+  const reconcile = pr.reconcileReport ?? pr.lastReconcile;
+  if (reconcile !== undefined) {
+    if (typeof reconcile.recordedSteps === "number") {
+      return reconcile.recordedSteps > 0;
+    }
+    if (Array.isArray(reconcile.recordedSteps)) {
+      return reconcile.recordedSteps.length > 0;
+    }
+  }
+  const lastMerge = pr.lastMergeJob ?? pr.mergeJob;
+  if (typeof lastMerge?.completedSteps === "number") {
+    return lastMerge.completedSteps > 0;
+  }
+  const mergeJob = jobs.find((job) => job.kind === "pr_merge");
+  if (mergeJob !== undefined && typeof mergeJob.completedSteps === "number") {
+    return mergeJob.completedSteps > 0;
+  }
+  if (pr.state === "merged") return true;
+  if (pr.state === "open" || pr.state === "closed") return false;
+  return null;
+};
+
+const normalizeGeneralComments = (pr: SapPullRequest | null) => {
+  const rawComments = (pr?.comments ?? []).filter((comment) => comment.kind === "issue-comment");
+  const repliedIds = new Set<string>();
+  for (const comment of rawComments) {
+    const raw = comment as unknown as Record<string, unknown>;
+    const parentId = asNonEmptyString(raw.replyToCommentId);
+    if (parentId !== null) {
+      repliedIds.add(parentId);
+    }
+  }
+  return rawComments.map((comment) => {
+    const raw = comment as unknown as Record<string, unknown>;
+    const hasReplyKey = Object.hasOwn(raw, "replyToCommentId");
+    const linkKnown = hasReplyKey || raw.linkKnown === true;
+    const replyToCommentId = hasReplyKey ? asNonEmptyString(raw.replyToCommentId) : undefined;
+    const answerState: SapPrGeneralCommentAnswerState = repliedIds.has(comment.id)
+      ? "answered"
+      : linkKnown
+        ? "unanswered"
+        : "unknown";
+    return {
+      id: comment.id,
+      text: comment.body ?? "",
+      ...(hasReplyKey ? { replyToCommentId: replyToCommentId ?? null } : {}),
+      answerState,
+    };
+  });
+};
+
+const normalizeJobs = (pr: SapPullRequest | null, jobs: readonly SapBackgroundJob[]) => {
+  const normalized = jobs.map((job) => {
+    const raw = job as unknown as Record<string, unknown>;
+    return {
+      jobId: job.id,
+      kind: job.kind,
+      state: job.state,
+      phase: asNonEmptyString(job.phase),
+      completedSteps: asNumber(job.completedSteps),
+      totalSteps: asNumber(job.totalSteps),
+      stepStates: job.stepStates ?? null,
+      resumeAttempt: asNumber(job.resumeAttempt),
+      errorCode: asNonEmptyString(job.errorCode),
+      errorMessage: asNonEmptyString(job.errorMessage),
+      reconcileReport: isRecord(raw.reconcileReport) ? raw.reconcileReport : null,
+    };
+  });
+  if (normalized.length > 0 || pr === null) return normalized;
+  const fallback = pr.lastMergeJob ?? pr.mergeJob;
+  if (!fallback) return [];
+  return [
+    {
+      jobId: fallback.jobId,
+      kind: "pr_merge",
+      state: fallback.state,
+      phase: fallback.phase ?? null,
+      completedSteps: fallback.completedSteps ?? null,
+      totalSteps: fallback.totalSteps ?? null,
+      stepStates: null,
+      resumeAttempt: fallback.resumeAttempt ?? null,
+      errorCode: fallback.errorCode ?? null,
+      errorMessage: fallback.errorMessage ?? null,
+      reconcileReport: pr.reconcileReport ?? pr.lastReconcile ?? null,
+    },
+  ];
+};
+
+const extractHeadSteps = (pr: SapPullRequest | null): readonly unknown[] | null => {
+  if (pr === null) return null;
+  const rawPr = pr as unknown as Record<string, unknown>;
+  if (Array.isArray(rawPr.steps)) return rawPr.steps;
+  const commits = pr.commits ?? [];
+  if (commits.length === 0) return [];
+  const head =
+    (pr.headCommitOid ? commits.find((commit) => commit.oid === pr.headCommitOid) : undefined) ??
+    commits.at(-1);
+  if (!head) return [];
+  return Array.isArray(head.steps) ? head.steps : null;
+};
+
+const extractChangedPaths = (pr: SapPullRequest | null): readonly string[] => {
+  if (pr === null) return [];
+  const rawPr = pr as unknown as Record<string, unknown>;
+  if (Array.isArray(rawPr.changedPaths)) {
+    return rawPr.changedPaths.filter((entry): entry is string => typeof entry === "string");
+  }
+  const paths = new Set<string>();
+  for (const commit of pr.commits ?? []) {
+    const rawCommit = commit as unknown as Record<string, unknown>;
+    if (Array.isArray(rawCommit.changedPaths)) {
+      for (const path of rawCommit.changedPaths) {
+        if (typeof path === "string" && path.length > 0) paths.add(path);
+      }
+    }
+    if (Array.isArray(commit.steps)) {
+      for (const step of commit.steps) {
+        if (isRecord(step) && typeof step.path === "string" && step.path.length > 0) {
+          paths.add(step.path);
+        }
+      }
+    }
+  }
+  return [...paths];
+};
+
+const dependsOnOf = (
+  pr: SapPullRequest,
+): { readonly id: string; readonly number?: number | undefined } | null => {
+  const rawId = asNonEmptyString(pr.dependsOnPrId) ?? asNonEmptyString(pr.dependsOn);
+  const rawNumber = asNumber(pr.dependsOnNumber);
+  if (rawId === null && rawNumber === null) return null;
+  return {
+    id: rawId ?? String(rawNumber),
+    ...(rawNumber === null ? {} : { number: rawNumber }),
+  };
+};
+
+export function summarizeSapPrStatus(
+  pr: SapPullRequest | null,
+  binding: SapPrStatusBinding | null,
+  jobs: readonly SapBackgroundJob[],
+  fallbackAtcGateMode: string | null,
+  inputErrors: readonly SapPrStatusError[],
+) {
+  const errors: SapPrStatusError[] = [...inputErrors];
+  const commits = pr?.commits ?? [];
+  const entries = (pr?.checks ?? [])
+    .map((entry) => normalizeCheckEntry(entry))
+    .filter((entry): entry is NormalizedCheckEntry => entry !== null);
+  const blocking = entries.filter(
+    (check) => check.blocking && (check.status === "failure" || check.status === "action-required"),
+  );
+  const pendingChecks = entries.filter((check) => check.status === "pending");
+  const atcEntry = entries.find(isAtcCheck);
+  const atc = normalizeAtcSummary(atcEntry, fallbackAtcGateMode);
+  const threads = (pr?.reviewThreads ?? []).filter(
+    (thread) => !(thread.isResolved ?? thread.resolved),
+  );
+  const general = normalizeGeneralComments(pr);
+  const unansweredGeneral = general.filter((comment) => comment.answerState === "unanswered");
+  const rawState = pr?.state ?? null;
+  const state =
+    pr?.state === "open" && pr.isDraft
+      ? "draft"
+      : pr?.state === "needs_attention"
+        ? "partial"
+        : (pr?.state ?? null);
+  const headCommitOid = pr === null ? null : (pr.headCommitOid ?? commits.at(-1)?.oid ?? null);
+  const isEmptyDraft =
+    state === "draft" &&
+    commits.every(
+      (commit) => (commit.touchedObjects?.length ?? 0) === 0 && (commit.steps?.length ?? 0) === 0,
+    ) &&
+    extractChangedPaths(pr).length === 0;
+  const normalizedJobs = normalizeJobs(pr, jobs);
+  const hasStaleCheck =
+    headCommitOid !== null &&
+    entries.some((check) => check.commitOid !== null && check.commitOid !== headCommitOid);
+  const parentBlocked = pr?.stack?.membership?.blockedByParent === true;
+
+  if (binding?.readOnly && (binding.environment === "TEST" || binding.environment === "PRD")) {
+    const code = binding.environment === "PRD" ? "PRD_READ_ONLY" : "TEST_READ_ONLY";
+    if (!errors.some((error) => error.code === code)) {
+      errors.push({
+        code,
+        sourceCode: "LANDSCAPE_WRITE_FORBIDDEN",
+        message: `В ${binding.environment} разрешено только чтение. Выберите DEV для записи.`,
+        action: "Select a DEV profile before submitting SAP changes.",
+      });
+    }
+  }
+  if (state === "closed") {
+    errors.push({
+      code: "PR_CLOSED_CREATE_NEW",
+      message: "This SAP PR is closed.",
+      action: sapPrRecovery,
+    });
+  }
+  for (const check of blocking) {
+    const isAtc = check === atcEntry;
+    errors.push({
+      code: isAtc ? "ATC_BLOCKS_MERGE" : (check.reason ?? "PR_CHECK_FAILED"),
+      ...(isAtc && check.reason ? { sourceCode: check.reason } : {}),
+      message: check.summary ?? "A required SAP PR check failed.",
+      action: "Inspect the failed check and commit the fix to this SAP PR.",
+    });
+  }
+  if (hasStaleCheck) {
+    errors.push({
+      code: "PR_CHECK_STALE",
+      message: "At least one check belongs to an older commit than the current PR head.",
+      action: "Wait for or re-run checks for the current head commit.",
+    });
+  }
+  for (const job of normalizedJobs) {
+    if (state === "partial" && job.state === "failed" && job.errorMessage) {
+      errors.push({
+        code: job.errorCode ?? "PR_JOB_FAILED",
+        message: job.errorMessage,
+        action:
+          "Ask the developer to reconcile or resume the stopped job in the native SAP PR panel.",
+      });
+    }
+  }
+
+  const next: string[] = [];
+  const pushNext = (step: string) => {
+    if (!next.includes(step) && next.length < 2) next.push(step);
+  };
+
+  if (binding === null) {
+    pushNext("Call sap_task_context to verify or select an SAP profile for this thread.");
+  } else if (errors.some((error) => error.code === "SAP_PR_TARGET_AMBIGUOUS")) {
+    pushNext("Pass prNumber to select a specific SAP PR.");
+  } else if (state === "closed") {
+    pushNext(sapPrRecovery);
+  } else if (state === "merged") {
+    pushNext("The SAP PR has merged.");
+  } else if (state === "merging" || state === "reconciling") {
+    pushNext("Wait for the running SAP job to finish.");
+  } else if (state === "partial") {
+    pushNext("Ask the developer to inspect the stopped merge and reconcile or resume it.");
+  } else if (binding.readOnly) {
+    pushNext("Select a DEV profile before submitting SAP changes.");
+  } else if (blocking.length > 0) {
+    pushNext("Inspect the failed check and commit the fix to this SAP PR.");
+  } else if (pr === null) {
+    pushNext("Use sap_pr_commit to open an SAP PR when changes are ready.");
+  } else if (threads.length > 0) {
+    pushNext(
+      `Reply to review threads ${threads.map((thread) => thread.id).join(", ")} with pull_request_respond and commit fixes to PR #${pr.number}.`,
+    );
+  } else if (unansweredGeneral.length > 0) {
+    pushNext(
+      `Reply directly to unanswered general comment(s) ${unansweredGeneral.map((comment) => comment.id).join(", ")}.`,
+    );
+  } else if (state === "draft") {
+    pushNext(
+      isEmptyDraft
+        ? "Add changes with sap_pr_commit before marking the draft ready."
+        : "Set ready with pull_request_update when the SAP PR is ready for review.",
+    );
+  } else {
+    pushNext("Ask the developer to review and merge in the native SAP PR panel.");
+  }
+
+  const trkorr = pr?.resolvedTransport || pr?.transport || pr?.requestedTransport;
+  const createTransport = trkorr === "$NEW_TRANSPORT";
+  const rawPr = pr as Record<string, unknown> | null;
+
+  return {
+    pr:
+      pr === null
+        ? null
+        : {
+            id: pr.id,
+            workId: asNonEmptyString(rawPr?.workId) ?? null,
+            ownerThreadId: asNonEmptyString(rawPr?.ownerThreadId) ?? null,
+            repository: pr.repository ?? `sap-pr/${pr.profileId.toLowerCase()}`,
+            number: pr.number,
+            title: pr.title,
+            commitOid: headCommitOid,
+            dependsOn: dependsOnOf(pr),
+            rawState,
+            state,
+            hasRecordedWrites: hasRecordedWritesOf(pr, jobs),
+          },
+    binding,
+    content: {
+      commits: commits.map((commit) => ({
+        oid: commit.oid,
+        parentOid: commit.parentOid ?? null,
+        title: commit.title ?? "",
+        touchedObjects: commit.touchedObjects ?? [],
+      })),
+      objects: [
+        ...new Map(
+          commits
+            .flatMap((commit) => commit.touchedObjects ?? [])
+            .map((object) => [`${object.objectType}:${object.objectName}`, object] as const),
+        ).values(),
+      ],
+      changedPaths: extractChangedPaths(pr),
+      steps: extractHeadSteps(pr),
+    },
+    transport: {
+      trkorr: trkorr && !trkorr.startsWith("$") ? trkorr : null,
+      createTransport,
+      status: createTransport
+        ? "pending_creation"
+        : trkorr === "$INHERIT_PARENT_TRANSPORT"
+          ? "inherit_parent"
+          : trkorr
+            ? "assigned"
+            : "unassigned",
+      ctsState: "unknown",
+    },
+    checks: {
+      entries: entries.map(({ details: _details, ...rest }) => rest),
+      blocking: blocking.map((check) => check.kind),
+      atc,
+      reasons: {
+        draft: state === "draft",
+        parentBlocked,
+        overlap: false,
+        stale: hasStaleCheck,
+        pending: pendingChecks.length > 0,
+      },
+    },
+    comments: {
+      threads: threads.map((thread) => ({
+        id: thread.id,
+        path: thread.path,
+        line: thread.line ?? null,
+        isOutdated: thread.isOutdated === true,
+        text: thread.comments.at(-1)?.body ?? "",
+      })),
+      general,
+    },
+    jobs: normalizedJobs,
+    next,
+    errors,
+  };
+}

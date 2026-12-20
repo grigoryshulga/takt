@@ -1146,7 +1146,10 @@ export function makeSapPullRequestProvider(
       provider: SAP_PR_PROVIDER_KIND,
       operation: "runAction",
       reason: "forbidden",
-      detail: `Действие "${input.action}" не поддерживается для SAP PR.`,
+      detail:
+        input.action === "reopen"
+          ? "PR_CLOSED_CREATE_NEW: SAP PR закрыт. Создайте новый через sap_pr_commit с createNew: true."
+          : `Действие "${input.action}" не поддерживается для SAP PR.`,
     });
   });
 

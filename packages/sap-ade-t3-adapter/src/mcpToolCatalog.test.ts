@@ -46,18 +46,12 @@ const assertRequiredMatchesProperties = (schema: unknown, path: string): void =>
 };
 
 describe("SAP ADE fallback MCP tool catalog", () => {
-  it("lists the 47 standard tools with unique names, object inputSchemas, and wrapped outputSchemas", () => {
-    expect(SAP_ADE_AGENT_TOOLS).toHaveLength(47);
-    expect(new Set(SAP_ADE_AGENT_TOOLS.map((tool) => tool.name)).size).toBe(47);
+  it("lists the 35 standard tools with unique names, object inputSchemas, and wrapped outputSchemas", () => {
+    expect(SAP_ADE_AGENT_TOOLS).toHaveLength(35);
+    expect(new Set(SAP_ADE_AGENT_TOOLS.map((tool) => tool.name)).size).toBe(35);
     expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_report_bug")).toBe(true);
     expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_read_message_class")).toBe(true);
     expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_context_pack")).toBe(true);
-    expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_ui_confirm_publish_batch")).toBe(
-      true,
-    );
-    expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_ui_dismiss_publish_batch")).toBe(
-      true,
-    );
     expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_search_transports")).toBe(true);
     expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_inspect_transport")).toBe(true);
     expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_atc_variants")).toBe(true);
@@ -103,62 +97,35 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     }
   });
 
-  it("keeps the publish-batch step properties satisfiable and documents step-1 transport creation", () => {
-    const tool = SAP_ADE_AGENT_TOOLS.find((entry) => entry.name === "sap_propose_publish_batch");
-    const schema = tool?.inputSchema as
-      | {
-          properties?: {
-            createTransport?: { required?: string[]; properties?: Record<string, unknown> };
-            transport?: { pattern?: string };
-            steps?: {
-              items?: {
-                required?: string[];
-                properties?: {
-                  name?: unknown;
-                  transport?: { pattern?: string };
-                  localSource?: { properties?: { transport?: { pattern?: string } } };
-                };
-              };
-            };
-          };
-        }
-      | undefined;
-    const step = schema?.properties?.steps?.items;
-    expect(step?.required).toEqual([]);
-    expect(step?.properties).toMatchObject({
-      name: expect.any(Object),
-      transport: expect.any(Object),
-      localSource: expect.any(Object),
-    });
-    expect(schema?.properties?.createTransport?.required).toEqual(["text"]);
-    expect(schema?.properties?.createTransport?.properties).toMatchObject({
-      text: expect.any(Object),
-      packageName: expect.any(Object),
-    });
-    const transportPattern = new RegExp(schema?.properties?.transport?.pattern ?? "");
-    expect(transportPattern.test("DEVK900123")).toBe(true);
-    expect(transportPattern.test("$NEW_TRANSPORT")).toBe(true);
-    const stepTransportPattern = new RegExp(step?.properties?.transport?.pattern ?? "");
-    expect(stepTransportPattern.test("$NEW_TRANSPORT")).toBe(true);
-    const localTransportPattern = new RegExp(
-      step?.properties?.localSource?.properties?.transport?.pattern ?? "",
-    );
-    expect(localTransportPattern.test("$NEW_TRANSPORT")).toBe(true);
-
-    expect(tool?.description).toContain("Batch-first");
-    expect(tool?.description).toContain("createTransport");
-    expect(tool?.description).toContain("$NEW_TRANSPORT");
-    expect(tool?.description).toContain("TESTCLASSES");
-    expect(tool?.description).toContain("activation");
-
-    const requestTransport = SAP_ADE_AGENT_TOOLS.find(
-      (entry) => entry.name === "sap_request_transport",
-    );
-    expect(requestTransport?.description).toContain("sap_propose_publish_batch");
-    const operationPropose = SAP_ADE_AGENT_TOOLS.find(
-      (entry) => entry.name === "sap_operation_propose",
-    );
-    expect(operationPropose?.description).toContain("sap_propose_publish_batch");
+  it("removes legacy publish/proposal aliases and forbids them in every role profile", () => {
+    const removedTools = [
+      "sap_propose_publish_batch",
+      "sap_propose_local_changes",
+      "sap_request_approval",
+      "sap_operation_propose",
+      "sap_withdraw_proposal",
+      "sap_request_transport",
+      "sap_ui_confirm_publish_batch",
+      "sap_ui_dismiss_publish_batch",
+      "sap_operation_status",
+      "sap_review_status",
+      "sap_pr_update",
+      "sap_pr_reply",
+      "sap_pr_close",
+    ] as const;
+    for (const name of removedTools) {
+      expect(
+        SAP_ADE_AGENT_TOOLS.some((entry) => entry.name === name),
+        name,
+      ).toBe(false);
+      for (const profile of SAP_ADE_MCP_ROLE_PROFILES) {
+        expect(isSapAdeToolAllowedInProfile(name, profile), `${name} in ${profile}`).toBe(false);
+        expect(
+          isSapAdeToolAllowedInCatalog(name, SAP_ADE_AGENT_TOOLS, profile),
+          `${name} catalog ${profile}`,
+        ).toBe(false);
+      }
+    }
   });
 
   it("exposes DEV/TEST/PRD targetEnv on read tools and schemas/profiles for v1.1.0 CTS and ATC tools", () => {
@@ -226,30 +193,6 @@ describe("SAP ADE fallback MCP tool catalog", () => {
       type: "object",
       required: ["summary", "variant", "scope", "env", "findings"],
     });
-
-    for (const [name, requiredInput] of [
-      ["sap_ui_confirm_publish_batch", ["id", "reviewDigest", "confirmationToken", "confirmed"]],
-      ["sap_ui_dismiss_publish_batch", ["id", "confirmationToken"]],
-    ] as const) {
-      const entry = byName.get(name);
-      expect(entry, `missing tool ${name}`).toBeDefined();
-      expect(entry?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
-      expect(entry?._meta).toEqual({ ui: { visibility: ["app"] } });
-      expect((entry?.inputSchema as { required?: string[] } | undefined)?.required).toEqual(
-        requiredInput,
-      );
-      const output = (
-        entry?.outputSchema as { oneOf?: ReadonlyArray<Record<string, unknown>> } | undefined
-      )?.oneOf?.[0];
-      expect(output).toMatchObject({
-        type: "object",
-        required: expect.arrayContaining(["id", "kind", "name", "state", "steps"]),
-      });
-      expect(isSapAdeToolAllowedInProfile(name, "full")).toBe(true);
-      expect(isSapAdeToolAllowedInProfile(name, "cts-ops")).toBe(true);
-      expect(isSapAdeToolAllowedInProfile(name, "read-only")).toBe(false);
-      expect(isSapAdeToolAllowedInProfile(name, "abap-author")).toBe(false);
-    }
 
     const changePackageTool = byName.get("sap_change_package");
     expect(changePackageTool).toBeDefined();
@@ -352,11 +295,11 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(DEFAULT_SAP_ADE_MCP_ROLE_PROFILE).toBe("full");
     expect(SAP_ADE_MCP_ROLE_PROFILES).toEqual(["full", "read-only", "abap-author", "cts-ops"]);
 
-    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS)).toHaveLength(47);
-    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, "full")).toHaveLength(47);
+    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS)).toHaveLength(35);
+    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, "full")).toHaveLength(35);
 
     const readOnly = filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, "read-only");
-    expect(readOnly).toHaveLength(32);
+    expect(readOnly).toHaveLength(30);
     for (const tool of readOnly) {
       expect(
         (tool.annotations as { readonly readOnlyHint?: boolean } | undefined)?.readOnlyHint,
@@ -376,8 +319,8 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(authorNames.has("sap_check")).toBe(true);
     expect(authorNames.has("sap_read_message_class")).toBe(true);
     expect(authorNames.has("sap_context_pack")).toBe(true);
-    expect(authorNames.has("sap_propose_local_changes")).toBe(true);
-    expect(authorNames.has("sap_request_approval")).toBe(true);
+    expect(authorNames.has("sap_pr_commit")).toBe(true);
+    expect(authorNames.has("sap_pr_status")).toBe(true);
     expect(authorNames.has("sap_bind_transport")).toBe(false);
     expect(authorNames.has("sap_request_transport")).toBe(false);
     expect(authorNames.has("sap_operation_propose")).toBe(false);
@@ -386,18 +329,44 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     const cts = filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, "cts-ops");
     const ctsNames = new Set(cts.map((entry) => entry.name));
     expect(ctsNames.has("sap_bind_transport")).toBe(true);
-    expect(ctsNames.has("sap_request_transport")).toBe(true);
+    expect(ctsNames.has("sap_pr_status")).toBe(true);
+    expect(ctsNames.has("sap_pr_commit")).toBe(false);
     expect(ctsNames.has("sap_operations_catalog")).toBe(true);
-    expect(ctsNames.has("sap_operation_propose")).toBe(true);
-    expect(ctsNames.has("sap_propose_publish_batch")).toBe(true);
     expect(ctsNames.has("sap_change_package")).toBe(true);
-    expect(ctsNames.has("sap_ui_confirm_publish_batch")).toBe(true);
-    expect(ctsNames.has("sap_ui_dismiss_publish_batch")).toBe(true);
     expect(ctsNames.has("sap_read_message_class")).toBe(false);
     expect(ctsNames.has("sap_context_pack")).toBe(false);
     expect(ctsNames.has("sap_checkout")).toBe(false);
     expect(ctsNames.has("sap_format")).toBe(false);
-    expect(ctsNames.has("sap_request_approval")).toBe(false);
+
+    // #92/#122: sap_bind_system is allowed ONLY in full and abap-author.
+    expect(isSapAdeToolAllowedInProfile("sap_bind_system", "full")).toBe(true);
+    expect(isSapAdeToolAllowedInProfile("sap_bind_system", "abap-author")).toBe(true);
+    expect(isSapAdeToolAllowedInProfile("sap_bind_system", "read-only")).toBe(false);
+    expect(isSapAdeToolAllowedInProfile("sap_bind_system", "cts-ops")).toBe(false);
+    const dynamicBindTool: ReadonlyArray<SapAdeAgentToolDefinition> = [
+      {
+        name: "sap_bind_system",
+        description: "Switch bound SAP profile",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      },
+    ];
+    expect(
+      filterSapAdeAgentToolsForCatalog(dynamicBindTool, "full").map((entry) => entry.name),
+    ).toEqual(["sap_bind_system"]);
+    expect(
+      filterSapAdeAgentToolsForCatalog(dynamicBindTool, "abap-author").map((entry) => entry.name),
+    ).toEqual(["sap_bind_system"]);
+    expect(filterSapAdeAgentToolsForCatalog(dynamicBindTool, "read-only")).toEqual([]);
+    expect(filterSapAdeAgentToolsForCatalog(dynamicBindTool, "cts-ops")).toEqual([]);
+    expect(isSapAdeToolAllowedInCatalog("sap_bind_system", dynamicBindTool, "read-only")).toBe(
+      false,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_bind_system", dynamicBindTool, "cts-ops")).toBe(false);
+    expect(isSapAdeToolAllowedInCatalog("sap_bind_system", dynamicBindTool, "abap-author")).toBe(
+      true,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_bind_system", dynamicBindTool, "full")).toBe(true);
 
     const union = new Set([
       ...SAP_ADE_MCP_ROLE_PROFILE_TOOLS["read-only"],
@@ -424,12 +393,12 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     }));
     const fullDynamicCatalog = [...SAP_ADE_AGENT_TOOLS, ...passthroughDefinitions];
 
-    // full: 47 static + 20 passthrough = 67
-    expect(filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "full")).toHaveLength(67);
+    // full: 35 static + 20 passthrough = 55
+    expect(filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "full")).toHaveLength(55);
 
-    // read-only: 32 static read-only + 18 passthrough read-only = 50 (no sap_call_abap / sap_execute_function_module)
+    // read-only: 30 static read-only + 18 passthrough read-only = 48 (no sap_call_abap / sap_execute_function_module)
     const readOnlyList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "read-only");
-    expect(readOnlyList).toHaveLength(50);
+    expect(readOnlyList).toHaveLength(48);
     const readOnlyNames = new Set(readOnlyList.map((entry) => entry.name));
     expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
     expect(readOnlyNames.has("sap_get_rfc_interface")).toBe(true);
@@ -437,17 +406,17 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(readOnlyNames.has("sap_execute_function_module")).toBe(false);
     expect(readOnlyNames.has("sap_call_abap")).toBe(false);
 
-    // abap-author: 37 static + 20 passthrough = 57
+    // abap-author: 30 static + 20 passthrough = 50
     const authorList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "abap-author");
-    expect(authorList).toHaveLength(57);
+    expect(authorList).toHaveLength(50);
     const authorNames = new Set(authorList.map((entry) => entry.name));
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name), `abap-author should include ${name}`).toBe(true);
     }
 
-    // cts-ops: 21 static + 4 landscape/version passthrough = 25
+    // cts-ops: 14 static + 4 landscape/version passthrough = 18
     const ctsList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "cts-ops");
-    expect(ctsList).toHaveLength(25);
+    expect(ctsList).toHaveLength(18);
     const ctsNames = new Set(ctsList.map((entry) => entry.name));
     for (const allowedCtsPassthrough of [
       "sap_system_info",
@@ -676,14 +645,8 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(isSapAdeToolAllowedInCatalog("sap_report_bug", dynamicBugTool, "read-only")).toBe(true);
   });
 
-  it("exposes the 5 v1.3.0 SAP PR tools with strict schemas and enforces ADR-0003 by excluding sap_pr_merge", () => {
-    const prToolNames = [
-      "sap_pr_commit",
-      "sap_pr_status",
-      "sap_pr_update",
-      "sap_pr_reply",
-      "sap_pr_close",
-    ] as const;
+  it("exposes only the 2 native SAP PR tools with strict schemas and enforces ADR-0003 by excluding sap_pr_merge", () => {
+    const prToolNames = ["sap_pr_commit", "sap_pr_status"] as const;
 
     for (const name of prToolNames) {
       const def = SAP_ADE_AGENT_TOOLS.find((entry) => entry.name === name);
@@ -703,11 +666,37 @@ describe("SAP ADE fallback MCP tool catalog", () => {
       required: ["commitTitle"],
       properties: {
         commitTitle: expect.objectContaining({ type: "string" }),
+        isDraft: { type: "boolean" },
         createNew: { type: "boolean" },
         dependsOn: expect.objectContaining({ type: "integer" }),
+        dependsOnNumber: expect.objectContaining({ type: "integer" }),
         transport: expect.objectContaining({ type: "string" }),
-        createTransport: expect.objectContaining({ type: "object" }),
+        createTransport: { type: "boolean", description: expect.any(String) },
+        steps: expect.objectContaining({ maxItems: 25 }),
       },
+    });
+
+    const statusDef = SAP_ADE_AGENT_TOOLS.find((entry) => entry.name === "sap_pr_status");
+    expect(
+      (statusDef?.inputSchema as { properties?: Record<string, unknown> })?.properties,
+    ).toEqual({
+      prNumber: expect.objectContaining({ type: "integer", minimum: 1 }),
+    });
+    const statusOutput = (
+      statusDef?.outputSchema as { oneOf?: ReadonlyArray<Record<string, unknown>> } | undefined
+    )?.oneOf?.[0];
+    expect(statusOutput).toMatchObject({
+      required: [
+        "pr",
+        "binding",
+        "content",
+        "transport",
+        "checks",
+        "comments",
+        "jobs",
+        "next",
+        "errors",
+      ],
     });
 
     // Hard ADR-0003 invariant: sap_pr_merge must NEVER exist in agent tools or any role profile.

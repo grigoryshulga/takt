@@ -19,6 +19,7 @@ export interface SapAdeThreadRecord {
   readonly worktreePath: string | null;
   readonly archivedAt: string | null;
   readonly deletedAt: string | null;
+  readonly sapPrLinks?: readonly { readonly profileId: string | null; readonly number: number }[];
   readonly issues?: ReadonlyArray<SapAdeThreadIssueSummary> | undefined;
 }
 

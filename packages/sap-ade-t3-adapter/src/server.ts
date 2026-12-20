@@ -1,7 +1,21 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import type { SapAdeAgentToolDefinition, SapAdeMcpRoleProfile } from "@sap-ade/core";
 import { resolveSapAdeSpillThresholdBytes } from "@sap-ade/core";
-import type { RpcCaller, SecretStorePort, StatusBarItemUpdate } from "@sap-ade/core/ports";
+import type {
+  RpcCaller,
+  SapJobsListResult,
+  SapPrGetResult,
+  SapPrListResult,
+  SapPullRequest,
+  SecretStorePort,
+  StatusBarItemUpdate,
+} from "@sap-ade/core/ports";
+import {
+  sapPrRecovery,
+  summarizeSapPrStatus,
+  type SapPrStatusBinding,
+  type SapPrStatusError,
+} from "./sapPrStatus.ts";
 import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import { registerActiveSapTransportTrackerBridge } from "@t3tools/issue-tracker-sap-transport/server/bridge";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -45,6 +59,7 @@ import {
   type SapAdeMcpBridgeDescriptor,
 } from "./mcpSeam.ts";
 import {
+  SAP_ADE_AGENT_TOOLS,
   filterSapAdeAgentToolsForCatalog,
   isSapAdeForbiddenAgentTool,
   isSapAdeToolAllowedInCatalog,
@@ -3207,6 +3222,226 @@ const resolveRequestMcpRoleProfile = (
 ): SapAdeMcpRoleProfile =>
   identity.roleProfile ?? runtime.mcpRoleProfile ?? runtime.goMcpRoleProfile ?? "full";
 
+const sapPrToolResult = (
+  id: SapAdeJsonRpcMessage["id"],
+  data: Record<string, unknown>,
+  isError = false,
+) => {
+  const structuredContent = redactSapPayload(data);
+  return {
+    jsonrpc: "2.0",
+    id,
+    result: {
+      ...(isError ? { isError: true } : {}),
+      content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+      structuredContent,
+    },
+  };
+};
+
+const readSapPrBinding = async (
+  runtime: SapAdeRuntime,
+  identity: SapAdeMcpIdentity,
+  signal: AbortSignal,
+) => {
+  const workspaceId = workspaceIdForPath(identity.worktreeRoot);
+  const caller: RpcCaller = {
+    surface: "agent",
+    contributionId: "sap",
+    workspaceId,
+    ...(identity.threadId === undefined ? {} : { threadId: identity.threadId }),
+  };
+  const context = await runtime.goHost.rpcCall(
+    "sap.context",
+    { workspaceId, workspaceRoot: identity.worktreeRoot },
+    caller,
+    signal,
+  );
+  const data = context.ok && isPlainRecord(context.data) ? context.data : null;
+  const profile = data !== null && isPlainRecord(data.profile) ? data.profile : null;
+  const profileId = nonEmptyString(profile?.id);
+  const environment = nonEmptyString(profile?.defaultEnv ?? data?.defaultEnv) ?? null;
+  const binding: SapPrStatusBinding | null =
+    profileId === undefined
+      ? null
+      : {
+          ...(identity.threadId === undefined ? {} : { threadId: identity.threadId }),
+          profileId,
+          system: nonEmptyString(profile?.system) ?? null,
+          environment,
+          readOnly: environment === "TEST" || environment === "PRD",
+        };
+  return { binding, workspaceId, caller, context };
+};
+
+const readSapPrBelonging = (
+  pr: SapPullRequest | null | undefined,
+  workspaceId: string,
+  profileId: string,
+): pr is SapPullRequest =>
+  pr !== null && pr !== undefined && pr.workspaceId === workspaceId && pr.profileId === profileId;
+
+const isActiveSapPrState = (state: string): boolean => state !== "closed" && state !== "merged";
+
+const readSapPrStatus = async (
+  runtime: SapAdeRuntime,
+  identity: SapAdeMcpIdentity,
+  rawArgs: unknown,
+  signal: AbortSignal,
+) => {
+  const args = isPlainRecord(rawArgs) ? rawArgs : {};
+  const { binding, workspaceId, caller, context } = await readSapPrBinding(
+    runtime,
+    identity,
+    signal,
+  );
+  const errors: SapPrStatusError[] = [];
+  if (binding === null) {
+    errors.push({
+      code: context.ok ? "PROFILE_NOT_FOUND" : context.code,
+      ...(context.ok ? {} : { sourceCode: context.code }),
+      message: context.ok ? "No SAP profile is bound to this thread." : context.error,
+      action: "Call sap_task_context to verify or select an SAP profile for this thread.",
+    });
+    return summarizeSapPrStatus(null, binding, [], null, errors);
+  }
+
+  const location = { workspaceId, profileId: binding.profileId };
+  const thread =
+    identity.threadId === undefined
+      ? null
+      : await Effect.runPromise(runtime.host.findThread(identity.threadId as ThreadId));
+  const linkedNumbers = [
+    ...new Set(
+      (thread?.sapPrLinks ?? [])
+        .filter((link) => link.profileId === binding.profileId.toLowerCase())
+        .map((link) => link.number),
+    ),
+  ];
+
+  let pr: SapPullRequest | null = null;
+  const explicitNumber = typeof args.prNumber === "number" ? args.prNumber : undefined;
+  const targetNumber =
+    explicitNumber ?? (linkedNumbers.length === 1 ? linkedNumbers[0] : undefined);
+
+  if (targetNumber !== undefined) {
+    const response = await runtime.goHost.rpcCall(
+      "sap.pr.get",
+      { ...location, prNumber: targetNumber },
+      caller,
+      signal,
+    );
+    if (!response.ok) {
+      errors.push({
+        code: response.code === "PR_NOT_FOUND" ? "SAP_PR_NOT_FOUND" : response.code,
+        sourceCode: response.code,
+        message: response.error,
+        action: "Check the SAP PR number and the bound profile.",
+      });
+    } else {
+      const candidate = (response.data as SapPrGetResult).pr;
+      if (readSapPrBelonging(candidate, workspaceId, binding.profileId)) {
+        pr = candidate;
+      } else {
+        errors.push({
+          code: "SAP_PR_NOT_FOUND",
+          message: "The SAP PR does not belong to this worktree and profile.",
+          action: "Pass a PR number from this worktree and profile.",
+        });
+      }
+    }
+  } else {
+    const activeRes = await runtime.goHost.rpcCall(
+      "sap.pr.list",
+      { ...location, includeClosed: false, limit: 20 },
+      caller,
+      signal,
+    );
+    if (!activeRes.ok) {
+      errors.push({
+        code: activeRes.code,
+        sourceCode: activeRes.code,
+        message: activeRes.error,
+        action: "Check the SAP PR list and bound profile.",
+      });
+    } else {
+      const allActive = ((activeRes.data as SapPrListResult).prs ?? []).filter((candidate) =>
+        readSapPrBelonging(candidate, workspaceId, binding.profileId),
+      );
+      const scopedActive =
+        linkedNumbers.length > 1
+          ? allActive.filter((candidate) => linkedNumbers.includes(candidate.number))
+          : allActive;
+      const openActive = scopedActive.filter((candidate) => isActiveSapPrState(candidate.state));
+      if (openActive.length === 1) {
+        pr = openActive[0] ?? null;
+      } else if (openActive.length > 1) {
+        errors.push({
+          code: "SAP_PR_TARGET_AMBIGUOUS",
+          message: "Multiple active SAP PRs match this thread and profile.",
+          action: "Pass prNumber to select a specific SAP PR.",
+        });
+      } else if (linkedNumbers.length > 1) {
+        errors.push({
+          code: "SAP_PR_TARGET_AMBIGUOUS",
+          message: "Multiple SAP PRs are linked to this thread.",
+          action: "Pass prNumber to select a specific SAP PR.",
+        });
+      } else {
+        const closedRes = await runtime.goHost.rpcCall(
+          "sap.pr.list",
+          { ...location, includeClosed: true, limit: 2 },
+          caller,
+          signal,
+        );
+        if (closedRes.ok) {
+          const allPrs = ((closedRes.data as SapPrListResult).prs ?? []).filter((candidate) =>
+            readSapPrBelonging(candidate, workspaceId, binding.profileId),
+          );
+          if (allPrs.length === 1) {
+            pr = allPrs[0] ?? null;
+          } else if (allPrs.length > 1) {
+            errors.push({
+              code: "SAP_PR_TARGET_AMBIGUOUS",
+              message: "Multiple SAP PRs match this thread and profile.",
+              action: "Pass prNumber to select a specific SAP PR.",
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const jobs =
+    pr === null
+      ? null
+      : await runtime.goHost.rpcCall(
+          "sap.jobs.list",
+          { ...location, prId: pr.id, includeFinished: true, limit: 20 },
+          caller,
+          signal,
+        );
+  if (jobs !== null && !jobs.ok) {
+    errors.push({
+      code: "PR_JOBS_UNAVAILABLE",
+      sourceCode: jobs.code,
+      message: jobs.error,
+      action: "Retry sap_pr_status or check merge progress in the native SAP PR panel.",
+    });
+  }
+  const workflow = runtime.projectSettings.get({
+    ...(thread === null ? {} : { projectId: thread.projectId }),
+    workspaceRoot: identity.worktreeRoot,
+  }).workflow;
+  return summarizeSapPrStatus(
+    pr,
+    binding,
+    jobs?.ok ? (jobs.data as SapJobsListResult).jobs : [],
+    workflow?.atcGateMode ?? null,
+    errors,
+  );
+};
+
 const dispatchMcp = async (
   runtime: SapAdeRuntime,
   identity: SapAdeMcpIdentity,
@@ -3219,6 +3454,7 @@ const dispatchMcp = async (
   }
 
   const activeProfile = resolveRequestMcpRoleProfile(runtime, identity);
+  let forwardedMessage: SapAdeJsonRpcMessage = message;
 
   if (message.method === "tools/call") {
     const params = isPlainRecord(message.params) ? message.params : {};
@@ -3228,7 +3464,9 @@ const dispatchMcp = async (
         : jsonRpcError(
             message.id,
             -32602,
-            `ADR-0003: Tool "${params.name}" is forbidden for MCP agents and requires direct human confirmation.`,
+            params.name === "sap_pr_merge"
+              ? "ADR-0003: SAP PR merge requires direct human confirmation."
+              : `Unknown tool "${params.name}".`,
           );
     }
     if (activeProfile !== "full") {
@@ -3247,6 +3485,121 @@ const dispatchMcp = async (
             );
       }
     }
+    if (
+      (params.name === "sap_call_abap" || params.name === "sap_execute_function_module") &&
+      isPlainRecord(params.arguments) &&
+      params.arguments.commit === true
+    ) {
+      if (isNotification) return null;
+      return sapPrToolResult(
+        message.id,
+        {
+          code: "SANDBOX_COMMIT_UNSUPPORTED",
+          message:
+            "Запись в песочницу (commit: true) недоступна в Takt 1.4.0. Используйте безопасный режим commit: false.",
+        },
+        true,
+      );
+    }
+    if (params.name === "sap_pr_status") {
+      if (isNotification) return null;
+      const args = params.arguments;
+      if (
+        args !== undefined &&
+        (!isPlainRecord(args) ||
+          Object.keys(args).some((key) => key !== "prNumber") ||
+          (args.prNumber !== undefined &&
+            (typeof args.prNumber !== "number" ||
+              !Number.isInteger(args.prNumber) ||
+              args.prNumber < 1 ||
+              args.prNumber > 1_000_000)))
+      ) {
+        return jsonRpcError(message.id, -32602, "Expected an optional positive integer prNumber.");
+      }
+      return sapPrToolResult(
+        message.id,
+        await readSapPrStatus(runtime, identity, args, cancellationSignal),
+      );
+    }
+    if (params.name === "sap_pr_commit") {
+      if (isNotification) return null;
+      const args = isPlainRecord(params.arguments) ? params.arguments : {};
+      if (args.transport !== undefined && args.createTransport === true) {
+        return jsonRpcError(
+          message.id,
+          -32602,
+          "Pass either transport or createTransport, not both.",
+        );
+      }
+      const hasExistingPr = typeof args.prNumber === "number" || typeof args.prId === "string";
+      const hasParentStack =
+        (args.dependsOn !== undefined && args.dependsOn !== null) ||
+        (args.dependsOnNumber !== undefined && args.dependsOnNumber !== null);
+      if (hasExistingPr && (args.createNew === true || hasParentStack)) {
+        return jsonRpcError(
+          message.id,
+          -32602,
+          "Pass either prNumber or createNew/dependsOn, not both.",
+        );
+      }
+      if (Array.isArray(args.steps) && (args.steps.length < 1 || args.steps.length > 25)) {
+        return jsonRpcError(message.id, -32602, "sap_pr_commit accepts between 1 and 25 steps.");
+      }
+      const { binding, workspaceId, caller } = await readSapPrBinding(
+        runtime,
+        identity,
+        cancellationSignal,
+      );
+      if (binding?.readOnly && (binding.environment === "TEST" || binding.environment === "PRD")) {
+        const code = binding.environment === "PRD" ? "PRD_READ_ONLY" : "TEST_READ_ONLY";
+        return sapPrToolResult(
+          message.id,
+          {
+            code,
+            sourceCode: "LANDSCAPE_WRITE_FORBIDDEN",
+            message: `В ${binding.environment} разрешено только чтение. Выберите DEV для записи.`,
+          },
+          true,
+        );
+      }
+      if (
+        binding !== null &&
+        args.createNew !== true &&
+        (typeof args.prNumber === "number" || typeof args.prId === "string")
+      ) {
+        const target = await runtime.goHost.rpcCall(
+          "sap.pr.get",
+          {
+            workspaceId,
+            profileId: binding.profileId,
+            ...(typeof args.prId === "string" ? { prId: args.prId } : { prNumber: args.prNumber }),
+          },
+          caller,
+          cancellationSignal,
+        );
+        const pr = target.ok ? (target.data as SapPrGetResult).pr : null;
+        if (readSapPrBelonging(pr, workspaceId, binding.profileId) && pr.state === "closed") {
+          return sapPrToolResult(
+            message.id,
+            { code: "PR_CLOSED_CREATE_NEW", message: sapPrRecovery },
+            true,
+          );
+        }
+      }
+      if (typeof args.dependsOn === "number" && Number.isInteger(args.dependsOn)) {
+        const { dependsOn, ...restArgs } = args;
+        forwardedMessage = {
+          ...message,
+          params: {
+            ...params,
+            arguments: {
+              ...restArgs,
+              ...(restArgs.dependsOnNumber === undefined ? { dependsOnNumber: dependsOn } : {}),
+            },
+          },
+        };
+      }
+    }
   }
   const mcpIdentity: GoHostMcpIdentity = {
     worktreeRoot: identity.worktreeRoot,
@@ -3255,15 +3608,28 @@ const dispatchMcp = async (
   };
   const result = await runtime.goHost.mcpRequest(
     mcpIdentity,
-    message as Record<string, unknown>,
+    forwardedMessage as Record<string, unknown>,
     cancellationSignal,
   );
   if (result.response === null || result.response === undefined) {
     return null;
   }
   if (
+    message.method === "initialize" &&
+    isPlainRecord(result.response) &&
+    isPlainRecord(result.response.result)
+  ) {
+    return {
+      ...result.response,
+      result: {
+        ...result.response.result,
+        instructions:
+          "Start with sap_task_context. Submit SAP changes with sap_pr_commit and check status with sap_pr_status. The developer merges SAP PRs in the native pull request panel.",
+      },
+    };
+  }
+  if (
     message.method === "tools/list" &&
-    activeProfile !== "full" &&
     isPlainRecord(result.response) &&
     isPlainRecord(result.response.result) &&
     Array.isArray(result.response.result.tools)
@@ -3276,7 +3642,13 @@ const dispatchMcp = async (
       ...result.response,
       result: {
         ...result.response.result,
-        tools: filterSapAdeAgentToolsForCatalog(tools, activeProfile),
+        tools: filterSapAdeAgentToolsForCatalog(tools, activeProfile).map((entry) => {
+          if (entry.name === "sap_pr_status" || entry.name === "sap_pr_commit") {
+            const override = SAP_ADE_AGENT_TOOLS.find((tool) => tool.name === entry.name);
+            return override ? { ...entry, ...override } : entry;
+          }
+          return entry;
+        }),
       },
     };
   }

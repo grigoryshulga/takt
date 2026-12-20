@@ -28,7 +28,9 @@ import type {
 } from "@sap-ade/t3-adapter";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import {
+  SAP_PR_HOST,
   getActiveSapPullRequestBridge,
+  parseSapPrProfileId,
   registerActiveSapPullRequestBridge,
 } from "@t3tools/source-control-sap";
 import * as DateTime from "effect/DateTime";
@@ -182,6 +184,12 @@ export const hostServicesLayer = Layer.effect(
             worktreePath: thread.worktreePath,
             archivedAt: isoOrNull(thread.archivedAt),
             deletedAt: isoOrNull(thread.deletedAt),
+            sapPrLinks: (thread.pullRequests ?? [])
+              .filter((link) => link.host === SAP_PR_HOST)
+              .map((link) => ({
+                profileId: parseSapPrProfileId(link.repository),
+                number: link.number,
+              })),
             ...(issues === undefined ? {} : { issues }),
           };
         }),

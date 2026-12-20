@@ -251,6 +251,7 @@ function makePullRequestTestLayer(
     Layer.mock(ServerSettingsService.ServerSettingsService)({
       getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
       streamChanges: Stream.empty,
+      subscribeChanges: Effect.succeed(Stream.empty),
     }),
     Layer.mock(ProjectService.ProjectService)({
       listShells: (filter) =>
