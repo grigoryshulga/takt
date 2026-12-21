@@ -1,0 +1,324 @@
+{
+  "_rpc": "sap.objectDetails",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "name": "BAPIRET2",
+      "type": "STRUCTURE",
+      "packageName": "SBF_BAPI",
+      "description": "Sample description text",
+      "attributes": [],
+      "sections": [
+        {
+          "title": "Sample description text",
+          "entries": [
+            {
+              "name": "TYPE",
+              "detail": "BAPI_MTYPE",
+              "description": ""
+            },
+            {
+              "name": "ID",
+              "detail": "SYMSGID",
+              "description": ""
+            },
+            {
+              "name": "NUMBER",
+              "detail": "SYMSGNO",
+              "description": ""
+            },
+            {
+              "name": "MESSAGE",
+              "detail": "BAPI_MSG",
+              "description": ""
+            },
+            {
+              "name": "LOG_NO",
+              "detail": "BALOGNR",
+              "description": ""
+            },
+            {
+              "name": "LOG_MSG_NO",
+              "detail": "BALMNR",
+              "description": ""
+            },
+            {
+              "name": "MESSAGE_V1",
+              "detail": "SYMSGV",
+              "description": ""
+            },
+            {
+              "name": "MESSAGE_V2",
+              "detail": "SYMSGV",
+              "description": ""
+            },
+            {
+              "name": "MESSAGE_V3",
+              "detail": "SYMSGV",
+              "description": ""
+            },
+            {
+              "name": "MESSAGE_V4",
+              "detail": "SYMSGV",
+              "description": ""
+            },
+            {
+              "name": "PARAMETER",
+              "detail": "BAPI_PARAM",
+              "description": ""
+            },
+            {
+              "name": "ROW",
+              "detail": "BAPI_LINE",
+              "description": ""
+            },
+            {
+              "name": "FIELD",
+              "detail": "BAPI_FLD",
+              "description": ""
+            },
+            {
+              "name": "SYSTEM",
+              "detail": "BAPILOGSYS",
+              "description": ""
+            }
+          ],
+          "total": 14
+        }
+      ],
+      "ddic": {
+        "kind": "STRU",
+        "active": true,
+        "tabClass": "INTTAB",
+        "enhancementCategory": "0",
+        "components": [
+          {
+            "name": "TYPE",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BAPI_MTYPE",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BAPI_MTYPE"
+            },
+            "domainName": "SYCHAR01",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "ID",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "SYMSGID",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "SYMSGID"
+            },
+            "domainName": "ARBGB",
+            "dataType": "CHAR",
+            "length": 20,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "NUMBER",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "SYMSGNO",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "SYMSGNO"
+            },
+            "domainName": "SYMSGNO",
+            "dataType": "NUMC",
+            "length": 3,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "MESSAGE",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BAPI_MSG",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BAPI_MSG"
+            },
+            "domainName": "TEXT220",
+            "dataType": "CHAR",
+            "length": 220,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "LOG_NO",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BALOGNR",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BALOGNR"
+            },
+            "domainName": "BALOGNR",
+            "dataType": "CHAR",
+            "length": 20,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "LOG_MSG_NO",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BALMNR",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BALMNR"
+            },
+            "domainName": "BALMNR",
+            "dataType": "NUMC",
+            "length": 6,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "MESSAGE_V1",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "SYMSGV",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "SYMSGV"
+            },
+            "domainName": "SYCHAR50",
+            "dataType": "CHAR",
+            "length": 50,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "MESSAGE_V2",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "SYMSGV",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "SYMSGV"
+            },
+            "domainName": "SYCHAR50",
+            "dataType": "CHAR",
+            "length": 50,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "MESSAGE_V3",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "SYMSGV",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "SYMSGV"
+            },
+            "domainName": "SYCHAR50",
+            "dataType": "CHAR",
+            "length": 50,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "MESSAGE_V4",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "SYMSGV",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "SYMSGV"
+            },
+            "domainName": "SYCHAR50",
+            "dataType": "CHAR",
+            "length": 50,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "PARAMETER",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BAPI_PARAM",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BAPI_PARAM"
+            },
+            "domainName": "SWC_ELEM",
+            "dataType": "CHAR",
+            "length": 32,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "ROW",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BAPI_LINE",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BAPI_LINE"
+            },
+            "domainName": "INT4",
+            "dataType": "INT4",
+            "length": 10,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "FIELD",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BAPI_FLD",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BAPI_FLD"
+            },
+            "domainName": "FDNAME",
+            "dataType": "CHAR",
+            "length": 30,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "SYSTEM",
+            "isKey": false,
+            "isInclude": false,
+            "kind": "dataElement",
+            "dataElement": "BAPILOGSYS",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "BAPILOGSYS"
+            },
+            "domainName": "LOGSYS",
+            "dataType": "CHAR",
+            "length": 10,
+            "decimals": 0,
+            "description": "Sample description text"
+          }
+        ]
+      }
+    }
+  }
+}

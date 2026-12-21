@@ -1,0 +1,829 @@
+{
+  "_rpc": "sap.classOverview",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "abstract": false,
+      "aliases": [],
+      "attributes": [],
+      "author": "SAP",
+      "category": "NORMAL",
+      "createdOn": "00000000",
+      "description": "Serializable Object",
+      "events": [],
+      "exposure": "PUBLIC",
+      "final": false,
+      "implementingClasses": [
+        {
+          "description": "Semantic Business Object Model",
+          "name": "/BOBF/CL_CONF_H_SEMANTIC_MODEL"
+        },
+        {
+          "description": "Change Object",
+          "name": "/BOBF/CL_FRW_CHANGE"
+        },
+        {
+          "description": "Message Object",
+          "name": "/BOBF/CL_FRW_MESSAGE"
+        },
+        {
+          "description": "Property Object",
+          "name": "/BOBF/CL_FRW_PROPERTY"
+        },
+        {
+          "description": "Serializable descritor for data types",
+          "name": "/CLMDV/CL_DATADESCR_47_1"
+        },
+        {
+          "description": "Standard Implementation for OO Class",
+          "name": "/GC1/CL_BC_ABAP_CLAS"
+        },
+        {
+          "description": "Standard Implementation for Function Group",
+          "name": "/GC1/CL_BC_ABAP_FUGR"
+        },
+        {
+          "description": "Standard Implementation for OO Interface",
+          "name": "/GC1/CL_BC_ABAP_INTF"
+        },
+        {
+          "description": "Standard Implementation for Program and Report",
+          "name": "/GC1/CL_BC_ABAP_PROG"
+        },
+        {
+          "description": "Standard Implementation for Archiving Classes",
+          "name": "/GC1/CL_BC_ARCH_CLAS"
+        },
+        {
+          "description": "Parent Class for all ABAP Dictionary Objects",
+          "name": "/GC1/CL_BC_DDIC"
+        },
+        {
+          "description": "Validity Range",
+          "name": "/GC1/CL_CO_SCOPE"
+        },
+        {
+          "description": null,
+          "name": "/GC1/CL_TEST_OBJ1"
+        },
+        {
+          "description": null,
+          "name": "/GC1/CL_TEST_OBJ2"
+        },
+        {
+          "description": "/SBIS/CL_PP_TASK",
+          "name": "/SBIS/CL_ASYNC_PROCESSING_TASK"
+        },
+        {
+          "description": "context of blockly executor",
+          "name": "/SBIS/CL_BLOCKLY_CONTEXT"
+        },
+        {
+          "description": "Sample description text",
+          "name": "/SBIS/CL_BLOCKLY_CONTEXT3"
+        },
+        {
+          "description": "Sample description text",
+          "name": "/SBIS/CL_BLOCKLY_REPORT3"
+        },
+        {
+          "description": "Sample description text",
+          "name": "/SBIS/CL_CONNECTION"
+        },
+        {
+          "description": "Saby helper",
+          "name": "/SBIS/CL_HELPER_SABY"
+        },
+        {
+          "description": "Addon4 connector",
+          "name": "/SBIS/CL_SO_ADDON4"
+        },
+        {
+          "description": "ABAP Call Monitor: UPL data iterator",
+          "name": "/SDF/CL_SCMON_DATARC_ITERATOR"
+        },
+        {
+          "description": "ABAP Call Monitor: Data Iterator",
+          "name": "/SDF/CL_SCMON_DATA_ITERATOR"
+        },
+        {
+          "description": "Remote-Enabled Bundle-Wise Data Access Iterator",
+          "name": "/SDF/CL_SCMON_ITERATOR_REMOTE"
+        },
+        {
+          "description": "RFC-Enabled Bundle-Wise Request-Collected Data Iterator",
+          "name": "/SDF/CL_SCMON_RC_ITERATOR_RMTE"
+        },
+        {
+          "description": "Bundle-Wise Request Data Access Iterator",
+          "name": "/SDF/CL_SCMON_RDATA_ITERATOR"
+        },
+        {
+          "description": "Remote-Enabled Bundle-Wise Request Data Access Iterator",
+          "name": "/SDF/CL_SCMON_R_ITERATOR_RMTE"
+        },
+        {
+          "description": "DBA Explain Model: Node Summary Info",
+          "name": "/STMC/CL_DBA_XPLM_NODE_INFO"
+        },
+        {
+          "description": "abstract EXPLAIN node",
+          "name": "/STMC/CL_DBA_XPL_NODE"
+        },
+        {
+          "description": "General Explain Instance",
+          "name": "/STMC/CL_XPL_DB_DBA_XPL_INST"
+        },
+        {
+          "description": "TMC-DB-DB6-XPL: EXPLAIN Request Processor",
+          "name": "/STMC/CL_XPL_DB_SYB_RQ_PROC"
+        },
+        {
+          "description": "Cross Reference of an ABAP Program",
+          "name": "CL_ABAP_COMPILER"
+        },
+        {
+          "description": "ABAP Compiler",
+          "name": "CL_ABAP_COMPILER_E"
+        },
+        {
+          "description": "CL_ABAP_COMPILER Symbol",
+          "name": "CL_ABAP_COMP_SYMBOL"
+        },
+        {
+          "description": "Internal Tables of the ABAP Documentation",
+          "name": "CL_ABAP_DOCU_TABLES"
+        },
+        {
+          "description": "Pseudo Random Number Generator",
+          "name": "CL_ABAP_RANDOM"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_DECFLOAT16"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_DECFLOAT34"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_FLOAT"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_INT"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC1"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC10"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC11"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC12"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC13"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC14"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC2"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC3"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC4"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC5"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC6"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC7"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC8"
+        },
+        {
+          "description": null,
+          "name": "CL_ABAP_RANDOM_PACKED_DEC9"
+        },
+        {
+          "description": "Information for Source",
+          "name": "CL_ABAP_SOURCE_INFO"
+        },
+        {
+          "description": "Information on Statement",
+          "name": "CL_ABAP_STATEMENT_INFO"
+        },
+        {
+          "description": "Proxy for PRILIST Function Module",
+          "name": "CL_ALV_PRINT_PARAMETER_PROXY"
+        },
+        {
+          "description": "Callbacks for Garbage Collector",
+          "name": "CL_ARSCENARIO_PGC_CALLBACK"
+        },
+        {
+          "description": "Runtime Analysis: Trace Record Filter",
+          "name": "CL_ATRA_TRACE_FILTER"
+        },
+        {
+          "description": "INTERNAL: *NO REUSE* Test Class Handle",
+          "name": "CL_AUNIT_TEST_CLASS"
+        },
+        {
+          "description": "ABAP Unit: Testclass Decorator",
+          "name": "CL_AUNIT_TEST_CLASS_DECORATOR"
+        },
+        {
+          "description": "INTERNAL: Test Double for Selftest Purposes",
+          "name": "CL_AUNIT_TEST_CLASS_DUMMY"
+        },
+        {
+          "description": "Mass Authority Checks for S_USER_SYS",
+          "name": "CL_AUTH_CHECK_MASS_S_USER_SYS"
+        },
+        {
+          "description": "Business Content: Attributes",
+          "name": "CL_BIZC_ATTRIBUTE"
+        },
+        {
+          "description": "Business Content: Test1 Obj.",
+          "name": "CL_BIZC_AUTH_SERVICE_TEST1"
+        },
+        {
+          "description": "Business Content: Component",
+          "name": "CL_BIZC_COMPONENT"
+        },
+        {
+          "description": "Configuration Template",
+          "name": "CL_BIZC_CONFIG_TEMPLATE"
+        },
+        {
+          "description": "Business Content: Content Object",
+          "name": "CL_BIZC_CONTENT_OBJECT"
+        },
+        {
+          "description": "Business Content: Content Provider",
+          "name": "CL_BIZC_CONTENT_PROVIDER"
+        },
+        {
+          "description": "Business Content: Content Type",
+          "name": "CL_BIZC_CONTENT_TYPE"
+        },
+        {
+          "description": "Business Content: Content Type Descriptor",
+          "name": "CL_BIZC_DESCRIPTOR"
+        },
+        {
+          "description": "Business Content: Documentation",
+          "name": "CL_BIZC_DOCUMENTATION"
+        },
+        {
+          "description": "NW Content Framework Context Object",
+          "name": "CL_BIZC_NAMED_CONTEXT"
+        },
+        {
+          "description": "Business Content: Named Context test1",
+          "name": "CL_BIZC_NAMED_CONTEXT_TEST1"
+        },
+        {
+          "description": "Business Content: Shared Memory Area",
+          "name": "CL_BIZC_REP_CONTENT_MANAGER"
+        },
+        {
+          "description": "Super class for CWB-to-DWB access",
+          "name": "CL_BLUE_CWB_DWB_OBJECT"
+        },
+        {
+          "description": "Basis Class for all Meta Elements",
+          "name": "CL_C2S_SAPIMODEL_METAELEMENT"
+        },
+        {
+          "description": "Helper class containing a Name-Value hash table",
+          "name": "CL_C2S_SAPI_HASHTABLE"
+        },
+        {
+          "description": "Additional Log for CFH Scenario 710 & 720",
+          "name": "CL_CFH710_LOG_TLV"
+        },
+        {
+          "description": "Categorization for CHIP Catalog",
+          "name": "CL_CHIP_CATALOG_CATEGORIZATION"
+        },
+        {
+          "description": "Selections in the CHIP Catalog",
+          "name": "CL_CHIP_CATALOG_FILTER"
+        },
+        {
+          "description": "Code Inspector: Root Category Class",
+          "name": "CL_CI_CATEGORY_ROOT"
+        },
+        {
+          "description": "Code Inspector: Results Node",
+          "name": "CL_CI_RESULT_ROOT"
+        },
+        {
+          "description": "Code Inspector: Managing Tests",
+          "name": "CL_CI_TESTS"
+        },
+        {
+          "description": "Code Inspector: Root Test Class",
+          "name": "CL_CI_TEST_ROOT"
+        },
+        {
+          "description": "Representation of an E-Mail",
+          "name": "CL_CRM_EMAIL_DATA"
+        },
+        {
+          "description": "Correction Instruction",
+          "name": "CL_CWB_CORRECTION_INSTRUCTION"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for CUAD",
+          "name": "CL_CWB_DWB_OBJECT_CUAD"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT für DOCU",
+          "name": "CL_CWB_DWB_OBJECT_DOCU"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for Domains",
+          "name": "CL_CWB_DWB_OBJECT_DOMA"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for Data Elements",
+          "name": "CL_CWB_DWB_OBJECT_DTEL"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for DYNP",
+          "name": "CL_CWB_DWB_OBJECT_DYNP"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for TYPD",
+          "name": "CL_CWB_DWB_OBJECT_ENHC"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for TYPD",
+          "name": "CL_CWB_DWB_OBJECT_ENHO"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for TYPD",
+          "name": "CL_CWB_DWB_OBJECT_ENHS"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for TYPD",
+          "name": "CL_CWB_DWB_OBJECT_ENSC"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for FUNC",
+          "name": "CL_CWB_DWB_OBJECT_FUNC"
+        },
+        {
+          "description": "Implementing IF_CWB_DWB_OBJECT for IASP",
+          "name": "CL_CWB_DWB_OBJECT_IAMU"
+        },
+        {
+          "description": "Implementing IF_CWB_DWB_OBJECT for IASP",
+          "name": "CL_CWB_DWB_OBJECT_IARP"
+        },
+        {
+          "description": "Implementing IF_CWB_DWB_OBJECT for IASP",
+          "name": "CL_CWB_DWB_OBJECT_IASP"
+        },
+        {
+          "description": "Implementing IF_CWB_DWB_OBJECT for IASP",
+          "name": "CL_CWB_DWB_OBJECT_IATU"
+        },
+        {
+          "description": "Table Indices: Access from Note Assistant and CWB",
+          "name": "CL_CWB_DWB_OBJECT_INDX"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for REPS",
+          "name": "CL_CWB_DWB_OBJECT_REPS"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for REPT",
+          "name": "CL_CWB_DWB_OBJECT_REPT"
+        },
+        {
+          "description": "WB - SFW - CWB - Switch",
+          "name": "CL_CWB_DWB_OBJECT_SFW"
+        },
+        {
+          "description": "Implementation of IF_CWB_DWB_OBJECT for SMIM (NA)",
+          "name": "CL_CWB_DWB_OBJECT_SMIM"
+        },
+        {
+          "description": "CWB Connection for PROXY Object",
+          "name": "CL_CWB_DWB_OBJECT_SPRX"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for Tables",
+          "name": "CL_CWB_DWB_OBJECT_TABL"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for Technical Settings",
+          "name": "CL_CWB_DWB_OBJECT_TABT"
+        },
+        {
+          "description": "Implementation of IF_CWB_DWB_OBJECT for TLOG",
+          "name": "CL_CWB_DWB_OBJECT_TLOG"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for Table Types",
+          "name": "CL_CWB_DWB_OBJECT_TTYP"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for TYPD",
+          "name": "CL_CWB_DWB_OBJECT_TYPD"
+        },
+        {
+          "description": "Implementation IF_CWB_DWB_OBJECT for DYNP",
+          "name": "CL_CWB_DWB_OBJECT_WAPP"
+        },
+        {
+          "description": "Implementation of IF_CWB_DWB_OBJECT for WDCC",
+          "name": "CL_CWB_DWB_OBJECT_WDCC"
+        },
+        {
+          "description": "Implement. IF_CWB_DWB_OBJECT for WDYC",
+          "name": "CL_CWB_DWB_OBJECT_WDYC"
+        },
+        {
+          "description": "Implement. IF_CWB_DWB_OBJECT for WDYD",
+          "name": "CL_CWB_DWB_OBJECT_WDYD"
+        },
+        {
+          "description": "Implement. IF_CWB_DWB_OBJECT for WDYV",
+          "name": "CL_CWB_DWB_OBJECT_WDYV"
+        },
+        {
+          "description": "CWB Connection for WEBI Object",
+          "name": "CL_CWB_DWB_OBJECT_WEBI"
+        },
+        {
+          "description": "Implementation of IF_CWB_DWB_OBJECT for Correction Workbench",
+          "name": "CL_CWB_DWB_OBJECT_XSLT"
+        },
+        {
+          "description": "Merge Editor",
+          "name": "CL_CWB_MERGE_DISPLAY"
+        },
+        {
+          "description": "Root Object for Correction Workbench",
+          "name": "CL_CWB_OBJ_ROOT"
+        },
+        {
+          "description": "DB6: Instance / Result of an EXPLAIN execution",
+          "name": "CL_DB6_EXPLAIN_INSTANCE"
+        },
+        {
+          "description": "DB6: Remote System Administration",
+          "name": "CL_DB6_SYS"
+        },
+        {
+          "description": "DBA Cockpit: alert context root class",
+          "name": "CL_DBA_ALERT_CONTEXT"
+        },
+        {
+          "description": "General Explain Instance",
+          "name": "CL_DBA_EXPLAIN_INSTANCE"
+        },
+        {
+          "description": "DBA Explain Model: Node Summary Info",
+          "name": "CL_DBA_XPLM_NODE_INFO"
+        },
+        {
+          "description": "abstract EXPLAIN node",
+          "name": "CL_DBA_XPL_NODE"
+        },
+        {
+          "description": "Structure within the structure browser",
+          "name": "CL_DD_STRUCTURE"
+        },
+        {
+          "description": "Detail Log of Effectiveness Test",
+          "name": "CL_DETAILED_LOG_THA"
+        },
+        {
+          "description": "DMEE Condition - base class",
+          "name": "CL_DMEE_COND_NODE_ABA"
+        },
+        {
+          "description": "DMEE Trace: Tree Representation",
+          "name": "CL_DMEE_TRACE_CORE_ABA"
+        },
+        {
+          "description": "DMEE Trace: Node Representation",
+          "name": "CL_DMEE_TRACE_NODE_ABA"
+        },
+        {
+          "description": "DMEE Trace: Representation of Trace Record",
+          "name": "CL_DMEE_TRACE_RECORD_ABA"
+        },
+        {
+          "description": "Abstract Conflict for Enhancement Adjustment",
+          "name": "CL_EEF_ADJ_ABSTRACT_CONFLICT"
+        },
+        {
+          "description": "Conflict for Class Enhancements",
+          "name": "CL_EEF_ADJ_CONFLICT_CLASS"
+        },
+        {
+          "description": "Conflict for Function Group Enhancements",
+          "name": "CL_EEF_ADJ_CONFLICT_FUGR"
+        },
+        {
+          "description": "List of Conflicts for Enhancement Adjustment",
+          "name": "CL_EEF_ADJ_CONFLICT_LIST"
+        },
+        {
+          "description": "Conflict for Web Dynpro Enhancements",
+          "name": "CL_EEF_ADJ_CONFLICT_WDY"
+        },
+        {
+          "description": "Conflict for Source Code Plug-ins",
+          "name": "CL_EEF_ADJ_SCP_CONFLICT"
+        },
+        {
+          "description": "Callback Class for Garbage Collector",
+          "name": "CL_EFG_APPLICATION_FORM_GC"
+        },
+        {
+          "description": ".",
+          "name": "CL_ESH_ADM_PARAM_CACHEDATA"
+        },
+        {
+          "description": "Test Data Container",
+          "name": "CL_ESH_CA_TEST_DATA_CONTAINER"
+        },
+        {
+          "description": "Query Part",
+          "name": "CL_ESH_IF_QUERY_PART"
+        },
+        {
+          "description": "Query Logging Customizing Cache",
+          "name": "CL_ESH_QL_CUST_CACHE"
+        },
+        {
+          "description": "Runtime Data Container: DB granular",
+          "name": "CL_ESH_SE_RUNTIME_DATA_CDC"
+        },
+        {
+          "description": "Runtime Data Container: All in One",
+          "name": "CL_ESH_SE_RUNTIME_DATA_CDC_AI1"
+        },
+        {
+          "description": "FDT WD: State",
+          "name": "CL_FDT_WD_STATE"
+        },
+        {
+          "description": "Condition",
+          "name": "CL_FINB_CONDITION"
+        },
+        {
+          "description": "Garbage Collector for High Level Objects",
+          "name": "CL_FINB_GN_GC_BUILDING_PLAN"
+        },
+        {
+          "description": "Garbage Collector for Low Level Objects",
+          "name": "CL_FINB_GN_GC_LOW_LEVEL"
+        },
+        {
+          "description": "Tracing Object for Tables",
+          "name": "CL_FKKBI_TO_STRUCTURE"
+        },
+        {
+          "description": "Tracing Object for Tables",
+          "name": "CL_FKKBI_TO_TABLE"
+        },
+        {
+          "description": "Generic Implementation of a Table Entry",
+          "name": "CL_FOBJ_TABLE_ENTRY"
+        },
+        {
+          "description": "Form Data: Condition",
+          "name": "CL_FP_CONDITION"
+        },
+        {
+          "description": "Form Components: Interface Data",
+          "name": "CL_FP_INTERFACE_DATA"
+        },
+        {
+          "description": "Form Components: Change Interface Data",
+          "name": "CL_FP_INTERFACE_DATA_CHANGED"
+        },
+        {
+          "description": "Form Components: Layout",
+          "name": "CL_FP_LAYOUT"
+        },
+        {
+          "description": "Form Node: Node",
+          "name": "CL_FP_NODE"
+        },
+        {
+          "description": "Additional Log for FVH Scenario 150",
+          "name": "CL_FVH150_LOG_TLV"
+        },
+        {
+          "description": "Callback Class for Garbage Collector (Generated Objects)",
+          "name": "CL_GYY_GENERATED_CALL_BACK"
+        },
+        {
+          "description": "Callback Class for Garbage Collector (Generator)",
+          "name": "CL_GYY_GENERATING_CALL_BACK"
+        },
+        {
+          "description": "Abstract Class for Modules Handled by ModuleMgr",
+          "name": "CL_HRPAD_ERD_DATAMODULE"
+        },
+        {
+          "description": "Holds Data for ERD Project as Node",
+          "name": "CL_HRPAD_ERD_DATATREE_NODE"
+        },
+        {
+          "description": null,
+          "name": "CL_HRPIQ00MP_APPLOG"
+        },
+        {
+          "description": null,
+          "name": "CL_HRPIQ00MP_BASE"
+        },
+        {
+          "description": "Post processing: Schedule event",
+          "name": "CL_HRPIQ00PP_SCHED"
+        },
+        {
+          "description": "IBase: Export Data Address Ibase/Instance",
+          "name": "CL_IBASE_EXP_ADDRESS"
+        },
+        {
+          "description": "IBase: Export Data Address Ibase/Instance",
+          "name": "CL_IBASE_EXP_CRM_STATUS"
+        },
+        {
+          "description": "IBase: IBIB Export Data",
+          "name": "CL_IBASE_EXP_IBIB"
+        },
+        {
+          "description": "IBase: IBIBT Export Data",
+          "name": "CL_IBASE_EXP_IBIBT"
+        },
+        {
+          "description": "IBase: Export Data Structure",
+          "name": "CL_IBASE_EXP_IBST"
+        },
+        {
+          "description": "IBase: Structure Reference Export Data",
+          "name": "CL_IBASE_EXP_IBSTREF"
+        },
+        {
+          "description": "IBase: Observer Export Data at Instance",
+          "name": "CL_IBASE_EXP_INOBS"
+        },
+        {
+          "description": "IBase: Owner Export Data at Instance",
+          "name": "CL_IBASE_EXP_INOWN"
+        },
+        {
+          "description": "IBase: Instance Export Data",
+          "name": "CL_IBASE_EXP_INST"
+        },
+        {
+          "description": "IBase: Export Daten Description Components",
+          "name": "CL_IBASE_EXP_INSTTEXT"
+        },
+        {
+          "description": "IBase: Export Data for Specialization Data",
+          "name": "CL_IBASE_EXP_SPEC"
+        },
+        {
+          "description": "IBase: Export Data for Characteristic Values",
+          "name": "CL_IBASE_EXP_VALUE"
+        },
+        {
+          "description": "Schedule Claim DI as Background Job",
+          "name": "CL_ICL_CLAIM_DI_JOB_MANAGER_AL"
+        },
+        {
+          "description": "Representation of E-Mail",
+          "name": "CL_IC_EMAIL_DATA"
+        },
+        {
+          "description": "ISHMED: Connectivity - Handler Configuration",
+          "name": "CL_ISHMED_CONN_HNDLCONFIG"
+        },
+        {
+          "description": "ISHMED: Connectivity - Handler Configurations",
+          "name": "CL_ISHMED_CONN_HNDLCONFIGS"
+        },
+        {
+          "description": "i.s.h.med DWS: Super Structure of GUI Screen Parameter",
+          "name": "CL_ISHMED_DWS_SCREEN_PARMS"
+        },
+        {
+          "description": "i.s.h.med: pathways - Layout Data",
+          "name": "CL_ISHMED_GL_INFO_LAYOUT_DATA"
+        },
+        {
+          "description": "IS-H*MED: DWS Area Property Bag Object (Obsolete)",
+          "name": "CL_ISHMED_PROPERTIES"
+        },
+        {
+          "description": "IS-H: GUI - Application Settings",
+          "name": "CL_ISH_GUI_APPL_SETTINGS"
+        },
+        {
+          "description": "IS-H: GUI - Settings for an Interface Element",
+          "name": "CL_ISH_GUI_LAYOUT"
+        },
+        {
+          "description": "Class for Data Transfer from BSP to GUI Program",
+          "name": "CL_ISM_BSP_TRANSFERABLE_OBJECT"
+        },
+        {
+          "description": "Main class for Ato Cotepe 82",
+          "name": "CL_J_1BEFD"
+        },
+        {
+          "description": "Extractor for Key Mapping",
+          "name": "CL_MDG_EXTRACT_ID_MAPPING"
+        },
+        {
+          "description": "Garbage Collector for High Level Objects",
+          "name": "CL_MDG_GN_GC_BUILDING_PLAN"
+        },
+        {
+          "description": "Garbage Collector for Low Level Objects",
+          "name": "CL_MDG_GN_GC_LOW_LEVEL"
+        },
+        {
+          "description": "MDF: Garbage Collector Callback Class",
+          "name": "CL_MDG_MDF_GC_CALLBACK"
+        },
+        {
+          "description": "MEREP Delta Unit",
+          "name": "CL_MEREP_DELTA_UNIT"
+        },
+        {
+          "description": "MI Smart Sync Message",
+          "name": "CL_MEREP_MESSAGE_25"
+        },
+        {
+          "description": "MI Smart Sync Status",
+          "name": "CL_MEREP_STATUS"
+        },
+        {
+          "description": "MEREP SyncBO Delta",
+          "name": "CL_MEREP_SYNCBO_DELTA"
+        },
+        {
+          "description": "MEREP Sync Control",
+          "name": "CL_MEREP_SYNC_CONTROL"
+        },
+        {
+          "description": "ECMI: Byte Sequence API Firewall Wrapper",
+          "name": "CL_NWECM_BINARY_AWR"
+        }
+      ],
+      "inactive": false,
+      "interfaces": [],
+      "methods": [],
+      "name": "IF_SERIALIZABLE_OBJECT",
+      "objectType": "INTF",
+      "packageName": "SABP",
+      "parameters": [],
+      "types": []
+    }
+  }
+}

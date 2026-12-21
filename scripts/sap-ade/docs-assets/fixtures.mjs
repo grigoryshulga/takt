@@ -950,40 +950,70 @@ export function buildClassOverview() {
         visibility: "PUBLIC",
         level: "INSTANCE",
         description: "Проверка позиций и приоритетной резервации",
-        parameters: [
-          { name: "IT_ITEMS", direction: "IMPORTING", type: "TY_ITEM_TAB", optional: false },
-          {
-            name: "IV_STRICT_MODE",
-            direction: "IMPORTING",
-            type: "ABAP_BOOL",
-            optional: true,
-            defaultValue: "ABAP_TRUE",
-          },
-          { name: "ET_MESSAGES", direction: "EXPORTING", type: "BAPIRET2_T", optional: false },
-          { name: "RV_VALID", direction: "RETURNING", type: "ABAP_BOOL", optional: false },
-        ],
       },
       {
         name: "CALC_NET_AMOUNT",
         visibility: "PUBLIC",
         level: "INSTANCE",
         description: "Итоговая сумма документа по активным позициям",
-        parameters: [
-          { name: "IT_ITEMS", direction: "IMPORTING", type: "TY_ITEM_TAB", optional: false },
-          { name: "RV_TOTAL", direction: "RETURNING", type: "NETWR", optional: false },
-        ],
       },
       {
         name: "CHECK_STOCK_RESERVE",
         visibility: "PUBLIC",
         level: "INSTANCE",
         description: "Проверка доступного складского остатка по заводу",
-        parameters: [
-          { name: "IV_MATNR", direction: "IMPORTING", type: "MATNR", optional: false },
-          { name: "IV_WERKS", direction: "IMPORTING", type: "WERKS_D", optional: false },
-          { name: "IV_REQ_QTY", direction: "IMPORTING", type: "MENGE_D", optional: false },
-          { name: "RV_AVAILABLE", direction: "RETURNING", type: "ABAP_BOOL", optional: false },
-        ],
+      },
+    ],
+    parameters: [
+      {
+        method: "VALIDATE_ITEMS",
+        name: "IT_ITEMS",
+        description: "IMPORTING TY_ITEM_TAB",
+      },
+      {
+        method: "VALIDATE_ITEMS",
+        name: "IV_STRICT_MODE",
+        description: "IMPORTING ABAP_BOOL (optional, default ABAP_TRUE)",
+      },
+      {
+        method: "VALIDATE_ITEMS",
+        name: "ET_MESSAGES",
+        description: "EXPORTING BAPIRET2_T",
+      },
+      {
+        method: "VALIDATE_ITEMS",
+        name: "RV_VALID",
+        description: "RETURNING ABAP_BOOL",
+      },
+      {
+        method: "CALC_NET_AMOUNT",
+        name: "IT_ITEMS",
+        description: "IMPORTING TY_ITEM_TAB",
+      },
+      {
+        method: "CALC_NET_AMOUNT",
+        name: "RV_TOTAL",
+        description: "RETURNING NETWR",
+      },
+      {
+        method: "CHECK_STOCK_RESERVE",
+        name: "IV_MATNR",
+        description: "IMPORTING MATNR",
+      },
+      {
+        method: "CHECK_STOCK_RESERVE",
+        name: "IV_WERKS",
+        description: "IMPORTING WERKS_D",
+      },
+      {
+        method: "CHECK_STOCK_RESERVE",
+        name: "IV_REQ_QTY",
+        description: "IMPORTING MENGE_D",
+      },
+      {
+        method: "CHECK_STOCK_RESERVE",
+        name: "RV_AVAILABLE",
+        description: "RETURNING ABAP_BOOL",
       },
     ],
     attributes: [

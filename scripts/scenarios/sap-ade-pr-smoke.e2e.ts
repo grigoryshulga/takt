@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- E2E scenario edits local worktree ABAP files directly on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- E2E smoke script edits local worktree ABAP files directly on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { expect } from "e2e";
@@ -38,7 +38,7 @@ import {
 import { test, WEB } from "./t3.ts";
 
 test(
-  "SAP PR lifecycle E2E: ADR-0003, commits diff, background merge, history, and CTS pane",
+  "SAP PR smoke: ADR-0003, real UI Approve (#120), commits diff, background merge, history, and CTS pane",
   WEB,
   async ({ t3, app, browser, screen }) => {
     await assertGoSidecarEngine();
@@ -105,7 +105,6 @@ test(
 
       await bindTransportAndCheckoutOrderObjects(sapRpc, sapMock, workspaceId, panelCaller);
 
-      // 1. ADR-0003 Security Gate & live RPC/MCP surface
       mcpClient = await createSapMcpClient({
         sapRpc,
         worktreePath: thread.worktreePath,
@@ -143,10 +142,8 @@ test(
       );
       expect(Array.isArray(initialJobs.jobs)).toBe(true);
 
-      // 2. Full SAP PR lifecycle + per-commit diff + background merge
       const classFilePath = NodePath.join(thread.worktreePath, "src/zcl_order_service.clas.abap");
 
-      // Commit 1 on PR #1
       const pr1Commit1Source =
         MOCK_CLASS_SOURCE.map((line) =>
           line.includes("ORD-0004") ? "    rv_order_id = 'ORD-0101'." : line,
@@ -164,7 +161,6 @@ test(
       expect(pr1Commit1.commit.oid.length).toBeGreaterThanOrEqual(7);
       createdPrIds.push(pr1Commit1.prId);
 
-      // Commit 2 on PR #1
       const pr1Commit2Source =
         MOCK_CLASS_SOURCE.map((line) =>
           line.includes("ORD-0004")
@@ -182,7 +178,6 @@ test(
       expect(pr1Commit2.prNumber).toBe(pr1Commit1.prNumber);
       expect(pr1Commit2.commit.oid).not.toBe(pr1Commit1.commit.oid);
 
-      // Open /pull-requests and inspect PullRequestRow
       await navigateAndTrap("/pull-requests");
       const pr1Row = screen
         .getByRole("button", prRowNamePattern("Обновить генерацию номера заказа", prRepository))
@@ -207,10 +202,21 @@ test(
       expect(pr1RowSnap.text).not.toMatch(/\b100\b/);
       expect(pr1RowSnap.text).not.toMatch(ABAP_OBJECT_LEAK_PATTERN);
 
-      // Open PullRequestDetailPanel for PR #1
       await pr1Row.tap();
       const prTabsNav = browser.locator('nav[aria-label="Pull request tabs"]');
       await expect(prTabsNav).toBeVisible({ timeout: 30_000 });
+
+      // Real UI Approve button must stay visible, confirmable, and record approval for SAP PRs.
+      const approveBtn = browser.locator('button[aria-label="Approve"]').first();
+      await expect(approveBtn).toBeVisible({ timeout: 20_000 });
+      await approveBtn.tap();
+      const confirmApproveBtn = browser.locator('button[aria-label="Confirm approve?"]').first();
+      await expect(confirmApproveBtn).toBeVisible({ timeout: 10_000 });
+      await confirmApproveBtn.tap();
+      await expect(browser.locator('[role="img"][aria-label="You approved"]').first()).toBeVisible({
+        timeout: 20_000,
+      });
+
       const commitsTab = prTabsNav.getByRole("button", /^Commits\b/);
       await expect(commitsTab).toBeVisible({ timeout: 30_000 });
       await commitsTab.tap();
@@ -226,7 +232,6 @@ test(
       await expect(commitsList).toContainText("Итерация 1: обновить номер заказа");
       await expect(commitsList).toContainText("Итерация 2: уточнить формат номера заказа");
 
-      // Click "Diff коммита" on commit 1 -> switches to Code tab scoped to that commit
       await browser
         .locator(
           `[data-slot="sap-pr-commits-tab"] [data-commit-oid="${pr1Commit1.commit.oid}"] [data-slot="sap-pr-commit-diff-button"]`,
@@ -264,7 +269,6 @@ test(
       expect(commit1DiffText).not.toContain("ORD-0102");
       expect(commit1DiffText).not.toContain("Вторая итерация PR #1");
 
-      // Synthetic https://sap-pr.local/... link and "#1" host button stay inside Takt (no external window.open)
       const originBeforeLink = (await browser.evaluate(() => globalThis.location.origin)) as string;
       const openOnHostBtn = screen
         .getByRole("button", `Open pull request #${pr1Commit1.prNumber} on host`)
@@ -280,7 +284,6 @@ test(
       );
       await expect(prTabsNav).toBeVisible();
 
-      // Launch background Merge with deterministic barrier to verify active banner + switch resilience
       const mergeBarrier = sapMock.pauseNextWrite({ objectName: "ZCL_ORDER_SERVICE" });
       const mergingBanner = browser.locator(
         '[data-slot="sap-pr-merge-status-banner"][data-pr-state="merging"]',
@@ -307,7 +310,6 @@ test(
         );
         await assertFlatUiAndNoQas(browser, "main");
 
-        // Switch to another route and come back — background merge must keep running uninterrupted
         await navigateAndTrap("/settings/sap/automation");
         await expect(screen.getByText("Инструкции для текстов SAP PR").first()).toBeVisible({
           timeout: 30_000,
@@ -368,7 +370,6 @@ test(
       await expect(transportLink).toHaveText(sapMock.primaryTransport);
       await app.screenshot("sap-pr-merged-banner");
 
-      // Clicking transport link on /pull-requests stays inside Takt (no external browser navigation)
       await transportLink.tap();
       await drainDiagnostics();
       expect(
@@ -378,7 +379,6 @@ test(
         originBeforeLink,
       );
 
-      // Verify sap.publications.history contains merged PR #1 and history UI has 0 ABAP object names
       const history = await sapRpc<SapPublicationsHistoryOutput>(
         "sap.publications.history",
         { workspaceId },
@@ -392,7 +392,6 @@ test(
       expect(pr1HistoryEntry?.objectType ?? null).toBeNull();
       expect(pr1HistoryEntry?.objectName ?? null).toBeNull();
 
-      // Opening the transport from the bound thread's Transports tab mounts CTS TransportDetailPane inside Takt
       await navigateAndTrap(thread);
       await openSapPanel();
       const sapTabs = browser.locator('[aria-label="Разделы SAP"]');
@@ -414,7 +413,6 @@ test(
         collectedOpenedUrls.filter((url) => /^https?:\/\/sap-(?:pr|transport)\.local\//i.test(url)),
       ).toEqual([]);
 
-      // Final hygiene checks
       expect(sapMock.unhandledRequests).toEqual([]);
       await drainDiagnostics();
       expect(collectedErrors).toEqual([]);
@@ -437,7 +435,265 @@ test(
           }).catch((cleanupError) => {
             const message =
               cleanupError instanceof Error ? cleanupError.message : String(cleanupError ?? "");
-            // Sidecar checks PR-linked transports on teardown; primaryTransport stays open (D) after merge.
+            if (!/BINDING_STATE_UNKNOWN|BINDING_TRANSPORT_OPEN/.test(message) && !testFailed) {
+              throw cleanupError;
+            }
+          });
+        }
+      } finally {
+        await sapMock.close();
+      }
+    }
+  },
+);
+
+test(
+  "SAP PR smoke: stack recovery after needs_attention fault injection, resume merge, and unblocked child PR",
+  WEB,
+  async ({ t3, app, browser, screen }) => {
+    await assertGoSidecarEngine();
+
+    const sapMock = await startSapMockServer({
+      label: "DEV PR Stack E2E",
+      systemId: "dev-100",
+      client: "100",
+      transportPrefix: "DEVK900",
+    });
+    const sapRpc = createBrowserSapRpc(browser);
+
+    let profileId: string | undefined;
+    let workspaceId: string | undefined;
+    let panelCaller:
+      | {
+          readonly surface: "panel";
+          readonly contributionId: "sap";
+          readonly workspaceId: string;
+          readonly threadId: string;
+        }
+      | undefined;
+    const createdPrIds: Array<string> = [];
+    let mcpClient: SapMcpClient | undefined;
+    const collectedErrors: string[] = [];
+    const drainDiagnostics = async (requireInstalled = true) => {
+      const diag = await drainBrowserDiagnostics(browser);
+      if (requireInstalled) {
+        expect(diag.installed).toBe(true);
+      }
+      collectedErrors.push(...diag.errors);
+    };
+    const navigateAndTrap = async (target: Parameters<typeof t3.open>[0]) => {
+      await drainDiagnostics(false).catch(() => {});
+      await t3.open(target);
+      await installBrowserErrorTrap(browser);
+    };
+
+    let testFailed = false;
+    try {
+      const projectPath = await t3.project("sap-pr-stack-e2e", {
+        "src/zcl_order_service.clas.abap": `${MOCK_CLASS_SOURCE.join("\n")}\n`,
+        "src/zrep_order_list.prog.abap": `${MOCK_REPORT_SOURCE.join("\n")}\n`,
+      });
+
+      const thread = await createWorktreeThread(projectPath, "SAP PR Stack E2E");
+      await navigateAndTrap(thread);
+      await verifyGoSidecarHealth(browser);
+
+      const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
+      profileId = attached.profileId;
+      const prRepository = `sap-pr/${profileId}`;
+      workspaceId = attached.workspaceId;
+      panelCaller = {
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId,
+        threadId: thread.threadId,
+      };
+
+      await bindTransportAndCheckoutOrderObjects(sapRpc, sapMock, workspaceId, panelCaller);
+
+      mcpClient = await createSapMcpClient({
+        sapRpc,
+        worktreePath: thread.worktreePath,
+        threadId: thread.threadId,
+      });
+
+      const classFilePath = NodePath.join(thread.worktreePath, "src/zcl_order_service.clas.abap");
+      const reportFilePath = NodePath.join(thread.worktreePath, "src/zrep_order_list.prog.abap");
+
+      const parentClassSource =
+        MOCK_CLASS_SOURCE.map((line) =>
+          line.includes("ORD-0004") ? "    rv_order_id = 'ORD-0201'." : line,
+        ).join("\n") + "\n";
+      const parentReportSource =
+        MOCK_REPORT_SOURCE.map((line) =>
+          line.includes("1250.00")
+            ? "  gv_order_id = go_service->create_order( iv_customer = 'CUST-100' iv_amount = '2500.00' )."
+            : line,
+        ).join("\n") + "\n";
+      NodeFS.writeFileSync(classFilePath, parentClassSource, "utf8");
+      NodeFS.writeFileSync(reportFilePath, parentReportSource, "utf8");
+
+      const parentPr = await mcpClient.callTool<SapPrCommitOutput>("sap_pr_commit", {
+        createNew: true,
+        prTitle: "Родительский PR стека: сервис и отчёт",
+        prBody: "Обновляет класс сервиса и отчёт по заказам.",
+        commitTitle: "Обновить сервис и отчёт",
+        paths: ["src/zcl_order_service.clas.abap", "src/zrep_order_list.prog.abap"],
+        transport: sapMock.primaryTransport,
+      });
+      expect(parentPr.prNumber).toBeGreaterThan(0);
+      createdPrIds.push(parentPr.prId);
+
+      const childReportSource = parentReportSource.replace(
+        "Created order:",
+        "Created stacked order:",
+      );
+      NodeFS.writeFileSync(reportFilePath, childReportSource, "utf8");
+
+      const childPr = await mcpClient.callTool<SapPrCommitOutput>("sap_pr_commit", {
+        createNew: true,
+        dependsOn: parentPr.prId,
+        prTitle: "Дочерний PR стека: вывод отчёта",
+        prBody: "Уточняет вывод отчёта после родительского PR.",
+        commitTitle: "Уточнить вывод отчёта",
+        paths: ["src/zrep_order_list.prog.abap"],
+        transport: sapMock.primaryTransport,
+      });
+      expect(childPr.prNumber).toBeGreaterThan(parentPr.prNumber);
+      createdPrIds.push(childPr.prId);
+
+      await navigateAndTrap("/pull-requests");
+      const prRegion = screen.getByRole("region", "Pull requests");
+      await expect(prRegion).toBeVisible({ timeout: 30_000 });
+      const refreshPrsBtn = prRegion.getByRole("button", "Refresh pull requests");
+      if ((await refreshPrsBtn.count()) > 0) {
+        await refreshPrsBtn.first().tap();
+      }
+      const childRow = prRegion
+        .getByRole("button", prRowNamePattern("Дочерний PR стека: вывод отчёта", prRepository))
+        .first();
+      await expect(childRow).toBeVisible({ timeout: 45_000 });
+      await expect(childRow).toContainText("2/2");
+      await childRow.tap();
+
+      const blockedBanner = browser.locator('[data-banner-kind="stack-blocked"]');
+      await expect(blockedBanner).toBeVisible({ timeout: 30_000 });
+      await expect(blockedBanner).toContainText(
+        `Ожидает публикации родительского PR #${parentPr.prNumber}`,
+      );
+
+      sapMock.failNextActivationOnce({
+        skipCount: 1,
+        message: "Ошибка активации 2-го шага (E2E fault injection)",
+      });
+
+      const parentRow = prRegion
+        .getByRole(
+          "button",
+          prRowNamePattern("Родительский PR стека: сервис и отчёт", prRepository),
+        )
+        .first();
+      await expect(parentRow).toBeVisible({ timeout: 30_000 });
+      await parentRow.tap();
+      await triggerHumanMergeInDetailPanel(browser);
+
+      await expect
+        .poll(
+          async () => {
+            const snap = await sapRpc<{
+              readonly pr?: {
+                readonly state?: string;
+                readonly mergeJob?: { readonly state?: string; readonly errorMessage?: string };
+                readonly reconcileReport?: { readonly outcome?: string; readonly summary?: string };
+              };
+            }>("sap.pr.get", { prId: parentPr.prId }, panelCaller);
+            if (snap.pr?.state === "needs_attention") return "needs_attention";
+            if (snap.pr?.mergeJob?.state === "failed" && snap.pr.state === "open") {
+              throw new Error(
+                `Parent PR reverted to open instead of needs_attention: ${JSON.stringify({
+                  mergeJob: snap.pr.mergeJob,
+                  reconcileReport: snap.pr.reconcileReport,
+                  recentRequests: sapMock.requests.slice(-8),
+                })}`,
+              );
+            }
+            return snap.pr?.state ?? "unknown";
+          },
+          { timeout: 30_000 },
+        )
+        .toBe("needs_attention");
+
+      const needsAttentionBanner = browser.locator(
+        '[data-slot="sap-pr-merge-status-banner"][data-pr-state="needs_attention"]',
+      );
+      await expect(needsAttentionBanner).toBeVisible({ timeout: 20_000 });
+      const resumeBtn = needsAttentionBanner.getByRole("button", /^Долить оставшиеся/);
+      const acceptBtn = needsAttentionBanner.getByRole("button", "Принять состояние SAP", {
+        exact: true,
+      });
+      await expect(resumeBtn).toBeVisible();
+      await expect(acceptBtn).toBeVisible();
+      await assertFlatUiAndNoQas(browser, "main");
+      await app.screenshot("sap-pr-needs-attention");
+
+      await resumeBtn.tap();
+      await expect(
+        browser.locator(
+          `[data-slot="sap-pr-merge-status-banner"][data-pr-number="${parentPr.prNumber}"][data-pr-state="merged"]`,
+        ),
+      ).toBeVisible({ timeout: 45_000 });
+      expect(sapMock.getObjectLines("ZCL_ORDER_SERVICE")?.join("\n") ?? "").toContain("ORD-0201");
+      expect(sapMock.getObjectLines("ZREP_ORDER_LIST")?.join("\n") ?? "").toContain("2500.00");
+
+      await childRow.tap();
+      await expect(
+        screen.getByRole("button", `Open pull request #${childPr.prNumber} on host`).first(),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(
+        browser
+          .locator(
+            'button[aria-label="Merge"], button[aria-label="Squash and merge"], button[aria-label="Rebase and merge"]',
+          )
+          .first(),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect
+        .poll(
+          async () => {
+            const snap = await sapRpc<{
+              readonly pr?: {
+                readonly state?: string;
+                readonly stack?: { readonly membership?: { readonly blockedByParent?: boolean } };
+              };
+            }>("sap.pr.get", { prId: childPr.prId }, panelCaller);
+            return `${snap.pr?.state ?? ""}:${String(snap.pr?.stack?.membership?.blockedByParent)}`;
+          },
+          { timeout: 20_000 },
+        )
+        .toBe("open:false");
+      await expect(browser.locator('[data-banner-kind="stack-blocked"]')).toHaveCount(0);
+
+      expect(sapMock.unhandledRequests).toEqual([]);
+      await drainDiagnostics();
+      expect(collectedErrors).toEqual([]);
+    } catch (error) {
+      testFailed = true;
+      throw error;
+    } finally {
+      try {
+        mcpClient?.close();
+        if (panelCaller && workspaceId) {
+          for (const prId of [...createdPrIds].reverse()) {
+            await sapRpc("sap.pr.close", { prId, workspaceId }, panelCaller).catch(() => {});
+          }
+        }
+        if (profileId) {
+          await cleanupSapProfile(sapRpc, {
+            id: profileId,
+            threadId: panelCaller?.threadId,
+            workspaceId,
+          }).catch((cleanupError) => {
+            const message =
+              cleanupError instanceof Error ? cleanupError.message : String(cleanupError ?? "");
             if (!/BINDING_STATE_UNKNOWN|BINDING_TRANSPORT_OPEN/.test(message) && !testFailed) {
               throw cleanupError;
             }

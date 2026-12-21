@@ -1,0 +1,185 @@
+{
+  "_rpc": "sap.table.data",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "data": {
+        "fields": [
+          "TRKORR",
+          "TRFUNCTION",
+          "TRSTATUS",
+          "TARSYSTEM",
+          "KORRDEV",
+          "AS4USER",
+          "AS4DATE",
+          "AS4TIME",
+          "STRKORR"
+        ],
+        "name": "E070",
+        "rows": [
+          {
+            "AS4DATE": "20101208",
+            "AS4TIME": "233255",
+            "AS4USER": "USER_C",
+            "KORRDEV": "SYST",
+            "STRKORR": "",
+            "TARSYSTEM": "DMZ",
+            "TRFUNCTION": "K",
+            "TRKORR": "DEVK900011",
+            "TRSTATUS": "R"
+          },
+          {
+            "AS4DATE": "20101215",
+            "AS4TIME": "144311",
+            "AS4USER": "USER_D",
+            "KORRDEV": "SYST",
+            "STRKORR": "",
+            "TARSYSTEM": "DMZ",
+            "TRFUNCTION": "K",
+            "TRKORR": "DEVK900012",
+            "TRSTATUS": "R"
+          },
+          {
+            "AS4DATE": "20100907",
+            "AS4TIME": "120152",
+            "AS4USER": "USER_B",
+            "KORRDEV": "SYST",
+            "STRKORR": "",
+            "TARSYSTEM": "CNP",
+            "TRFUNCTION": "K",
+            "TRKORR": "DEVK900013",
+            "TRSTATUS": "R"
+          },
+          {
+            "AS4DATE": "20100907",
+            "AS4TIME": "120153",
+            "AS4USER": "USER_G",
+            "KORRDEV": "SYST",
+            "STRKORR": "",
+            "TARSYSTEM": "CNP",
+            "TRFUNCTION": "K",
+            "TRKORR": "DEVK900014",
+            "TRSTATUS": "R"
+          },
+          {
+            "AS4DATE": "20100907",
+            "AS4TIME": "120159",
+            "AS4USER": "USER_G",
+            "KORRDEV": "SYST",
+            "STRKORR": "",
+            "TARSYSTEM": "CNP",
+            "TRFUNCTION": "K",
+            "TRKORR": "DEVK900015",
+            "TRSTATUS": "R"
+          }
+        ]
+      },
+      "definition": {
+        "fields": [
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TRKORR",
+            "fieldname": "TRKORR",
+            "keyflag": "X",
+            "leng": "000020",
+            "position": "0001",
+            "rollname": "TRKORR"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TRFUNCTION",
+            "fieldname": "TRFUNCTION",
+            "keyflag": "",
+            "leng": "000001",
+            "position": "0002",
+            "rollname": "TRFUNCTION"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TRSTATUS",
+            "fieldname": "TRSTATUS",
+            "keyflag": "",
+            "leng": "000001",
+            "position": "0003",
+            "rollname": "TRSTATUS"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TR_TARGET",
+            "fieldname": "TARSYSTEM",
+            "keyflag": "",
+            "leng": "000010",
+            "position": "0004",
+            "rollname": "TR_TARGET"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TRCATEG",
+            "fieldname": "KORRDEV",
+            "keyflag": "",
+            "leng": "000004",
+            "position": "0005",
+            "rollname": "TRCATEG"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "AS4USER",
+            "fieldname": "AS4USER",
+            "keyflag": "",
+            "leng": "000012",
+            "position": "0006",
+            "rollname": "TR_AS4USER"
+          },
+          {
+            "datatype": "DATS",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "AS4DATE",
+            "fieldname": "AS4DATE",
+            "keyflag": "",
+            "leng": "000008",
+            "position": "0007",
+            "rollname": "AS4DATE"
+          },
+          {
+            "datatype": "TIMS",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "AS4TIME",
+            "fieldname": "AS4TIME",
+            "keyflag": "",
+            "leng": "000006",
+            "position": "0008",
+            "rollname": "AS4TIME"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TRKORR",
+            "fieldname": "STRKORR",
+            "keyflag": "",
+            "leng": "000020",
+            "position": "0009",
+            "rollname": "STRKORR"
+          }
+        ],
+        "name": "E070"
+      },
+      "env": "DEV"
+    }
+  }
+}

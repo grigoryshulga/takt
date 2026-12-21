@@ -118,6 +118,7 @@ export interface RuSapMockServerOptions {
   readonly primaryTransport?: string;
   readonly secondaryTransport?: string;
   readonly initialLocks?: ReadonlyArray<SapMockLockInput>;
+  readonly dataset?: Record<string, unknown> | (() => Record<string, unknown>);
 }
 
 export interface RuSapMockServer {
@@ -169,5 +170,13 @@ export function extractAbapMethodLines(
 ): ReadonlyArray<string>;
 export function normalizeSapObjectType(rawType: string): string;
 export function parseFaultMode(raw: string | undefined): SapMockFaultMode | undefined;
+export function parseJsonBody(bodyText: string): {
+  readonly ok: boolean;
+  readonly value: Record<string, unknown> | null;
+};
+export function readRequestBody(req: {
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+}): Promise<string>;
+export function normalizeClassOverviewContract<T extends Record<string, unknown>>(overview: T): T;
 export function createSapWriteBarrierQueue(): SapWriteBarrierQueue;
 export function startRuSapMockServer(options?: RuSapMockServerOptions): Promise<RuSapMockServer>;

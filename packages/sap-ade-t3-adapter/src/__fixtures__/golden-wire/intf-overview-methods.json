@@ -1,0 +1,644 @@
+{
+  "_rpc": "sap.classOverview",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "abstract": false,
+      "aliases": [],
+      "attributes": [
+        {
+          "declaration": "CONSTANTS VERSION TYPE STRING VALUE '1.0'.",
+          "description": "HTTP Client (User-Agent) Version",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "VERSION",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA REQUEST TYPE REF TO IF_HTTP_REQUEST.",
+          "description": "HTTP request object",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "REQUEST",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA RESPONSE TYPE REF TO IF_HTTP_RESPONSE.",
+          "description": "HTTP response object",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "RESPONSE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA PROPERTYTYPE_LOGON_POPUP TYPE I.",
+          "description": "Display Logon Screen",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "PROPERTYTYPE_LOGON_POPUP",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_DISABLED TYPE I VALUE 0.",
+          "description": "Inactive",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_DISABLED",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_EVENT TYPE I VALUE 3.",
+          "description": "Event handler",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_EVENT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_PROMPT TYPE I VALUE 2.",
+          "description": "Prompt",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_PROMPT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_ENABLED TYPE I VALUE 1.",
+          "description": "Active",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_ENABLED",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA PROPERTYTYPE_REDIRECT TYPE I.",
+          "description": "Redirect Documents",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "PROPERTYTYPE_REDIRECT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA PROPERTYTYPE_APPLY_SPROXY TYPE I.",
+          "description": "Evaluation of System Proxy Configuration",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "PROPERTYTYPE_APPLY_SPROXY",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA PROPERTYTYPE_ACCEPT_COOKIE TYPE I.",
+          "description": "Transfer Cookie Fields from Response",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "PROPERTYTYPE_ACCEPT_COOKIE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA PROPERTYTYPE_SEND_SAP_PASSPORT TYPE I.",
+          "description": "Send SAP Passport",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "PROPERTYTYPE_SEND_SAP_PASSPORT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_TIMEOUT_DEFAULT TYPE I VALUE 0.",
+          "description": "Timeout Standard Value (Instance Timeout)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_TIMEOUT_DEFAULT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_TIMEOUT_INFINITE TYPE I VALUE -1.",
+          "description": "No Timeout",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_TIMEOUT_INFINITE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_COMPRESS_BASED_ON_MIME_TYPE TYPE I VALUE 2.",
+          "description": "Compression Only for Defined MIME Types",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_COMPRESS_BASED_ON_MIME_TYPE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_COMPRESS_IN_ALL_CASES TYPE I VALUE 1.",
+          "description": "Compress All Documents",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_COMPRESS_IN_ALL_CASES",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS CO_COMPRESS_NONE TYPE I VALUE 0.",
+          "description": "No Compression",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "CO_COMPRESS_NONE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA PROPERTYTYPE_ACCEPT_COMPRESS TYPE I.",
+          "description": "Send accept-encoding: gzip",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "PROPERTYTYPE_ACCEPT_COMPRESS",
+          "redefinition": false,
+          "static": false
+        }
+      ],
+      "author": "SAP",
+      "category": "NORMAL",
+      "createdOn": "00000000",
+      "description": "HTTP Client Abstraction",
+      "events": [
+        {
+          "declaration": "EVENTS EVENTKIND_HANDLE_COOKIE.",
+          "description": "Cookie Handling",
+          "exposure": "PUBLIC",
+          "kind": "EVENTS",
+          "name": "EVENTKIND_HANDLE_COOKIE",
+          "redefinition": false,
+          "static": false
+        }
+      ],
+      "exposure": "PUBLIC",
+      "final": false,
+      "implementingClasses": [
+        {
+          "description": "HTTP Client Control Block",
+          "name": "CL_HTTP_CLIENT"
+        },
+        {
+          "description": "Mock for IF_HTTP_CLIENT",
+          "name": "CL_SDS_MOCK_IF_HTTP_CLIENT"
+        }
+      ],
+      "inactive": false,
+      "interfaces": [],
+      "methods": [
+        {
+          "declaration": "CLASS-METHODS ESCAPE_HTML.",
+          "description": "HTML encodes the given string, e.g. replaces '<' with '&lt;'",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "ESCAPE_HTML",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-METHODS ESCAPE_URL.",
+          "description": "URL encodes the given string, e.g. replaces space with %20",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "ESCAPE_URL",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-METHODS UNESCAPE_URL.",
+          "description": "URL Decodes the Given String",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "UNESCAPE_URL",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-METHODS LISTEN.",
+          "description": "Waiting for HTTP Response",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "LISTEN",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "METHODS AUTHENTICATE.",
+          "description": "Logon Data (Basic Authentication)",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "AUTHENTICATE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS APPEND_FIELD_URL.",
+          "description": "Appends the Given Name/Value to the Query String of the URL",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "APPEND_FIELD_URL",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS CREATE_ABS_URL.",
+          "description": "Creates an Absolute URL",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "CREATE_ABS_URL",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS CREATE_REL_URL.",
+          "description": "Creates a Relative URL",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "CREATE_REL_URL",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS CLOSE.",
+          "description": "Close of HTTP connection",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "CLOSE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS RECEIVE.",
+          "description": "Receipt of HTTP Response",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "RECEIVE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS GET_LAST_ERROR.",
+          "description": "Returns Return Code of Last Method Call",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "GET_LAST_ERROR",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS SEND.",
+          "description": "Structure of HTTP Connection and Dispatch of Data",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "SEND",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS REFRESH_COOKIE.",
+          "description": "Refresh Cookie Object",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "REFRESH_COOKIE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS REFRESH_REQUEST.",
+          "description": "Refresh  Request Object",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "REFRESH_REQUEST",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS REFRESH_RESPONSE.",
+          "description": "Refresh response Object",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "REFRESH_RESPONSE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS SET_COMPRESSION.",
+          "description": "Activation/Deactivation of Compression",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "SET_COMPRESSION",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS SEND_SAP_LOGON_TICKET.",
+          "description": "Send SAP Logon Ticket",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "SEND_SAP_LOGON_TICKET",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS SEND_SAP_ASSERTION_TICKET.",
+          "description": "Send SAP Assertion Ticket",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "SEND_SAP_ASSERTION_TICKET",
+          "redefinition": false,
+          "static": false
+        }
+      ],
+      "name": "IF_HTTP_CLIENT",
+      "objectType": "INTF",
+      "packageName": "SHTTP",
+      "parameters": [
+        {
+          "description": "Field Name",
+          "method": "APPEND_FIELD_URL",
+          "name": "NAME"
+        },
+        {
+          "description": "URL to which to append the field",
+          "method": "APPEND_FIELD_URL",
+          "name": "URL"
+        },
+        {
+          "description": "Field Value",
+          "method": "APPEND_FIELD_URL",
+          "name": "VALUE"
+        },
+        {
+          "description": "R/3 System, client number from logon",
+          "method": "AUTHENTICATE",
+          "name": "CLIENT"
+        },
+        {
+          "description": "SAP System, Current Language",
+          "method": "AUTHENTICATE",
+          "name": "LANGUAGE"
+        },
+        {
+          "description": "Logon ID",
+          "method": "AUTHENTICATE",
+          "name": "PASSWORD"
+        },
+        {
+          "description": "Proxy Logon (= 'X')",
+          "method": "AUTHENTICATE",
+          "name": "PROXY_AUTHENTICATION"
+        },
+        {
+          "description": "ABAP System, User Logon Name",
+          "method": "AUTHENTICATE",
+          "name": "USERNAME"
+        },
+        {
+          "description": "Invalid Status",
+          "method": "CLOSE",
+          "name": "HTTP_INVALID_STATE"
+        },
+        {
+          "description": "Host name",
+          "method": "CREATE_ABS_URL",
+          "name": "HOST"
+        },
+        {
+          "description": "Path",
+          "method": "CREATE_ABS_URL",
+          "name": "PATH"
+        },
+        {
+          "description": "Port Number (e.g. 80)",
+          "method": "CREATE_ABS_URL",
+          "name": "PORT"
+        },
+        {
+          "description": "Protocol Name (e.g. http)",
+          "method": "CREATE_ABS_URL",
+          "name": "PROTOCOL"
+        },
+        {
+          "description": "Query string",
+          "method": "CREATE_ABS_URL",
+          "name": "QUERYSTRING"
+        },
+        {
+          "description": "-1: current session setting",
+          "method": "CREATE_ABS_URL",
+          "name": "STATEFUL"
+        },
+        {
+          "description": "Result URL",
+          "method": "CREATE_ABS_URL",
+          "name": "URL"
+        },
+        {
+          "description": "New multipart segment",
+          "method": "CREATE_ENTITY",
+          "name": "ENTITY"
+        },
+        {
+          "description": "Path",
+          "method": "CREATE_REL_URL",
+          "name": "PATH"
+        },
+        {
+          "description": "Query string",
+          "method": "CREATE_REL_URL",
+          "name": "QUERYSTRING"
+        },
+        {
+          "description": "-1: current session setting",
+          "method": "CREATE_REL_URL",
+          "name": "STATEFUL"
+        },
+        {
+          "description": "Result URL",
+          "method": "CREATE_REL_URL",
+          "name": "URL"
+        },
+        {
+          "description": "HTML-encoded text",
+          "method": "ESCAPE_HTML",
+          "name": "ESCAPED"
+        },
+        {
+          "description": "unencoded text",
+          "method": "ESCAPE_HTML",
+          "name": "UNESCAPED"
+        },
+        {
+          "description": "URL-encoded URL",
+          "method": "ESCAPE_URL",
+          "name": "ESCAPED"
+        },
+        {
+          "description": "unencoded URL",
+          "method": "ESCAPE_URL",
+          "name": "UNESCAPED"
+        },
+        {
+          "description": "HTTP Client Abstraction",
+          "method": "EVENTKIND_HANDLE_COOKIE",
+          "name": "CLIENT"
+        },
+        {
+          "description": "HTTP Cookies",
+          "method": "EVENTKIND_HANDLE_COOKIE",
+          "name": "COOKIES"
+        },
+        {
+          "description": "Return Value, Return Value After ABAP Statements",
+          "method": "GET_LAST_ERROR",
+          "name": "CODE"
+        },
+        {
+          "description": "Error Message",
+          "method": "GET_LAST_ERROR",
+          "name": "MESSAGE"
+        },
+        {
+          "description": "HTTP Client Abstraction",
+          "method": "LISTEN",
+          "name": "CLIENT"
+        },
+        {
+          "description": "Communication Error",
+          "method": "LISTEN",
+          "name": "HTTP_COMMUNICATION_FAILURE"
+        },
+        {
+          "description": "No open connections available",
+          "method": "LISTEN",
+          "name": "HTTP_NO_OPEN_CONNECTION"
+        },
+        {
+          "description": "Communication Error",
+          "method": "RECEIVE",
+          "name": "HTTP_COMMUNICATION_FAILURE"
+        },
+        {
+          "description": "Invalid Status",
+          "method": "RECEIVE",
+          "name": "HTTP_INVALID_STATE"
+        },
+        {
+          "description": "Error When Processing Method",
+          "method": "RECEIVE",
+          "name": "HTTP_PROCESSING_FAILED"
+        },
+        {
+          "description": "Method Execution Failed",
+          "method": "REFRESH_COOKIE",
+          "name": "HTTP_ACTION_FAILED"
+        },
+        {
+          "description": "Error When Processing Method",
+          "method": "REFRESH_COOKIE",
+          "name": "HTTP_PROCESSING_FAILED"
+        },
+        {
+          "description": "Method Execution Failed",
+          "method": "REFRESH_REQUEST",
+          "name": "HTTP_ACTION_FAILED"
+        },
+        {
+          "description": "Method Execution Failed",
+          "method": "REFRESH_RESPONSE",
+          "name": "HTTP_ACTION_FAILED"
+        },
+        {
+          "description": "Treatment of Cookies in the HTTP Client Application",
+          "method": "REGISTER_COOKIE_HANDLER",
+          "name": "HANDLER"
+        },
+        {
+          "description": "Invalid Reference Handler",
+          "method": "REGISTER_COOKIE_HANDLER",
+          "name": "INVALID_HANDLER"
+        },
+        {
+          "description": "Converter Interface Exception Status",
+          "method": "SEND",
+          "name": "HTTP_ACTION_FAILED"
+        },
+        {
+          "description": "Communication Error",
+          "method": "SEND",
+          "name": "HTTP_COMMUNICATION_FAILURE"
+        },
+        {
+          "description": "Invalid Status",
+          "method": "SEND",
+          "name": "HTTP_INVALID_STATE"
+        },
+        {
+          "description": "Invalid Time Entry",
+          "method": "SEND",
+          "name": "HTTP_INVALID_TIMEOUT"
+        },
+        {
+          "description": "Error When Processing Method",
+          "method": "SEND",
+          "name": "HTTP_PROCESSING_FAILED"
+        },
+        {
+          "description": "Timeout of Answer Waiting Time",
+          "method": "SEND",
+          "name": "TIMEOUT"
+        },
+        {
+          "description": "Parameter (Client or SYSTEM_ID) is not available",
+          "method": "SEND_SAP_ASSERTION_TICKET",
+          "name": "ARGUMENT_NOT_FOUND"
+        },
+        {
+          "description": "Client ID of Current User",
+          "method": "SEND_SAP_ASSERTION_TICKET",
+          "name": "CLIENT"
+        },
+        {
+          "description": "Name of the SAP System",
+          "method": "SEND_SAP_ASSERTION_TICKET",
+          "name": "SYSTEM_ID"
+        },
+        {
+          "description": "Compression Not Possible",
+          "method": "SET_COMPRESSION",
+          "name": "COMPRESSION_NOT_POSSIBLE"
+        },
+        {
+          "description": "CO_COMPRESS_NONE,CO_COMPRESS_IN_ALL_CASES, CO_COMPRESS_BASED",
+          "method": "SET_COMPRESSION",
+          "name": "OPTIONS"
+        },
+        {
+          "description": "encoded URL",
+          "method": "UNESCAPE_URL",
+          "name": "ESCAPED"
+        },
+        {
+          "description": "decoded URL",
+          "method": "UNESCAPE_URL",
+          "name": "UNESCAPED"
+        }
+      ],
+      "types": []
+    }
+  }
+}

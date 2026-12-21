@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- E2E smoke script runs outside the Effect platform layer.
+// oxlint-disable effecttsgo/global-fetch -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { expect, type JsonValue } from "e2e";
 
 import {
@@ -7,6 +11,7 @@ import {
   createBrowserSapRpc,
   createProjectThread,
   createSapUiHelpers,
+  createWorktreeThread,
   LOCAL_MODIFIED_CLASS_SOURCE,
   seedSapProfileAndAttachThread,
 } from "./sap-ade-e2e-helpers.ts";
@@ -18,7 +23,199 @@ interface CapturedPageErrors {
 }
 
 test(
-  "SAP ADE views hydration: in-place where-used, ST22 dumps, history ResizeObserver, SE16, and reload restore",
+  "SAP ADE smoke: Settings UI, thread profile binding, objects, and transports",
+  WEB,
+  async ({ t3, app, browser, screen }) => {
+    await assertGoSidecarEngine();
+
+    const sapMock = await startSapMockServer({ label: "ERP DEV 100 Workbench" });
+    const sapRpc = createBrowserSapRpc(browser);
+    const { openSapPanel } = createSapUiHelpers(browser, screen);
+    let savedThreadId: string | undefined;
+    let savedWorkspaceId: string | undefined;
+    let savedTransportBound = false;
+
+    let testFailed = false;
+    try {
+      const projectPath = await t3.project("sap-orders-workbench", {
+        "src/zcl_order_service.clas.abap": LOCAL_MODIFIED_CLASS_SOURCE,
+      });
+
+      await t3.open("/settings/sap/landscape");
+
+      const health = (await browser.evaluate(async () => {
+        const response = await fetch("/api/sap-ade/health", { credentials: "include" });
+        return (await response.json()) as JsonValue;
+      })) as {
+        readonly ok: boolean;
+        readonly enabled: boolean;
+        readonly goSidecar: { readonly available: boolean; readonly executable: string };
+      };
+      expect(health.ok).toBe(true);
+      expect(health.enabled).toBe(true);
+      expect(health.goSidecar.available).toBe(true);
+      expect(health.goSidecar.executable).toContain("sap-ade-sidecar");
+
+      await cleanupSapProfile(sapRpc, { label: sapMock.label });
+
+      const addProfileBtn = screen.getByRole("button", /^Добавить(?: профиль)?$/).first();
+      await expect(addProfileBtn).toBeVisible({ timeout: 90_000 });
+      await addProfileBtn.tap();
+      await browser.locator('input[aria-label="URL шлюза SAP"]').fill(sapMock.baseUrl);
+      await screen.getByRole("button", /^(?:Загрузить|Обновить) каталог$/).tap();
+
+      const systemSelect = browser.locator('select[aria-label="Система и клиент"]');
+      await expect(systemSelect).toContainText(sapMock.label);
+      await expect(systemSelect).toHaveValue(`${sapMock.systemId}:${sapMock.client}`);
+      await browser.locator('input[aria-label="Название профиля"]').fill(sapMock.label);
+      await expect(browser.locator('input[aria-label="Название профиля"]')).toHaveValue(
+        sapMock.label,
+      );
+      await browser.locator('input[aria-label="Логин"]').fill("DEVUSER");
+      await browser.locator('input[aria-label="Пароль"]').fill("secret");
+
+      const saveBtn = screen.getByRole("button", "Проверить и сохранить", { exact: true });
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        await saveBtn.tap();
+        try {
+          await expect(saveBtn).toHaveCount(0, { timeout: 10_000 });
+          break;
+        } catch {
+          if ((await saveBtn.count()) === 0) break;
+        }
+      }
+
+      await expect(screen.getByText(sapMock.label, { exact: true }).first()).toBeVisible();
+      expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
+
+      const thread = await createWorktreeThread(projectPath, "Orders SAP Workbench");
+      savedThreadId = thread.threadId;
+      savedWorkspaceId = thread.worktreePath;
+      await t3.open(thread);
+
+      const threadProfileTrigger = browser.locator('[data-slot="sap-profile-trigger"]');
+      await expect(threadProfileTrigger).toBeVisible({ timeout: 30_000 });
+      await threadProfileTrigger.tap();
+      const threadProfileMenu = browser.locator('[data-slot="sap-profile-menu"]');
+      await expect(threadProfileMenu).toBeVisible();
+      await browser
+        .locator('[data-slot="sap-profile-menu"] [data-slot="sap-profile-option"]')
+        .filter({ hasText: sapMock.label })
+        .tap();
+      await expect(threadProfileTrigger).toContainText(sapMock.label, { timeout: 30_000 });
+
+      const context = await sapRpc<{
+        readonly workspace?: { readonly id?: string; readonly workspaceId?: string };
+        readonly workspaceId?: string;
+      }>(
+        "sap.context",
+        { workspaceId: thread.worktreePath },
+        {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: thread.worktreePath,
+          threadId: thread.threadId,
+        },
+      );
+      const workspaceId =
+        context.workspace?.id ??
+        context.workspace?.workspaceId ??
+        context.workspaceId ??
+        thread.worktreePath;
+      savedWorkspaceId = workspaceId;
+
+      await expect(browser.locator('[data-testid="sap-sidebar-badge"]')).toHaveCount(0);
+      await openSapPanel();
+
+      const sapTabs = browser.locator('[aria-label="Разделы SAP"]');
+      await expect(sapTabs).toBeVisible({ timeout: 30_000 });
+      await expect(sapTabs.getByRole("tab", /Объекты/)).toBeVisible();
+      await expect(sapTabs.getByRole("tab", /Транспорты/)).toBeVisible();
+      await expect(sapTabs.getByRole("tab", /Сводка|Ожидающие|Подтверждённые/)).toHaveCount(0);
+      await expect(browser.locator('[aria-label="Разделы SAP Worktree"]')).toHaveCount(0);
+      await expect(screen.getByText("Привязать к SAP")).toHaveCount(0);
+
+      await sapRpc(
+        "sap.bindTransport",
+        { workspaceId, number: sapMock.primaryTransport },
+        {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId,
+          threadId: thread.threadId,
+        },
+      );
+      savedTransportBound = true;
+
+      NodeFS.writeFileSync(
+        NodePath.join(thread.worktreePath, "src/zcl_order_service.clas.abap"),
+        `${LOCAL_MODIFIED_CLASS_SOURCE}\n" E2E local change in worktree\n`,
+        "utf8",
+      );
+
+      await t3.open(thread);
+      const reloadedTabs = browser.locator('[aria-label="Разделы SAP"]');
+      await expect(reloadedTabs).toBeVisible({ timeout: 45_000 });
+      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
+
+      await reloadedTabs.getByRole("tab", /Объекты/).tap();
+      await expect(browser.locator('[data-slot="worktree-objects-toolbar"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(screen.getByText(/ZCL_ORDER_SERVICE/).first()).toBeVisible();
+      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
+
+      await reloadedTabs.getByRole("tab", /Транспорты/).tap();
+      await expect(
+        browser.locator(
+          `[data-slot="bound-transport-card"][data-cts-trkorr="${sapMock.primaryTransport}"]`,
+        ),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
+      await expect(screen.getByText(/SAP_JOURNAL_INVALID/i)).toHaveCount(0);
+      await app.screenshot("sap-workbench-transports");
+
+      expect(sapMock.unhandledRequests).toEqual([]);
+      expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
+    } catch (error) {
+      testFailed = true;
+      throw error;
+    } finally {
+      try {
+        if (savedTransportBound && savedWorkspaceId && savedThreadId) {
+          await sapRpc(
+            "sap.unbindTransport",
+            { workspaceId: savedWorkspaceId, number: sapMock.primaryTransport },
+            {
+              surface: "panel",
+              contributionId: "sap",
+              workspaceId: savedWorkspaceId,
+              threadId: savedThreadId,
+            },
+          ).catch((unbindError) => {
+            const message =
+              unbindError instanceof Error ? unbindError.message : String(unbindError ?? "");
+            if (!testFailed && !/not_found|not found|не привязан/i.test(message)) {
+              throw unbindError;
+            }
+          });
+        }
+        await cleanupSapProfile(sapRpc, {
+          label: sapMock.label,
+          threadId: savedThreadId,
+          workspaceId: savedWorkspaceId,
+        }).catch((cleanupError) => {
+          if (!testFailed) throw cleanupError;
+        });
+      } finally {
+        await sapMock.close();
+      }
+    }
+  },
+);
+
+test(
+  "SAP ADE smoke: in-place where-used, ST22 dumps, history ResizeObserver, SE16, and reload restore",
   WEB,
   async ({ t3, app, browser, screen }) => {
     await assertGoSidecarEngine();
@@ -97,7 +294,6 @@ test(
 
     let testFailed = false;
     try {
-      // Initialize project with 2 git commits on zcl_order_service.clas.abap so ObjectHistoryPane renders versions & diff.
       const projectPath = await t3.project("sap-orders-views", {
         "src/zcl_order_service.clas.abap": `${MOCK_CLASS_SOURCE.join("\n")}\n`,
       });
@@ -118,14 +314,12 @@ test(
       savedProfileLabel = attached.profileLabel;
       savedWorkspaceId = attached.workspaceId;
 
-      // 1. Open SAP panel -> Repository -> search Z*.
       await openSapPanel();
       await browser.locator('[data-slot="sap-header-repository-button"]').tap();
       await browser.locator('input[aria-label="Имя или маска"]').fill("Z*");
       await screen.getByRole("button", "Найти", { exact: true }).tap();
       await expect(screen.getByText("ZCL_ORDER_SERVICE", { exact: true }).first()).toBeVisible();
 
-      // 2. Open "Обзор класса" for ZCL_ORDER_SERVICE and wait for methods/interfaces.
       await openObjectAction("ZCL_ORDER_SERVICE", "Обзор класса");
       await expect(browser.locator('[data-slot="sap-modal"]')).toHaveCount(0);
       const classSurface = sapViewSurface("class:CLAS:ZCL_ORDER_SERVICE");
@@ -133,7 +327,6 @@ test(
       await expect(classSurface.getByText("CREATE_ORDER").first()).toBeVisible();
       await expect(classSurface.getByText("ZIF_ORDER_API").first()).toBeVisible();
 
-      // 3. Click "Где используется" inside the class header overflow menu (in-place hydration).
       await browser
         .locator(
           '[data-slot="sap-view-surface"][data-sap-view-key="class:CLAS:ZCL_ORDER_SERVICE"] [data-slot="object-overflow-menu-trigger"]',
@@ -144,17 +337,12 @@ test(
       await overflowMenu.getByRole("menuitem", "Где используется", { exact: true }).tap();
       const whereUsedSurface = sapViewSurface("whereUsed:CLAS:ZCL_ORDER_SERVICE");
       await expect(whereUsedSurface).toBeVisible();
-
-      // 4. While mock holds whereUsedDelayMs (900ms), verify header + loading status are immediately visible,
-      //    then switch tabs BEFORE the request completes.
       await expect(
         whereUsedSurface.getByText("Ищем использования ZCL_ORDER_SERVICE в SAP…"),
       ).toBeVisible();
 
       await switchToSapTab();
 
-      // Open ST22 Dumps list via SAP panel header button while where-used is still in flight,
-      // then open dump detail directly — background where-used hydration must never steal focus.
       await browser.locator('[data-slot="sap-header-dumps-button"]').tap();
       const dumpsListPane = browser.locator('[data-slot="sap-dumps-list-pane"]');
       await expect(dumpsListPane).toBeVisible();
@@ -177,7 +365,6 @@ test(
         dumpDetailPane.getByText("CREATE_ORDER", { exact: false }).first(),
       ).toBeVisible();
 
-      // Open Object History for ZCL_ORDER_SERVICE (exercises ObjectHistoryPane + its ResizeObserver).
       await drainPageErrors("before-history");
       await switchToSapTab();
       await openObjectAction("ZCL_ORDER_SERVICE", "История версий");
@@ -191,14 +378,12 @@ test(
       ).toHaveCount(0);
       await drainPageErrors("history-pane");
 
-      // Open SE16 Table Data for ZTAB_ORDERS.
       await switchToSapTab();
       await openObjectAction("ZTAB_ORDERS", "Данные таблицы");
       const tableDataSurface = sapViewSurface("table:ZTAB_ORDERS");
       await expect(tableDataSurface).toBeVisible();
       await expect(tableDataSurface.getByText("ORD-0001").first()).toBeVisible();
 
-      // 5. Switch back to "Где используется: ZCL_ORDER_SERVICE" and verify completed hydration + deduplication.
       await screen
         .getByRole("button", "Где используется: ZCL_ORDER_SERVICE", { exact: true })
         .first()
@@ -226,7 +411,6 @@ test(
       );
       expect(whereUsedRequests.length).toBe(1);
 
-      // 6. Reload thread with open sap-view tabs and confirm active sap-view restores cleanly from scratch.
       await drainPageErrors("before-reload");
       await t3.open(thread);
       await installErrorCollector();
@@ -237,13 +421,10 @@ test(
         timeout: 30_000,
       });
 
-      // Close one of the open sap-view tabs via its close button.
       await browser.locator('button[aria-label="Close SE16: ZTAB_ORDERS"]').tap();
       await expect(sapViewSurface("table:ZTAB_ORDERS")).toHaveCount(0);
       await app.screenshot("sap-views-hydration");
 
-      // Upstream RightPanelTabs's synchronous observeResize may emit a single ResizeObserver
-      // notification during [before-history] on tab-strip overflow; ObjectHistoryPane must never emit one.
       await drainPageErrors("after-reload");
       const sapViewResizeObserverErrors = collectedErrors.filter(
         (entry) => !entry.startsWith("[before-history]") && /ResizeObserver loop/i.test(entry),

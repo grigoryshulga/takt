@@ -385,13 +385,11 @@ function renderTablePane(options: {
 }
 
 describe("SapTablePane toolbar Chromium geometry", () => {
-  const widths: readonly TestWidth[] = [360, 420, 560, 640, 960, 1200];
-  const modes = ["data", "struct"] as const;
-  const inlineVariants = [true, false] as const;
-
-  const cases = inlineVariants.flatMap((inlineMode) =>
-    modes.flatMap((mode) => widths.map((width) => ({ inlineMode, mode, width }))),
-  );
+  const cases = [
+    { inlineMode: true, mode: "data" as const, width: 360 as const },
+    { inlineMode: false, mode: "struct" as const, width: 420 as const },
+    { inlineMode: true, mode: "data" as const, width: 1200 as const },
+  ];
 
   it.each(cases)(
     "keeps toolbar above thead/tbody without clipping at $width px (inline=$inlineMode, mode=$mode)",

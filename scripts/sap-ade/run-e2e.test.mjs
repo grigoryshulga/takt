@@ -8,9 +8,9 @@ import {
 } from "./run-e2e.mjs";
 
 const THREE_SPECS = [
-  "scenarios/sap-ade-repository-diff.e2e.ts",
-  "scenarios/sap-ade-views-hydration.e2e.ts",
-  "scenarios/sap-ade-workbench.e2e.ts",
+  "scenarios/sap-ade-pr-smoke.e2e.ts",
+  "scenarios/sap-ade-smoke.e2e.ts",
+  "scenarios/sap-ade-extra-smoke.e2e.ts",
 ];
 
 NodeTest.describe("buildSapAdeE2eArgs", () => {
@@ -81,11 +81,7 @@ NodeTest.describe("buildSapAdeE2eArgs", () => {
   NodeTest.it(
     "runs only explicit positional spec files and adjusts default workers to match count",
     () => {
-      const args = buildSapAdeE2eArgs(
-        ["--", "scenarios/sap-ade-views-hydration.e2e.ts"],
-        {},
-        THREE_SPECS,
-      );
+      const args = buildSapAdeE2eArgs(["--", "scenarios/sap-ade-smoke.e2e.ts"], {}, THREE_SPECS);
       NodeAssert.deepEqual(args, [
         "run",
         "--target",
@@ -96,7 +92,7 @@ NodeTest.describe("buildSapAdeE2eArgs", () => {
         "off",
         "--trace",
         "retain-on-failure",
-        "scenarios/sap-ade-views-hydration.e2e.ts",
+        "scenarios/sap-ade-smoke.e2e.ts",
       ]);
     },
   );

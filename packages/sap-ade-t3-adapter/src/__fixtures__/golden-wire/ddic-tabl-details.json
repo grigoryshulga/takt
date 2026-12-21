@@ -1,0 +1,379 @@
+{
+  "_rpc": "sap.objectDetails",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "name": "T000",
+      "type": "TABL",
+      "packageName": "STRM",
+      "description": "Sample description text",
+      "attributes": [
+        {
+          "label": "Вид таблицы",
+          "value": "TRANSP"
+        },
+        {
+          "label": "Класс поставки",
+          "value": "C"
+        }
+      ],
+      "sections": [
+        {
+          "title": "Sample description text",
+          "entries": [
+            {
+              "name": "MANDT",
+              "detail": "MANDT",
+              "description": ""
+            },
+            {
+              "name": "MTEXT",
+              "detail": "MTEXT_D",
+              "description": ""
+            },
+            {
+              "name": "ORT01",
+              "detail": "ORT01",
+              "description": ""
+            },
+            {
+              "name": "MWAER",
+              "detail": "MWAER",
+              "description": ""
+            },
+            {
+              "name": "ADRNR",
+              "detail": "CHAR10",
+              "description": ""
+            },
+            {
+              "name": "CCCATEGORY",
+              "detail": "CCCATEGORY",
+              "description": ""
+            },
+            {
+              "name": "CCCORACTIV",
+              "detail": "CCCORACTIV",
+              "description": ""
+            },
+            {
+              "name": "CCNOCLIIND",
+              "detail": "CCNOCLIIND",
+              "description": ""
+            },
+            {
+              "name": "CCCOPYLOCK",
+              "detail": "CCCOPYLOCK",
+              "description": ""
+            },
+            {
+              "name": "CCNOCASCAD",
+              "detail": "CCNOCASCAD",
+              "description": ""
+            },
+            {
+              "name": "CCSOFTLOCK",
+              "detail": "CCSOFTLOCK",
+              "description": ""
+            },
+            {
+              "name": "CCORIGCONT",
+              "detail": "CCORIGCONT",
+              "description": ""
+            },
+            {
+              "name": "CCIMAILDIS",
+              "detail": "CCIMAILDIS",
+              "description": ""
+            },
+            {
+              "name": "CCTEMPLOCK",
+              "detail": "CCTEMPLOCK",
+              "description": ""
+            },
+            {
+              "name": "CHANGEUSER",
+              "detail": "AS4USER",
+              "description": ""
+            },
+            {
+              "name": "CHANGEDATE",
+              "detail": "AS4DATE",
+              "description": ""
+            },
+            {
+              "name": "LOGSYS",
+              "detail": "LOGSYS",
+              "description": ""
+            }
+          ],
+          "total": 17
+        }
+      ],
+      "ddic": {
+        "kind": "TABL",
+        "tabClass": "TRANSP",
+        "deliveryClass": "C",
+        "enhancementCategory": "1",
+        "components": [
+          {
+            "name": "MANDT",
+            "isKey": true,
+            "isInclude": false,
+            "dataElement": "MANDT",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "MANDT"
+            },
+            "domainName": "MANDT",
+            "dataType": "CLNT",
+            "length": 3,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "MTEXT",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "MTEXT_D",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "MTEXT_D"
+            },
+            "domainName": "TEXT25",
+            "dataType": "CHAR",
+            "length": 25,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "ORT01",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "ORT01",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "ORT01"
+            },
+            "domainName": "TEXT25",
+            "dataType": "CHAR",
+            "length": 25,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "MWAER",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "MWAER",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "MWAER"
+            },
+            "domainName": "WAERS",
+            "dataType": "CUKY",
+            "length": 5,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "ADRNR",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CHAR10",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CHAR10"
+            },
+            "domainName": "CHAR10",
+            "dataType": "CHAR",
+            "length": 10,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCCATEGORY",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCCATEGORY",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCCATEGORY"
+            },
+            "domainName": "CCCATEGORY",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCCORACTIV",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCCORACTIV",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCCORACTIV"
+            },
+            "domainName": "CCCORACTIV",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCNOCLIIND",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCNOCLIIND",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCNOCLIIND"
+            },
+            "domainName": "CCNOCLIIND",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCCOPYLOCK",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCCOPYLOCK",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCCOPYLOCK"
+            },
+            "domainName": "COPYLOCK",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCNOCASCAD",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCNOCASCAD",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCNOCASCAD"
+            },
+            "domainName": "X",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCSOFTLOCK",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCSOFTLOCK",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCSOFTLOCK"
+            },
+            "domainName": "X",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCORIGCONT",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCORIGCONT",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCORIGCONT"
+            },
+            "domainName": "CHAR1",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCIMAILDIS",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCIMAILDIS",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCIMAILDIS"
+            },
+            "domainName": "SECURECATT",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CCTEMPLOCK",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "CCTEMPLOCK",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "CCTEMPLOCK"
+            },
+            "domainName": "X",
+            "dataType": "CHAR",
+            "length": 1,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CHANGEUSER",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "AS4USER",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "AS4USER"
+            },
+            "domainName": "AS4USER",
+            "dataType": "CHAR",
+            "length": 12,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "CHANGEDATE",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "AS4DATE",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "AS4DATE"
+            },
+            "domainName": "AS4DATE",
+            "dataType": "DATS",
+            "length": 8,
+            "decimals": 0,
+            "description": "Sample description text"
+          },
+          {
+            "name": "LOGSYS",
+            "isKey": false,
+            "isInclude": false,
+            "dataElement": "LOGSYS",
+            "typeTarget": {
+              "type": "DTEL",
+              "name": "LOGSYS"
+            },
+            "domainName": "LOGSYS",
+            "dataType": "CHAR",
+            "length": 10,
+            "decimals": 0,
+            "description": "Sample description text"
+          }
+        ]
+      }
+    }
+  }
+}
