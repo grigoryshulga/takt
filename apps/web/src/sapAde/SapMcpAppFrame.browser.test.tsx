@@ -1802,10 +1802,11 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
                     trkorr: "DEVK900100",
                     description: "Picking login fix",
                     objectCount: 2,
+                    exported: true,
                     systems: [
-                      { role: "DEV", maxRc: 0, status: "ok" },
-                      { role: "TEST", maxRc: 4, status: "warning" },
-                      { role: "PRD", status: "pending" },
+                      { system: "XD0", imported: false, lastImport: "2023-12-24 18:00:00" },
+                      { system: "XT0", imported: true, rc: 4, lastImport: "2023-12-24 20:15:10" },
+                      { system: "XP0", imported: false, rc: 0 },
                     ],
                   },
                   {
@@ -1813,9 +1814,9 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
                     description: "Unit tests",
                     objectCount: 1,
                     systems: [
-                      { role: "DEV", maxRc: 0, status: "ok" },
-                      { role: "TEST", maxRc: 8, status: "error" },
-                      { role: "PRD", status: "pending" },
+                      { system: "ED1", step: "E" },
+                      { system: "ET1", imported: true, rc: 8 },
+                      { system: "EP1", imported: true, rc: 0 },
                     ],
                   },
                 ],
@@ -1890,7 +1891,12 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     );
     expect(stageBadges.length).toBe(6);
     expect(stageBadges.every((badge) => !/\d/.test(badge.textContent ?? ""))).toBe(true);
-    expect(stageBadges[0]?.getAttribute("title")).toContain("RC 0");
+    expect(stageBadges[0]?.getAttribute("title")).toContain("Экспортирован");
+    expect(stageBadges[0]?.getAttribute("title")).toContain("2023-12-24 18:00:00");
+    expect(stageBadges[1]?.getAttribute("title")).toContain("RC 4");
+    expect(stageBadges[2]?.getAttribute("title")).toContain("Ожидает импорта");
+    expect(stageBadges[2]?.getAttribute("title")).not.toContain("RC 0");
     expect(stageBadges[4]?.getAttribute("title")).toContain("RC 8");
+    expect(stageBadges[5]?.getAttribute("title")).toContain("RC 0");
   });
 });

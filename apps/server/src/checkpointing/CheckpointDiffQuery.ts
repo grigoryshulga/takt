@@ -151,7 +151,7 @@ export const make = Effect.gen(function* () {
     const retainedFiles = applySapCheckpointBaselines(
       comparison.cwd,
       files.filter((file) => !isGitImport(file, authoredPaths)),
-      { historical: true },
+      comparison,
     );
     return retainedFiles.length === files.length &&
       retainedFiles.every(

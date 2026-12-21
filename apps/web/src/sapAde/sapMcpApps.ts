@@ -906,13 +906,37 @@ const CANONICAL_TRANSPORT_ENVS: ReadonlyArray<"DEV" | "TEST" | "PRD"> = ["DEV", 
 function normalizeTransportEnv(raw: unknown): "DEV" | "TEST" | "PRD" | undefined {
   const text = asNonEmptyText(raw);
   if (!text) return undefined;
-  const tokens = text
-    .toUpperCase()
-    .split(/[^A-Z0-9]+/)
-    .filter(Boolean);
+  const upper = text.toUpperCase();
+  const tokens = upper.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (
+    tokens.some(
+      (t) =>
+        t === "TEST" ||
+        t === "TST" ||
+        t === "STG" ||
+        t === "STAGING" ||
+        t === "QUAL" ||
+        t === "UAT" ||
+        t === "PREPROD" ||
+        /^QA[A-Z0-9]*$/.test(t),
+    ) ||
+    /(^|[\s\-_./])PRE[\s\-_./]*PROD($|[\s\-_./])/.test(upper)
+  ) {
+    return "TEST";
+  }
   if (tokens.some((t) => t === "PRD" || t === "PROD" || t === "PRODUCTION")) return "PRD";
-  if (tokens.some((t) => t === "TEST" || t === "TST" || t === "STAGING")) return "TEST";
-  if (tokens.some((t) => t === "DEV" || t === "DEVELOPMENT")) return "DEV";
+  if (tokens.some((t) => t === "DEV" || t === "DEVELOPMENT" || t === "SANDBOX")) return "DEV";
+  if (upper === "SAP") return undefined;
+  if (upper === "P" || /^[A-Z0-9]{2}P$/.test(upper) || /^[A-Z]P\d$/.test(upper)) return "PRD";
+  if (
+    upper === "T" ||
+    upper === "Q" ||
+    /^[A-Z0-9]{2}[QT]$/.test(upper) ||
+    /^[A-Z][TQ]\d$/.test(upper)
+  ) {
+    return "TEST";
+  }
+  if (upper === "D" || /^[A-Z0-9]{2}D$/.test(upper) || /^[A-Z]D\d$/.test(upper)) return "DEV";
   return undefined;
 }
 
@@ -930,10 +954,13 @@ function buildStageTooltip(
   status: "ok" | "warning" | "error" | "pending",
   rc: number | undefined,
   timestamp: string | undefined,
+  exported?: boolean,
 ): string {
   const parts: string[] = [env];
   if (rc !== undefined) {
     parts.push(`RC ${rc}`);
+  } else if (status === "ok" && exported) {
+    parts.push("Экспортирован");
   } else if (status === "ok") {
     parts.push("Выполнен");
   } else if (status === "warning") {
@@ -950,6 +977,8 @@ function buildStageTooltip(
 function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTransportStatusStage> {
   const stms = isRecord(entry.stms) ? entry.stms : undefined;
   const res = isRecord(entry.result) ? entry.result : undefined;
+  const parentExported =
+    entry.exported === true || stms?.exported === true || res?.exported === true;
   const listCandidates: unknown[] = [
     stms?.systems,
     stms?.imports,
@@ -967,27 +996,73 @@ function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTra
     for (const raw of rawList) {
       if (!isRecord(raw)) continue;
       const env =
-        normalizeTransportEnv(raw.env) ??
         normalizeTransportEnv(raw.role) ??
+        normalizeTransportEnv(raw.env) ??
         normalizeTransportEnv(raw.environment) ??
         normalizeTransportEnv(raw.system) ??
         normalizeTransportEnv(raw.sysname) ??
         normalizeTransportEnv(raw.targetSystem);
       if (!env || byEnv.has(env)) continue;
-      const rc =
+      const parsedRc =
         asFiniteNumberValue(raw.maxRc) ??
         asFiniteNumberValue(raw.rc) ??
         asFiniteNumberValue(raw.retcode);
+      let rc = parsedRc !== undefined && parsedRc >= 0 ? parsedRc : undefined;
       const rawStatus = asNonEmptyText(raw.state ?? raw.status)?.toLowerCase();
-      const status: "ok" | "warning" | "error" | "pending" =
-        rawStatus === "error" || rawStatus === "failed" || (rc !== undefined && rc >= 8)
-          ? "error"
-          : rawStatus === "warning" || rawStatus === "warn" || (rc !== undefined && rc >= 4)
-            ? "warning"
-            : rawStatus === "ok" || rawStatus === "imported" || rawStatus === "released" || rc === 0
-              ? "ok"
-              : "pending";
+      const rawResult = asNonEmptyText(raw.result)?.toLowerCase();
+      const rawStep = asNonEmptyText(raw.step)?.toUpperCase();
+      const isExported =
+        raw.exported === true || rawStep === "E" || (env === "DEV" && parentExported);
+      let status: "ok" | "warning" | "error" | "pending";
+      if (env === "DEV") {
+        if (raw.imported === false) {
+          rc = undefined;
+        }
+        if (rawStatus === "error" || rawStatus === "failed" || (rc !== undefined && rc > 4)) {
+          status = "error";
+        } else if (
+          rawStatus === "warning" ||
+          rawStatus === "warn" ||
+          (rc !== undefined && rc > 0)
+        ) {
+          status = "warning";
+        } else if (
+          rawStatus === "ok" ||
+          rawStatus === "imported" ||
+          rawStatus === "released" ||
+          rawStatus === "exported" ||
+          isExported
+        ) {
+          status = "ok";
+        } else if (raw.imported === false) {
+          status = "pending";
+        } else if (raw.imported === true || rc === 0) {
+          status = "ok";
+        } else if (rawResult === "released" || rawResult === "exported") {
+          status = "ok";
+        } else {
+          status = "pending";
+        }
+      } else if (raw.imported === false) {
+        rc = undefined;
+        status = "pending";
+      } else if (rawStatus === "error" || rawStatus === "failed" || (rc !== undefined && rc > 4)) {
+        status = "error";
+      } else if (rawStatus === "warning" || rawStatus === "warn" || (rc !== undefined && rc > 0)) {
+        status = "warning";
+      } else if (
+        rawStatus === "ok" ||
+        rawStatus === "imported" ||
+        rawStatus === "released" ||
+        raw.imported === true ||
+        rc === 0
+      ) {
+        status = "ok";
+      } else {
+        status = "pending";
+      }
       const timestamp =
+        asNonEmptyText(raw.lastImport) ??
         asNonEmptyText(raw.lastImportedAt) ??
         asNonEmptyText(raw.importedAt) ??
         asNonEmptyText(raw.timestamp) ??
@@ -995,9 +1070,16 @@ function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTra
       byEnv.set(env, {
         env,
         status,
-        tooltip: buildStageTooltip(env, status, rc, timestamp),
+        tooltip: buildStageTooltip(env, status, rc, timestamp, isExported && env === "DEV"),
       });
     }
+  }
+  if (parentExported && !byEnv.has("DEV")) {
+    byEnv.set("DEV", {
+      env: "DEV",
+      status: "ok",
+      tooltip: buildStageTooltip("DEV", "ok", undefined, undefined, true),
+    });
   }
   return CANONICAL_TRANSPORT_ENVS.map(
     (env) =>

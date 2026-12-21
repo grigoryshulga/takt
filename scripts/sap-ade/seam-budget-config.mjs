@@ -1,9 +1,9 @@
 // Shared seam-budget rules for the Takt (SAP ADE) fork. Kept in one module so the
 // budget gate and the upstream sync script cannot drift apart.
 
-// Upstream line budget for the Takt (SAP ADE) seam: includes core/UI/PR/provider/MCP seams,
-// +62 SAP PR diff headers & testclasses toggle, +2 PR header gap-1.5, +435 T3Code fixes (#181).
-export const UPSTREAM_LINE_BUDGET = 1074;
+// Upstream line budget for the Takt (SAP ADE) seam: core/UI/PR/provider/MCP seams,
+// diff headers & testclasses toggle, PR header gap, and checkpoint/todo/PR/feedback/preview fixes.
+export const UPSTREAM_LINE_BUDGET = 1075;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

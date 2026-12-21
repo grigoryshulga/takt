@@ -886,6 +886,7 @@ export const layer: Layer.Layer<
                       parseTurnDiffFilesFromNumstat(diff).filter(
                         (file) => !isGitImport(file, authoredPaths),
                       ),
+                      refs,
                     ).map((file) => ({
                       path: file.path,
                       kind: "modified",

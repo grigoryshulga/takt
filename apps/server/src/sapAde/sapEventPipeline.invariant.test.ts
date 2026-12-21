@@ -1,4 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Temporary directory fixture for synchronous baseline helper test.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary git repository fixture for baseline invariant test.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -354,70 +355,64 @@ describe("SAP event pipeline invariants (#160, #155, #148)", () => {
       }),
   );
 
-  it("re-baselines sap_checkout files against .sap-ade baseline and omits internal .sap-ade paths (#181)", () => {
+  it("re-baselines sap_checkout git commits and omits internal .sap-ade paths (#181)", () => {
     const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-baseline-"));
+    const git = (...args: string[]) => {
+      const res = NodeChildProcess.spawnSync("git", args, { cwd: tmpDir, encoding: "utf8" });
+      if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+      return res.stdout.trim();
+    };
     try {
-      const sapDir = NodePath.join(tmpDir, ".sap-ade");
+      git("init", "-b", "main");
+      git("config", "user.name", "Test User");
+      git("config", "user.email", "test@example.com");
+      git("config", "commit.gpgsign", "false");
+      NodeFS.writeFileSync(NodePath.join(tmpDir, "README.md"), "base\n");
+      git("add", "README.md");
+      git("commit", "-m", "base");
+      const h0 = git("rev-parse", "HEAD");
+
       const srcDir = NodePath.join(tmpDir, "src");
-      NodeFS.mkdirSync(NodePath.join(sapDir, "baselines", "src"), { recursive: true });
       NodeFS.mkdirSync(srcDir, { recursive: true });
-      NodeFS.writeFileSync(
-        NodePath.join(sapDir, "baselines.json"),
-        JSON.stringify({
-          "CLAS ZCL_UNMODIFIED": {
-            paths: ["src/zcl_unmodified.clas.abap"],
-            sha: "abc",
-            lineCount: 7772,
-          },
-          "CLAS ZCL_NO_SNAPSHOT_EDITED": {
-            paths: ["src/zcl_no_snapshot_edited.clas.abap"],
-            sha: "ghi",
-            lineCount: 10,
-          },
-          "CLAS ZCL_EDITED": { paths: ["src/zcl_edited.clas.abap"], sha: "def" },
-          "CLAS ZCL_REORDERED": { paths: ["src/zcl_reordered.clas.abap"], sha: "jkl" },
-          "CLAS ZCL_ESCAPE": { paths: ["../outside.abap"], sha: "bad" },
-        }),
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(sapDir, "baselines", "src", "zcl_edited.clas.abap"),
-        "line1\nline2\nline3\n",
-      );
+      NodeFS.writeFileSync(NodePath.join(srcDir, "zcl_unmodified.clas.abap"), "u1\n".repeat(7_772));
+      NodeFS.writeFileSync(NodePath.join(srcDir, "zcl_edited.clas.abap"), "line1\nline2\nline3\n");
+      git("add", "src");
+      git("commit", "-m", "Выгружено из SAP: ZCL_DEMO");
+
       NodeFS.writeFileSync(
         NodePath.join(srcDir, "zcl_edited.clas.abap"),
         "line1\nline2-changed\nline3\nline4\n",
       );
-      NodeFS.writeFileSync(
-        NodePath.join(sapDir, "baselines", "src", "zcl_reordered.clas.abap"),
-        "a\nb\n",
-      );
-      NodeFS.writeFileSync(NodePath.join(srcDir, "zcl_reordered.clas.abap"), "b\na\n");
+      NodeFS.writeFileSync(NodePath.join(srcDir, "zcl_new.clas.abap"), "new\n");
+      git("add", "src");
+      git("commit", "-m", "agent change");
+      const h2 = git("rev-parse", "HEAD");
 
-      const adjusted = applySapCheckpointBaselines(tmpDir, [
-        { path: ".sap-ade/context/spilled.json", additions: 500, deletions: 0 },
-        { path: "src/zcl_unmodified.clas.abap", additions: 7772, deletions: 0 },
-        { path: "src/zcl_no_snapshot_edited.clas.abap", additions: 15, deletions: 0 },
-        { path: "src/zcl_edited.clas.abap", additions: 4, deletions: 0 },
-        { path: "src/zcl_reordered.clas.abap", additions: 2, deletions: 0 },
-        { path: "src/zcl_new.clas.abap", additions: 12, deletions: 0 },
-      ]);
-      expect(adjusted).toEqual([
-        { path: "src/zcl_no_snapshot_edited.clas.abap", additions: 15, deletions: 0 },
-        { path: "src/zcl_edited.clas.abap", additions: 2, deletions: 1 },
-        { path: "src/zcl_reordered.clas.abap", additions: 2, deletions: 2 },
-        { path: "src/zcl_new.clas.abap", additions: 12, deletions: 0 },
-      ]);
-
-      const historical = applySapCheckpointBaselines(
+      const adjusted = applySapCheckpointBaselines(
         tmpDir,
         [
           { path: ".sap-ade/context/spilled.json", additions: 500, deletions: 0 },
-          { path: "src/zcl_unmodified.clas.abap", additions: 7772, deletions: 0 },
+          { path: "src/zcl_unmodified.clas.abap", additions: 7_772, deletions: 0 },
+          { path: "src/zcl_edited.clas.abap", additions: 4, deletions: 0 },
+          { path: "src/zcl_new.clas.abap", additions: 1, deletions: 0 },
+        ],
+        { fromCheckpointRef: h0, toCheckpointRef: h2 },
+      );
+      expect(adjusted).toEqual([
+        { path: "src/zcl_edited.clas.abap", additions: 2, deletions: 1 },
+        { path: "src/zcl_new.clas.abap", additions: 1, deletions: 0 },
+      ]);
+
+      const withoutRefs = applySapCheckpointBaselines(
+        tmpDir,
+        [
+          { path: ".sap-ade/context/spilled.json", additions: 500, deletions: 0 },
+          { path: "src/zcl_unmodified.clas.abap", additions: 7_772, deletions: 0 },
         ],
         { historical: true },
       );
-      expect(historical).toEqual([
-        { path: "src/zcl_unmodified.clas.abap", additions: 7772, deletions: 0 },
+      expect(withoutRefs).toEqual([
+        { path: "src/zcl_unmodified.clas.abap", additions: 7_772, deletions: 0 },
       ]);
     } finally {
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });

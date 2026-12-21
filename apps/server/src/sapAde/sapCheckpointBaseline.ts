@@ -1,102 +1,46 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Synchronous checkpoint diff post-processing runs inside pure map callbacks.
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous checkpoint diff post-processing inspects git baseline commits inside pure map callbacks.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type { TurnDiffFileSummary } from "../checkpointing/Diffs.ts";
 
 const SAP_ADE_DIR = ".sap-ade";
-const BASELINE_JSON_CANDIDATES = [
-  "baselines.json",
-  "workspace.json",
-  "state.json",
-  "checkout-baselines.json",
+const SAP_CHECKOUT_COMMIT_PREFIX = "Выгружено из SAP: ";
+const T3_CHECKPOINT_SUBJECT_PREFIX = "t3 checkpoint ";
+const MAX_BASELINE_COMMITS = 50;
+const MAX_PATHSPEC_BYTES = 24_000;
+const GIT_TIMEOUT_MS = 10_000;
+const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const GIT_BASE_ARGS = [
+  "-c",
+  "log.showSignature=false",
+  "-c",
+  "core.quotepath=false",
+  "-c",
+  "i18n.logOutputEncoding=UTF-8",
 ] as const;
-const MAX_BASELINE_JSON_BYTES = 1 * 1024 * 1024;
-const MAX_BASELINE_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_BASELINE_ENTRIES = 1_000;
+const TOP_LITERAL_PREFIX = ":(top,literal)";
 
-interface SapBaselineEntry {
-  readonly paths: ReadonlySet<string>;
-  readonly sha?: string | undefined;
-  readonly lineCount?: number | undefined;
-  readonly recordedAtMs?: number | undefined;
-}
-
-function normalizeRelPath(raw: string): string | null {
-  const replaced = raw.replaceAll("\\", "/").trim();
-  if (replaced.length === 0 || replaced.includes("\0")) return null;
-  if (replaced.startsWith("/") || /^[a-zA-Z]:/.test(replaced)) return null;
-  const cleaned = replaced.replace(/^(?:\.\/)+/, "");
-  const segments = cleaned.split("/");
-  if (segments.some((segment) => segment === "..")) return null;
-  const joined = segments.filter((segment) => segment.length > 0 && segment !== ".").join("/");
-  return joined.length > 0 ? joined : null;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseTimestampMs(value: unknown): number | undefined {
-  if (typeof value !== "string" || value.trim().length === 0) return undefined;
-  const parsed = Date.parse(value.trim());
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function collectBaselineEntries(source: unknown, into: Map<string, SapBaselineEntry>): void {
-  if (!isPlainRecord(source)) return;
-  const nestedBaselines = isPlainRecord(source.baselines) ? source.baselines : source;
-  for (const [key, value] of Object.entries(nestedBaselines)) {
-    if (into.size >= MAX_BASELINE_ENTRIES) break;
-    if (!isPlainRecord(value)) continue;
-    const rawPaths = Array.isArray(value.paths) ? value.paths : [];
-    const paths = new Set<string>();
-    for (const item of rawPaths) {
-      if (typeof item !== "string") continue;
-      const normalized = normalizeRelPath(item);
-      if (normalized !== null) paths.add(normalized);
-    }
-    if (typeof value.path === "string") {
-      const normalized = normalizeRelPath(value.path);
-      if (normalized !== null) paths.add(normalized);
-    }
-    if (paths.size === 0) continue;
-    const sha =
-      typeof value.sha === "string" && value.sha.trim().length > 0 ? value.sha.trim() : undefined;
-    const lineCount =
-      typeof value.lineCount === "number" &&
-      Number.isSafeInteger(value.lineCount) &&
-      value.lineCount >= 0
-        ? value.lineCount
-        : undefined;
-    const recordedAtMs = parseTimestampMs(value.recordedAt);
-    const entry: SapBaselineEntry = { paths, sha, lineCount, recordedAtMs };
-    for (const path of paths) {
-      into.set(path, entry);
-    }
-    into.set(key, entry);
-  }
-}
-
-function safeContainedFile(
-  rootDir: string,
-  relPath: string,
-  maxBytes: number,
-): { readonly content: string; readonly mtimeMs: number } | null {
-  const safeRel = normalizeRelPath(relPath);
-  if (safeRel === null) return null;
-  try {
-    const rootReal = NodeFS.realpathSync(rootDir);
-    const candidate = NodePath.resolve(rootReal, safeRel);
-    const targetReal = NodeFS.realpathSync(candidate);
-    const prefix = rootReal.endsWith(NodePath.sep) ? rootReal : `${rootReal}${NodePath.sep}`;
-    if (!targetReal.startsWith(prefix)) return null;
-    const stat = NodeFS.statSync(targetReal);
-    if (!stat.isFile() || stat.size > maxBytes) return null;
-    return { content: NodeFS.readFileSync(targetReal, "utf8"), mtimeMs: stat.mtimeMs };
-  } catch {
-    return null;
-  }
+export interface ApplySapCheckpointBaselinesOptions {
+  /** Checkpoint ref or commit at the start of the diff window. */
+  readonly fromCheckpointRef?: string | undefined;
+  /** Checkpoint ref or commit at the end of the diff window. */
+  readonly toCheckpointRef?: string | undefined;
+  /** Optional branch HEAD commit recorded at the start of the diff window. */
+  readonly startHead?: string | undefined;
+  /** Optional branch HEAD commit recorded at the end of the diff window. */
+  readonly endHead?: string | undefined;
+  /** Optional pre-resolved checkpoint range containing branch HEAD commits. */
+  readonly range?:
+    | {
+        readonly startHead?: string | undefined;
+        readonly endHead?: string | undefined;
+      }
+    | null
+    | undefined;
+  /** Historical diffs must not fall back to the live worktree when refs are unavailable. */
+  readonly historical?: boolean | undefined;
 }
 
 export function hasSapAdeDir(cwd: string): boolean {
@@ -112,102 +56,200 @@ export function isSapAdeInternalPath(filePath: string): boolean {
   return normalized === SAP_ADE_DIR || normalized.startsWith(`${SAP_ADE_DIR}/`);
 }
 
-function loadSapBaselineMap(cwd: string): ReadonlyMap<string, SapBaselineEntry> {
-  const sapDir = NodePath.join(cwd, SAP_ADE_DIR);
-  const entries = new Map<string, SapBaselineEntry>();
+function normalizeGitRef(raw: string | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.startsWith("-") ||
+    trimmed.startsWith("^") ||
+    trimmed.includes("\0") ||
+    trimmed.includes("..") ||
+    /\s/.test(trimmed)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
 
-  for (const fileName of BASELINE_JSON_CANDIDATES) {
-    const file = safeContainedFile(sapDir, fileName, MAX_BASELINE_JSON_BYTES);
-    if (file === null) continue;
-    try {
-      collectBaselineEntries(JSON.parse(file.content) as unknown, entries);
-    } catch {
-      // Ignore malformed SAP ADE metadata files.
+function normalizeRelPath(raw: string): string | null {
+  const replaced = raw.replaceAll("\\", "/").trim();
+  if (replaced.length === 0 || replaced.includes("\0")) return null;
+  if (replaced.startsWith("/") || /^[a-zA-Z]:/.test(replaced)) return null;
+  const cleaned = replaced.replace(/^(?:\.\/)+/, "");
+  const segments = cleaned.split("/");
+  if (segments.some((segment) => segment === "..")) return null;
+  const joined = segments.filter((segment) => segment.length > 0 && segment !== ".").join("/");
+  return joined.length > 0 ? joined : null;
+}
+
+function runGit(cwd: string, args: ReadonlyArray<string>): string | null {
+  const result = NodeChildProcess.spawnSync("git", [...GIT_BASE_ARGS, ...args], {
+    cwd,
+    encoding: "utf8",
+    timeout: GIT_TIMEOUT_MS,
+    maxBuffer: GIT_MAX_BUFFER_BYTES,
+    windowsHide: true,
+  });
+  if (result.error !== undefined || result.status !== 0) {
+    return null;
+  }
+  return result.stdout;
+}
+
+interface ResolvedCommit {
+  readonly oid: string;
+  readonly branchHead: string;
+}
+
+function resolveCommit(cwd: string, rawRef: string | undefined): ResolvedCommit | null {
+  const ref = normalizeGitRef(rawRef);
+  if (ref === null) return null;
+  const stdout = runGit(cwd, [
+    "log",
+    "--no-walk=unsorted",
+    "--format=%H%x00%P%x00%s",
+    `${ref}^{commit}`,
+    "--",
+  ]);
+  if (stdout === null) return null;
+  const line = stdout.split("\n", 1)[0]?.trim() ?? "";
+  if (line.length === 0) return null;
+  const [oid = "", parentsRaw = "", ...subjectParts] = line.split("\0");
+  if (oid.length === 0) return null;
+  const subject = subjectParts.join("\0");
+  const firstParent = parentsRaw.trim().split(" ")[0] ?? "";
+  const branchHead =
+    subject.startsWith(T3_CHECKPOINT_SUBJECT_PREFIX) && firstParent.length > 0 ? firstParent : oid;
+  return { oid, branchHead };
+}
+
+function listSapCheckoutCommits(
+  cwd: string,
+  startHead: string,
+  endHead: string,
+): ReadonlyArray<string> {
+  if (startHead === endHead) return [];
+  const stdout = runGit(cwd, [
+    "log",
+    "--no-merges",
+    "--fixed-strings",
+    `--grep=${SAP_CHECKOUT_COMMIT_PREFIX}`,
+    `--max-count=${MAX_BASELINE_COMMITS}`,
+    "--format=%H%x00%s",
+    `${startHead}..${endHead}`,
+    "--",
+  ]);
+  if (stdout === null || stdout.length === 0) return [];
+  const commits: string[] = [];
+  for (const rawLine of stdout.split("\n")) {
+    if (rawLine.length === 0) continue;
+    const sep = rawLine.indexOf("\0");
+    if (sep === -1) continue;
+    const oid = rawLine.slice(0, sep).trim();
+    const subject = rawLine.slice(sep + 1);
+    if (oid.length > 0 && subject.startsWith(SAP_CHECKOUT_COMMIT_PREFIX)) {
+      commits.push(oid);
     }
   }
+  return commits;
+}
 
-  const baselinesDir = NodePath.join(sapDir, "baselines");
-  try {
-    if (NodeFS.existsSync(baselinesDir) && NodeFS.statSync(baselinesDir).isDirectory()) {
-      const baselinesReal = NodeFS.realpathSync(baselinesDir);
-      const stack = [baselinesReal];
-      let visited = 0;
-      while (stack.length > 0 && visited < MAX_BASELINE_ENTRIES) {
-        const current = stack.pop()!;
-        for (const dirent of NodeFS.readdirSync(current, { withFileTypes: true })) {
-          if (visited >= MAX_BASELINE_ENTRIES) break;
-          visited += 1;
-          if (dirent.isSymbolicLink()) continue;
-          const fullPath = NodePath.join(current, dirent.name);
-          if (dirent.isDirectory()) {
-            stack.push(fullPath);
-          } else if (dirent.isFile() && dirent.name.endsWith(".json")) {
-            const relJson = normalizeRelPath(NodePath.relative(baselinesReal, fullPath));
-            if (relJson === null) continue;
-            const file = safeContainedFile(baselinesReal, relJson, MAX_BASELINE_JSON_BYTES);
-            if (file === null) continue;
-            try {
-              collectBaselineEntries(JSON.parse(file.content) as unknown, entries);
-            } catch {
-              // Ignore malformed baseline JSON.
-            }
-          }
-        }
+function listAddedOrModifiedPaths(cwd: string, commitOid: string): ReadonlyArray<string> {
+  const stdout = runGit(cwd, [
+    "diff-tree",
+    "--no-commit-id",
+    "--name-only",
+    "-r",
+    "-z",
+    "--diff-filter=AM",
+    "--root",
+    commitOid,
+  ]);
+  if (stdout === null || stdout.length === 0) return [];
+  const paths: string[] = [];
+  for (const entry of stdout.split("\0")) {
+    const normalized = normalizeRelPath(entry);
+    if (normalized !== null) paths.push(normalized);
+  }
+  return paths;
+}
+
+function batchPaths(paths: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let currentBytes = 0;
+  for (const path of paths) {
+    const bytes =
+      Buffer.byteLength(TOP_LITERAL_PREFIX, "utf8") + Buffer.byteLength(path, "utf8") + 1;
+    if (current.length > 0 && currentBytes + bytes > MAX_PATHSPEC_BYTES) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(path);
+    currentBytes += bytes;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+interface BaselineDelta {
+  readonly kind: "numeric";
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+function diffPathsAgainstBaseline(
+  cwd: string,
+  baselineOid: string,
+  targetOid: string,
+  paths: ReadonlyArray<string>,
+): ReadonlyMap<string, BaselineDelta | "binary"> | null {
+  const deltas = new Map<string, BaselineDelta | "binary">();
+  for (const batch of batchPaths(paths)) {
+    const stdout = runGit(cwd, [
+      "-c",
+      "diff.relative=false",
+      "diff",
+      "--numstat",
+      "-z",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      baselineOid,
+      targetOid,
+      "--",
+      ...batch.map((relPath) => `${TOP_LITERAL_PREFIX}${relPath}`),
+    ]);
+    if (stdout === null) return null;
+    for (const entry of stdout.split("\0")) {
+      if (entry.length === 0) continue;
+      const firstTab = entry.indexOf("\t");
+      if (firstTab === -1) continue;
+      const secondTab = entry.indexOf("\t", firstTab + 1);
+      if (secondTab === -1) continue;
+      const rawAdded = entry.slice(0, firstTab);
+      const rawDeleted = entry.slice(firstTab + 1, secondTab);
+      const relPath = normalizeRelPath(entry.slice(secondTab + 1));
+      if (relPath === null) continue;
+      if (rawAdded === "-" || rawDeleted === "-") {
+        deltas.set(relPath, "binary");
+        continue;
       }
-    }
-  } catch {
-    // Ignore baseline directory traversal errors.
-  }
-
-  return entries;
-}
-
-function splitLines(content: string): ReadonlyArray<string> {
-  return content.length === 0 ? [] : content.split(/\r?\n/);
-}
-
-function countLineDelta(
-  baselineLines: ReadonlyArray<string>,
-  currentLines: ReadonlyArray<string>,
-): { readonly additions: number; readonly deletions: number } {
-  const baseCounts = new Map<string, number>();
-  for (const line of baselineLines) {
-    baseCounts.set(line, (baseCounts.get(line) ?? 0) + 1);
-  }
-  let additions = 0;
-  for (const line of currentLines) {
-    const remaining = baseCounts.get(line) ?? 0;
-    if (remaining > 0) {
-      baseCounts.set(line, remaining - 1);
-    } else {
-      additions += 1;
+      const additions = Number(rawAdded);
+      const deletions = Number(rawDeleted);
+      if (!Number.isSafeInteger(additions) || !Number.isSafeInteger(deletions)) continue;
+      deltas.set(relPath, { kind: "numeric", additions, deletions });
     }
   }
-  let deletions = 0;
-  for (const remaining of baseCounts.values()) {
-    deletions += remaining;
-  }
-  if (additions === 0 && deletions === 0) {
-    const maxLen = Math.max(baselineLines.length, currentLines.length);
-    let moved = 0;
-    for (let i = 0; i < maxLen; i += 1) {
-      if (baselineLines[i] !== currentLines[i]) moved += 1;
-    }
-    if (moved > 0) {
-      return { additions: moved, deletions: moved };
-    }
-  }
-  return { additions, deletions };
-}
-
-export interface ApplySapCheckpointBaselinesOptions {
-  /** Historical diffs must not compare against the live worktree. */
-  readonly historical?: boolean | undefined;
+  return deltas;
 }
 
 /**
- * Re-baselines checkpoint diff summaries against `.sap-ade` checkout baselines so freshly
- * checked-out ABAP files do not appear as massive `+7772 / -0` additions.
+ * Re-baselines checkpoint diff summaries against real `sap_checkout` git commits
+ * (`"Выгружено из SAP: <name>"`) so freshly checked-out ABAP files do not appear as massive
+ * additions and internal `.sap-ade/*` files stay hidden.
  */
 export function applySapCheckpointBaselines(
   cwd: string,
@@ -215,44 +257,94 @@ export function applySapCheckpointBaselines(
   options?: ApplySapCheckpointBaselinesOptions,
 ): ReadonlyArray<TurnDiffFileSummary> {
   if (files.length === 0) return files;
-  const historical = options?.historical === true;
-  const baselines = historical ? null : loadSapBaselineMap(cwd);
-  const baselinesRoot = NodePath.join(cwd, SAP_ADE_DIR, "baselines");
-  const adjusted: TurnDiffFileSummary[] = [];
+  const visibleFiles = files.filter((file) => !isSapAdeInternalPath(file.path));
+  if (visibleFiles.length === 0) return [];
 
-  for (const file of files) {
-    if (isSapAdeInternalPath(file.path)) continue;
+  const explicitStart = normalizeGitRef(options?.startHead ?? options?.range?.startHead);
+  const explicitEnd = normalizeGitRef(options?.endHead ?? options?.range?.endHead);
+  if (explicitStart !== null && explicitEnd !== null && explicitStart === explicitEnd) {
+    return visibleFiles;
+  }
+
+  const toCommit = resolveCommit(cwd, options?.toCheckpointRef);
+  if (toCommit === null) {
+    return visibleFiles;
+  }
+
+  const fromCommit = explicitStart !== null ? null : resolveCommit(cwd, options?.fromCheckpointRef);
+  const startHead = explicitStart ?? fromCommit?.branchHead ?? null;
+  const endHead = explicitEnd ?? toCommit.branchHead;
+  if (startHead === null || endHead === null || startHead === endHead) {
+    return visibleFiles;
+  }
+
+  const checkoutCommits = listSapCheckoutCommits(cwd, startHead, endHead);
+  if (checkoutCommits.length === 0) {
+    return visibleFiles;
+  }
+
+  const candidatePaths = new Set<string>();
+  for (const file of visibleFiles) {
     const normalized = normalizeRelPath(file.path);
-    if (
-      !historical &&
-      baselines !== null &&
-      normalized !== null &&
-      file.deletions === 0 &&
-      file.additions > 0
-    ) {
-      const entry = baselines.get(normalized);
-      if (entry !== undefined) {
-        const snapshot = safeContainedFile(baselinesRoot, normalized, MAX_BASELINE_FILE_BYTES);
-        const current = safeContainedFile(cwd, normalized, MAX_BASELINE_FILE_BYTES);
-        if (snapshot !== null && current !== null) {
-          const delta = countLineDelta(splitLines(snapshot.content), splitLines(current.content));
-          if (delta.additions === 0 && delta.deletions === 0) continue;
-          adjusted.push({ ...file, additions: delta.additions, deletions: delta.deletions });
-          continue;
-        }
-        // Only suppress a missing-snapshot file when metadata proves it was not edited after checkout.
-        const matchesLineCount =
-          entry.lineCount !== undefined && entry.lineCount === file.additions;
-        const untouchedSinceCheckout =
-          entry.recordedAtMs !== undefined &&
-          current !== null &&
-          current.mtimeMs <= entry.recordedAtMs;
-        if (matchesLineCount || untouchedSinceCheckout) {
-          continue;
-        }
+    if (normalized !== null) candidatePaths.add(normalized);
+  }
+  if (candidatePaths.size === 0) {
+    return visibleFiles;
+  }
+
+  const baselineCommitByPath = new Map<string, string>();
+  for (const commitOid of checkoutCommits) {
+    if (baselineCommitByPath.size >= candidatePaths.size) break;
+    for (const relPath of listAddedOrModifiedPaths(cwd, commitOid)) {
+      if (candidatePaths.has(relPath) && !baselineCommitByPath.has(relPath)) {
+        baselineCommitByPath.set(relPath, commitOid);
       }
     }
-    adjusted.push(file);
+  }
+  if (baselineCommitByPath.size === 0) {
+    return visibleFiles;
+  }
+
+  const pathsByBaseline = new Map<string, string[]>();
+  for (const [relPath, baselineOid] of baselineCommitByPath) {
+    let group = pathsByBaseline.get(baselineOid);
+    if (group === undefined) {
+      group = [];
+      pathsByBaseline.set(baselineOid, group);
+    }
+    group.push(relPath);
+  }
+
+  const deltasByPath = new Map<string, BaselineDelta | "binary">();
+  const failedBaselines = new Set<string>();
+  for (const [baselineOid, paths] of pathsByBaseline) {
+    const groupDeltas = diffPathsAgainstBaseline(cwd, baselineOid, toCommit.oid, paths);
+    if (groupDeltas === null) {
+      failedBaselines.add(baselineOid);
+      continue;
+    }
+    for (const [relPath, delta] of groupDeltas) {
+      deltasByPath.set(relPath, delta);
+    }
+  }
+
+  const adjusted: TurnDiffFileSummary[] = [];
+  for (const file of visibleFiles) {
+    const normalized = normalizeRelPath(file.path);
+    const baselineOid = normalized === null ? undefined : baselineCommitByPath.get(normalized);
+    if (normalized === null || baselineOid === undefined || failedBaselines.has(baselineOid)) {
+      adjusted.push(file);
+      continue;
+    }
+    const delta = deltasByPath.get(normalized);
+    if (delta === "binary") {
+      adjusted.push(file);
+      continue;
+    }
+    if (delta === undefined || (delta.additions === 0 && delta.deletions === 0)) {
+      continue;
+    }
+    adjusted.push({ ...file, additions: delta.additions, deletions: delta.deletions });
   }
 
   return adjusted;
