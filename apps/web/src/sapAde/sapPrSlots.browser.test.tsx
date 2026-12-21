@@ -1253,4 +1253,76 @@ describe("sapPrSlots native UI seams", () => {
     expect(clickSpy).not.toHaveBeenCalled();
     expect(filterClickSpy).not.toHaveBeenCalled();
   });
+
+  it("aligns SAP PR header progress badge height, spacing, and active locale in EN and RU (#185)", async () => {
+    resetHarness();
+    const checksPr = makeSapPr({
+      state: "open",
+      checks: [
+        { kind: "preflight", status: "success" },
+        { kind: "syntax", status: "success" },
+        { kind: "unit", status: "success" },
+        { kind: "activation", status: "failure", summary: "error" },
+      ],
+    });
+    useSapStore.getState().hydratePrs([checksPr]);
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(makeDetail({ state: "open" })),
+    );
+    const reference: PullRequestRef = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 2,
+    };
+
+    {
+      await using enScreen = await render(
+        <div className="h-[720px] w-[960px]">
+          <PullRequestDetailPanel
+            environmentId={environmentId}
+            getShortcutContext={() => ({}) as never}
+            reference={reference}
+            shortcutsEnabled={false}
+          />
+        </div>,
+      );
+
+      const badge = document.querySelector<HTMLElement>(
+        '[data-slot="sap-pr-header-progress-badge"]',
+      );
+      expect(badge).not.toBeNull();
+      expect(badge?.getAttribute("data-variant")).toBe("header");
+      expect(badge?.textContent).toContain("Checks 3/4");
+      expect(badge?.textContent).not.toMatch(/[А-Яа-яЁё]/);
+      expect(badge?.parentElement?.className).toContain("gap-1.5");
+
+      const mergeButton = enScreen.getByRole("button", { name: /^Merge/i }).element();
+      expect(badge?.getBoundingClientRect().height).toBeCloseTo(
+        mergeButton.getBoundingClientRect().height,
+        1,
+      );
+    }
+
+    {
+      await using ruScreen = await render(
+        <div className="h-[720px] w-[960px]">
+          <PullRequestDetailPanel
+            environmentId={environmentId}
+            getShortcutContext={() => ({}) as never}
+            reference={reference}
+            shortcutsEnabled={false}
+          />
+        </div>,
+        { locale: "ru" },
+      );
+
+      const badge = document.querySelector<HTMLElement>(
+        '[data-slot="sap-pr-header-progress-badge"]',
+      );
+      expect(badge).not.toBeNull();
+      expect(badge?.textContent).toContain("Проверки 3/4");
+      await expect.element(ruScreen.getByRole("button", { name: /^Слияние$/i })).toBeVisible();
+    }
+  });
 });

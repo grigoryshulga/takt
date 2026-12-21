@@ -341,6 +341,128 @@ describe("SAP PR flat UI components", () => {
     expect(combined).not.toMatch(RAW_TAILWIND_COLORS);
   });
 
+  it("SapPrHeaderProgressBadge variant='header': flat 1px h-7 control badge, semantic tones, compact counter, and EN/RU labels (#185)", () => {
+    const failedPr = makePr({
+      state: "open",
+      checks: [
+        { kind: "preflight", status: "success" },
+        { kind: "syntax", status: "success" },
+        { kind: "unit", status: "success" },
+        { kind: "activation", status: "failure", summary: "error" },
+      ],
+    });
+    const runningPr = makePr({
+      state: "open",
+      checks: [
+        { kind: "preflight", status: "success" },
+        { kind: "syntax", status: "running" },
+      ],
+    });
+    const attentionPr = makePr({
+      state: "needs_attention",
+      reconcileReport: {
+        checkedAt: "2026-12-16T08:28:00.000Z",
+        recordedSteps: [{}, {}],
+        remainingSteps: [{}, {}, {}],
+      },
+    });
+
+    const failedRuHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge job={null} pr={failedPr} variant="header" />,
+    );
+    expect(failedRuHtml).toContain('data-variant="header"');
+    expect(failedRuHtml).toContain("h-7");
+    expect(failedRuHtml).toContain("sm:h-6");
+    expect(failedRuHtml).toContain("rounded-[var(--control-radius)]");
+    expect(failedRuHtml).toContain("border-error/30");
+    expect(failedRuHtml).toContain("bg-error-surface/50");
+    expect(failedRuHtml).toContain("text-error-foreground");
+    expect(failedRuHtml).toContain("Проверки 3/4");
+    expect(failedRuHtml).toContain(">3/4<");
+    expect(failedRuHtml).toContain("@max-[30rem]/pr-header:hidden");
+    expect(failedRuHtml).toContain("@max-[30rem]/pr-header:inline");
+    expect(failedRuHtml).not.toMatch(THICK_LEFT_BORDER);
+    expect(failedRuHtml).not.toContain("·");
+
+    const runningRuHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge job={null} pr={runningPr} variant="header" />,
+    );
+    expect(runningRuHtml).toContain("border-border/60");
+    expect(runningRuHtml).toContain("bg-muted/50");
+    expect(runningRuHtml).toContain("text-info-foreground");
+    expect(runningRuHtml).toContain("Проверки 1/2");
+    expect(runningRuHtml).toContain(">1/2<");
+    expect(runningRuHtml).toContain("sap-spinner");
+
+    const attentionRuHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge job={null} pr={attentionPr} variant="header" />,
+    );
+    expect(attentionRuHtml).toContain("border-warning/30");
+    expect(attentionRuHtml).toContain("bg-warning-surface/50");
+    expect(attentionRuHtml).toContain("text-warning-foreground");
+    expect(attentionRuHtml).toContain("Внимание 2/5");
+    expect(attentionRuHtml).toContain(">2/5<");
+
+    const enLabels = {
+      publishing: (c: string) => `Publishing ${c}`,
+      publishingFallback: "Publishing…",
+      reconciling: "Reconciling with SAP",
+      reconcilingCompact: "Reconciling…",
+      merged: "Published",
+      attention: (c: string) => `Attention ${c}`,
+      attentionFallback: "Attention",
+      closed: "Closed",
+      checksRunning: (c: string) => `Checks ${c}`,
+      checksRunningFallback: "Checks…",
+      checksFailed: (passed: number, total: number, failed: number) =>
+        `Checks ${passed}/${total} (${failed} failed)`,
+      checksFailedCompact: (passed: number, total: number) => `Checks ${passed}/${total}`,
+      open: "Open",
+      resume: (remaining: number) => `Resume (${remaining})`,
+      resuming: "Resuming…",
+      openAction: "Open",
+    };
+
+    const failedEnHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge job={null} labels={enLabels} pr={failedPr} variant="header" />,
+    );
+    expect(failedEnHtml).toContain("Checks 3/4");
+    expect(failedEnHtml).toContain('aria-label="Checks 3/4 (1 failed)"');
+    expect(failedEnHtml).not.toContain("title=");
+    expect(failedEnHtml).not.toMatch(/[А-Яа-яЁё]/);
+
+    const attentionEnHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge
+        job={null}
+        labels={enLabels}
+        onActionClick={() => {}}
+        pr={attentionPr}
+        variant="header"
+      />,
+    );
+    expect(attentionEnHtml).toContain("Attention 2/5");
+    expect(attentionEnHtml).toContain("Resume (3)");
+    expect(attentionEnHtml).toContain(
+      'class="inline-flex items-center @max-[30rem]/pr-header:hidden"',
+    );
+    expect(attentionEnHtml).not.toMatch(/[А-Яа-яЁё]/);
+
+    const openHeaderHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge
+        job={null}
+        labels={enLabels}
+        pr={makePr({ state: "open" })}
+        variant="header"
+      />,
+    );
+    expect(openHeaderHtml).toContain(">Open<");
+    expect(openHeaderHtml).not.toContain("@max-[30rem]/pr-header:hidden");
+
+    const allHtml = `${failedRuHtml}${runningRuHtml}${attentionRuHtml}${failedEnHtml}${attentionEnHtml}${openHeaderHtml}`;
+    expect(allHtml).not.toMatch(RAW_TAILWIND_COLORS);
+    expect(allHtml).not.toMatch(THICK_LEFT_BORDER);
+  });
+
   it("SapWorkflowSettingsSections: renders sapPrWritingStyle section in inherit and custom modes", () => {
     const inheritHtml = renderToStaticMarkup(
       <SapWorkflowSettingsSections

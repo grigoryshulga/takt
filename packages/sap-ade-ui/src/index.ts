@@ -347,6 +347,7 @@ export {
   type SapPrCommentAnswerState,
   type SapPrCommitsTabProps,
   type SapPrHeaderProgressBadgeProps,
+  type SapPrProgressLabels,
   type SapPrListFacetOptions,
   type SapPrListFilterChip,
   type SapPrListFilterState,
