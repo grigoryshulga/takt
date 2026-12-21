@@ -9,6 +9,7 @@ import type {
   PullRequestReviewThread,
   PullRequestViewerPermissions,
 } from "@t3tools/contracts";
+import { parseDiffFilePaths as parseGitDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import {
   PullRequestProviderError,
   tailLogLines,
@@ -147,6 +148,10 @@ function mapBridgeError(operation: string, cause: unknown): PullRequestProviderE
   } else if (code === "RATE_LIMITED") {
     reason = "rate-limited";
     fallbackDetail = "Превышен лимит запросов к SAP PR. Повторите позже.";
+  } else if (code === "SAP_PR_BINARY_FILE") {
+    fallbackDetail = "Неизменённые строки недоступны для бинарного файла.";
+  } else if (code === "SAP_PR_CONTENT_TRUNCATED") {
+    fallbackDetail = "Исходный файл слишком большой и был усечён; неизменённые строки недоступны.";
   }
 
   return new PullRequestProviderError({
@@ -429,21 +434,53 @@ function stripDiffPrefix(path: string): string {
 function parseDiffFilePaths(
   patch: string,
 ): ReadonlyArray<{ readonly oldPath: string; readonly newPath: string }> {
+  const gitEntries = parseGitDiffFilePaths(patch)
+    .map(({ oldPath, newPath }) => {
+      const resolvedOld = oldPath ?? newPath ?? "";
+      const resolvedNew = newPath ?? oldPath ?? "";
+      return { oldPath: resolvedOld, newPath: resolvedNew };
+    })
+    .filter((entry) => entry.oldPath.length > 0 || entry.newPath.length > 0);
+  if (gitEntries.length > 0) return gitEntries;
+
   const files: Array<{ readonly oldPath: string; readonly newPath: string }> = [];
   const seen = new Set<string>();
   const lines = patch.split(/\r?\n/u);
+  let remainingOld = 0;
+  let remainingNew = 0;
+  let inHunk = false;
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!;
-    const gitMatch = /^diff --git a\/(.+?) b\/(.+)$/u.exec(line);
-    if (gitMatch !== null) {
-      const oldPath = gitMatch[1]!.trim();
-      const newPath = gitMatch[2]!.trim();
-      const key = `${oldPath}\0${newPath}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        files.push({ oldPath, newPath });
+    if (inHunk) {
+      if (line.startsWith("\\")) {
+        continue;
       }
+      if (line.startsWith(" ")) {
+        remainingOld = Math.max(0, remainingOld - 1);
+        remainingNew = Math.max(0, remainingNew - 1);
+      } else if (line.startsWith("-")) {
+        remainingOld = Math.max(0, remainingOld - 1);
+      } else if (line.startsWith("+")) {
+        remainingNew = Math.max(0, remainingNew - 1);
+      } else {
+        inHunk = false;
+        remainingOld = 0;
+        remainingNew = 0;
+      }
+      if (inHunk) {
+        if (remainingOld === 0 && remainingNew === 0) {
+          inHunk = false;
+        }
+        continue;
+      }
+    }
+
+    const hunkMatch = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u.exec(line);
+    if (hunkMatch !== null) {
+      remainingOld = hunkMatch[1] === undefined ? 1 : Number(hunkMatch[1]);
+      remainingNew = hunkMatch[2] === undefined ? 1 : Number(hunkMatch[2]);
+      inHunk = remainingOld > 0 || remainingNew > 0;
       continue;
     }
 
@@ -465,6 +502,7 @@ function parseDiffFilePaths(
           files.push({ oldPath: resolvedOld, newPath: resolvedNew });
         }
       }
+      index += 1;
     }
   }
 
@@ -784,7 +822,7 @@ export function makeSapPullRequestProvider(
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
       });
       return {
-        files: diff.files ?? parseDiffFilePaths(diff.patch),
+        files: diff.files && diff.files.length > 0 ? diff.files : parseDiffFilePaths(diff.patch),
         nextCursor: diff.nextCursor,
       };
     });

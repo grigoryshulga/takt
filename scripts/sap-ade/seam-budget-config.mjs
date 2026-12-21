@@ -1,11 +1,10 @@
 // Shared seam-budget rules for the Takt (SAP ADE) fork. Kept in one module so the
 // budget gate and the upstream sync script cannot drift apart.
 
-// Baseline 62-line SAP ADE runtime seam (-1 index.css exempt, +6 Takt copy, +3, +3,
-// +4 ClaudeAdapterV2, +38 v1.3.0 SAP PR coexistence, -4 slack, +17 releaseTag,
-// +4 sap://pr URI seam, -2 slack, +97 OpenCode 2 MCP Apps, +1 dev:fake-sap,
-// +1 PullRequestWatchReactor skip sap-pr.local, +146 provider update seams).
-export const UPSTREAM_LINE_BUDGET = 375;
+// Baseline 62-line SAP ADE runtime seam (-1 index.css exempt, +6 Takt copy, +3, +3, +4 Claude,
+// +38 SAP PR coexistence, -4 slack, +17 releaseTag, +4 sap://pr URI, -2 slack, +97 OpenCode 2
+// MCP Apps, +1 dev:fake-sap, +1 skip sap-pr.local wake, +146 provider updates, +43 PR diff expand).
+export const UPSTREAM_LINE_BUDGET = 418;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

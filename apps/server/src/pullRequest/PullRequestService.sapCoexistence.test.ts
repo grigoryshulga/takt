@@ -835,6 +835,118 @@ it.effect(
       );
       expect(contents).toEqual({ oldContents: "OLD", newContents: "NEW" });
 
+      const truncatedAdapter = createSapPullRequestBridgeAdapter({
+        prBridge: {
+          listPrs: async () => ({ prs: [] }),
+          getPr: async () => {
+            throw new Error("unused");
+          },
+          getActivity: async () => ({ entries: [] }),
+          getDiff: async () => ({ patch: "" }),
+          getDiffFileContents: async () => ({
+            path: "src/zcl_big.clas.abap",
+            beforeContent: "OLD_PARTIAL",
+            afterContent: "NEW_PARTIAL",
+            truncated: true,
+          }),
+          listJobs: async () => ({ jobs: [] }),
+          recheck: async () => ({ jobId: "j-1" }),
+          updatePr: async () => {
+            throw new Error("unused");
+          },
+          comment: async () => {
+            throw new Error("unused");
+          },
+          submitReview: async () => {
+            throw new Error("unused");
+          },
+          replyThread: async () => {
+            throw new Error("unused");
+          },
+          resolveThread: async () => {
+            throw new Error("unused");
+          },
+          close: async () => {
+            throw new Error("unused");
+          },
+          merge: async () => ({ jobId: "j-m" }),
+          reconcile: async () => ({ jobId: "j-r" }),
+          resumeMerge: async () => ({ jobId: "j-rm" }),
+          acceptSapState: async () => {
+            throw new Error("unused");
+          },
+          subscribePrEvents: () => () => {},
+        },
+      });
+      yield* Effect.promise(() =>
+        expect(
+          truncatedAdapter.getDiffFileContents({
+            cwd: "",
+            repository: "sap-pr/dev_erp",
+            number: 21,
+            changeType: "change",
+            oldPath: "src/zcl_big.clas.abap",
+            newPath: "src/zcl_big.clas.abap",
+          }),
+        ).rejects.toThrow("усечён"),
+      );
+
+      const binaryAdapter = createSapPullRequestBridgeAdapter({
+        prBridge: {
+          listPrs: async () => ({ prs: [] }),
+          getPr: async () => {
+            throw new Error("unused");
+          },
+          getActivity: async () => ({ entries: [] }),
+          getDiff: async () => ({ patch: "" }),
+          getDiffFileContents: async () => ({
+            path: "src/mime.png",
+            beforeContent: "",
+            afterContent: "",
+            binary: true,
+          }),
+          listJobs: async () => ({ jobs: [] }),
+          recheck: async () => ({ jobId: "j-1" }),
+          updatePr: async () => {
+            throw new Error("unused");
+          },
+          comment: async () => {
+            throw new Error("unused");
+          },
+          submitReview: async () => {
+            throw new Error("unused");
+          },
+          replyThread: async () => {
+            throw new Error("unused");
+          },
+          resolveThread: async () => {
+            throw new Error("unused");
+          },
+          close: async () => {
+            throw new Error("unused");
+          },
+          merge: async () => ({ jobId: "j-m" }),
+          reconcile: async () => ({ jobId: "j-r" }),
+          resumeMerge: async () => ({ jobId: "j-rm" }),
+          acceptSapState: async () => {
+            throw new Error("unused");
+          },
+          subscribePrEvents: () => () => {},
+        },
+      });
+      yield* Effect.promise(() =>
+        expect(
+          binaryAdapter.getDiffFileContents({
+            cwd: "",
+            repository: "sap-pr/dev_erp",
+            number: 21,
+            changeType: "change",
+            oldPath: "src/mime.png",
+            newPath: "src/mime.png",
+          }),
+        ).rejects.toThrow("бинарного"),
+      );
+
       yield* Effect.promise(() =>
         adapter.submitReview({
           cwd: "",

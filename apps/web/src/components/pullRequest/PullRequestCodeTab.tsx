@@ -154,6 +154,7 @@ import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableSta
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
+import { createDiffExpandFailureTracker, DIFF_EXPAND_FAILED_CSS } from "./diffExpandFailure";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -689,11 +690,15 @@ function PullRequestCodeTab({
   const refreshWithheldFiles = useEffectEvent(() => {
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
   });
+  const [expandFailures] = useState(createDiffExpandFailureTracker);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bump expand failure epoch on unmount so late rejections drop silently
+  useEffect(() => () => expandFailures.clear(), [expandFailures]);
   const appliedRefreshToken = useRef(refreshToken);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token clears loaded slices and refetches the first diff page and viewed files
   useEffect(() => {
     if (appliedRefreshToken.current === refreshToken) return;
     appliedRefreshToken.current = refreshToken;
+    expandFailures.clear();
     setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
     // An equal refetch keeps the answer's identity, so the emptied slices refill only if the
     // applied page is forgotten too.
@@ -701,18 +706,19 @@ function PullRequestCodeTab({
     refreshFirstDiffPage();
     refreshWithheldFiles();
     refreshFilesViewed();
-  }, [refreshToken, scopeKey, refreshFirstDiffPage, refreshFilesViewed]);
+  }, [refreshToken, scopeKey, refreshFirstDiffPage, refreshFilesViewed, expandFailures]);
   const appliedBackgroundRefreshToken = useRef(backgroundRefreshToken);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a background refresh token refetches the first diff page and viewed files while keeping slices
   useEffect(() => {
     if (appliedBackgroundRefreshToken.current === backgroundRefreshToken) return;
     appliedBackgroundRefreshToken.current = backgroundRefreshToken;
+    expandFailures.clear();
     // Keeping slices mounted preserves scroll; the page merge invalidates changed pages.
     setSliceState((previous) => ({ ...previous, cursor: null }));
     refreshFirstDiffPage();
     refreshWithheldFiles();
     refreshFilesViewed();
-  }, [backgroundRefreshToken, refreshFirstDiffPage, refreshFilesViewed]);
+  }, [backgroundRefreshToken, refreshFirstDiffPage, refreshFilesViewed, expandFailures]);
 
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);
@@ -1289,12 +1295,19 @@ function PullRequestCodeTab({
     themeType: resolvedTheme,
     stickyHeaders: true,
     // Full contents would not match the cut lines, and would bring back the lines just cut.
-    loadDiffFiles: (fileDiff: FileDiffMetadata) =>
-      cutFiles.has(fileDiff)
-        ? Promise.reject(
-            new Error(messages(msg("Unchanged lines are unavailable in a file with cut lines."))),
-          )
-        : loadDiffFiles(fileDiff),
+    loadDiffFiles: expandFailures.wrapLoader(
+      scopeKey,
+      (fileDiff: FileDiffMetadata) =>
+        cutFiles.has(fileDiff)
+          ? Promise.reject(
+              new Error(messages(msg("Unchanged lines are unavailable in a file with cut lines."))),
+            )
+          : loadDiffFiles(fileDiff),
+      {
+        fallbackMessage: messages(msg("Could not load this file.")),
+        onFailure: (message) => toastManager.add({ type: "error", title: message }),
+      },
+    ),
     enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
     enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
     onGutterUtilityClick: beginComment,
@@ -1303,15 +1316,21 @@ function PullRequestCodeTab({
       range: SelectedLineRange | null,
       context: { item: CodeViewItem<ReviewAnnotationGroup> },
     ) => beginComment(range, context, true),
-    onPostRender: (fileContainer: HTMLElement, instance: object) => {
+    onPostRender: (fileContainer: HTMLElement, instance: object, phase?: string) => {
       codeViewScroll.flush();
       codeViewReveal.flush();
       // Containers are reused across files, so the flag is set or cleared on every render.
       fileContainer.toggleAttribute(
         "data-cut-lines",
-        "fileDiff" in instance && cutFiles.has(instance.fileDiff),
+        phase !== "unmount" && "fileDiff" in instance && cutFiles.has(instance.fileDiff),
       );
-      if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      if (phase !== "unmount" && withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      expandFailures.apply(
+        fileContainer,
+        "fileDiff" in instance ? instance.fileDiff : null,
+        scopeKey,
+        phase,
+      );
     },
     onItemCollapsedChange: (
       _item: CodeViewItem<ReviewAnnotationGroup>,
@@ -2161,7 +2180,7 @@ function PullRequestCodeTab({
               renderHeaderPrefix={renderHeaderPrefix}
               renderHeaderMetadata={renderHeaderMetadata}
               renderAnnotation={renderAnnotation}
-              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}`}
+              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}\n${DIFF_EXPAND_FAILED_CSS}`}
             />
           </FileViewedToggleContext>
         </div>

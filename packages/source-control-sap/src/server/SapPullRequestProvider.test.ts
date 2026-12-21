@@ -384,6 +384,121 @@ describe("SapPullRequestProvider", () => {
     }),
   );
 
+  it.effect("falls back to parsing diff.patch when getDiff returns an empty files array", () =>
+    Effect.gen(function* () {
+      const record = makeRecord({ id: "pr-1", number: 1 });
+      const { bridge } = makeStubBridge([record]);
+      const emptyFilesBridge = {
+        ...bridge,
+        getDiff: vi.fn(async () => ({
+          patch: [
+            "diff --git a/src/zcl_one.clas.abap b/src/zcl_one.clas.abap",
+            "--- a/src/zcl_one.clas.abap",
+            "+++ b/src/zcl_one.clas.abap",
+            "@@ -1,1 +1,1 @@",
+            "-old",
+            "+new",
+            "",
+          ].join("\n"),
+          truncated: false,
+          nextCursor: null,
+          files: [],
+        })),
+      };
+      const provider = makeSapPullRequestProvider({ getBridge: () => emptyFilesBridge });
+
+      const result = yield* provider.getDiffFilePaths!({ ...BASE_REF, number: 1 });
+      expect(result.files).toEqual([
+        { oldPath: "src/zcl_one.clas.abap", newPath: "src/zcl_one.clas.abap" },
+      ]);
+    }),
+  );
+
+  it.effect(
+    "parses all files in multi-file unified diff without diff --git headers across hunks",
+    () =>
+      Effect.gen(function* () {
+        const record = makeRecord({ id: "pr-1", number: 1 });
+        const { bridge } = makeStubBridge([record]);
+        const multiFileBridge = {
+          ...bridge,
+          getDiff: vi.fn(async () => ({
+            patch: [
+              "--- a/src/zcl_first.clas.abap",
+              "+++ b/src/zcl_first.clas.abap",
+              "@@ -1,3 +1,3 @@",
+              " line 1",
+              "--- fake header inside hunk",
+              "+++ also inside hunk",
+              "-line 2",
+              "+line 2 updated",
+              "\\ No newline at end of file",
+              "--- a/src/zcl_second.clas.abap",
+              "+++ b/src/zcl_second.clas.abap",
+              "@@ -1 +1 @@",
+              "-old value",
+              "+new value",
+              "",
+            ].join("\n"),
+            truncated: false,
+            nextCursor: null,
+            files: [],
+          })),
+        };
+        const provider = makeSapPullRequestProvider({ getBridge: () => multiFileBridge });
+
+        const result = yield* provider.getDiffFilePaths!({ ...BASE_REF, number: 1 });
+        expect(result.files).toEqual([
+          { oldPath: "src/zcl_first.clas.abap", newPath: "src/zcl_first.clas.abap" },
+          { oldPath: "src/zcl_second.clas.abap", newPath: "src/zcl_second.clas.abap" },
+        ]);
+      }),
+  );
+
+  it.effect("preserves binary and truncated file error details in mapBridgeError", () =>
+    Effect.gen(function* () {
+      const record = makeRecord({ id: "pr-1", number: 1 });
+      const { bridge } = makeStubBridge([record]);
+      const binaryBridge = {
+        ...bridge,
+        getDiffFileContents: vi.fn(async () => {
+          throw { code: "SAP_PR_BINARY_FILE", message: "binary" };
+        }),
+      };
+      const binaryProvider = makeSapPullRequestProvider({ getBridge: () => binaryBridge });
+      const binaryExit = yield* Effect.exit(
+        binaryProvider.getDiffFileContents!({
+          ...BASE_REF,
+          number: 1,
+          changeType: "change",
+          oldPath: "src/icon.png",
+          newPath: "src/icon.png",
+        }),
+      );
+      expect(Exit.isFailure(binaryExit)).toBe(true);
+      expect(String(binaryExit)).toContain("бинарного");
+
+      const truncatedBridge = {
+        ...bridge,
+        getDiffFileContents: vi.fn(async () => {
+          throw { code: "SAP_PR_CONTENT_TRUNCATED", message: "truncated" };
+        }),
+      };
+      const truncatedProvider = makeSapPullRequestProvider({ getBridge: () => truncatedBridge });
+      const truncatedExit = yield* Effect.exit(
+        truncatedProvider.getDiffFileContents!({
+          ...BASE_REF,
+          number: 1,
+          changeType: "change",
+          oldPath: "src/zcl_big.clas.abap",
+          newPath: "src/zcl_big.clas.abap",
+        }),
+      );
+      expect(Exit.isFailure(truncatedExit)).toBe(true);
+      expect(String(truncatedExit)).toContain("усечён");
+    }),
+  );
+
   it.effect("gates merge on parent dependsOn state and PR lifecycle state", () =>
     Effect.gen(function* () {
       const parentStates: ReadonlyArray<SapPrState> = [

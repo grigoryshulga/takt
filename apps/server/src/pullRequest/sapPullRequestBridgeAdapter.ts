@@ -754,8 +754,8 @@ export function createSapPullRequestBridgeAdapter(
         { caller: resolveCaller() },
       );
       const files = result.files?.map((file) => ({
-        oldPath: file.oldPath ?? file.path,
-        newPath: file.newPath ?? file.path,
+        oldPath: normalizeString(file.oldPath) || normalizeString(file.path),
+        newPath: normalizeString(file.newPath) || normalizeString(file.path),
       }));
       return {
         patch: result.patch || result.unifiedDiff || "",
@@ -777,6 +777,18 @@ export function createSapPullRequestBridgeAdapter(
         },
         { caller: resolveCaller() },
       );
+      if (result.binary === true || result.isBinary === true) {
+        throw new SapPrBridgeError(
+          "SAP_PR_BINARY_FILE",
+          "Неизменённые строки недоступны для бинарного файла.",
+        );
+      }
+      if (result.truncated === true) {
+        throw new SapPrBridgeError(
+          "SAP_PR_CONTENT_TRUNCATED",
+          "Исходный файл слишком большой и был усечён; неизменённые строки недоступны.",
+        );
+      }
       return {
         oldContents: result.oldContents ?? result.oldContent ?? result.beforeContent ?? "",
         newContents: result.newContents ?? result.newContent ?? result.afterContent ?? "",
