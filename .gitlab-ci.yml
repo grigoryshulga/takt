@@ -101,8 +101,91 @@ variables:
 # Three-tier lazy dependency setup:
 #   1. Warm runner node_modules/.sap-ade-lock-hash -> 0s restore, 0s pnpm install.
 #   2. Warm runner local .ci-cache/<scope> -> 0s restore, ~10s offline hardlink.
-#   3. Cold runner -> streams chunked (<= 50 MiB) .tar.gz parts from internal
-#      GitLab Generic Package Registry (ci-pnpm-cache) via CI_JOB_TOKEN.
+#   3. Cold runner -> parallel download of chunked (<= 50 MiB) zstd (v3-zstd-*)
+#      or legacy gzip (v2-*) bundles from GitLab Generic Package Registry
+#      (ci-pnpm-cache) via CI_JOB_TOKEN.
+.gpr-cache-helpers:
+  script:
+    - |
+      ensure_zstd() {
+        if command -v zstd >/dev/null 2>&1; then
+          return 0
+        fi
+        if command -v apt-get >/dev/null 2>&1; then
+          apt-get update -o Acquire::Languages=none >/dev/null 2>&1 \
+            && apt-get install -y --no-install-recommends zstd >/dev/null 2>&1 \
+            || true
+        fi
+        command -v zstd >/dev/null 2>&1
+      }
+      gpr_download_and_extract() {
+        _base_url="$1"
+        _format="$2"
+        _dest_dir="$3"
+        _manifest_url="${_base_url}/manifest.txt"
+        _parts="$(curl -fsSL --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$_manifest_url" 2>/dev/null || true)"
+        [ -n "$_parts" ] || return 1
+        if [ "$_format" = "zstd" ] && ! ensure_zstd; then
+          return 1
+        fi
+        for _p in $_parts; do
+          case "$_p" in
+            ''|*/*|*..*) echo "Invalid cache chunk name: $_p" >&2; return 1 ;;
+          esac
+        done
+        _dl_dir="${TMPDIR}/ci-cache-dl-${CI_JOB_ID}-$$"
+        rm -rf "$_dl_dir" && mkdir -p "$_dl_dir" "$_dest_dir"
+        if ! printf '%s\n' $_parts | xargs -r -P 4 -I{} sh -c 'curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: $1" "$2/$3" -o "$4/$3"' _ "$CI_JOB_TOKEN" "$_base_url" "{}" "$_dl_dir"; then
+          rm -rf "$_dl_dir"
+          return 1
+        fi
+        _ok=0
+        if [ "$_format" = "zstd" ]; then
+          (set -o pipefail; (for _p in $_parts; do cat "${_dl_dir}/${_p}" || exit 1; done) | zstd -dc | tar -x -C "$_dest_dir") && _ok=1 || _ok=0
+        else
+          (set -o pipefail; (for _p in $_parts; do cat "${_dl_dir}/${_p}" || exit 1; done) | tar -xz -C "$_dest_dir") && _ok=1 || _ok=0
+        fi
+        rm -rf "$_dl_dir"
+        [ "$_ok" -eq 1 ]
+      }
+      gpr_pack_and_upload_zstd() {
+        _base_url="$1"
+        _src_dir="$2"
+        shift 2
+        _manifest_url="${_base_url}/manifest.txt"
+        if curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$_manifest_url" >/dev/null 2>&1; then
+          return 0
+        fi
+        if ! ensure_zstd; then
+          echo "zstd unavailable — skipping GPR cache upload (${_base_url})"
+          return 0
+        fi
+        _part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}-$$"
+        rm -rf "$_part_dir" && mkdir -p "$_part_dir"
+        if ! (set -o pipefail; tar -cf - -C "$_src_dir" "$@" | zstd -1 -T0 | split -b 50m - "${_part_dir}/part-"); then
+          echo "Cache archive build failed — skipping upload"
+          rm -rf "$_part_dir"
+          return 0
+        fi
+        find "$_part_dir" -maxdepth 1 -type f -name 'part-*' -printf '%f\n' | sort > "${_part_dir}/manifest.txt"
+        if [ ! -s "${_part_dir}/manifest.txt" ]; then
+          echo "Cache archive empty — skipping upload"
+          rm -rf "$_part_dir"
+          return 0
+        fi
+        if xargs -r -P 4 -I{} sh -c 'curl -fsS --connect-timeout 5 --max-time 120 --header "JOB-TOKEN: $1" --upload-file "$4/$3" "$2/$3"' _ "$CI_JOB_TOKEN" "$_base_url" "{}" "$_part_dir" < "${_part_dir}/manifest.txt"; then
+          curl -fsS --connect-timeout 5 --max-time 30 \
+            --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+            --upload-file "${_part_dir}/manifest.txt" \
+            "$_manifest_url" \
+            && echo "Uploaded parallel zstd cache bundle to GitLab GPR (${_base_url##*/})" \
+            || echo "Cache manifest upload skipped"
+        else
+          echo "Cache bundle upload skipped"
+        fi
+        rm -rf "$_part_dir"
+      }
+
 .pnpm-setup:
   image: $NODE_IMAGE
   tags:
@@ -128,13 +211,35 @@ variables:
     - mkdir -p "$SAP_TEST_TMPDIR" "${CI_PROJECT_DIR}/.ci-cache" "$PNPM_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
     - export TMPDIR="$SAP_TEST_TMPDIR"
     - export PATH="${CI_PROJECT_DIR}/node_modules/.bin:${PNPM_HOME}/bin:${PNPM_HOME}/node_modules/.bin:${PATH}"
+    - !reference [.gpr-cache-helpers, script]
     - |
       LOCK_HASH="$(sha256sum pnpm-lock.yaml pnpm-workspace.yaml package.json | sha256sum | cut -c1-16)"
+      PLAYWRIGHT_VERSION="$(node -e '
+        const fs = require("node:fs");
+        for (const file of ["scripts/package.json", "apps/web/package.json"]) {
+          try {
+            const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+            const v = pkg.devDependencies?.["playwright-core"] ?? pkg.dependencies?.["playwright-core"] ?? pkg.devDependencies?.playwright ?? pkg.dependencies?.playwright;
+            if (v && /^[~^]?\d+\.\d+\.\d+/.test(v)) { console.log(v.replace(/^[~^]/, "")); process.exit(0); }
+          } catch {}
+        }
+        try {
+          const lock = fs.readFileSync("pnpm-lock.yaml", "utf8");
+          const m = /^\s*\x27?playwright(?:-core)?@(\d+\.\d+\.\d+[^:\x27]*)\x27?:/m.exec(lock);
+          if (m?.[1]) { console.log(m[1]); process.exit(0); }
+        } catch {}
+      ' 2>/dev/null || true)"
+      export PLAYWRIGHT_VERSION
+      export PLAYWRIGHT_CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-ms-playwright-${PLAYWRIGHT_VERSION}"
+      export PLAYWRIGHT_CACHE_MANIFEST_URL="${PLAYWRIGHT_CACHE_BASE_URL}/manifest.txt"
       export CACHE_STAMP="${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/.lock-hash"
       export CACHE_STAMP_EXPECTED="${LOCK_HASH}-${PNPM_VERSION}"
       export NODE_MODULES_STAMP="${CI_CACHE_SCOPE}-${CACHE_STAMP_EXPECTED}"
+      # Keep v2-* as CACHE_BASE_URL for untouched legacy gzip uploaders (sap-ade:test, sap-ade:web-test).
       export CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v2-${CI_CACHE_BUNDLE_NAME}-${CACHE_STAMP_EXPECTED}"
       export CACHE_MANIFEST_URL="${CACHE_BASE_URL}/manifest.txt"
+      export ZSTD_CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-${CI_CACHE_BUNDLE_NAME}-${CACHE_STAMP_EXPECTED}"
+      export ZSTD_CACHE_MANIFEST_URL="${ZSTD_CACHE_BASE_URL}/manifest.txt"
       export NODE_MODULES_HIT="false"
       if [ "$(cat node_modules/.sap-ade-lock-hash 2>/dev/null || true)" = "$NODE_MODULES_STAMP" ] \
          && [ -x node_modules/.bin/vp ] \
@@ -146,18 +251,12 @@ variables:
          && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         echo "Store hit (local runner disk): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
       else
-        parts="$(curl -fsSL --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" 2>/dev/null || true)"
-        if [ -n "$parts" ]; then
-          if (
-            for p in $parts; do
-              curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${CACHE_BASE_URL}/${p}" || exit 1
-            done
-          ) | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache"; then
-            echo "Store hit (GitLab GPR bundle): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
-            printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
-          else
-            echo "Store restore failed — falling back to pnpm install"
-          fi
+        if gpr_download_and_extract "$ZSTD_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}/.ci-cache"; then
+          echo "Store hit (GitLab GPR zstd bundle): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
+          printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
+        elif gpr_download_and_extract "$CACHE_BASE_URL" "gzip" "${CI_PROJECT_DIR}/.ci-cache"; then
+          echo "Store hit (GitLab GPR legacy gzip bundle): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
+          printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         else
           seeded="false"
           if git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/heads/main:refs/remotes/origin/sap-ade-seed-base" >/dev/null 2>&1; then
@@ -167,17 +266,14 @@ variables:
               git show refs/remotes/origin/sap-ade-seed-base:package.json | sha256sum | sed 's/  -$/  package.json/'
             ) 2>/dev/null | sha256sum | cut -c1-16 )"
             if [ -n "$base_hash" ] && [ "$base_hash" != "$LOCK_HASH" ]; then
-              seed_base="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v2-${CI_CACHE_BUNDLE_NAME}-${base_hash}-${PNPM_VERSION}"
-              seed_parts="$(curl -fsSL --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${seed_base}/manifest.txt" 2>/dev/null || true)"
-              if [ -n "$seed_parts" ]; then
-                if (
-                  for p in $seed_parts; do
-                    curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${seed_base}/${p}" || exit 1
-                  done
-                ) | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache"; then
-                  echo "Store seeded from main GPR bundle: ${CI_CACHE_SCOPE} (${base_hash}-${PNPM_VERSION})"
-                  seeded="true"
-                fi
+              seed_zstd_base="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-${CI_CACHE_BUNDLE_NAME}-${base_hash}-${PNPM_VERSION}"
+              seed_gzip_base="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v2-${CI_CACHE_BUNDLE_NAME}-${base_hash}-${PNPM_VERSION}"
+              if gpr_download_and_extract "$seed_zstd_base" "zstd" "${CI_PROJECT_DIR}/.ci-cache"; then
+                echo "Store seeded from main GPR zstd bundle: ${CI_CACHE_SCOPE} (${base_hash}-${PNPM_VERSION})"
+                seeded="true"
+              elif gpr_download_and_extract "$seed_gzip_base" "gzip" "${CI_PROJECT_DIR}/.ci-cache"; then
+                echo "Store seeded from main GPR legacy gzip bundle: ${CI_CACHE_SCOPE} (${base_hash}-${PNPM_VERSION})"
+                seeded="true"
               fi
             fi
           fi
@@ -696,17 +792,17 @@ sap-ade:e2e:
         E2E_SPECS: "scenarios/sap-ade-views-hydration.e2e.ts scenarios/sap-ade-workbench.e2e.ts"
         E2E_WORKERS: "1"
   rules:
-    # Tag commits are already validated on main; pure release-notes/changelog
-    # edits (CHANGELOG.md, docs/sap-ade/releases/*) do not trigger browser E2E.
+    # Tag commits are already validated on main; primary E2E runs in GitHub Actions
+    # (sap-ade-ci.yml on push to main and sap-ade-release.yml as a release gate).
+    # Keep GitLab E2E manual to avoid fleeting-common runner_system_failure noise.
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
     - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
+      when: manual
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH == "main"
-      changes:
-        - pnpm-lock.yaml
-        - pnpm-workspace.yaml
-        - package.json
-    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+      allow_failure: true
       changes:
         - apps/server/**/*
         - apps/web/**/*
@@ -742,7 +838,9 @@ sap-ade:e2e:
         - pnpm-lock.yaml
         - pnpm-workspace.yaml
         - .gitlab-ci.yml
-    - changes:
+    - when: manual
+      allow_failure: true
+      changes:
         - apps/server/**/*
         - apps/web/**/*
         - packages/sap-ade-core/**/*
@@ -763,7 +861,6 @@ sap-ade:e2e:
     CI_CACHE_BUNDLE_NAME: "sap-ade-e2e"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-meta"
-    PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/ms-playwright"
     E2E_TELEMETRY_DISABLED: "1"
   script:
     - |
@@ -772,7 +869,20 @@ sap-ade:e2e:
         export PATH="/opt/pnpm/bin:/opt/pnpm/node_modules/.bin:${PATH}"
         echo "Using prebaked E2E image (skipping apt-get install-deps and browser download)"
       else
+        if [ -n "${PLAYWRIGHT_VERSION:-}" ]; then
+          export PLAYWRIGHT_BROWSERS_PATH="${CI_PROJECT_DIR}/.ci-cache/ms-playwright/${PLAYWRIGHT_VERSION}"
+        else
+          export PLAYWRIGHT_BROWSERS_PATH="${CI_PROJECT_DIR}/.ci-cache/e2e-v1/ms-playwright"
+        fi
         mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+        if [ -n "${PLAYWRIGHT_VERSION:-}" ] \
+           && ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
+          if gpr_download_and_extract "$PLAYWRIGHT_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}/.ci-cache/ms-playwright"; then
+            echo "Playwright browser hit (GitLab GPR zstd bundle): ${PLAYWRIGHT_VERSION}"
+          else
+            echo "Playwright browser miss (GitLab GPR): ${PLAYWRIGHT_VERSION}"
+          fi
+        fi
       fi
     - |
       if [ "$NODE_MODULES_HIT" != "true" ] || [ ! -x scripts/node_modules/.bin/e2e ]; then
@@ -809,40 +919,16 @@ sap-ade:e2e:
     - pnpm run sap-ade:e2e -- --workers "${E2E_WORKERS}" --assertion-timeout 30000 --trace retain-on-failure ${E2E_SPECS}
     - |
       if [ "${E2E_SHARD}" = "pr-lifecycle" ] && [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
-        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
-          part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
-          rm -rf "$part_dir" && mkdir -p "$part_dir"
-          tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
-            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
-            "${CI_CACHE_SCOPE}/ms-playwright" \
-            | gzip -1 \
-            | split -b 50m - "${part_dir}/part-"
-          upload_ok=1
-          : > "${part_dir}/manifest.txt"
-          for f in "${part_dir}"/part-*; do
-            name="$(basename "$f")"
-            if curl -fsS --connect-timeout 5 --max-time 120 \
-                 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-                 --upload-file "$f" \
-                 "${CACHE_BASE_URL}/${name}"; then
-              echo "$name" >> "${part_dir}/manifest.txt"
-            else
-              upload_ok=0
-              break
-            fi
-          done
-          if [ "$upload_ok" -eq 1 ]; then
-            curl -fsS --connect-timeout 5 --max-time 30 \
-              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-              --upload-file "${part_dir}/manifest.txt" \
-              "$CACHE_MANIFEST_URL" \
-              && echo "Uploaded chunked e2e cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
-              || echo "Cache manifest upload skipped"
-          else
-            echo "Cache bundle upload skipped"
-          fi
-          rm -rf "$part_dir"
-        fi
+        gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
+          pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
+      fi
+    - |
+      if [ "${E2E_SHARD}" = "pr-lifecycle" ] \
+         && [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ] \
+         && [ -n "${PLAYWRIGHT_VERSION:-}" ] \
+         && find "${CI_PROJECT_DIR}/.ci-cache/ms-playwright/${PLAYWRIGHT_VERSION}" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit 2>/dev/null | grep -q .; then
+        gpr_pack_and_upload_zstd "$PLAYWRIGHT_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache/ms-playwright" \
+          "${PLAYWRIGHT_VERSION}"
       fi
   artifacts:
     name: "sap-ade-e2e-${E2E_SHARD}-${CI_COMMIT_REF_SLUG}"
@@ -917,41 +1003,10 @@ sap-ade:package-linux:
       mv SHA256SUMS-linux-x64.txt release-artifacts/SHA256SUMS-linux-x64.txt
     - |
       if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
-        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
-          part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
-          rm -rf "$part_dir" && mkdir -p "$part_dir"
-          tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
-            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
-            "${CI_CACHE_SCOPE}/electron" "${CI_CACHE_SCOPE}/electron-builder" \
-            "${CI_CACHE_SCOPE}/cargo" "${CI_CACHE_SCOPE}/rustup" \
-            | gzip -1 \
-            | split -b 50m - "${part_dir}/part-"
-          upload_ok=1
-          : > "${part_dir}/manifest.txt"
-          for f in "${part_dir}"/part-*; do
-            name="$(basename "$f")"
-            if curl -fsS --connect-timeout 5 --max-time 120 \
-                 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-                 --upload-file "$f" \
-                 "${CACHE_BASE_URL}/${name}"; then
-              echo "$name" >> "${part_dir}/manifest.txt"
-            else
-              upload_ok=0
-              break
-            fi
-          done
-          if [ "$upload_ok" -eq 1 ]; then
-            curl -fsS --connect-timeout 5 --max-time 30 \
-              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-              --upload-file "${part_dir}/manifest.txt" \
-              "$CACHE_MANIFEST_URL" \
-              && echo "Uploaded chunked package-linux cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
-              || echo "Cache manifest upload skipped"
-          else
-            echo "Cache bundle upload skipped"
-          fi
-          rm -rf "$part_dir"
-        fi
+        gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
+          pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
+          "${CI_CACHE_SCOPE}/electron" "${CI_CACHE_SCOPE}/electron-builder" \
+          "${CI_CACHE_SCOPE}/cargo" "${CI_CACHE_SCOPE}/rustup"
       fi
   artifacts:
     name: "t3code-sap-ade-linux-x64-$CI_COMMIT_REF_SLUG"

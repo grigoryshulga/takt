@@ -438,10 +438,108 @@ jobs:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || format('sap-ade-dispatch-{0}', github.run_number) }}
         run: gh release upload "$RELEASE_TAG" release-artifacts/* --clobber
 
+  e2e:
+    name: SAP ADE E2E (${{ matrix.shard }})
+    needs: [prepare-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      TMPDIR: /var/tmp/sap-testtmp
+      E2E_TELEMETRY_DISABLED: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: pr-lifecycle
+            specs: "scenarios/sap-ade-pr-lifecycle.e2e.ts"
+            workers: "1"
+          - shard: pr-stack-style
+            specs: "scenarios/sap-ade-pr-stack-recovery.e2e.ts scenarios/sap-ade-pr-writing-style.e2e.ts"
+            workers: "1"
+          - shard: repository-diff
+            specs: "scenarios/sap-ade-repository-diff.e2e.ts"
+            workers: "1"
+          - shard: views-workbench
+            specs: "scenarios/sap-ade-views-hydration.e2e.ts scenarios/sap-ade-workbench.e2e.ts"
+            workers: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare temp directory
+        run: mkdir -p /var/tmp/sap-testtmp
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: "--filter @t3tools/monorepo --filter t3... --filter @t3tools/web... --filter @t3tools/scripts... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
+          save-pnpm-store: ${{ matrix.shard == 'pr-lifecycle' }}
+
+      - name: Resolve Playwright version
+        id: playwright
+        shell: bash
+        run: |
+          version="$(node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("scripts/package.json", "utf8"));
+            const v = pkg.devDependencies?.["playwright-core"] ?? pkg.dependencies?.["playwright-core"];
+            if (!v) process.exit(1);
+            console.log(v.replace(/^[~^]/, ""));
+          ')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        id: playwright_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: sap-ade-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Playwright Chromium dependencies
+        run: scripts/node_modules/.bin/playwright-core install-deps chromium
+
+      - name: Install Playwright Chromium
+        if: steps.playwright_cache.outputs.cache-hit != 'true'
+        run: scripts/node_modules/.bin/playwright-core install --only-shell chromium
+
+      - name: Ensure SAP ADE sidecar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
+          echo "SAP_ADE_REQUIRE_SIDECAR=1" >> "$GITHUB_ENV"
+
+      - name: Verify SAP ADE sidecar packaging
+        run: node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
+
+      - name: Run E2E shard
+        shell: bash
+        run: |
+          git config --global user.name "SAP ADE CI"
+          git config --global user.email "sap-ade-ci@example.invalid"
+          pnpm run sap-ade:e2e -- --workers "${{ matrix.workers }}" --assertion-timeout 30000 --trace retain-on-failure ${{ matrix.specs }}
+
+      - name: Upload E2E failure traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sap-ade-e2e-${{ matrix.shard }}-${{ github.run_id }}
+          path: scripts/.e2e/
+          if-no-files-found: ignore
+          retention-days: 7
+
   publish-release:
     name: Publish GitHub release
-    needs: [build-desktop]
-    if: ${{ needs.build-desktop.result == 'success' && (startsWith(github.ref, 'refs/tags/sap-ade-v') || inputs.publish_release) }}
+    needs: [build-desktop, e2e]
+    if: ${{ needs.build-desktop.result == 'success' && needs.e2e.result == 'success' && (startsWith(github.ref, 'refs/tags/sap-ade-v') || inputs.publish_release) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
