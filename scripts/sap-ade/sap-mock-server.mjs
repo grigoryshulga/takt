@@ -883,7 +883,7 @@ export async function startRuSapMockServer(options = {}) {
       if (method === "GET" && classPartMatch) {
         const reqType = decodeURIComponent(classPartMatch[1] ?? "").toUpperCase();
         const reqName = decodeURIComponent(classPartMatch[2] ?? "").toUpperCase();
-        const reqPart = decodeURIComponent(classPartMatch[3] ?? "").toUpperCase();
+        const reqPart = decodeURIComponent(classPartMatch[3] ?? "");
         const normalized = normalizeSapObjectType(reqType);
         const found = objects.find(
           (object) => object.name === reqName && object.type === normalized,
@@ -891,7 +891,7 @@ export async function startRuSapMockServer(options = {}) {
         if (!found) {
           return send(404, { detail: `Class part ${reqType} ${reqName} ${reqPart} not found` });
         }
-        const partLines = found.parts?.[reqPart] ?? [];
+        const partLines = found.parts?.[reqPart] ?? found.parts?.[reqPart.toUpperCase()] ?? [];
         return send(200, {
           type: found.apiType,
           name: found.name,
@@ -1224,7 +1224,7 @@ export async function startRuSapMockServer(options = {}) {
           name,
           type: "STRUCTURE",
           tableClass: "INTTAB",
-          packageName: table.packageName,
+          packageName: table.packageName ?? defaultPackageName,
           description: table.description,
           hash,
           inactiveVersion: false,
@@ -1259,7 +1259,7 @@ export async function startRuSapMockServer(options = {}) {
         return send(200, {
           name,
           type: ddicKind === "TABLE" ? "TABL" : ddicKind,
-          packageName: table.packageName,
+          packageName: table.packageName ?? defaultPackageName,
           description: table.description,
           hash,
           tables: {
@@ -1330,6 +1330,11 @@ export async function startRuSapMockServer(options = {}) {
         }
         if (tableName === "E070") {
           const filterSet = extractTransportFilter(url.searchParams.get("where") ?? "");
+          const explicitParents = new Set(
+            [...transports.values()]
+              .filter((item) => item.strkorr)
+              .map((item) => item.strkorr.toUpperCase()),
+          );
           const rows = [];
           for (const item of transports.values()) {
             if (filterSet.size > 0 && !filterSet.has(item.trkorr)) continue;
@@ -1343,6 +1348,23 @@ export async function startRuSapMockServer(options = {}) {
               AS4DATE: item.date,
               AS4TIME: item.time,
             });
+            if (item.trfunction === "K" && !explicitParents.has(item.trkorr)) {
+              const lastChar = item.trkorr.slice(-1);
+              const lastDigit = /^\d$/.test(lastChar) ? Number(lastChar) : NaN;
+              const taskNumber = Number.isInteger(lastDigit)
+                ? `${item.trkorr.slice(0, -1)}${(lastDigit + 5) % 10}`
+                : `${item.trkorr}T1`;
+              rows.push({
+                TRKORR: taskNumber,
+                STRKORR: item.trkorr,
+                TRFUNCTION: "S",
+                TRSTATUS: item.status,
+                AS4USER: item.user,
+                TARSYSTEM: "",
+                AS4DATE: item.date,
+                AS4TIME: item.time,
+              });
+            }
           }
           return send(200, {
             name: "E070",
@@ -1405,11 +1427,11 @@ export async function startRuSapMockServer(options = {}) {
         const reqType = decodeURIComponent(locksMatch[1] ?? "").toUpperCase();
         const reqName = decodeURIComponent(locksMatch[2] ?? "").toUpperCase();
         if (method === "GET") {
-          return send(200, getLock(reqType, reqName));
+          return send(200, { ...getLock(reqType, reqName), type: reqType });
         }
         if (method === "DELETE") {
           const unlocked = setLock({ type: reqType, name: reqName, locked: false });
-          return send(200, unlocked);
+          return send(200, { ...unlocked, type: reqType });
         }
       }
 

@@ -708,13 +708,29 @@ export function createSapPullRequestBridgeAdapter(
       const pr = result.pr ?? result.pullRequest;
       const rawComments = result.comments ?? pr?.comments ?? [];
       const rawThreads = result.reviewThreads ?? pr?.reviewThreads ?? [];
+      const hasApprovedReviewComment = rawComments.some(
+        (comment) => comment.kind === "review" && comment.reviewState?.toUpperCase() === "APPROVED",
+      );
+      const needsSyntheticApproval = pr?.reviewDecision === "approved" && !hasApprovedReviewComment;
       const hasPanelActor =
         rawComments.some((comment) => isPanelActor(comment.author)) ||
         rawThreads.some((thread) =>
           (thread.comments ?? []).some((comment) => isPanelActor(comment.author)),
         );
-      const viewerLogin = hasPanelActor ? await getViewerLogin(refParams.profileId) : null;
+      const viewerLogin =
+        hasPanelActor || needsSyntheticApproval ? await getViewerLogin(refParams.profileId) : null;
       const comments = rawComments.map((comment) => mapComment(comment, viewerLogin));
+      if (needsSyntheticApproval && viewerLogin !== null) {
+        // Sidecar v1.4.4 records empty-body Approve verdicts on pr.reviewDecision without emitting a review comment.
+        comments.push({
+          id: `sap-pr-approval-${pr.id}`,
+          kind: "review",
+          author: { login: viewerLogin, name: viewerLogin, isBot: false },
+          body: "",
+          createdAt: pr.updatedAt || pr.createdAt || FALLBACK_ISO,
+          reviewState: "APPROVED",
+        });
+      }
       const reviewThreads = rawThreads.map((thread) => mapReviewThread(thread, viewerLogin));
       const commits = (result.commits ?? pr?.commits ?? []).map(mapCommit);
       return {

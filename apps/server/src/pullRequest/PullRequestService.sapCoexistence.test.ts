@@ -1235,3 +1235,84 @@ it.effect(
       expect(activity.reviewThreads[0]?.comments[0]?.author?.login).toBe("sap-reviewer");
     }),
 );
+
+it.effect(
+  "synthesizes viewer APPROVED review comment when sidecar sets reviewDecision without comments",
+  () =>
+    Effect.gen(function* () {
+      const adapter = createSapPullRequestBridgeAdapter({
+        getViewerLogin: async () => "sap-reviewer",
+        prBridge: {
+          listPrs: async () => ({ prs: [] }),
+          getPr: async () => {
+            throw new Error("unused");
+          },
+          getActivity: async () => ({
+            entries: [],
+            pr: {
+              id: "pr-approved",
+              number: 7,
+              workspaceId: "ws-7",
+              profileId: "dev",
+              baseEnv: "DEV",
+              title: "Approved PR",
+              state: "open",
+              reviewDecision: "approved",
+              comments: [],
+              commits: [],
+              createdAt: "2026-07-02T11:00:00.000Z",
+              updatedAt: "2026-07-02T12:00:00.000Z",
+            },
+            comments: [],
+            reviewThreads: [],
+            commits: [],
+          }),
+          getDiff: async () => ({ patch: "" }),
+          getDiffFileContents: async () => ({
+            path: "src/zcl.clas.abap",
+            beforeContent: "",
+            afterContent: "",
+          }),
+          listJobs: async () => ({ jobs: [] }),
+          recheck: async () => ({ jobId: "j-1" }),
+          updatePr: async () => {
+            throw new Error("unused");
+          },
+          comment: async () => {
+            throw new Error("unused");
+          },
+          submitReview: async () => ({ review: { verdict: "approve" } }),
+          replyThread: async () => {
+            throw new Error("unused");
+          },
+          resolveThread: async () => {
+            throw new Error("unused");
+          },
+          close: async () => {
+            throw new Error("unused");
+          },
+          merge: async () => ({ jobId: "j-m" }),
+          reconcile: async () => ({ jobId: "j-r" }),
+          resumeMerge: async () => ({ jobId: "j-rm" }),
+          acceptSapState: async () => {
+            throw new Error("unused");
+          },
+          subscribePrEvents: () => () => undefined,
+        },
+      });
+
+      const activity = yield* Effect.promise(() =>
+        adapter.getActivity({ cwd: "", repository: "sap-pr/dev", number: 7 }),
+      );
+      expect(activity.comments).toEqual([
+        {
+          id: "sap-pr-approval-pr-approved",
+          kind: "review",
+          author: { login: "sap-reviewer", name: "sap-reviewer", isBot: false },
+          body: "",
+          createdAt: "2026-07-02T12:00:00.000Z",
+          reviewState: "APPROVED",
+        },
+      ]);
+    }),
+);
