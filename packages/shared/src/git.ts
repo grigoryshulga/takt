@@ -38,6 +38,78 @@ export function sanitizeBranchFragment(raw: string): string {
   return branchFragment.length > 0 ? branchFragment : "update";
 }
 
+const CYRILLIC_TO_LATIN: Readonly<Record<string, string>> = {
+  а: "a",
+  б: "b",
+  в: "v",
+  г: "g",
+  д: "d",
+  е: "e",
+  ё: "yo",
+  ж: "zh",
+  з: "z",
+  и: "i",
+  й: "y",
+  к: "k",
+  л: "l",
+  м: "m",
+  н: "n",
+  о: "o",
+  п: "p",
+  р: "r",
+  с: "s",
+  т: "t",
+  у: "u",
+  ф: "f",
+  х: "h",
+  ц: "ts",
+  ч: "ch",
+  ш: "sh",
+  щ: "sch",
+  ъ: "",
+  ы: "y",
+  ь: "",
+  э: "e",
+  ю: "yu",
+  я: "ya",
+};
+
+function transliterateForBranch(input: string): string {
+  let out = "";
+  for (const ch of input.toLowerCase()) {
+    out += CYRILLIC_TO_LATIN[ch] ?? ch;
+  }
+  return out;
+}
+
+/** Deterministic slug fallback used when LLM branch-name generation times out or fails. */
+export function buildFallbackBranchNameFromMessage(
+  message: string,
+  naming?: BranchNamingOptions,
+): string | null {
+  const firstLine = message
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return null;
+  const cleaned = transliterateForBranch(firstLine)
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[`*_#[\]()<>]+/g, " ")
+    .replace(/[^a-z0-9/_-]+/g, " ")
+    .trim();
+  if (cleaned.length === 0) return null;
+  const slug = sanitizeBranchFragment(
+    cleaned
+      .split(/\s+/)
+      .slice(0, 6)
+      .join("-")
+      .slice(0, 48)
+      .replace(/[./_-]+$/g, ""),
+  );
+  if (slug.length === 0 || slug === "update") return null;
+  return formatGeneratedBranchName(slug, naming);
+}
+
 export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
   if (naming?.mode === "custom") return raw.trim();
   const branch = sanitizeBranchFragment(raw);

@@ -244,12 +244,23 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
 };
 
 /**
- * The stored subject: a T3 tool, a `t3` command, or `general` for anything else. An agent names
- * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
- * would send its free text.
+ * The stored subject: a T3 tool, a `t3` command, a bare tool identifier (e.g. `sap_pr_merge`),
+ * or `general` for anything else. Unknown prefixed T3 names still collapse to `general`.
  */
+const BARE_TOOL_SUBJECT_RE = /^[a-z][a-z0-9_.:-]{0,63}$/i;
+
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
   if (T3_CLI_COMMANDS.includes(subject)) return subject;
-  return resolveT3ToolName(subject, toolNames) ?? "general";
+  const resolved = resolveT3ToolName(subject, toolNames);
+  if (resolved !== undefined) return resolved;
+  if (
+    subject.length > 0 &&
+    !T3_PREFIX.test(subject) &&
+    !/^t3-code-/iu.test(subject) &&
+    BARE_TOOL_SUBJECT_RE.test(subject)
+  ) {
+    return subject;
+  }
+  return "general";
 };

@@ -637,7 +637,14 @@ export function parseSapTablePayload(
 ): SapMcpTablePayload | null {
   const data = extractToolPayloadRecord(toolResult);
   if (!data) return null;
-  const args = isRecord(toolInput) ? toolInput : undefined;
+  const rawArgs = isRecord(toolInput) ? toolInput : undefined;
+  const args = rawArgs
+    ? isRecord(rawArgs.Arguments)
+      ? rawArgs.Arguments
+      : isRecord(rawArgs.arguments)
+        ? rawArgs.arguments
+        : rawArgs
+    : undefined;
   const metadata = isRecord(data.metadata) ? data.metadata : undefined;
   const rawRows = Array.isArray(data.rows)
     ? data.rows
@@ -734,7 +741,14 @@ export function parseSapAbapUnitPayload(
 ): SapAbapUnitPayload | null {
   const data = extractToolPayloadRecord(toolResult);
   if (!data) return null;
-  const args = isRecord(toolInput) ? toolInput : undefined;
+  const rawArgs = isRecord(toolInput) ? toolInput : undefined;
+  const args = rawArgs
+    ? isRecord(rawArgs.Arguments)
+      ? rawArgs.Arguments
+      : isRecord(rawArgs.arguments)
+        ? rawArgs.arguments
+        : rawArgs
+    : undefined;
   const objectName = (
     asNonEmptyText(data.objectName) ??
     asNonEmptyText(data.className) ??
@@ -813,7 +827,14 @@ export function parseSapSt22DumpPayload(
 ): SapSt22DumpPayload | null {
   const data = extractToolPayloadRecord(toolResult);
   if (!data) return null;
-  const args = isRecord(toolInput) ? toolInput : undefined;
+  const rawArgs = isRecord(toolInput) ? toolInput : undefined;
+  const args = rawArgs
+    ? isRecord(rawArgs.Arguments)
+      ? rawArgs.Arguments
+      : isRecord(rawArgs.arguments)
+        ? rawArgs.arguments
+        : rawArgs
+    : undefined;
   const objectName = (
     asNonEmptyText(data.objectName) ??
     asNonEmptyText(data.program) ??
@@ -861,4 +882,299 @@ export function parseSapSt22DumpPayload(
     dumps,
     openHref: asNonEmptyText(data.openHref),
   };
+}
+
+export interface SapTransportStatusStage {
+  readonly env: "DEV" | "TEST" | "PRD";
+  readonly status: "ok" | "warning" | "error" | "pending";
+  readonly tooltip: string;
+}
+
+export interface SapTransportStatusBatchItem {
+  readonly trkorr: string;
+  readonly description?: string | undefined;
+  readonly objectCount?: number | undefined;
+  readonly stages: ReadonlyArray<SapTransportStatusStage>;
+}
+
+export interface SapTransportStatusBatchPayload {
+  readonly items: ReadonlyArray<SapTransportStatusBatchItem>;
+}
+
+const CANONICAL_TRANSPORT_ENVS: ReadonlyArray<"DEV" | "TEST" | "PRD"> = ["DEV", "TEST", "PRD"];
+
+function normalizeTransportEnv(raw: unknown): "DEV" | "TEST" | "PRD" | undefined {
+  const text = asNonEmptyText(raw);
+  if (!text) return undefined;
+  const upper = text.toUpperCase();
+  const tokens = upper.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (
+    tokens.some(
+      (t) =>
+        t === "TEST" ||
+        t === "TST" ||
+        t === "STG" ||
+        t === "STAGING" ||
+        t === "QUAL" ||
+        t === "UAT" ||
+        t === "PREPROD" ||
+        /^QA[A-Z0-9]*$/.test(t),
+    ) ||
+    /(^|[\s\-_./])PRE[\s\-_./]*PROD($|[\s\-_./])/.test(upper)
+  ) {
+    return "TEST";
+  }
+  if (tokens.some((t) => t === "PRD" || t === "PROD" || t === "PRODUCTION")) return "PRD";
+  if (tokens.some((t) => t === "DEV" || t === "DEVELOPMENT" || t === "SANDBOX")) return "DEV";
+  if (upper === "SAP") return undefined;
+  if (upper === "P" || /^[A-Z0-9]{2}P$/.test(upper) || /^[A-Z]P\d$/.test(upper)) return "PRD";
+  if (
+    upper === "T" ||
+    upper === "Q" ||
+    /^[A-Z0-9]{2}[QT]$/.test(upper) ||
+    /^[A-Z][TQ]\d$/.test(upper)
+  ) {
+    return "TEST";
+  }
+  if (upper === "D" || /^[A-Z0-9]{2}D$/.test(upper) || /^[A-Z]D\d$/.test(upper)) return "DEV";
+  return undefined;
+}
+
+function asFiniteNumberValue(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function buildStageTooltip(
+  env: "DEV" | "TEST" | "PRD",
+  status: "ok" | "warning" | "error" | "pending",
+  rc: number | undefined,
+  timestamp: string | undefined,
+  exported?: boolean,
+): string {
+  const parts: string[] = [env];
+  if (rc !== undefined) {
+    parts.push(`RC ${rc}`);
+  } else if (status === "ok" && exported) {
+    parts.push("Экспортирован");
+  } else if (status === "ok") {
+    parts.push("Выполнен");
+  } else if (status === "warning") {
+    parts.push("Предупреждение");
+  } else if (status === "error") {
+    parts.push("Ошибка импорта");
+  } else {
+    parts.push("Ожидает импорта");
+  }
+  if (timestamp) parts.push(timestamp);
+  return parts.join(", ");
+}
+
+function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTransportStatusStage> {
+  const stms = isRecord(entry.stms) ? entry.stms : undefined;
+  const res = isRecord(entry.result) ? entry.result : undefined;
+  const parentExported =
+    entry.exported === true || stms?.exported === true || res?.exported === true;
+  const listCandidates: unknown[] = [
+    stms?.systems,
+    stms?.imports,
+    stms?.history,
+    entry.stmsRoute,
+    entry.route,
+    res?.route,
+    entry.systems,
+    entry.imports,
+    entry.history,
+  ];
+  const rawList = listCandidates.find((list) => Array.isArray(list) && list.length > 0);
+  const byEnv = new Map<"DEV" | "TEST" | "PRD", SapTransportStatusStage>();
+  if (Array.isArray(rawList)) {
+    for (const raw of rawList) {
+      if (!isRecord(raw)) continue;
+      const env =
+        normalizeTransportEnv(raw.role) ??
+        normalizeTransportEnv(raw.env) ??
+        normalizeTransportEnv(raw.environment) ??
+        normalizeTransportEnv(raw.system) ??
+        normalizeTransportEnv(raw.sysname) ??
+        normalizeTransportEnv(raw.targetSystem);
+      if (!env || byEnv.has(env)) continue;
+      const parsedRc =
+        asFiniteNumberValue(raw.maxRc) ??
+        asFiniteNumberValue(raw.rc) ??
+        asFiniteNumberValue(raw.retcode);
+      let rc = parsedRc !== undefined && parsedRc >= 0 ? parsedRc : undefined;
+      const rawStatus = asNonEmptyText(raw.state ?? raw.status)?.toLowerCase();
+      const rawResult = asNonEmptyText(raw.result)?.toLowerCase();
+      const rawStep = asNonEmptyText(raw.step)?.toUpperCase();
+      const isExported =
+        raw.exported === true || rawStep === "E" || (env === "DEV" && parentExported);
+      let status: "ok" | "warning" | "error" | "pending";
+      if (env === "DEV") {
+        if (raw.imported === false) {
+          rc = undefined;
+        }
+        if (rawStatus === "error" || rawStatus === "failed" || (rc !== undefined && rc > 4)) {
+          status = "error";
+        } else if (
+          rawStatus === "warning" ||
+          rawStatus === "warn" ||
+          (rc !== undefined && rc > 0)
+        ) {
+          status = "warning";
+        } else if (
+          rawStatus === "ok" ||
+          rawStatus === "imported" ||
+          rawStatus === "released" ||
+          rawStatus === "exported" ||
+          isExported
+        ) {
+          status = "ok";
+        } else if (raw.imported === false) {
+          status = "pending";
+        } else if (raw.imported === true || rc === 0) {
+          status = "ok";
+        } else if (rawResult === "released" || rawResult === "exported") {
+          status = "ok";
+        } else {
+          status = "pending";
+        }
+      } else if (raw.imported === false) {
+        rc = undefined;
+        status = "pending";
+      } else if (rawStatus === "error" || rawStatus === "failed" || (rc !== undefined && rc > 4)) {
+        status = "error";
+      } else if (rawStatus === "warning" || rawStatus === "warn" || (rc !== undefined && rc > 0)) {
+        status = "warning";
+      } else if (
+        rawStatus === "ok" ||
+        rawStatus === "imported" ||
+        rawStatus === "released" ||
+        raw.imported === true ||
+        rc === 0
+      ) {
+        status = "ok";
+      } else {
+        status = "pending";
+      }
+      const timestamp =
+        asNonEmptyText(raw.lastImport) ??
+        asNonEmptyText(raw.lastImportedAt) ??
+        asNonEmptyText(raw.importedAt) ??
+        asNonEmptyText(raw.timestamp) ??
+        asNonEmptyText(raw.importTime);
+      byEnv.set(env, {
+        env,
+        status,
+        tooltip: buildStageTooltip(env, status, rc, timestamp, isExported && env === "DEV"),
+      });
+    }
+  }
+  if (parentExported && !byEnv.has("DEV")) {
+    byEnv.set("DEV", {
+      env: "DEV",
+      status: "ok",
+      tooltip: buildStageTooltip("DEV", "ok", undefined, undefined, true),
+    });
+  }
+  return CANONICAL_TRANSPORT_ENVS.map(
+    (env) =>
+      byEnv.get(env) ?? {
+        env,
+        status: "pending" as const,
+        tooltip: buildStageTooltip(env, "pending", undefined, undefined),
+      },
+  );
+}
+
+export function parseSapTransportStatusBatchPayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapTransportStatusBatchPayload | null {
+  const data = extractToolPayloadRecord(toolResult);
+  if (!data) return null;
+  const rawArgs = isRecord(toolInput) ? toolInput : undefined;
+  const args = rawArgs
+    ? isRecord(rawArgs.Arguments)
+      ? rawArgs.Arguments
+      : isRecord(rawArgs.arguments)
+        ? rawArgs.arguments
+        : rawArgs
+    : undefined;
+  const requestedList = Array.isArray(args?.transportRequests)
+    ? args.transportRequests
+        .map((entry) => asNonEmptyText(entry)?.toUpperCase())
+        .filter((entry): entry is string => entry !== undefined)
+    : undefined;
+
+  const rawItems: Record<string, unknown>[] = [];
+  const candidateArray = Array.isArray(data.transports)
+    ? data.transports
+    : Array.isArray(data.results)
+      ? data.results
+      : Array.isArray(data.items)
+        ? data.items
+        : undefined;
+  if (candidateArray) {
+    for (const entry of candidateArray) {
+      if (isRecord(entry)) rawItems.push(entry);
+    }
+  } else if (isRecord(data.historyByTransport)) {
+    for (const [trkorr, value] of Object.entries(data.historyByTransport)) {
+      if (isRecord(value)) {
+        rawItems.push({ ...value, trkorr });
+      }
+    }
+  }
+
+  const isBatchMode =
+    candidateArray !== undefined ||
+    isRecord(data.historyByTransport) ||
+    (requestedList !== undefined && requestedList.length > 1);
+  if (!isBatchMode) return null;
+
+  const items: SapTransportStatusBatchItem[] = [];
+  for (const entry of rawItems) {
+    const res = isRecord(entry.result) ? entry.result : undefined;
+    const sum = isRecord(entry.summary) ? entry.summary : undefined;
+    const trkorr = (
+      asNonEmptyText(entry.trkorr) ??
+      asNonEmptyText(entry.transport) ??
+      asNonEmptyText(entry.number) ??
+      asNonEmptyText(res?.trkorr) ??
+      asNonEmptyText(res?.transport)
+    )?.toUpperCase();
+    if (!trkorr) continue;
+    const description =
+      asNonEmptyText(entry.description) ??
+      asNonEmptyText(entry.title) ??
+      asNonEmptyText(res?.description) ??
+      asNonEmptyText(sum?.description);
+    const objectCountRaw =
+      asFiniteNumberValue(entry.objectCount) ??
+      (Array.isArray(entry.objects) ? entry.objects.length : undefined) ??
+      asFiniteNumberValue(res?.objectCount) ??
+      (Array.isArray(res?.objects) ? res.objects.length : undefined) ??
+      asFiniteNumberValue(sum?.objectCount);
+    const objectCount =
+      objectCountRaw !== undefined && objectCountRaw >= 0 ? Math.trunc(objectCountRaw) : undefined;
+    items.push({
+      trkorr,
+      ...(description ? { description } : {}),
+      ...(objectCount !== undefined ? { objectCount } : {}),
+      stages: extractItemStages(entry),
+    });
+  }
+
+  if (items.length === 0 && requestedList && requestedList.length > 1) {
+    for (const trkorr of requestedList) {
+      items.push({ trkorr, stages: extractItemStages(data) });
+    }
+  }
+
+  return items.length > 0 ? { items } : null;
 }

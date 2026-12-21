@@ -35,6 +35,7 @@ import {
 import * as CheckpointStore from "./CheckpointStore.ts";
 import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
+import { applySapCheckpointBaselines, hasSapAdeDir } from "../sapAde/sapCheckpointBaseline.ts";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
 const MAX_PATHSPEC_CHARS = 24_000;
@@ -141,14 +142,24 @@ export const make = Effect.gen(function* () {
       .listAuthoredPaths(comparison)
       .pipe(Effect.orElseSucceed(() => null));
     const files =
-      authoredPaths === null
+      authoredPaths === null && !hasSapAdeDir(comparison.cwd)
         ? []
         : yield* checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
             Effect.map(parseTurnDiffFilesFromNumstat),
             Effect.orElseSucceed(() => []),
           );
-    const retainedFiles = files.filter((file) => !isGitImport(file, authoredPaths));
-    return retainedFiles.length === files.length ? null : retainedFiles;
+    const retainedFiles = applySapCheckpointBaselines(
+      comparison.cwd,
+      files.filter((file) => !isGitImport(file, authoredPaths)),
+      comparison,
+    );
+    return retainedFiles.length === files.length &&
+      retainedFiles.every(
+        (file, index) =>
+          file.additions === files[index]?.additions && file.deletions === files[index]?.deletions,
+      )
+      ? null
+      : retainedFiles;
   });
 
   // Selects retained paths before generating a patch, so imported bulk cannot exhaust the limit.

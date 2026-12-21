@@ -38,4 +38,10 @@ describe("resolveFeedbackSubject", () => {
       expect(resolveFeedbackSubject(name, tools), name).toBe(subject);
     }
   });
+
+  it("preserves bare tool subjects such as sap_pr_merge while collapsing invalid text", () => {
+    expect(resolveFeedbackSubject("sap_pr_merge", ["t3_feedback"])).toBe("sap_pr_merge");
+    expect(resolveFeedbackSubject("  sap_checkout  ", ["t3_feedback"])).toBe("sap_checkout");
+    expect(resolveFeedbackSubject("free text with spaces", ["t3_feedback"])).toBe("general");
+  });
 });

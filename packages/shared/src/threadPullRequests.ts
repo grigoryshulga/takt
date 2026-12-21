@@ -11,6 +11,35 @@ export function visibleThreadPullRequests(
   return links.every(isVisible) ? links : links.filter(isVisible);
 }
 
+export function resolveLinkedPullRequest(
+  projectId: ThreadLinkedPullRequest["projectId"],
+  legacy: ThreadLinkedPullRequest | null | undefined,
+  links: ReadonlyArray<ThreadPullRequestLink> | undefined,
+): ThreadLinkedPullRequest | null {
+  if (legacy != null) return legacy;
+  const visible = visibleThreadPullRequests(links ?? []);
+  if (visible.length === 0) return null;
+  const chosen = visible
+    .map((link, index) => ({ link, index, updatedAt: threadPullRequestUpdatedAtMs(link) }))
+    .sort(
+      (left, right) =>
+        Number(right.link.watch !== undefined) - Number(left.link.watch !== undefined) ||
+        Number(right.link.snapshot?.state !== "merged" && right.link.snapshot?.state !== "closed") -
+          Number(
+            left.link.snapshot?.state !== "merged" && left.link.snapshot?.state !== "closed",
+          ) ||
+        right.updatedAt - left.updatedAt ||
+        left.index - right.index,
+    )[0]?.link;
+  if (!chosen) return null;
+  return {
+    projectId,
+    repository: chosen.repository,
+    number: chosen.number,
+    url: chosen.url,
+  };
+}
+
 export function threadPullRequestUpdatedAtMs(link: ThreadPullRequestLink): number {
   const value = link.snapshot?.updatedAt ?? link.linkedAt;
   const ms = Date.parse(value);

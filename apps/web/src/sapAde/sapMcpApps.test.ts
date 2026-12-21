@@ -20,6 +20,7 @@ import {
   parseSapOpenLinkRequest,
   parseSapSt22DumpPayload,
   parseSapTablePayload,
+  parseSapTransportStatusBatchPayload,
   sanitizeSapDownloadFileName,
   SAP_APP_ONLY_READ_ONLY_TOOLS,
   SAP_MCP_APP_EXPORT_GRACE_MS,
@@ -443,5 +444,91 @@ describe("sapMcpApps", () => {
     });
     expect(emptyTable?.tableName).toBe("ZSD_CONTRACT_DISC");
     expect(emptyTable?.rows).toEqual([]);
+  });
+
+  it("parses batch transport-status payloads with real SAP SID tiers, lastImport, exported, and imported flags", () => {
+    const parsed = parseSapTransportStatusBatchPayload(
+      {
+        structuredContent: {
+          transports: [
+            {
+              trkorr: "XD0K900123",
+              exported: true,
+              systems: [
+                { system: "XD0", imported: false, lastImport: "2023-12-24 18:00:00" },
+                { system: "XT0", imported: true, rc: 4, lastImport: "2023-12-24 20:15:10" },
+                { system: "XP0", imported: true, rc: 0, lastImport: "2023-12-25 01:05:28" },
+              ],
+            },
+            {
+              trkorr: "ED1K900124",
+              exported: false,
+              systems: [
+                { system: "ED1", step: "E" },
+                { system: "ET1", imported: false, rc: 0, status: "Imported" },
+                { system: "EP1", imported: true, rc: 2, lastImport: "2023-12-25 02:00:00" },
+              ],
+            },
+            {
+              trkorr: "S1DK900125",
+              systems: [
+                { system: "S1D", exported: true, result: "Released" },
+                { system: "XP0", role: "TEST", imported: true, rc: 8 },
+                { system: "XYZ", imported: true, rc: 0 },
+                { system: "SAP", imported: true, rc: 0 },
+              ],
+            },
+            {
+              trkorr: "S1DK900126",
+              systems: [
+                { system: "D", exported: true },
+                { system: "T", imported: true, rc: 0 },
+                { system: "P", imported: false, rc: 8 },
+              ],
+            },
+            {
+              trkorr: "S1DK900127",
+              systems: [
+                { system: "XD0", imported: false, rc: 8 },
+                { role: "PRE-PROD", imported: true, rc: 0 },
+                { system: "XP0", rc: -1 },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        Arguments: {
+          transportRequests: ["XD0K900123", "ED1K900124", "S1DK900125", "S1DK900126", "S1DK900127"],
+        },
+      },
+    );
+
+    expect(parsed?.items).toHaveLength(5);
+    expect(parsed?.items[0]?.stages).toEqual([
+      { env: "DEV", status: "ok", tooltip: "DEV, Экспортирован, 2023-12-24 18:00:00" },
+      { env: "TEST", status: "warning", tooltip: "TEST, RC 4, 2023-12-24 20:15:10" },
+      { env: "PRD", status: "ok", tooltip: "PRD, RC 0, 2023-12-25 01:05:28" },
+    ]);
+    expect(parsed?.items[1]?.stages).toEqual([
+      { env: "DEV", status: "ok", tooltip: "DEV, Экспортирован" },
+      { env: "TEST", status: "pending", tooltip: "TEST, Ожидает импорта" },
+      { env: "PRD", status: "warning", tooltip: "PRD, RC 2, 2023-12-25 02:00:00" },
+    ]);
+    expect(parsed?.items[2]?.stages).toEqual([
+      { env: "DEV", status: "ok", tooltip: "DEV, Экспортирован" },
+      { env: "TEST", status: "error", tooltip: "TEST, RC 8" },
+      { env: "PRD", status: "pending", tooltip: "PRD, Ожидает импорта" },
+    ]);
+    expect(parsed?.items[3]?.stages).toEqual([
+      { env: "DEV", status: "ok", tooltip: "DEV, Экспортирован" },
+      { env: "TEST", status: "ok", tooltip: "TEST, RC 0" },
+      { env: "PRD", status: "pending", tooltip: "PRD, Ожидает импорта" },
+    ]);
+    expect(parsed?.items[4]?.stages).toEqual([
+      { env: "DEV", status: "pending", tooltip: "DEV, Ожидает импорта" },
+      { env: "TEST", status: "ok", tooltip: "TEST, RC 0" },
+      { env: "PRD", status: "pending", tooltip: "PRD, Ожидает импорта" },
+    ]);
   });
 });

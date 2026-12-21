@@ -1,11 +1,9 @@
 // Shared seam-budget rules for the Takt (SAP ADE) fork. Kept in one module so the
 // budget gate and the upstream sync script cannot drift apart.
 
-// Baseline 62-line SAP ADE seam (-1 index.css, +6 Takt copy, +3/+3/+4 Claude, +38 SAP PR, -4 slack,
-// +17 releaseTag, +4 sap://pr, -2 slack, +97 OpenCode MCP Apps, +1 dev:fake-sap, +1 skip sap-pr.local
-// wake, +146 provider updates, +43 PR diff expand, +125 Codex MCP reload, +32 SAP PR review toast/hint,
-// +62 SAP PR diff object headers and testclasses toggle, +2 PR header action gap-1.5).
-export const UPSTREAM_LINE_BUDGET = 639;
+// Upstream line budget for the Takt (SAP ADE) seam: core/UI/PR/provider/MCP seams,
+// diff headers & testclasses toggle, PR header gap, and checkpoint/todo/PR/feedback/preview fixes.
+export const UPSTREAM_LINE_BUDGET = 1075;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 
@@ -213,6 +211,10 @@ export const RED_ZONE_LINE_ALLOWANCE = new Map([
   [
     "apps/web/src/components/settings/settingsSearch.ts",
     { maxLines: 2, reason: "Takt rebrand PR setting title" },
+  ],
+  [
+    "apps/server/src/mcp/McpHttpServer.ts",
+    { maxLines: 19, reason: "Strip undeclared agy Name field in tool_call" },
   ],
 ]);
 

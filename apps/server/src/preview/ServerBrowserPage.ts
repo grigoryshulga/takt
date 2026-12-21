@@ -980,7 +980,8 @@ type FocusCandidate = EventTarget & {
   readonly isContentEditable?: boolean;
   readonly parentElement?: FocusCandidate | null;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
-  readonly focus?: () => void;
+  readonly isConnected?: boolean;
+  readonly focus?: (options?: { readonly preventScroll?: boolean }) => void;
   closest(selector: string): { readonly control?: FocusCandidate | null } | null;
   getRootNode(): { readonly activeElement?: FocusCandidate | null };
   contains(other: FocusCandidate): boolean;
@@ -1058,10 +1059,12 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
   }
   const events = new AbortController();
   const signal = AbortSignal.any([events.signal, AbortSignal.timeout(timeout)]);
-  const lost = Promise.withResolvers<void>();
+  let lost = Promise.withResolvers<void>();
   const view = globalThis as unknown as EventTarget;
   let blocked = false;
   let blurred = false;
+  let armed = false;
+  let blurAbort: AbortController | null = null;
   const editable = () => !blurred && field != null && !field.disabled && !field.readOnly;
   const preventRedirect = (event: Event) => {
     if (!event.isTrusted || editable()) return;
@@ -1071,30 +1074,51 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
     lost.resolve();
   };
   const options = { capture: true, signal };
-  // Only watch for edits once fill has focused the target. Other inputs may
-  // still be in use while Playwright waits for the field to become actionable.
-  const arm = () => {
-    view.addEventListener("keydown", preventRedirect, options);
-    // A keydown that removes the field drops its character without a beforeinput.
-    view.addEventListener("keypress", preventRedirect, options);
-    view.addEventListener("beforeinput", preventRedirect, options);
+  const watchBlur = () => {
+    blurAbort?.abort();
+    blurAbort = new AbortController();
     field?.addEventListener(
       "blur",
       () => {
         blurred = true;
         lost.resolve();
       },
-      { ...options, once: true },
+      { capture: true, once: true, signal: AbortSignal.any([signal, blurAbort.signal]) },
     );
+  };
+  // Only watch for edits once fill has focused the target. Other inputs may
+  // still be in use while Playwright waits for the field to become actionable.
+  const arm = () => {
+    if (armed) return;
+    armed = true;
+    view.addEventListener("keydown", preventRedirect, options);
+    // A keydown that removes the field drops its character without a beforeinput.
+    view.addEventListener("keypress", preventRedirect, options);
+    view.addEventListener("beforeinput", preventRedirect, options);
+    watchBlur();
   };
   const focused = () => field != null && field.getRootNode().activeElement === field;
   if (focused()) arm();
   else field?.addEventListener("focus", arm, { ...options, once: true });
   signal.addEventListener("abort", () => lost.resolve(), { once: true });
   return {
-    lost: lost.promise,
+    get lost() {
+      return lost.promise;
+    },
     ready: () => !blocked && !signal.aborted && editable() && focused(),
+    refocus: () => {
+      if (blocked || signal.aborted || field == null || field.isConnected === false) return false;
+      if (field.disabled || field.readOnly || typeof field.focus !== "function") return false;
+      blurred = false;
+      lost = Promise.withResolvers<void>();
+      field.focus({ preventScroll: true });
+      if (!focused()) return false;
+      arm();
+      watchBlur();
+      return editable();
+    },
     stop: () => {
+      blurAbort?.abort();
       events.abort();
       return blocked;
     },
@@ -1146,11 +1170,17 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     field.evaluateHandle(guardTyping, guardTimeout),
     guardTimeout,
   );
+  let lostGeneration = 0;
   let interrupted = false;
-  const interrupt = () => {
-    interrupted = true;
+  const watchLost = () => {
+    const generation = ++lostGeneration;
+    interrupted = false;
+    const onLost = () => {
+      if (generation === lostGeneration) interrupted = true;
+    };
+    void guard.evaluate((g) => g.lost).then(onLost, onLost);
   };
-  void guard.evaluate((g) => g.lost).then(interrupt, interrupt);
+  watchLost();
   let sent = 0;
   const progress = () =>
     `Sent ${sent} of ${input.text.length} UTF-16 code units. Check the field before retrying.`;
@@ -1168,12 +1198,23 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       });
     }
   };
+  let refocused = false;
   const requireFocus = async () => {
     checkDeadline();
-    const ready = await pageAnswer(
+    let ready = await pageAnswer(
       guard.evaluate((g) => g.ready()),
       remaining(),
     );
+    if (!ready && input.clear && !refocused) {
+      refocused = true;
+      ready = await pageAnswer(
+        guard.evaluate((g) => g.refocus()),
+        remaining(),
+      );
+      if (ready) {
+        watchLost();
+      }
+    }
     if (!ready) throw lostFocus();
   };
 
@@ -1181,6 +1222,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   try {
     if (input.clear && locator !== null) {
       await element.fill("", { timeout: remaining() });
+      await requireFocus();
     } else if (input.clear) {
       await requireFocus();
       await page.keyboard.press("ControlOrMeta+A");

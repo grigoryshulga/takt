@@ -7,6 +7,11 @@ import {
   pendingGuestMessageCount,
   ProviderRequestKind,
 } from "@t3tools/contracts";
+import {
+  buildSettleTodoListSqlStatements,
+  isTerminalRunStatusForTodoSettle,
+  settleTodoListsInProjection,
+} from "../sapAde/sapTodoListSettle.ts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -1471,8 +1476,8 @@ export function applyToProjection(
         thread: applyOrchestrationV2ThreadVisit(projection.thread, event.payload),
       };
     case "run.created":
-    case "run.updated":
-      return withLocalVisibleTurnItems({
+    case "run.updated": {
+      const next = withLocalVisibleTurnItems({
         ...base,
         runs: upsertById(
           base.runs,
@@ -1482,6 +1487,10 @@ export function applyToProjection(
           ),
         ),
       });
+      return isTerminalRunStatusForTodoSettle(event.payload.status)
+        ? settleTodoListsInProjection(next, event.payload.id)
+        : next;
+    }
     case "run.background-work-cancelled":
       return {
         ...base,
@@ -3251,6 +3260,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ),
                 )}
             `);
+              if (isTerminalRunStatusForTodoSettle(event.payload.status)) {
+                writes.push(
+                  ...buildSettleTodoListSqlStatements(
+                    sql,
+                    event.payload.threadId,
+                    event.payload.id,
+                  ),
+                );
+              }
               break;
             }
             case "run.background-work-cancelled": {

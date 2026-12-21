@@ -166,6 +166,67 @@ export const antigravitySessionBelongsToOtherWorkspace = (input: {
       )
     : Effect.succeed(false);
 
+/**
+ * Copies user-facing artifacts from a forked parent session's brain directory into the child
+ * session's brain directory so editing inherited artifacts does not fail directory checks.
+ */
+export const copyAntigravitySessionArtifacts = Effect.fn("copyAntigravitySessionArtifacts")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sourceSessionId: string;
+    readonly targetSessionId: string;
+  }) {
+    if (
+      input.sourceSessionId === input.targetSessionId ||
+      !isNativeSessionId(input.sourceSessionId) ||
+      !isNativeSessionId(input.targetSessionId)
+    ) {
+      return;
+    }
+    const profileRoot = yield* Effect.promise(() => antigravityProfileRoot(input.profileDirectory));
+    if (profileRoot === undefined) {
+      return;
+    }
+    const sourceManaged = yield* Effect.promise(() =>
+      antigravityManagedPath(
+        profileRoot,
+        ["antigravity-acp", "brain", input.sourceSessionId],
+        "directory",
+      ),
+    );
+    if (sourceManaged === undefined) {
+      return;
+    }
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const entries = yield* fs.readDirectory(sourceManaged.path);
+    const artifactEntries = entries.filter((entry) => entry !== ".system_generated");
+    if (artifactEntries.length === 0) {
+      return;
+    }
+    const targetDir = path.join(profileRoot, "antigravity-acp", "brain", input.targetSessionId);
+    yield* fs.makeDirectory(targetDir, { recursive: true });
+    for (const entry of artifactEntries) {
+      const sourceEntry = path.join(sourceManaged.path, entry);
+      const destination = path.join(targetDir, entry);
+      if (yield* fs.exists(destination)) {
+        continue;
+      }
+      yield* fs.copy(sourceEntry, destination).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not copy Antigravity artifact into forked session.", {
+            entry,
+            cause,
+          }),
+        ),
+      );
+    }
+  },
+  Effect.catch((cause) =>
+    Effect.logWarning("Could not copy Antigravity artifacts into forked session.", { cause }),
+  ),
+);
+
 /** Call after the process closes. The unique temporary cwd proves which session we own. */
 export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySessionFiles")(
   function* (input: {
