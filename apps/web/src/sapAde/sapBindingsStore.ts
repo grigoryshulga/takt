@@ -1,10 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import {
-  normalizeSapEnvironmentTone,
-  type SapBindingsSummaryMap,
-  type SapConnectionConfig,
-  type SapSidebarBindingSummary,
-} from "@sap-ade/ui";
+import { type SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { normalizeSapEnvironmentTone } from "@sap-ade/ui/models";
+import { type SapBindingsSummaryMap, type SapSidebarBindingSummary } from "@sap-ade/ui/types";
 import { useSyncExternalStore } from "react";
 
 export interface SapRawWsEvent {

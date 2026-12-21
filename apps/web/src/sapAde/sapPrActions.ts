@@ -11,28 +11,31 @@ import {
 } from "@t3tools/contracts";
 import {
   createSapApiClient,
-  extractAtcCheckId,
   extractSapPr,
   extractSapPrList,
+  type SapApiClient,
+  type SapConnectionConfig,
+} from "@sap-ade/ui/api-client";
+import {
+  extractAtcCheckId,
   openAtcFindingSource,
   selectPostAtcActionableFindings,
-  selectSapPrByNumber,
-  useSapStore,
-  visiblePrChecks,
-  type SapApiClient,
-  type SapAtcFinding,
-  type SapCallerContext,
-  type SapConnectionConfig,
-  type SapPostAtcResult,
-  type SapPrAcceptSapStateResult,
-  type SapPrMergeResult,
-  type SapPrPostAtcRerunResult,
-  type SapPrRecheckResult,
-  type SapPrReconcileResult,
-  type SapPrResumeMergeResult,
-  type SapPrUpdateResult,
-  type SapPullRequest,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/atc-model";
+import { visiblePrChecks } from "@sap-ade/ui/pr-formatting";
+import type {
+  SapAtcFinding,
+  SapCallerContext,
+  SapPostAtcResult,
+  SapPrAcceptSapStateResult,
+  SapPrMergeResult,
+  SapPrPostAtcRerunResult,
+  SapPrRecheckResult,
+  SapPrReconcileResult,
+  SapPrResumeMergeResult,
+  SapPrUpdateResult,
+  SapPullRequest,
+} from "@sap-ade/ui/rpc-types";
+import { selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
 
 import { readPullRequestListPreferences } from "../components/pullRequest/pullRequestListPreferences";
 import { toastManager } from "../components/ui/toast";

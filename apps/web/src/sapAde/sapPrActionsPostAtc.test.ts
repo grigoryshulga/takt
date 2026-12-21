@@ -1,49 +1,58 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- isolates post-publish ATC PR actions without booting host toast/router subsystems.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import {
-  selectSapPrByNumber,
-  useSapStore,
-  type SapApiClient,
-  type SapConnectionConfig,
-  type SapPostAtcResult,
-  type SapPullRequest,
-} from "@sap-ade/ui";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
+import type { SapPostAtcResult, SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({
+const mocks = {
   toastAdd: vi.fn(),
   readThreadShell: vi.fn(),
   readProjects: vi.fn(),
   dispatchSapLink: vi.fn(),
-}));
+};
 
-vi.mock(import("../components/ui/toast"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  toastManager: {
-    add: mocks.toastAdd,
-    close: vi.fn(),
-  } as never,
-}));
+let selectSapPrByNumber: typeof import("@sap-ade/ui/store").selectSapPrByNumber;
+let useSapStore: typeof import("@sap-ade/ui/store").useSapStore;
+let fixSapPrWithAgent: typeof import("./sapPrActions").fixSapPrWithAgent;
+let openSapPrAtcFinding: typeof import("./sapPrActions").openSapPrAtcFinding;
+let rerunSapPrPostAtc: typeof import("./sapPrActions").rerunSapPrPostAtc;
 
-vi.mock(import("../state/entities"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readThreadShell: mocks.readThreadShell,
-  readProjects: mocks.readProjects,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../components/ui/toast", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    toastManager: {
+      add: mocks.toastAdd,
+      close: vi.fn(),
+    } as never,
+  }));
+  vi.doMock("../state/entities", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    readThreadShell: mocks.readThreadShell,
+    readProjects: mocks.readProjects,
+  }));
+  vi.doMock("../sapAde", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    readRegisteredSapRouter: () => null,
+    readSapActiveWorkspaceId: () => "ws-1",
+  }));
+  vi.doMock("./sapLinks", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    dispatchSapLink: mocks.dispatchSapLink,
+  }));
 
-vi.mock(import("../sapAde"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readRegisteredSapRouter: () => null,
-  readSapActiveWorkspaceId: () => "ws-1",
-}));
+  ({ selectSapPrByNumber, useSapStore } = await import("@sap-ade/ui/store"));
+  ({ fixSapPrWithAgent, openSapPrAtcFinding, rerunSapPrPostAtc } = await import("./sapPrActions"));
+});
 
-vi.mock(import("./sapLinks"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  dispatchSapLink: mocks.dispatchSapLink,
-}));
-
-import { fixSapPrWithAgent, openSapPrAtcFinding, rerunSapPrPostAtc } from "./sapPrActions";
+afterAll(() => {
+  vi.doUnmock("../components/ui/toast");
+  vi.doUnmock("../state/entities");
+  vi.doUnmock("../sapAde");
+  vi.doUnmock("./sapLinks");
+  vi.resetModules();
+});
 
 const envId = EnvironmentId.make("env-1");
 const projectId = ProjectId.make("proj-1");

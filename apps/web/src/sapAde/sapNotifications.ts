@@ -4,20 +4,26 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   createSapApiClient,
   extractSapPrList,
+  type SapConnectionConfig,
+} from "@sap-ade/ui/api-client";
+import {
   formatBugReportIssueLabel,
   localizeBugReportComponent,
+  validateSafeIssueUrl,
+} from "@sap-ade/ui/bug-report-model";
+import {
   parseSapBugReportEvent,
   registerBugReportSettingsOpener,
   useSapBugReportStore,
-  useSapStore,
-  validateSafeIssueUrl,
-  type SapBackgroundJob,
-  type SapBugReportListResult,
-  type SapConnectionConfig,
-  type SapJobsListResult,
-  type SapPrListResult,
-  type SapPullRequest,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/bug-report-store";
+import type {
+  SapBackgroundJob,
+  SapBugReportListResult,
+  SapJobsListResult,
+  SapPrListResult,
+  SapPullRequest,
+} from "@sap-ade/ui/rpc-types";
+import { useSapStore } from "@sap-ade/ui/store";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 

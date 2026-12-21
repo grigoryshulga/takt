@@ -14,6 +14,62 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./store": {
+      "types": "./src/core/sapStore.ts",
+      "import": "./src/core/sapStore.ts"
+    },
+    "./bug-report-store": {
+      "types": "./src/core/sapBugReportStore.ts",
+      "import": "./src/core/sapBugReportStore.ts"
+    },
+    "./bug-report-model": {
+      "types": "./src/bugreport/bugReportModel.ts",
+      "import": "./src/bugreport/bugReportModel.ts"
+    },
+    "./auto-settle": {
+      "types": "./src/settings/autoSettlePolicy.ts",
+      "import": "./src/settings/autoSettlePolicy.ts"
+    },
+    "./agent-bridge": {
+      "types": "./src/core/sapAgentBridge.ts",
+      "import": "./src/core/sapAgentBridge.ts"
+    },
+    "./api-client": {
+      "types": "./src/core/sapApiClient.ts",
+      "import": "./src/core/sapApiClient.ts"
+    },
+    "./views": {
+      "types": "./src/core/sapViews.ts",
+      "import": "./src/core/sapViews.ts"
+    },
+    "./models": {
+      "types": "./src/core/models.ts",
+      "import": "./src/core/models.ts"
+    },
+    "./rpc-types": {
+      "types": "./src/core/sapRpcTypes.ts",
+      "import": "./src/core/sapRpcTypes.ts"
+    },
+    "./lane-contracts": {
+      "types": "./src/core/laneContracts.ts",
+      "import": "./src/core/laneContracts.ts"
+    },
+    "./types": {
+      "types": "./src/core/wave1Contracts.ts",
+      "import": "./src/core/wave1Contracts.ts"
+    },
+    "./pr-formatting": {
+      "types": "./src/pr/sapPrFormatting.ts",
+      "import": "./src/pr/sapPrFormatting.ts"
+    },
+    "./atc-model": {
+      "types": "./src/atc/atcModel.ts",
+      "import": "./src/atc/atcModel.ts"
+    },
+    "./read-profile-model": {
+      "types": "./src/core/readProfileModel.ts",
+      "import": "./src/core/readProfileModel.ts"
+    },
     "./styles.css": "./src/styles/sap-ade.css"
   },
   "scripts": {

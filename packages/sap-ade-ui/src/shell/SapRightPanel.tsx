@@ -45,9 +45,9 @@ import {
 } from "../core/sapViews";
 import {
   restoreSapNavigationEntry,
-  useNavigationHistoryShortcuts,
   type SapNavigationEntry,
 } from "../navigation/navigationHistory";
+import { useNavigationHistoryShortcuts } from "../navigation/useNavigationHistoryShortcuts";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";

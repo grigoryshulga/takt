@@ -4,25 +4,27 @@ import {
   createSapApiClient,
   extractSapPr,
   loadDiffSnapshotPayload,
-  loadVerifiedProfiles,
-  matchSapProfileQuery,
+  type SapApiClient,
+  type SapConnectionConfig,
+} from "@sap-ade/ui/api-client";
+import type { SapUiNotification } from "@sap-ade/ui/lane-contracts";
+import {
   normalizeAbapIncludeName,
   normalizeInspectorDocument,
   normalizeTableDocument,
-  selectSapPrByNumber,
-  useSapStore,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
   type MainTab,
-  type SapApiClient,
-  type SapCallerContext,
-  type SapCallerSurface,
-  type SapConnectionConfig,
-  type SapContributionId,
-  type SapPullRequest,
-  type SapUiNotification,
   type TableViewDocument,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/models";
+import { loadVerifiedProfiles, matchSapProfileQuery } from "@sap-ade/ui/read-profile-model";
+import type {
+  SapCallerContext,
+  SapCallerSurface,
+  SapContributionId,
+  SapPullRequest,
+} from "@sap-ade/ui/rpc-types";
+import { selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
 import {
   Code2Icon,
   DatabaseIcon,

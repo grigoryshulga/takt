@@ -46,7 +46,6 @@ export {
   resolveNavigationHistoryKeyEvent,
   restoreSapNavigationEntry,
   updateCurrentNavigationScroll,
-  useNavigationHistoryShortcuts,
   type NavigationHistoryKeyEventLike,
   type SapNavigationEntry,
   type SapNavigationEntryInput,
@@ -54,8 +53,11 @@ export {
   type SapNavigationHistoryState,
   type SapNavigationRestoreHandlers,
   type SapNavigationSurfaceSnapshot,
-  type UseNavigationHistoryShortcutsOptions,
 } from "./navigationHistory";
+export {
+  useNavigationHistoryShortcuts,
+  type UseNavigationHistoryShortcutsOptions,
+} from "./useNavigationHistoryShortcuts";
 export {
   buildHoverDecodeCacheKey,
   buildRichHoverCard,
