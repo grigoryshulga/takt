@@ -360,7 +360,7 @@ describe("notifySap", () => {
   });
 });
 
-describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collision.ownershipChanged)", () => {
+describe("startSapNotificationsWithAdapter (UI-only notifications; server owns agent wakes)", () => {
   const envId = EnvironmentId.make("env-zhp");
   const siblingThreadId = ThreadId.make("thread-sibling");
   const fallbackThreadId = ThreadId.make("thread-fallback");
@@ -405,7 +405,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
     Object.defineProperty(globalThis, "window", { value: origWindow, configurable: true });
   });
 
-  it("delivers claimed and released ownership signals to sibling thread via targetThreadId and workspaceId fallback without composer drafts, even when notifications are off", async () => {
+  it("does not inject chat turns or composer drafts for sap.collision.ownershipChanged background WS events", async () => {
     getSettingsMock.mockReturnValue({
       notificationMode: "off" as unknown as "desktop-sound",
       inAppNotificationsEnabled: false,
@@ -477,12 +477,10 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       navigate: vi.fn(async () => {}),
     } as unknown as AnyRouter;
 
-    const sendTurn = vi.fn(async (_args: unknown) => ({ _tag: "Success" as const }));
     const stop = startSapNotificationsWithAdapter(registry, router, {
       readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://localhost:3000" }),
       isEnabled: () => true,
       subscribeEnabled: () => () => {},
-      sendTurn,
     });
 
     // Wait for async WS connect + bindings summary hydration
@@ -549,36 +547,6 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
 
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
 
-    expect(sendTurn).toHaveBeenCalledTimes(2);
-    expect(sendTurn.mock.calls[0]?.[0]).toMatchObject({
-      environmentId: envId,
-      input: {
-        threadId: siblingThreadId,
-        message: {
-          text: expect.stringContaining(
-            "[CLAS ZCL_ORDER_PROCESSOR](sap://object/CLAS/ZCL_ORDER_PROCESSOR)",
-          ),
-        },
-      },
-    });
-    expect(sendTurn.mock.calls[1]?.[0]).toMatchObject({
-      environmentId: envId,
-      input: {
-        threadId: fallbackThreadId,
-        message: {
-          text: expect.stringContaining(
-            "[CLAS ZCL_ORDER_PROCESSOR](sap://object/CLAS/ZCL_ORDER_PROCESSOR)",
-          ),
-        },
-      },
-    });
-    expect(sendTurn.mock.calls[1]?.[0]).toMatchObject({
-      input: {
-        message: {
-          text: expect.stringContaining("снята"),
-        },
-      },
-    });
     expect(
       useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(envId, siblingThreadId))
         ?.prompt ?? "",
@@ -591,7 +559,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
     stop();
   });
 
-  it("deduplicates collision alerts across different reasons and across two tabs sharing localStorage, forwarding ownerDisplayRef", async () => {
+  it("ignores repeated sap.collision.ownershipChanged events across tabs without browser chat injection", async () => {
     const storageData = new Map<string, string>();
     const originalStorage = globalThis.localStorage;
     Object.defineProperty(globalThis, "localStorage", {
@@ -649,12 +617,10 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         navigate: vi.fn(async () => {}),
       } as unknown as AnyRouter;
 
-      const sendTurn = vi.fn(async (_args: unknown) => ({ _tag: "Success" as const }));
       const adapter = {
         readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://localhost:3000" }),
         isEnabled: () => true,
         subscribeEnabled: () => () => {},
-        sendTurn,
       };
 
       // Tab 1 receives two events with different reasons for the same ownership transition
@@ -694,15 +660,6 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       });
 
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(1);
-      const firstCall = sendTurn.mock.calls[0]?.[0] as
-        | { input: { message: { text: string } } }
-        | undefined;
-      const sentText = firstCall?.input.message.text ?? "";
-      expect(sentText).toContain("PR#12");
-      expect(sentText).toContain("feat/demo");
-      expect(sentText).not.toContain(hexBatch);
-      expect(sentText).not.toContain("/home/dev/worktrees/feat-demo");
 
       // Simulate a second tab (fresh in-memory deduplicator + second startSapNotificationsWithAdapter)
       resetSapAgentDeduplicator();
@@ -717,7 +674,10 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       });
 
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(1);
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(envId, siblingThreadId))
+          ?.prompt ?? "",
+      ).toBe("");
 
       stop2();
       stop1();
@@ -729,7 +689,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
     }
   });
 
-  it("handles sap.bugReport.pending/submitted/updated: updates store, dispatches agentSignal without dupes, and shows auto-mode floating toast with issue link and Settings action", async () => {
+  it("handles sap.bugReport.pending/submitted/updated: updates store and shows toast without browser background chat injection", async () => {
     resetSapBindingsStoreForTests();
     resetSapAgentDeduplicator();
     useSapBugReportStore.setState({ byEnvironmentId: {} });
@@ -835,7 +795,6 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         }),
         isEnabled: () => true,
         subscribeEnabled: () => () => {},
-        sendTurn,
         fetchBugReports,
       };
 
@@ -932,11 +891,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       });
 
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(1);
-      const sent = sendTurn.mock.calls[0]?.[0] as
-        | { input: { message: { text: string } } }
-        | undefined;
-      expect(sent?.input.message.text).toBe("Разработчик подтвердил и отправил отчёт #75.");
+      expect(useSapBugReportStore.getState().byEnvironmentId[envId]).toBeDefined();
 
       // 3. Pending event in consent mode while viewing another thread -> notification toast
       toastAddMock.mockClear();
@@ -1023,7 +978,8 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         timestamp: 305,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(2);
+      // Background WS sap.bugReport.updated does NOT dispatch sendTurn; only the explicit RPC-side call above sent 1 turn.
+      expect(sendTurn).toHaveBeenCalledTimes(1);
 
       stop();
     } finally {
@@ -1034,7 +990,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
     }
   });
 
-  it("hydrates PRs/jobs on startup + WS reconnect and dispatches SAP PR Zero Human Proxying events once without composer fallback", async () => {
+  it("hydrates PRs/jobs on startup + WS reconnect and updates store without browser chat injection", async () => {
     const envId = EnvironmentId.make("env-pr-zhip");
     const targetThreadId = ThreadId.make("thread-pr-1");
     const router = {
@@ -1085,7 +1041,6 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         },
       });
 
-      const sendTurn = vi.fn(async (_args: unknown) => ({ _tag: "Success" as const }));
       const fetchPrs = vi.fn(async () => ({
         prs: [
           {
@@ -1127,7 +1082,6 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://127.0.0.1:3773" }),
         isEnabled: () => true,
         subscribeEnabled: () => () => {},
-        sendTurn,
         fetchBugReports: vi.fn(async () => ({
           reports: [],
           pendingCount: 0,
@@ -1173,14 +1127,8 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         timestamp: 4,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(1);
-      const sentReview = sendTurn.mock.calls[0]?.[0] as
-        | { input: { message: { text: string } } }
-        | undefined;
-      expect(sentReview?.input.message.text).toContain("sap://pr/7");
-      expect(sentReview?.input.message.text).toContain("запрошены правки");
 
-      // State transition open -> merged updates store and delivers once
+      // State transition open -> merged updates store without injecting chat turn from browser
       ws.emit({
         type: "event",
         topic: "sap.pr.changed",
@@ -1208,11 +1156,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         timestamp: 5,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(2);
-      const sentMerged = sendTurn.mock.calls[1]?.[0] as
-        | { input: { message: { text: string } } }
-        | undefined;
-      expect(sentMerged?.input.message.text).toContain("DEVK904812");
+      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#7"]?.state).toBe("merged");
 
       stop();
     } finally {
@@ -1310,7 +1254,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
     }
   });
 
-  it("publishes sap_pr_checks_failed strictly once per (prId, commitId, check kind) and notifies again on a new commit", async () => {
+  it("updates store on sap.pr.changed check failures without injecting chat turns from the browser", async () => {
     const data = new Map<string, string>();
     const originalStorage = globalThis.localStorage;
     Object.defineProperty(globalThis, "localStorage", {
@@ -1368,7 +1312,6 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         navigate: vi.fn(async () => {}),
       } as unknown as AnyRouter;
       const targetThreadId = ThreadId.make("thread-pr-148");
-      const sendTurn = vi.fn(async () => ({ _tag: "Success" as const }));
       const fetchPrs = vi.fn(async () => ({
         prs: [
           {
@@ -1418,7 +1361,6 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://127.0.0.1:3773" }),
         isEnabled: () => true,
         subscribeEnabled: () => () => {},
-        sendTurn,
         fetchBugReports: vi.fn(async () => ({
           reports: [],
           pendingCount: 0,
@@ -1540,9 +1482,9 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         }),
       );
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(1);
+      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#148"]?.headCommitOid).toBe("commit-1");
 
-      // Direct transition to a new commit failing the same required check (no pending event) notifies once
+      // Direct transition to a new commit failing the same required check still does not inject from browser
       ws.emit(
         makePrChanged({
           commitOid: "commit-2",
@@ -1553,7 +1495,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         }),
       );
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(2);
+      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#148"]?.headCommitOid).toBe("commit-2");
 
       // Multi-check failure on commit-3 followed by subset flicker on one check notifies only once per check
       ws.emit({
@@ -1686,9 +1628,350 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         timestamp: 17,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(sendTurn).toHaveBeenCalledTimes(3);
+      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#148"]?.headCommitOid).toBe("commit-3");
 
       stop();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
+  });
+
+  it("never injects chat turns from browser across multiple tabs on closed or mixed-casing checks_failed events (#155)", async () => {
+    const data = new Map<string, string>();
+    const originalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => (data.has(key) ? data.get(key)! : null),
+        setItem: (key: string, value: string) => {
+          data.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+          data.delete(key);
+        },
+        clear: () => {
+          data.clear();
+        },
+        key: (index: number) => [...data.keys()][index] ?? null,
+        get length() {
+          return data.size;
+        },
+      },
+    });
+
+    try {
+      const wsInstances: FakeBindingsWs[] = [];
+      setSapBindingsStoreDepsForTests({
+        createWebSocket: (url) => {
+          const ws = new FakeBindingsWs(url);
+          wsInstances.push(ws);
+          return ws;
+        },
+        fetch: vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                ok: true,
+                data: {
+                  "ws-pr-155": {
+                    workspaceId: "ws-pr-155",
+                    worktreePath: "/worktrees/pr-155",
+                    systemId: "DEV",
+                    client: "800",
+                    profileLabel: "ERP DEV",
+                    environmentTone: "DEV",
+                    pendingApprovals: 0,
+                  },
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+        ) as unknown as typeof fetch,
+      });
+
+      const router = {
+        state: { matches: [], location: { pathname: "/" } },
+        navigate: vi.fn(async () => {}),
+      } as unknown as AnyRouter;
+      const targetThreadId = ThreadId.make("thread-pr-155");
+      const registry = {
+        get: vi.fn((atom: unknown) => {
+          if (atom === environmentSummaries.environmentIdsAtom) return [envId];
+          return [
+            {
+              id: targetThreadId,
+              worktreePath: "/worktrees/pr-155",
+              archivedAt: null,
+              status: "idle",
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            },
+          ];
+        }),
+        subscribe: vi.fn(() => () => {}),
+      } as unknown as AtomRegistry.AtomRegistry;
+
+      const adapter = {
+        readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://127.0.0.1:3773" }),
+        isEnabled: () => true,
+        subscribeEnabled: () => () => {},
+        fetchBugReports: vi.fn(async () => ({
+          reports: [],
+          pendingCount: 0,
+          config: { mode: "off" as const },
+        })),
+        fetchPrs: vi.fn(async () => ({
+          prs: [
+            {
+              id: "pr-dedup-155",
+              number: 4,
+              repository: "sap-pr/dev",
+              workspaceId: "ws-pr-155",
+              worktreePath: "/worktrees/pr-155",
+              profileId: "dev",
+              baseEnv: "DEV" as const,
+              title: "Check casing PR",
+              state: "open" as const,
+              commits: [],
+              checks: [],
+              createdAt: "2026-12-21T05:00:00.000Z",
+              updatedAt: "2026-12-21T05:00:00.000Z",
+            },
+          ],
+        })),
+        fetchJobs: vi.fn(async () => ({ jobs: [] })),
+      };
+
+      const stopHandles: Array<() => void> = [];
+      const stopAndClear = () => {
+        while (stopHandles.length > 0) {
+          stopHandles.pop()?.();
+        }
+      };
+
+      const startFreshTab = async () => {
+        resetSapAgentDeduplicator();
+        const stop = startSapNotificationsWithAdapter(registry, router, adapter);
+        stopHandles.push(stop);
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+        return { stop, ws: wsInstances.at(-1)! };
+      };
+
+      try {
+        // 1. Pair of closed events with slightly different reason across two independent tabs -> 1 message
+        const tab1 = await startFreshTab();
+        tab1.ws.emit({
+          type: "event",
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-closed-155",
+            prNumber: 1,
+            workspaceId: "ws-pr-155",
+            state: "closed",
+            reason: "Закрыт вручную",
+            pr: {
+              id: "pr-closed-155",
+              number: 1,
+              repository: "sap-pr/dev",
+              workspaceId: "ws-pr-155",
+              worktreePath: "/worktrees/pr-155",
+              profileId: "dev",
+              baseEnv: "DEV",
+              title: "Закрываемый PR",
+              state: "closed",
+              commits: [],
+              createdAt: "2026-12-21T05:00:00.000Z",
+              updatedAt: "2026-12-21T05:01:00.000Z",
+            },
+          },
+          timestamp: 1000,
+        });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#1"]?.state).toBe("closed");
+
+        // Stop Tab 1 and start an independent Tab 2 (fresh in-memory state + empty store) sharing localStorage
+        stopAndClear();
+        useSapStore.setState({ sapPrByKey: {} });
+        const tab2 = await startFreshTab();
+
+        tab2.ws.emit({
+          type: "event",
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-closed-155",
+            prNumber: 1,
+            workspaceId: "ws-pr-155",
+            state: "closed",
+            reason: "Повторное уведомление о закрытии",
+            pr: {
+              id: "pr-closed-155",
+              number: 1,
+              repository: "sap-pr/dev",
+              workspaceId: "ws-pr-155",
+              worktreePath: "/worktrees/pr-155",
+              profileId: "dev",
+              baseEnv: "DEV",
+              title: "Закрываемый PR",
+              state: "closed",
+              commits: [],
+              createdAt: "2026-12-21T05:00:00.000Z",
+              updatedAt: "2026-12-21T05:01:00.030Z",
+            },
+          },
+          timestamp: 1030,
+        });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#1"]?.state).toBe("closed");
+
+        // 2. Pair of checks_failed without commitOid and with different check name casing across independent tabs -> 1 message
+        tab2.ws.emit({
+          type: "event",
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-dedup-155",
+            prNumber: 4,
+            workspaceId: "ws-pr-155",
+            state: "open",
+            pr: {
+              id: "pr-dedup-155",
+              number: 4,
+              repository: "sap-pr/dev",
+              workspaceId: "ws-pr-155",
+              worktreePath: "/worktrees/pr-155",
+              profileId: "dev",
+              baseEnv: "DEV",
+              title: "Check casing PR",
+              state: "open",
+              commits: [],
+              checks: [
+                {
+                  id: "chk-1",
+                  name: "Синтаксис и архитектура",
+                  status: "failure",
+                  required: true,
+                  summary: "Ошибка A",
+                },
+              ],
+              createdAt: "2026-12-21T05:00:00.000Z",
+              updatedAt: "2026-12-21T05:02:00.000Z",
+            },
+          },
+          timestamp: 2000,
+        });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#4"]?.checks?.[0]?.status).toBe(
+          "failure",
+        );
+
+        // Start a brand-new Tab 3 with empty notifiedFailedPrChecks and open PR store state
+        stopAndClear();
+        useSapStore.setState({
+          sapPrByKey: {
+            "sap-pr/dev#4": {
+              id: "pr-dedup-155",
+              number: 4,
+              repository: "sap-pr/dev",
+              workspaceId: "ws-pr-155",
+              worktreePath: "/worktrees/pr-155",
+              profileId: "dev",
+              baseEnv: "DEV",
+              title: "Check casing PR",
+              state: "open",
+              commits: [],
+              checks: [],
+              createdAt: "2026-12-21T05:00:00.000Z",
+              updatedAt: "2026-12-21T05:00:00.000Z",
+            },
+          },
+        });
+        const tab3 = await startFreshTab();
+        tab3.ws.emit({
+          type: "event",
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-dedup-155",
+            prNumber: 4,
+            workspaceId: "ws-pr-155",
+            state: "open",
+            pr: {
+              id: "pr-dedup-155",
+              number: 4,
+              repository: "sap-pr/dev",
+              workspaceId: "ws-pr-155",
+              worktreePath: "/worktrees/pr-155",
+              profileId: "dev",
+              baseEnv: "DEV",
+              title: "Check casing PR",
+              state: "open",
+              commits: [],
+              checks: [
+                {
+                  id: "chk-2",
+                  name: "синтаксис и архитектура",
+                  status: "failure",
+                  required: true,
+                  summary: "Ошибка B",
+                },
+              ],
+              createdAt: "2026-12-21T05:00:00.000Z",
+              updatedAt: "2026-12-21T05:02:00.030Z",
+            },
+          },
+          timestamp: 2030,
+        });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#4"]?.checks?.[0]?.name).toBe(
+          "синтаксис и архитектура",
+        );
+
+        // 3. New commitOid on the same PR failing checks again still does not inject from browser
+        tab3.ws.emit({
+          type: "event",
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-dedup-155",
+            prNumber: 4,
+            workspaceId: "ws-pr-155",
+            state: "open",
+            pr: {
+              id: "pr-dedup-155",
+              number: 4,
+              repository: "sap-pr/dev",
+              workspaceId: "ws-pr-155",
+              worktreePath: "/worktrees/pr-155",
+              profileId: "dev",
+              baseEnv: "DEV",
+              title: "Check casing PR",
+              state: "open",
+              headCommitOid: "commit-new-155",
+              commits: [{ oid: "commit-new-155", additions: 0, deletions: 0, changedFiles: 0 }],
+              checks: [
+                {
+                  id: "chk-3",
+                  name: "Синтаксис и архитектура",
+                  status: "failure",
+                  required: true,
+                  commitOid: "commit-new-155",
+                  summary: "Новая ошибка на новом коммите",
+                },
+              ],
+              createdAt: "2026-12-21T05:00:00.000Z",
+              updatedAt: "2026-12-21T05:03:00.000Z",
+            },
+          },
+          timestamp: 3000,
+        });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#4"]?.headCommitOid).toBe(
+          "commit-new-155",
+        );
+      } finally {
+        stopAndClear();
+        useSapStore.setState({ sapPrByKey: {} });
+      }
     } finally {
       Object.defineProperty(globalThis, "localStorage", {
         configurable: true,

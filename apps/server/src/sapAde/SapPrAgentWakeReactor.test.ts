@@ -1,0 +1,542 @@
+import { it } from "@effect/vitest";
+import type { SapPrBridgeEvent } from "@sap-ade/t3-adapter";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import { describe, expect, vi } from "vite-plus/test";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as PullRequestWatchReactor from "../orchestration-v2/PullRequestWatchReactor.ts";
+import { createSapPrAgentWakeReactor } from "./SapPrAgentWakeReactor.ts";
+
+describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () => {
+  it.effect("TestSapPrWake_MultiClient_Reconnect_And_WatchCoexistence", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-sap-155");
+      const projectId = ProjectId.make("proj-sap-155");
+      const listeners = new Set<(event: SapPrBridgeEvent) => void>();
+      const dispatched: Array<{
+        readonly type: string;
+        readonly commandId: string;
+        readonly messageId: string;
+        readonly threadId: string;
+        readonly text: string;
+        readonly createdBy?: string;
+        readonly creationSource?: string;
+      }> = [];
+
+      const emit = (event: SapPrBridgeEvent) => {
+        for (const listener of listeners) {
+          listener(event);
+        }
+      };
+
+      // Simulate 2 independent WS clients subscribed to the same event stream
+      const client1Events: SapPrBridgeEvent[] = [];
+      const client2Events: SapPrBridgeEvent[] = [];
+      listeners.add((event) => client1Events.push(event));
+      listeners.add((event) => client2Events.push(event));
+
+      const listPrs = vi.fn(async () => ({
+        prs: [
+          {
+            id: "pr-preexisting-closed",
+            number: 99,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-155",
+            worktreePath: "/worktrees/sap-155",
+            profileId: "dev",
+            baseEnv: "DEV" as const,
+            title: "Old closed PR",
+            state: "closed" as const,
+            commits: [{ oid: "old-oid", additions: 0, deletions: 0, changedFiles: 0 }],
+            checks: [
+              {
+                id: "syntax_arch",
+                name: "Синтаксис и архитектура",
+                status: "failure" as const,
+                required: true,
+              },
+            ],
+            createdAt: "2026-12-20T00:00:00.000Z",
+            updatedAt: "2026-12-20T01:00:00.000Z",
+          },
+          {
+            id: "pr-155",
+            number: 4,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-155",
+            worktreePath: "/worktrees/sap-155",
+            profileId: "dev",
+            baseEnv: "DEV" as const,
+            title: "Active PR",
+            state: "open" as const,
+            headCommitOid: "commit-1",
+            commits: [{ oid: "commit-1", additions: 0, deletions: 0, changedFiles: 0 }],
+            checks: [],
+            createdAt: "2026-12-21T05:00:00.000Z",
+            updatedAt: "2026-12-21T05:00:00.000Z",
+          },
+        ],
+      }));
+
+      const reactor = createSapPrAgentWakeReactor({
+        prBridge: {
+          listPrs,
+          subscribePrEvents: (listener) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        },
+        orchestrator: {
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command as (typeof dispatched)[number]);
+              return {} as never;
+            }),
+        },
+        projections: {
+          getShellSnapshot: () =>
+            Effect.succeed({
+              threads: [
+                {
+                  id: threadId,
+                  projectId,
+                  branch: "feat/sap-155",
+                  worktreePath: "/worktrees/sap-155",
+                  archivedAt: null,
+                  deletedAt: null,
+                  pullRequests: [
+                    {
+                      host: "sap-pr.local",
+                      repository: "sap-pr/dev",
+                      number: 4,
+                      url: "https://sap-pr.local/sap-pr/dev/pull/4",
+                      watch: {
+                        startedAt: "2026-12-21T05:00:00.000Z",
+                        headSha: "commit-1",
+                        failedChecks: [],
+                        passed: false,
+                        passedChecks: [],
+                        remarksThrough: 0,
+                        remarkIds: [],
+                        conflicting: false,
+                        rebaseRequired: false,
+                        mergeQueueRemovalId: null,
+                        wakes: 0,
+                        awaitingBaseline: false,
+                        checksAwaitedSince: null,
+                        checksPending: true,
+                        until: null,
+                      },
+                    },
+                  ],
+                },
+              ],
+            } as never),
+        },
+        canonicalizePath: (rawPath) => rawPath.replace(/\/+$/u, ""),
+      });
+
+      yield* reactor.start();
+
+      // 1. Cold hydration / replay of already-closed PR #99 (including seeded failed check) MUST produce 0 wakes
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-preexisting-closed",
+          prNumber: 99,
+          state: "closed",
+          pr: {
+            id: "pr-preexisting-closed",
+            number: 99,
+            repository: "sap-pr/dev",
+            worktreePath: "/worktrees/sap-155",
+            state: "closed",
+            headCommitOid: "old-oid",
+            checks: [
+              {
+                id: "syntax_arch",
+                name: "синтаксис и архитектура",
+                status: "failure",
+                required: true,
+              },
+            ],
+            updatedAt: "2026-12-20T01:00:00.000Z",
+          },
+        } as never,
+      });
+      // First-seen closed PR arriving before hydration MUST produce 0 wakes
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-unseen-closed",
+          prNumber: 100,
+          state: "closed",
+          pr: {
+            id: "pr-unseen-closed",
+            number: 100,
+            repository: "sap-pr/dev",
+            worktreePath: "/worktrees/sap-155",
+            state: "closed",
+            updatedAt: "2026-12-21T04:59:00.000Z",
+          },
+        } as never,
+      });
+      // 2a. Commitless checks_failed event (headCommitOid: "", commits: []) MUST be skipped even when prevMeta has commit-1
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "open",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            repository: "sap-pr/dev",
+            worktreePath: "/worktrees/sap-155",
+            state: "open",
+            headCommitOid: "",
+            commits: [],
+            checks: [
+              {
+                id: "syntax_arch",
+                name: "Синтаксис и архитектура",
+                status: "failure",
+                required: true,
+                summary: "Skipped because no headCommitOid",
+              },
+            ],
+          },
+        } as never,
+      });
+      yield* Effect.promise(() => reactor.drain());
+      expect(dispatched).toHaveLength(0);
+
+      // 2b. Real headCommitOid = commit-1 (and simulate postAtc x4 re-emitting full PR with different name casing / summary)
+      for (let i = 0; i < 4; i += 1) {
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-155",
+            prNumber: 4,
+            state: "open",
+            pr: {
+              id: "pr-155",
+              number: 4,
+              repository: "sap-pr/dev",
+              worktreePath: "/worktrees/sap-155",
+              state: "open",
+              headCommitOid: "commit-1",
+              commits: [{ oid: "commit-1" }],
+              checks: [
+                {
+                  id: "syntax_arch",
+                  name: i % 2 === 0 ? "Синтаксис и архитектура" : "синтаксис и архитектура",
+                  status: "failure",
+                  required: true,
+                  summary: `postAtc wave #${i + 1}`,
+                },
+                {
+                  id: "atc_gate",
+                  kind: "atc_gate",
+                  name: "Legacy ATC",
+                  status: "failure",
+                  required: true,
+                },
+              ],
+              updatedAt: `2026-12-21T05:01:0${i}.000Z`,
+            },
+          } as never,
+        });
+      }
+
+      // 3. reviewSubmitted (fired twice concurrently) + companion pr.changed -> exactly 1 review wake
+      emit({
+        topic: "sap.pr.reviewSubmitted",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          review: {
+            id: "rev-1",
+            verdict: "request-changes",
+            body: "Нужно поправить проверку sy-subrc",
+            createdAt: "2026-12-21T05:02:00.000Z",
+          },
+        } as never,
+      });
+      emit({
+        topic: "sap.pr.reviewSubmitted",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          review: {
+            id: "rev-1",
+            verdict: "request-changes",
+            body: "Нужно поправить проверку sy-subrc",
+            createdAt: "2026-12-21T05:02:00.000Z",
+          },
+        } as never,
+      });
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "open",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            repository: "sap-pr/dev",
+            worktreePath: "/worktrees/sap-155",
+            state: "open",
+            headCommitOid: "commit-1",
+            updatedAt: "2026-12-21T05:02:01.000Z",
+          },
+        } as never,
+      });
+
+      // 4. Close PR (followed by duplicate close replay) -> exactly 1 close wake
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "closed",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            repository: "sap-pr/dev",
+            worktreePath: "/worktrees/sap-155",
+            title: "Active PR",
+            state: "closed",
+            headCommitOid: "commit-1",
+            updatedAt: "2026-12-21T05:03:00.000Z",
+          },
+        } as never,
+      });
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "closed",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            repository: "sap-pr/dev",
+            worktreePath: "/worktrees/sap-155",
+            title: "Active PR",
+            state: "closed",
+            headCommitOid: "commit-1",
+            updatedAt: "2026-12-21T05:03:00.000Z",
+          },
+        } as never,
+      });
+
+      yield* Effect.promise(() => reactor.drain());
+
+      // Both independent WS clients received the stream, yet the server dispatched EXACTLY 3 wakes:
+      // 1 checks_failed (from postAtc wave #1, NOT commitless!), 1 review, 1 close
+      expect(client1Events.length).toBeGreaterThan(5);
+      expect(client2Events.length).toBe(client1Events.length);
+      expect(dispatched).toHaveLength(3);
+      expect(dispatched[0]?.text).toContain("Не пройдены обязательные проверки [PR#4](sap://pr/4)");
+      expect(dispatched[0]?.text).toContain("postAtc wave #1");
+      expect(dispatched[0]?.text).not.toContain("Skipped because no headCommitOid");
+      expect(dispatched[0]?.text).not.toContain("Legacy ATC");
+      expect(dispatched[1]?.text).toContain("Ревью [PR#4](sap://pr/4): запрошены правки");
+      expect(dispatched[2]?.text).toContain(
+        "SAP [PR#4](sap://pr/4) «Active PR» закрыт без публикации",
+      );
+      expect(dispatched.every((item) => item.creationSource === "server")).toBe(true);
+
+      // 5. Repeated genuine needs_attention transitions within <30s BOTH wake (no TTL suppression bug) + merged with transport
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "open",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            worktreePath: "/worktrees/sap-155",
+            state: "open",
+            headCommitOid: "commit-2",
+            updatedAt: "2026-12-21T05:04:00.000Z",
+          },
+        } as never,
+      });
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "needs_attention",
+          reason: "Первый конфликт",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            worktreePath: "/worktrees/sap-155",
+            state: "needs_attention",
+            headCommitOid: "commit-2",
+            updatedAt: "2026-12-21T05:04:05.000Z",
+          },
+        } as never,
+      });
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "open",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            worktreePath: "/worktrees/sap-155",
+            state: "open",
+            headCommitOid: "commit-2",
+            updatedAt: "2026-12-21T05:04:10.000Z",
+          },
+        } as never,
+      });
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "needs_attention",
+          reason: "Второй конфликт",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            worktreePath: "/worktrees/sap-155",
+            state: "needs_attention",
+            headCommitOid: "commit-2",
+            updatedAt: "2026-12-21T05:04:15.000Z",
+          },
+        } as never,
+      });
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "merged",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            worktreePath: "/worktrees/sap-155",
+            title: "Active PR",
+            state: "merged",
+            resolvedTransport: "DEVK904812",
+            headCommitOid: "commit-2",
+            updatedAt: "2026-12-21T05:04:20.000Z",
+          },
+        } as never,
+      });
+
+      yield* Effect.promise(() => reactor.drain());
+
+      expect(dispatched).toHaveLength(6);
+      expect(dispatched[3]?.text).toContain("Первый конфликт");
+      expect(dispatched[4]?.text).toContain("Второй конфликт");
+      expect(dispatched[5]?.text).toContain("опубликован в SAP (транспорт DEVK904812)");
+
+      // 6. Active PullRequestWatchReactor ignores sap-pr.local links (0 extra wakes, 0 detail reads)
+      const watchDetailSpy = vi.fn(() => Effect.die("must not be called for sap-pr.local"));
+      const watchDispatched: unknown[] = [];
+      const watchSweep = PullRequestWatchReactor.makeWithSource({
+        detail: watchDetailSpy,
+        activity: () => Effect.die("must not be called"),
+        threadComments: () => Effect.die("must not be called"),
+        checks: () => Effect.die("must not be called"),
+        pollsChecks: () => false,
+        watchFingerprint: () => Effect.succeed(null),
+        invalidate: () => Effect.void,
+        changes: Effect.die("unused") as never,
+        withSharedProjectReads: (effect) => effect,
+      }).pipe(
+        Effect.flatMap((watchReactor) => watchReactor.sweep),
+        Effect.provideService(Orchestrator.OrchestratorV2, {
+          dispatch: (cmd: unknown) =>
+            Effect.sync(() => {
+              watchDispatched.push(cmd);
+              return {} as never;
+            }),
+        } as never),
+        Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+          getThreadsWithPullRequests: () =>
+            Effect.succeed([
+              {
+                id: threadId,
+                projectId,
+                handoff: null,
+                settledOverride: null,
+                settledAt: null,
+                lineage: { relationshipToParent: null },
+                pullRequests: [
+                  {
+                    host: "sap-pr.local",
+                    repository: "sap-pr/dev",
+                    number: 4,
+                    url: "https://sap-pr.local/sap-pr/dev/pull/4",
+                    source: "created",
+                    snapshot: null,
+                    watch: {
+                      startedAt: "2026-12-21T05:00:00.000Z",
+                      headSha: "commit-1",
+                      failedChecks: [],
+                      passed: false,
+                      passedChecks: [],
+                      remarksThrough: 0,
+                      remarkIds: [],
+                      conflicting: false,
+                      rebaseRequired: false,
+                      mergeQueueRemovalId: null,
+                      wakes: 0,
+                      awaitingBaseline: false,
+                      checksAwaitedSince: null,
+                      checksPending: true,
+                      until: null,
+                    },
+                  },
+                ],
+              },
+            ] as never),
+        } as never),
+        Effect.provideService(SecureRandom.SecureRandom, {
+          uuidV4: () => Effect.succeed("00000000-0000-4000-8000-000000000155"),
+        } as never),
+      );
+      yield* watchSweep;
+      expect(watchDetailSpy).not.toHaveBeenCalled();
+      expect(watchDispatched).toHaveLength(0);
+
+      // 7. Dispose unsubscribes and ignores subsequent events
+      reactor.dispose();
+      emit({
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-155",
+          prNumber: 4,
+          state: "closed",
+          pr: {
+            id: "pr-155",
+            number: 4,
+            worktreePath: "/worktrees/sap-155",
+            state: "closed",
+            headCommitOid: "commit-3",
+            updatedAt: "2026-12-21T05:05:00.000Z",
+          },
+        } as never,
+      });
+      yield* Effect.promise(() => reactor.drain());
+      expect(dispatched).toHaveLength(6);
+    }),
+  );
+});

@@ -55,6 +55,7 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import { createSapPullRequestBridgeAdapter } from "./pullRequest/sapPullRequestBridgeAdapter.ts";
+import { createSapPrAgentWakeReactor } from "./sapAde/SapPrAgentWakeReactor.ts";
 import {
   getActiveSapPullRequestThreadLinker,
   registerActiveSapPullRequestThreadLinker,
@@ -916,15 +917,28 @@ export const sapPullRequestBridgeLifecycleLayer = Layer.effectDiscard(
     };
 
     yield* Effect.acquireRelease(
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const prBridge = SapAdeHttp.getActiveSapPrBridge();
         const adapter = prBridge === null ? null : createSapPullRequestBridgeAdapter({ prBridge });
+        const wakeReactor =
+          prBridge === null
+            ? null
+            : createSapPrAgentWakeReactor({
+                prBridge,
+                orchestrator,
+                projections,
+                canonicalizePath: SapAdeHttp.canonicalWorkspacePath,
+              });
         registerActiveSapPullRequestBridge(adapter);
         registerActiveSapPullRequestThreadLinker(linker);
-        return adapter;
+        if (wakeReactor !== null) {
+          yield* wakeReactor.start();
+        }
+        return { adapter, wakeReactor };
       }),
-      (adapter) =>
+      ({ adapter, wakeReactor }) =>
         Effect.sync(() => {
+          wakeReactor?.dispose();
           if (getActiveSapPullRequestBridge() === adapter) {
             registerActiveSapPullRequestBridge(null);
           }

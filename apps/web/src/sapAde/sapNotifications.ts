@@ -1,30 +1,21 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   createSapApiClient,
-  deriveSapAgentActionEventKey,
   extractSapPrList,
   formatBugReportIssueLabel,
-  formatSapAgentActionMessage,
-  isLegacyAtcPrCheck,
   localizeBugReportComponent,
-  normalizeSapLandscapeEnv,
   parseSapBugReportEvent,
   registerBugReportSettingsOpener,
-  selectSapPrById,
-  selectSapPrByNumber,
   useSapBugReportStore,
   useSapStore,
   validateSafeIssueUrl,
-  type SapAgentActionEvent,
   type SapBackgroundJob,
   type SapBugReportListResult,
   type SapConnectionConfig,
   type SapJobsListResult,
   type SapPrListResult,
-  type SapPrReview,
   type SapPullRequest,
 } from "@sap-ade/ui";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -51,11 +42,6 @@ import {
   type SapRawWsEvent,
 } from "./sapBindingsStore";
 import { handleSapStmsAutoSettleEvent, undoSapAutoSettle } from "./sapAutoSettleHost";
-import {
-  acquireCrossTabCollisionLease,
-  dispatchSapActionToAgent,
-  releaseCrossTabCollisionLease,
-} from "./sapChatBridge";
 
 export interface SapNotificationAdapter {
   readonly readConnection: (environmentId: EnvironmentId) => SapConnectionConfig | null;
@@ -68,10 +54,6 @@ export interface SapNotificationAdapter {
     environmentId: EnvironmentId,
     onChange: () => void,
   ) => () => void;
-  readonly sendTurn?: (args: {
-    readonly environmentId: EnvironmentId;
-    readonly input: StartThreadTurnInput;
-  }) => Promise<{ readonly _tag: "Success" | "Failure" }>;
   readonly fetchBugReports?: (
     environmentId: EnvironmentId,
     connection: SapConnectionConfig,
@@ -293,7 +275,6 @@ export function startSapNotificationsWithAdapter(
   const envWatchers = new Map<EnvironmentId, () => void>();
   const healthWatchers = new Map<EnvironmentId, () => void>();
   const knownPendingByWorkspace = new Map<string, number>();
-  const notifiedFailedPrChecks = new Set<string>();
 
   const seedApprovalCounts = (environmentId: EnvironmentId) => {
     const summary = readSapBindingsSummary(environmentId);
@@ -356,30 +337,6 @@ export function startSapNotificationsWithAdapter(
         if (fallbackThreadId !== null) {
           targetThread = threads.find((thread) => thread.id === fallbackThreadId);
         }
-      }
-
-      if (parsed.agentSignal && targetThread && targetThread.archivedAt === null) {
-        const actionEvent: SapAgentActionEvent = {
-          kind: "bug_report_decision",
-          reportId: parsed.reportId,
-          status: parsed.status,
-          ...(record.draft.title ? { title: record.draft.title } : {}),
-          ...(parsed.issueIid !== undefined ? { issueIid: parsed.issueIid } : {}),
-          ...(parsed.issueUrl ? { issueUrl: parsed.issueUrl } : {}),
-          ...(parsed.reason ? { reason: parsed.reason } : {}),
-          ...(parsed.error ? { error: parsed.error } : {}),
-          ...(parsed.updatedAt ? { updatedAt: parsed.updatedAt } : {}),
-          agentSignal: parsed.agentSignal,
-          explicit: true,
-        };
-        void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
-          workspaceId: parsed.workspaceId,
-          threadShell: targetThread,
-          ...(adapter.sendTurn
-            ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
-            : {}),
-          allowComposerFallback: false,
-        });
       }
 
       if (event.topic === "sap.bugReport.submitted" && parsed.mode === "auto") {
@@ -540,10 +497,6 @@ export function startSapNotificationsWithAdapter(
         | undefined;
       const reason = asString(event.payload.reason);
 
-      const storeBefore = useSapStore.getState();
-      const previousPr = selectSapPrById(storeBefore, prId);
-      const explicitStateField = asString(event.payload.state);
-
       useSapStore.getState().applyPrEvent({
         prId,
         ...(rawPr ? { pr: rawPr } : {}),
@@ -552,325 +505,14 @@ export function startSapNotificationsWithAdapter(
         ...(nextState ? { state: nextState } : {}),
         ...(reason ? { reason } : {}),
       });
-
-      const resolvedWorkspaceId = workspaceId ?? previousPr?.workspaceId;
-      const worktreePath = rawPr?.worktreePath ?? previousPr?.worktreePath;
-      const targetThreadId = resolveThreadIdForWorkspace(
-        registry,
-        environmentId,
-        resolvedWorkspaceId,
-        worktreePath,
-      );
-      if (targetThreadId === null) return;
-      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
-      const targetThread = threads.find((thread) => thread.id === targetThreadId);
-      if (!targetThread || targetThread.archivedAt !== null) return;
-
-      const sendPrActionToAgent = (actionEvent: SapAgentActionEvent, onRollback?: () => void) => {
-        const renderedText = formatSapAgentActionMessage(actionEvent).trim();
-        if (!renderedText) {
-          onRollback?.();
-          return;
-        }
-        const eventKey = deriveSapAgentActionEventKey(actionEvent, renderedText);
-        const leaseTtlMs =
-          actionEvent.kind === "sap_pr_checks_failed" && actionEvent.commitId?.trim()
-            ? 60 * 60_000
-            : 30_000;
-        const lease = acquireCrossTabCollisionLease(
-          environmentId,
-          targetThread.id,
-          eventKey,
-          leaseTtlMs,
-        );
-        if (!lease.acquired) return;
-        void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
-          ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
-          threadShell: targetThread,
-          ...(adapter.sendTurn
-            ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
-            : {}),
-          allowComposerFallback: false,
-        }).then((result) => {
-          if (
-            result.status === "context_only" &&
-            (result.reason === "dispatch_failed" ||
-              result.reason === "dispatch_error" ||
-              result.reason === "thread_not_ready")
-          ) {
-            releaseCrossTabCollisionLease(lease.storageKey);
-            onRollback?.();
-          }
-        });
-      };
-
-      if (
-        (nextState === "merged" || nextState === "needs_attention" || nextState === "closed") &&
-        ((previousPr !== null && previousPr.state !== nextState) ||
-          (previousPr === null && explicitStateField !== undefined))
-      ) {
-        sendPrActionToAgent({
-          kind: "sap_pr_state_changed",
-          prId,
-          ...(prNumber !== undefined ? { prNumber } : {}),
-          state: nextState,
-          title: rawPr?.title ?? previousPr?.title,
-          transport: rawPr?.resolvedTransport ?? rawPr?.transport ?? previousPr?.resolvedTransport,
-          reason:
-            reason ??
-            rawPr?.reconcileReport?.conflictReason ??
-            rawPr?.lastReconcile?.conflictReason ??
-            rawPr?.mergeJob?.errorMessage,
-          explicit: true,
-        });
-      }
-
-      if (previousPr !== null && rawPr?.checks && rawPr.checks.length > 0) {
-        const checkFailureKey = (check: {
-          readonly id?: string | undefined;
-          readonly kind?: string | undefined;
-          readonly name?: string | undefined;
-        }) =>
-          (asString(check.kind) ?? asString(check.name) ?? asString(check.id) ?? "").toLowerCase();
-        const fallbackCommitId = (pr: SapPullRequest) =>
-          asString(pr.headCommitOid) ??
-          (Array.isArray(pr.commits) ? asString(pr.commits.at(-1)?.oid) : undefined);
-        const prevCommitFallback = fallbackCommitId(previousPr);
-        const nextCommitFallback = fallbackCommitId(rawPr);
-        const prevFailedKeys = new Set(
-          (previousPr.checks ?? [])
-            .filter((c) => c.status === "failure" || c.status === "action-required")
-            .map((c) => {
-              const key = checkFailureKey(c);
-              if (!key) return "";
-              const commitId = asString(c.commitOid) ?? prevCommitFallback ?? "";
-              return `${commitId}\n${key}`;
-            })
-            .filter(Boolean),
-        );
-        const failedByCommit = new Map<
-          string,
-          {
-            readonly commitId: string | undefined;
-            readonly keys: string[];
-            readonly checks: Array<{
-              readonly name: string;
-              readonly summary?: string | undefined;
-            }>;
-          }
-        >();
-        for (const c of rawPr.checks) {
-          if (
-            isLegacyAtcPrCheck(c) ||
-            !(c.required === true || c.blocking === true) ||
-            !(c.status === "failure" || c.status === "action-required")
-          ) {
-            continue;
-          }
-          const checkKey = checkFailureKey(c);
-          if (!checkKey) continue;
-          const commitId = asString(c.commitOid) ?? nextCommitFallback;
-          if (prevFailedKeys.has(`${commitId ?? ""}\n${checkKey}`)) continue;
-          const notifiedKey = `${environmentId}\n${targetThread.id}\n${prId}\n${commitId ?? ""}\n${checkKey}`;
-          if (notifiedFailedPrChecks.has(notifiedKey)) continue;
-          notifiedFailedPrChecks.add(notifiedKey);
-          const groupKey = commitId ?? "";
-          let group = failedByCommit.get(groupKey);
-          if (!group) {
-            group = { commitId, keys: [], checks: [] };
-            failedByCommit.set(groupKey, group);
-          }
-          group.keys.push(notifiedKey);
-          group.checks.push({
-            name: checkKey,
-            summary: c.summary ?? c.description,
-          });
-        }
-        for (const group of failedByCommit.values()) {
-          if (group.checks.length === 0) continue;
-          sendPrActionToAgent(
-            {
-              kind: "sap_pr_checks_failed",
-              prId,
-              ...(prNumber !== undefined ? { prNumber } : {}),
-              ...(group.commitId ? { commitId: group.commitId } : {}),
-              failedChecks: group.checks,
-              explicit: true,
-            },
-            () => {
-              for (const notifiedKey of group.keys) {
-                notifiedFailedPrChecks.delete(notifiedKey);
-              }
-            },
-          );
-        }
-      }
       return;
     }
 
-    if (event.topic === "sap.pr.reviewSubmitted") {
-      const prId = asString(event.payload.prId);
-      const rawReview = event.payload.review;
-      if (!prId || !rawReview || typeof rawReview !== "object" || Array.isArray(rawReview)) {
-        return;
-      }
-      const review = rawReview as SapPrReview;
-      const prNumber = asNumber(event.payload.prNumber);
-      const storedPr =
-        selectSapPrById(useSapStore.getState(), prId) ??
-        (prNumber !== undefined && asString(event.payload.workspaceId)
-          ? selectSapPrByNumber(useSapStore.getState(), prNumber, {
-              workspaceId: asString(event.payload.workspaceId),
-            })
-          : null);
-      const workspaceId = asString(event.payload.workspaceId) ?? storedPr?.workspaceId;
-      const targetThreadId = resolveThreadIdForWorkspace(
-        registry,
-        environmentId,
-        workspaceId,
-        storedPr?.worktreePath,
-      );
-      if (targetThreadId === null) return;
-      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
-      const targetThread = threads.find((thread) => thread.id === targetThreadId);
-      if (!targetThread || targetThread.archivedAt !== null) return;
-
-      const actionEvent: SapAgentActionEvent = {
-        kind: "sap_pr_review_submitted",
-        prId,
-        ...(prNumber !== undefined ? { prNumber } : storedPr ? { prNumber: storedPr.number } : {}),
-        verdict: review.verdict,
-        ...(review.body ? { body: review.body } : {}),
-        ...(review.id ? { reviewId: review.id } : {}),
-        ...(review.comments && review.comments.length > 0
-          ? {
-              inlineComments: review.comments.map((item) => ({
-                path: item.path,
-                line: item.line,
-                body: item.body,
-              })),
-            }
-          : {}),
-        explicit: true,
-      };
-      const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
-      const lease = acquireCrossTabCollisionLease(environmentId, targetThread.id, eventKey, 30_000);
-      if (!lease.acquired) return;
-      void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
-        ...(workspaceId ? { workspaceId } : {}),
-        threadShell: targetThread,
-        ...(adapter.sendTurn
-          ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
-          : {}),
-        allowComposerFallback: false,
-      }).then((result) => {
-        if (
-          result.status === "context_only" &&
-          (result.reason === "dispatch_failed" ||
-            result.reason === "dispatch_error" ||
-            result.reason === "thread_not_ready")
-        ) {
-          releaseCrossTabCollisionLease(lease.storageKey);
-        }
-      });
-      return;
-    }
-
-    if (event.topic === "sap.collision.ownershipChanged") {
-      const transition = event.payload.transition;
-      const severity = event.payload.severity;
-      const reason = event.payload.reason;
-      const workspaceId = asString(event.payload.workspaceId);
-      const objectKey = asString(event.payload.objectKey);
-      const objectType = asString(event.payload.objectType);
-      const objectName = asString(event.payload.objectName);
-      const agentSignal = asString(event.payload.agentSignal);
-      if (
-        (transition !== "claimed" && transition !== "released") ||
-        (severity !== "error" && severity !== "warning" && severity !== "none") ||
-        (reason !== "batch_prepared" && reason !== "published" && reason !== "cancelled") ||
-        !workspaceId ||
-        !objectKey ||
-        !objectType ||
-        !objectName ||
-        !agentSignal
-      ) {
-        return;
-      }
-      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
-      const requestedThreadId = asString(event.payload.targetThreadId);
-      let targetThread = requestedThreadId
-        ? threads.find((thread) => thread.id === requestedThreadId)
-        : undefined;
-      if (!targetThread) {
-        const fallbackThreadId = resolveThreadIdForWorkspace(
-          registry,
-          environmentId,
-          workspaceId,
-          undefined,
-        );
-        if (fallbackThreadId !== null) {
-          targetThread = threads.find((thread) => thread.id === fallbackThreadId);
-        }
-      }
-      if (!targetThread || targetThread.archivedAt !== null) return;
-
-      const methods = Array.isArray(event.payload.methods)
-        ? event.payload.methods.filter(
-            (item): item is string => typeof item === "string" && item.trim().length > 0,
-          )
-        : undefined;
-      const ownerThreadId = asString(event.payload.ownerThreadId);
-      const ownerWorkspaceId = asString(event.payload.ownerWorkspaceId);
-      const ownerWorktreePath = asString(event.payload.ownerWorktreePath);
-      const ownerBatchId = asString(event.payload.ownerBatchId);
-      const ownerDisplayRef = asString(event.payload.ownerDisplayRef);
-      const ownerBranch = asString(event.payload.ownerBranch);
-      const ownerName = asString(event.payload.ownerName);
-      const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
-      const environment = normalizeSapLandscapeEnv(binding?.environmentTone ?? binding?.systemId);
-
-      const actionEvent: SapAgentActionEvent = {
-        kind: "worktree_collision_ownership",
-        transition,
-        severity,
-        reason,
-        objectKey,
-        objectType,
-        objectName,
-        ...(methods && methods.length > 0 ? { methods } : {}),
-        ...(ownerThreadId ? { ownerThreadId } : {}),
-        ...(ownerWorkspaceId ? { ownerWorkspaceId } : {}),
-        ...(ownerWorktreePath ? { ownerWorktreePath } : {}),
-        ...(ownerBatchId ? { ownerBatchId } : {}),
-        ...(ownerDisplayRef ? { ownerDisplayRef } : {}),
-        ...(ownerBranch ? { ownerBranch } : {}),
-        ...(ownerName ? { ownerName } : {}),
-        agentSignal,
-        ...(environment ? { environment } : {}),
-        explicit: true,
-      };
-      const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
-      const lease = acquireCrossTabCollisionLease(environmentId, targetThread.id, eventKey);
-      if (!lease.acquired) return;
-
-      void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
-        workspaceId,
-        threadShell: targetThread,
-        ...(adapter.sendTurn
-          ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
-          : {}),
-        allowComposerFallback: false,
-      }).then((result) => {
-        if (
-          result.status === "context_only" &&
-          (result.reason === "dispatch_failed" ||
-            result.reason === "dispatch_error" ||
-            result.reason === "thread_not_ready")
-        ) {
-          releaseCrossTabCollisionLease(lease.storageKey);
-        }
-      });
+    if (
+      event.topic === "sap.pr.reviewSubmitted" ||
+      event.topic === "sap.collision.ownershipChanged"
+    ) {
+      // Agent wakes for background SAP WS events are owned exclusively by the server reactor.
       return;
     }
 
