@@ -61,3 +61,12 @@ export {
   summarizePrChecks,
   visiblePrChecks,
 } from "./sapPrFormatting";
+export {
+  isSapTestClassPath,
+  parseSapDiffObjectLabel,
+  stripGitDiffPrefix,
+  type ParsedSapDiffObjectLabel,
+  type SapDiffClassPart,
+  type SapDiffFileLabel,
+  type SapDiffObjectLabel,
+} from "./sapDiffObjectLabel";

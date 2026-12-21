@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyChangedFile } from "./changedFileKind.ts";
+import { classifyChangedFile, isTestChangedFile } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
+    ["src/zcl_demo.clas.testclasses.abap", "tests"],
+    ["src/ZCL_DEMO.CLAS.TESTCLASSES.ABAP", "tests"],
+    ["src/zcl_demo.clas.abap", "code"],
+    ["src/zcl_demo.clas.locals_def.abap", "code"],
     ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
     ["go.work.sum", "generated"],
     ["MODULE.bazel.lock", "generated"],
@@ -40,5 +44,12 @@ describe("classifyChangedFile", () => {
     ["bin/readme-tool", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
+  });
+});
+
+describe("isTestChangedFile", () => {
+  it("treats abapGit testclasses as test files", () => {
+    expect(isTestChangedFile("src/zcl_demo.clas.testclasses.abap")).toBe(true);
+    expect(isTestChangedFile("src/zcl_demo.clas.abap")).toBe(false);
   });
 });
