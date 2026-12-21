@@ -1137,11 +1137,13 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
       expect(fetchPrs).toHaveBeenCalledTimes(2);
       expect(fetchJobs).toHaveBeenCalledTimes(2);
 
-      // Review submitted -> delivered via Zero Human Proxying once (duplicate deduped by lease)
+      // Review submitted -> ignored on client (server SapPrAgentWakeReactor owns wakes; form owns toast)
+      toastAddMock.mockClear();
       const reviewPayload = {
         prId: "pr-zhip-7",
         prNumber: 7,
         workspaceId: "ws-pr-1",
+        ownerThreadId: targetThreadId,
         review: {
           id: "rev-1",
           verdict: "request-changes",
@@ -1161,6 +1163,7 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
         timestamp: 4,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(toastAddMock).not.toHaveBeenCalled();
 
       // State transition open -> merged updates store without injecting chat turn from browser
       ws.emit({

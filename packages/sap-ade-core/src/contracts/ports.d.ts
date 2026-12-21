@@ -3422,9 +3422,12 @@ export interface SapPrReviewSubmittedEvent {
   readonly prId: string;
   readonly prNumber?: number;
   readonly workspaceId?: string;
+  readonly ownerThreadId?: string;
   readonly decision?: SapPrReviewDecision;
   readonly verdict?: SapPrReviewVerdict | string;
   readonly review?: SapPrReview;
+  readonly inlineComments?: readonly SapPrReviewInlineInput[];
+  readonly threads?: readonly SapPrThread[];
   readonly agentSignal?: Readonly<Record<string, unknown>>;
 }
 

@@ -3,6 +3,7 @@ import type {
   EnvironmentId,
   PullRequestDetail,
   PullRequestRef,
+  PullRequestReviewVerdict,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -40,6 +41,7 @@ import type { ThreadPr } from "../components/ThreadStatusIndicators";
 import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "../components/chat/rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
+import { toastManager } from "../components/ui/toast";
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { cn } from "../lib/utils";
 import type { PullRequestDetailTab } from "../rightPanelStore";
@@ -1005,4 +1007,191 @@ export function threadRow(
   onActed?: () => void,
 ): ReactNode {
   return renderSapThreadPrRow({ environmentId, pr, number, reference, detail, onOpen, onActed });
+}
+
+const ruPluralRules = new Intl.PluralRules("ru");
+
+function formatRemarkPlural(count: number): {
+  readonly noun: string;
+  readonly deliveredVerb: string;
+} {
+  const category = ruPluralRules.select(count);
+  if (category === "one") {
+    return { noun: "замечание", deliveredVerb: "передано" };
+  }
+  if (category === "few") {
+    return { noun: "замечания", deliveredVerb: "переданы" };
+  }
+  return { noun: "замечаний", deliveredVerb: "переданы" };
+}
+
+export function hasSapPrOwnerThread(
+  pr: Pick<SapPullRequest, "ownerThreadId"> | null | undefined,
+): boolean {
+  return typeof pr?.ownerThreadId === "string" && pr.ownerThreadId.trim().length > 0;
+}
+
+export function buildSapPrReviewToast(input: {
+  readonly verdict: PullRequestReviewVerdict;
+  readonly hasOwnerThread: boolean;
+  readonly inlineCount: number;
+}): {
+  readonly title: string;
+  readonly description?: string | undefined;
+  readonly showDiscussionsAction: boolean;
+} {
+  const count = Math.max(0, Math.floor(input.inlineCount));
+  if (input.verdict === "approve") {
+    if (count > 0) {
+      const { noun } = formatRemarkPlural(count);
+      return {
+        title: "Ревью одобрено",
+        description: `Добавлено ${count} ${noun}`,
+        showDiscussionsAction: false,
+      };
+    }
+    return {
+      title: "Ревью одобрено",
+      showDiscussionsAction: false,
+    };
+  }
+
+  const title =
+    input.verdict === "request-changes"
+      ? "Запрошены изменения"
+      : input.hasOwnerThread
+        ? "Ревью отправлено"
+        : "Ревью сохранено в PR";
+
+  if (input.hasOwnerThread) {
+    if (count > 0) {
+      const { noun, deliveredVerb } = formatRemarkPlural(count);
+      return {
+        title,
+        description: `Создано ${count} ${noun}, ${deliveredVerb} агенту в тред`,
+        showDiscussionsAction: true,
+      };
+    }
+    return {
+      title,
+      description: "Комментарий передан агенту в тред",
+      showDiscussionsAction: true,
+    };
+  }
+
+  if (count > 0) {
+    const { noun } = formatRemarkPlural(count);
+    return {
+      title,
+      description: `Создано ${count} ${noun} (связанный тред агента не найден)`,
+      showDiscussionsAction: true,
+    };
+  }
+  return {
+    title,
+    description: "Комментарий добавлен в PR",
+    showDiscussionsAction: true,
+  };
+}
+
+export function ReviewHint({
+  provider,
+  reference,
+  verdict,
+}: {
+  readonly provider?: string | null | undefined;
+  readonly reference: Pick<PullRequestRef, "repository" | "number">;
+  readonly verdict?: PullRequestReviewVerdict | undefined;
+}): ReactNode {
+  const isSap = isSapPrProvider(provider);
+  const pr = useSapStore((state) =>
+    isSap
+      ? selectSapPrByNumber(state, reference.number, { repository: reference.repository })
+      : null,
+  );
+  if (!isSap || (verdict !== "comment" && verdict !== "request-changes")) {
+    return null;
+  }
+  return (
+    <p className="mt-2 text-xs text-muted-foreground" data-slot="sap-pr-review-hint">
+      {hasSapPrOwnerThread(pr)
+        ? "Замечания автоматически уйдут агенту в связанный тред."
+        : "Ревью сохранится в PR. Связанного треда агента нет."}
+    </p>
+  );
+}
+
+export function revealDiscussions(
+  selectTab: (tab: PullRequestDetailTab) => void,
+  getSummaryScroller: () => HTMLElement | null | undefined,
+): void {
+  selectTab("summary");
+  const tryScroll = (attemptsLeft: number) => {
+    const scroller = getSummaryScroller();
+    if (!scroller) {
+      if (attemptsLeft > 0) {
+        requestAnimationFrame(() => tryScroll(attemptsLeft - 1));
+      }
+      return;
+    }
+    const sections = scroller.querySelectorAll<HTMLElement>("[data-pull-request-summary-section]");
+    let commentsSection: HTMLElement | null = null;
+    for (const section of sections) {
+      if (
+        section.getAttribute("data-pull-request-summary-section") === "" &&
+        section.querySelector("[data-pr-description]") === null
+      ) {
+        commentsSection = section;
+      }
+    }
+    if (!commentsSection) {
+      if (attemptsLeft > 0) {
+        requestAnimationFrame(() => tryScroll(attemptsLeft - 1));
+      }
+      return;
+    }
+    const headerTrigger = commentsSection.firstElementChild?.querySelector<HTMLButtonElement>(
+      'button[data-slot="collapsible-trigger"][aria-expanded="false"]',
+    );
+    headerTrigger?.click();
+    if (typeof commentsSection.scrollIntoView === "function") {
+      commentsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+  requestAnimationFrame(() => tryScroll(5));
+}
+
+export function showReviewSubmittedToast(input: {
+  readonly provider?: string | null | undefined;
+  readonly reference: Pick<PullRequestRef, "repository" | "number">;
+  readonly verdict: PullRequestReviewVerdict;
+  readonly inlineCount: number;
+  readonly onRevealDiscussions?: (() => void) | undefined;
+}): boolean {
+  if (!isSapPrProvider(input.provider)) return false;
+  const pr = selectSapPrByNumber(useSapStore.getState(), input.reference.number, {
+    repository: input.reference.repository,
+  });
+  const toast = buildSapPrReviewToast({
+    verdict: input.verdict,
+    hasOwnerThread: hasSapPrOwnerThread(pr),
+    inlineCount: input.inlineCount,
+  });
+  const toastId = toastManager.add({
+    type: "success",
+    title: toast.title,
+    ...(toast.description === undefined ? {} : { description: toast.description }),
+    ...(toast.showDiscussionsAction && input.onRevealDiscussions
+      ? {
+          actionProps: {
+            children: "К обсуждениям",
+            onClick: () => {
+              toastManager.close(toastId);
+              input.onRevealDiscussions?.();
+            },
+          },
+        }
+      : {}),
+  });
+  return true;
 }

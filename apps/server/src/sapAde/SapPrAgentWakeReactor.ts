@@ -27,29 +27,38 @@ export interface SapPrWakePrLike {
   readonly workspaceId?: string | undefined;
   readonly worktreePath?: string | undefined;
   readonly branch?: string | undefined;
+  readonly ownerThreadId?: string | undefined;
   readonly headCommitOid?: string | undefined;
   readonly updatedAt?: string | undefined;
   readonly resolvedTransport?: string | undefined;
   readonly transport?: string | undefined;
   readonly commits?: ReadonlyArray<{ readonly oid?: string | undefined }> | undefined;
   readonly checks?: ReadonlyArray<SapPrWakePrCheckLike> | undefined;
+  readonly comments?:
+    | ReadonlyArray<{
+        readonly id?: string | undefined;
+        readonly kind?: string | undefined;
+      }>
+    | undefined;
   readonly reconcileReport?: { readonly conflictReason?: string | undefined } | undefined;
   readonly lastReconcile?: { readonly conflictReason?: string | undefined } | undefined;
   readonly mergeJob?: { readonly errorMessage?: string | undefined } | undefined;
 }
 
+export interface SapPrWakeInlineCommentLike {
+  readonly path?: string | undefined;
+  readonly line?: number | undefined;
+  readonly body?: string | undefined;
+}
+
 export interface SapPrWakeReviewLike {
   readonly id?: string | undefined;
   readonly verdict?: string | undefined;
+  readonly decision?: string | undefined;
   readonly body?: string | undefined;
+  readonly ownerThreadId?: string | undefined;
   readonly createdAt?: string | undefined;
-  readonly comments?:
-    | ReadonlyArray<{
-        readonly path?: string | undefined;
-        readonly line?: number | undefined;
-        readonly body?: string | undefined;
-      }>
-    | undefined;
+  readonly comments?: ReadonlyArray<SapPrWakeInlineCommentLike> | undefined;
 }
 
 export interface SapPrAgentWakeReactorDeps {
@@ -177,29 +186,120 @@ function formatChecksFailedMessage(input: {
   return `Не пройдены обязательные проверки ${ref}: ${items}.`;
 }
 
+function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+function normalizeReviewVerdict(
+  rawVerdict: string | undefined,
+  rawDecision: string | undefined,
+): "approve" | "request-changes" | "comment" | null {
+  const verdict = rawVerdict?.toLowerCase();
+  if (verdict === "approve" || verdict === "approved") return "approve";
+  if (
+    verdict === "request-changes" ||
+    verdict === "changes-requested" ||
+    verdict === "changes_requested"
+  ) {
+    return "request-changes";
+  }
+  if (verdict === "comment" || verdict === "commented") return "comment";
+
+  const decision = rawDecision?.toLowerCase();
+  if (decision === "approved" || decision === "approve") return "approve";
+  if (
+    decision === "changes-requested" ||
+    decision === "changes_requested" ||
+    decision === "request-changes"
+  ) {
+    return "request-changes";
+  }
+  if (
+    decision === "commented" ||
+    decision === "comment" ||
+    decision === "review-required" ||
+    decision === "review_required"
+  ) {
+    return "comment";
+  }
+  return null;
+}
+
+function collectInlineComments(sources: ReadonlyArray<unknown>): ReadonlyArray<{
+  readonly path: string;
+  readonly line?: number | undefined;
+  readonly body: string;
+}> {
+  const seen = new Set<string>();
+  const collected: Array<{
+    readonly path: string;
+    readonly line?: number | undefined;
+    readonly body: string;
+  }> = [];
+
+  const pushComment = (path: string, line: number | undefined, body: string) => {
+    const key = `${path}\0${line ?? ""}\0${body}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    collected.push({ path, ...(line !== undefined ? { line } : {}), body });
+  };
+
+  for (const source of sources) {
+    if (!Array.isArray(source)) continue;
+    for (const entry of source) {
+      const record = asRecord(entry);
+      if (!record) continue;
+      const path = asString(record.path) ?? "";
+      const line = asNumber(record.line);
+      const directBody = asString(record.body);
+      if (directBody) {
+        pushComment(path, line, directBody);
+      }
+      if (Array.isArray(record.comments)) {
+        for (const nested of record.comments) {
+          const nestedRecord = asRecord(nested);
+          if (!nestedRecord) continue;
+          const nestedBody = asString(nestedRecord.body);
+          if (!nestedBody) continue;
+          pushComment(
+            asString(nestedRecord.path) ?? path,
+            asNumber(nestedRecord.line) ?? line,
+            nestedBody,
+          );
+        }
+      }
+    }
+  }
+
+  return collected;
+}
+
 function formatReviewSubmittedMessage(input: {
   readonly prId: string;
   readonly prNumber?: number | undefined;
-  readonly review: SapPrWakeReviewLike;
+  readonly verdict: "comment" | "request-changes";
+  readonly body?: string | undefined;
+  readonly inlineComments: ReadonlyArray<{
+    readonly path: string;
+    readonly line?: number | undefined;
+    readonly body: string;
+  }>;
 }): string {
   const ref = prRefLabel(input.prId, input.prNumber);
-  const verdict = input.review.verdict;
   const verdictText =
-    verdict === "approve"
-      ? "одобрено"
-      : verdict === "request-changes"
-        ? "запрошены правки"
-        : "оставлен комментарий";
+    input.verdict === "request-changes" ? "запрошены правки" : "оставлен комментарий";
   const lines: string[] = [`Ревью ${ref}: ${verdictText}.`];
-  const body = asString(input.review.body);
+  const body = asString(input.body);
   if (body) lines.push(body);
-  if (Array.isArray(input.review.comments)) {
-    for (const comment of input.review.comments) {
-      const commentBody = asString(comment.body);
-      if (!commentBody) continue;
-      const path = asString(comment.path) ?? "";
-      const line = typeof comment.line === "number" ? comment.line : 0;
-      lines.push(`- ${path}:${line}: ${commentBody}`);
+  for (const comment of input.inlineComments) {
+    if (comment.path && comment.line !== undefined) {
+      lines.push(`- ${comment.path}:${comment.line}: ${comment.body}`);
+    } else if (comment.path) {
+      lines.push(`- ${comment.path}: ${comment.body}`);
+    } else {
+      lines.push(`- ${comment.body}`);
     }
   }
   return lines.join("\n");
@@ -229,6 +329,7 @@ export function createSapPrAgentWakeReactor(
   let disposed = false;
 
   const resolveTargetThreadId = Effect.fnUntraced(function* (input: {
+    readonly ownerThreadId?: string | undefined;
     readonly prNumber?: number | undefined;
     readonly worktreePath?: string | undefined;
     readonly branch?: string | undefined;
@@ -240,6 +341,10 @@ export function createSapPrAgentWakeReactor(
     const activeThreads = snapshot.threads.filter(
       (candidate) => candidate.deletedAt === null && candidate.archivedAt === null,
     );
+    if (input.ownerThreadId) {
+      const byOwner = activeThreads.find((candidate) => candidate.id === input.ownerThreadId);
+      return byOwner !== undefined ? byOwner.id : null;
+    }
     if (input.worktreePath) {
       const expected = deps.canonicalizePath(input.worktreePath);
       const byPath = activeThreads.find(
@@ -323,6 +428,15 @@ export function createSapPrAgentWakeReactor(
         );
       }
     }
+    if (Array.isArray(pr.comments)) {
+      for (const comment of pr.comments) {
+        if (comment.kind !== "review") continue;
+        const reviewId = asString(comment.id);
+        if (reviewId) {
+          addBoundedSet(seenReviewKeys, `${pr.id}\nreview\n${reviewId}`, MAX_SEEN_KEYS);
+        }
+      }
+    }
   };
 
   const handlePrChanged = Effect.fnUntraced(function* (payload: Readonly<Record<string, unknown>>) {
@@ -346,7 +460,12 @@ export function createSapPrAgentWakeReactor(
       setBoundedMap(lastStateByPrId, prId, nextState, MAX_TRACKED_PRS);
     }
 
-    const threadId = yield* resolveTargetThreadId({ prNumber, worktreePath, branch });
+    const threadId = yield* resolveTargetThreadId({
+      ownerThreadId: asString(rawPr?.ownerThreadId) ?? asString(prevMeta?.ownerThreadId),
+      prNumber,
+      worktreePath,
+      branch,
+    });
     if (threadId === null || disposed) return;
 
     // Only emit state_changed on a real transition relative to a previously known server snapshot.
@@ -430,30 +549,76 @@ export function createSapPrAgentWakeReactor(
   const handleReviewSubmitted = Effect.fnUntraced(function* (
     payload: Readonly<Record<string, unknown>>,
   ) {
-    const prId = asString(payload.prId);
-    const rawReview = payload.review;
-    if (!prId || !rawReview || typeof rawReview !== "object" || Array.isArray(rawReview)) {
-      return;
-    }
-    const review = rawReview as SapPrWakeReviewLike;
+    const rawPr = extractPrFromPayload(payload);
+    const prId = asString(payload.prId) ?? rawPr?.id;
+    if (!prId) return;
+    const rawReview = asRecord(payload.review) as SapPrWakeReviewLike | undefined;
+    const agentSignal = asRecord(payload.agentSignal);
+
+    const verdict = normalizeReviewVerdict(
+      asString(rawReview?.verdict) ?? asString(payload.verdict) ?? asString(agentSignal?.verdict),
+      asString(rawReview?.decision) ??
+        asString(payload.decision) ??
+        asString(agentSignal?.decision),
+    );
+    if (verdict !== "comment" && verdict !== "request-changes") return;
+
     const prevMeta = lastPrMetaByPrId.get(prId);
-    const prNumber = asNumber(payload.prNumber) ?? prevMeta?.number;
+    const prNumber = asNumber(payload.prNumber) ?? rawPr?.number ?? prevMeta?.number;
+    const ownerThreadId =
+      asString(payload.ownerThreadId) ??
+      asString(agentSignal?.ownerThreadId) ??
+      asString(agentSignal?.threadId) ??
+      asString(rawReview?.ownerThreadId) ??
+      asString(rawPr?.ownerThreadId) ??
+      asString(prevMeta?.ownerThreadId);
     const threadId = yield* resolveTargetThreadId({
+      ownerThreadId,
       prNumber,
-      worktreePath: asString(prevMeta?.worktreePath),
-      branch: asString(prevMeta?.branch),
+      worktreePath: asString(rawPr?.worktreePath) ?? asString(prevMeta?.worktreePath),
+      branch: asString(rawPr?.branch) ?? asString(prevMeta?.branch),
     });
     if (threadId === null || disposed) return;
 
-    const reviewId =
-      asString(review.id) ??
-      `${asString(review.verdict) ?? "comment"}:${asString(review.createdAt) ?? ""}`;
-    const reviewKey = `${threadId}\n${prId}\nreview\n${reviewId}`;
-    if (seenReviewKeys.has(reviewKey)) return;
-    addBoundedSet(seenReviewKeys, reviewKey, MAX_SEEN_KEYS);
+    const summaryBody =
+      asString(rawReview?.body) ??
+      asString(payload.body) ??
+      asString(agentSignal?.summary) ??
+      asString(agentSignal?.body);
+    const inlineComments = collectInlineComments([
+      rawReview?.comments,
+      payload.inlineComments,
+      payload.comments,
+      payload.threads,
+      payload.reviewThreads,
+      agentSignal?.inlineComments,
+      agentSignal?.comments,
+    ]);
 
-    const text = formatReviewSubmittedMessage({ prId, prNumber, review });
-    yield* dispatchWake({ threadId, key: reviewKey, text });
+    const explicitReviewId =
+      asString(rawReview?.id) ??
+      asString(payload.reviewId) ??
+      asString(agentSignal?.reviewId) ??
+      asString(agentSignal?.id);
+    const createdAt = asString(rawReview?.createdAt) ?? asString(payload.createdAt) ?? "";
+    const contentSignature = `${summaryBody ?? ""}\n${inlineComments
+      .map((c) => `${c.path}:${c.line ?? ""}:${c.body}`)
+      .join("\n")}`;
+    const reviewId = explicitReviewId ?? `${verdict}:${createdAt}:${stableHash(contentSignature)}`;
+    const prReviewKey = `${prId}\nreview\n${reviewId}`;
+    const threadReviewKey = `${threadId}\n${prReviewKey}`;
+    if (seenReviewKeys.has(prReviewKey) || seenReviewKeys.has(threadReviewKey)) return;
+    addBoundedSet(seenReviewKeys, prReviewKey, MAX_SEEN_KEYS);
+    addBoundedSet(seenReviewKeys, threadReviewKey, MAX_SEEN_KEYS);
+
+    const text = formatReviewSubmittedMessage({
+      prId,
+      prNumber,
+      verdict,
+      body: summaryBody,
+      inlineComments,
+    });
+    yield* dispatchWake({ threadId, key: threadReviewKey, text });
   });
 
   const handleEvent = Effect.fn("SapPrAgentWakeReactor.handleEvent")(function* (

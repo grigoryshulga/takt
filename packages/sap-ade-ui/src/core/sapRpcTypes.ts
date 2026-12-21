@@ -4302,6 +4302,7 @@ export interface SapPullRequest {
   readonly worktreePath?: string | undefined;
   readonly branch?: string | undefined;
   readonly profileId: string;
+  readonly ownerThreadId?: string | undefined;
   readonly baseEnv: SapPrBaseEnv;
   readonly title: string;
   readonly body?: string | undefined;
@@ -4713,7 +4714,13 @@ export interface SapPrReviewSubmittedEvent {
   readonly prId: string;
   readonly prNumber?: number | undefined;
   readonly workspaceId?: string | undefined;
-  readonly review: SapPrReview;
+  readonly ownerThreadId?: string | undefined;
+  readonly decision?: string | undefined;
+  readonly verdict?: string | undefined;
+  readonly review?: SapPrReview | undefined;
+  readonly inlineComments?: readonly SapPrReviewInlineInput[] | undefined;
+  readonly threads?: readonly SapPrThread[] | undefined;
+  readonly agentSignal?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export type SapThreadBindingSource = "auto" | "manual";
