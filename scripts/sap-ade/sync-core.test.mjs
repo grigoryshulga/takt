@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
-import { buildGithubSidecarReleaseCommands } from "./sync-core.mjs";
+import { buildGithubSidecarReleaseCommands, syncGeneratedSkills } from "./sync-core.mjs";
 
 const SCRIPT_PATH = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -777,5 +777,91 @@ NodeTest.test(
     });
     NodeAssert.equal(reused.length, 1);
     NodeAssert.equal(reused[0][1], "upload");
+  },
+);
+
+NodeTest.test(
+  "syncGeneratedSkills forwards --check, reports drift, and tracks regenerated files",
+  () => {
+    const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-gen-skills-"));
+    try {
+      const adapterSrc = NodePath.join(tmp, "packages", "sap-ade-t3-adapter", "src");
+      const scriptsDir = NodePath.join(tmp, "packages", "sap-ade-t3-adapter", "scripts");
+      NodeFS.mkdirSync(adapterSrc, { recursive: true });
+      NodeFS.mkdirSync(scriptsDir, { recursive: true });
+
+      const worktreeFile = NodePath.join(adapterSrc, "taktWorktreeSkill.generated.ts");
+      const abapFile = NodePath.join(adapterSrc, "taktAbapCodingSkill.generated.ts");
+      NodeFS.writeFileSync(worktreeFile, "// worktree v1\n", "utf8");
+      NodeFS.writeFileSync(abapFile, "// abap v1\n", "utf8");
+
+      const fakeScript = NodePath.join(scriptsDir, "sync-skills.mjs");
+      NodeFS.writeFileSync(
+        fakeScript,
+        `import * as fs from "node:fs";
+const target = ${JSON.stringify(abapFile)};
+const expected = "// abap v2\\n";
+if (process.argv.includes("--check")) {
+  if (fs.readFileSync(target, "utf8") !== expected) {
+    console.error("taktAbapCodingSkill.generated.ts is out of sync.");
+    process.exit(1);
+  }
+  console.log("Managed skills are in sync.");
+} else {
+  fs.writeFileSync(target, expected, "utf8");
+  console.log("Generated taktAbapCodingSkill.generated.ts.");
+}
+`,
+        "utf8",
+      );
+
+      const generatedPaths = [worktreeFile, abapFile];
+      const checkBefore = syncGeneratedSkills({
+        checkOnly: true,
+        scriptPath: fakeScript,
+        cwd: tmp,
+        generatedPaths,
+      });
+      NodeAssert.equal(checkBefore.ran, true);
+      NodeAssert.equal(checkBefore.ok, false);
+      NodeAssert.deepEqual(checkBefore.changed, [
+        "packages/sap-ade-t3-adapter/src/taktAbapCodingSkill.generated.ts",
+      ]);
+
+      const syncWrite = syncGeneratedSkills({
+        checkOnly: false,
+        scriptPath: fakeScript,
+        cwd: tmp,
+        generatedPaths,
+      });
+      NodeAssert.equal(syncWrite.ran, true);
+      NodeAssert.equal(syncWrite.ok, true);
+      NodeAssert.deepEqual(syncWrite.changed, [
+        "packages/sap-ade-t3-adapter/src/taktAbapCodingSkill.generated.ts",
+      ]);
+      NodeAssert.equal(NodeFS.readFileSync(abapFile, "utf8"), "// abap v2\n");
+
+      const checkAfter = syncGeneratedSkills({
+        checkOnly: true,
+        scriptPath: fakeScript,
+        cwd: tmp,
+        generatedPaths,
+      });
+      NodeAssert.equal(checkAfter.ran, true);
+      NodeAssert.equal(checkAfter.ok, true);
+      NodeAssert.deepEqual(checkAfter.changed, []);
+
+      const syncNoop = syncGeneratedSkills({
+        checkOnly: false,
+        scriptPath: fakeScript,
+        cwd: tmp,
+        generatedPaths,
+      });
+      NodeAssert.equal(syncNoop.ran, true);
+      NodeAssert.equal(syncNoop.ok, true);
+      NodeAssert.deepEqual(syncNoop.changed, []);
+    } finally {
+      NodeFS.rmSync(tmp, { recursive: true, force: true });
+    }
   },
 );
