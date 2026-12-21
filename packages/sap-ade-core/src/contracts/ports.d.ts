@@ -2781,11 +2781,22 @@ export type SapPrCommentRecord = SapPrComment;
 export interface SapPrReview {
   readonly id?: string;
   readonly verdict: SapPrReviewVerdict;
+  readonly decision?: SapPrReviewDecision | string;
   readonly body?: string;
   readonly author?: SapPrActor;
   readonly commitOid?: string;
+  readonly headCommitOid?: string;
   readonly createdAt?: string;
   readonly comments?: readonly SapPrReviewInlineInput[];
+}
+
+/** Inline comment summary emitted with `"sap.pr.reviewSubmitted"`. */
+export interface SapPrReviewInlineComment {
+  readonly threadId: string;
+  readonly path: string;
+  readonly line: number;
+  readonly side: SapPrReviewSide;
+  readonly body: string;
 }
 
 /** Inline review thread on an SAP Pull Request diff. */
@@ -2961,6 +2972,7 @@ export interface SapPullRequest {
   readonly reconcileReport?: SapPrReconcileReport;
   readonly postAtc?: SapPrPostAtcResult;
   readonly blockedByPostAtc?: SapPrPostAtcBlocker;
+  readonly reasons?: SapPrReasons;
   readonly stack?: SapPrStackInfo;
   readonly author?: SapPrActor | null;
   readonly mergedBy?: SapPrActor | null;
@@ -3273,6 +3285,7 @@ export interface SapPrSubmitReviewParams extends SapPrGetParams {
 export interface SapPrSubmitReviewResult {
   readonly review?: SapPrReview | Readonly<Record<string, unknown>>;
   readonly reviewDecision?: SapPrReviewDecision;
+  readonly inlineComments?: readonly SapPrReviewInlineComment[];
   readonly threads?: readonly SapPrThread[];
   readonly pr?: SapPullRequest;
   readonly pullRequest?: SapPullRequest;
@@ -3366,6 +3379,31 @@ export interface SapPrResumeMergeResult {
   readonly pullRequest?: SapPullRequest;
 }
 
+/** Derived status flags exposed on an SAP Pull Request wire record. */
+export interface SapPrReasons {
+  readonly stale: boolean;
+  readonly conflict?: boolean;
+  readonly foreignLock?: boolean;
+  readonly lockedByOtherTransport?: boolean;
+  readonly blockedReason?: "stale_source" | "conflict" | "foreign_lock" | (string & {});
+  readonly foreignTransport?: string;
+  readonly conflictingObjects?: readonly string[];
+}
+
+/** Input parameters for `sap.pr.syncBaseline`. */
+export interface SapPrSyncBaselineParams extends SapPrGetParams {
+  readonly workspaceRoot?: string;
+}
+
+/** Response contract for `sap.pr.syncBaseline`. */
+export interface SapPrSyncBaselineResult {
+  readonly pr: SapPullRequest;
+  readonly pullRequest?: SapPullRequest;
+  readonly syncedObjects: readonly string[];
+  readonly updatedSteps: number;
+  readonly checksJobId?: string;
+}
+
 /** Input parameters for human-only `sap.pr.acceptSapState` (ADR-0003). */
 export interface SapPrAcceptSapStateParams extends SapPrGetParams {
   readonly reason?: string;
@@ -3426,7 +3464,7 @@ export interface SapPrReviewSubmittedEvent {
   readonly decision?: SapPrReviewDecision;
   readonly verdict?: SapPrReviewVerdict | string;
   readonly review?: SapPrReview;
-  readonly inlineComments?: readonly SapPrReviewInlineInput[];
+  readonly inlineComments?: readonly SapPrReviewInlineComment[];
   readonly threads?: readonly SapPrThread[];
   readonly agentSignal?: Readonly<Record<string, unknown>>;
 }
