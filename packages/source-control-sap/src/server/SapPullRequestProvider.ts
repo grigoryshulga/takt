@@ -446,15 +446,44 @@ function parseDiffFilePaths(
   const files: Array<{ readonly oldPath: string; readonly newPath: string }> = [];
   const seen = new Set<string>();
   const lines = patch.split(/\r?\n/u);
+  let remainingOld = 0;
+  let remainingNew = 0;
   let inHunk = false;
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!;
-    if (line.startsWith("@@")) {
-      inHunk = true;
+    if (inHunk) {
+      if (line.startsWith("\\")) {
+        continue;
+      }
+      if (line.startsWith(" ")) {
+        remainingOld = Math.max(0, remainingOld - 1);
+        remainingNew = Math.max(0, remainingNew - 1);
+      } else if (line.startsWith("-")) {
+        remainingOld = Math.max(0, remainingOld - 1);
+      } else if (line.startsWith("+")) {
+        remainingNew = Math.max(0, remainingNew - 1);
+      } else {
+        inHunk = false;
+        remainingOld = 0;
+        remainingNew = 0;
+      }
+      if (inHunk) {
+        if (remainingOld === 0 && remainingNew === 0) {
+          inHunk = false;
+        }
+        continue;
+      }
+    }
+
+    const hunkMatch = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u.exec(line);
+    if (hunkMatch !== null) {
+      remainingOld = hunkMatch[1] === undefined ? 1 : Number(hunkMatch[1]);
+      remainingNew = hunkMatch[2] === undefined ? 1 : Number(hunkMatch[2]);
+      inHunk = remainingOld > 0 || remainingNew > 0;
       continue;
     }
-    if (inHunk) continue;
+
     if (
       line.startsWith("--- ") &&
       index + 1 < lines.length &&
@@ -473,6 +502,7 @@ function parseDiffFilePaths(
           files.push({ oldPath: resolvedOld, newPath: resolvedNew });
         }
       }
+      index += 1;
     }
   }
 

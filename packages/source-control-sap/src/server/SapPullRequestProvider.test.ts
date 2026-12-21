@@ -414,6 +414,47 @@ describe("SapPullRequestProvider", () => {
     }),
   );
 
+  it.effect(
+    "parses all files in multi-file unified diff without diff --git headers across hunks",
+    () =>
+      Effect.gen(function* () {
+        const record = makeRecord({ id: "pr-1", number: 1 });
+        const { bridge } = makeStubBridge([record]);
+        const multiFileBridge = {
+          ...bridge,
+          getDiff: vi.fn(async () => ({
+            patch: [
+              "--- a/src/zcl_first.clas.abap",
+              "+++ b/src/zcl_first.clas.abap",
+              "@@ -1,3 +1,3 @@",
+              " line 1",
+              "--- fake header inside hunk",
+              "+++ also inside hunk",
+              "-line 2",
+              "+line 2 updated",
+              "\\ No newline at end of file",
+              "--- a/src/zcl_second.clas.abap",
+              "+++ b/src/zcl_second.clas.abap",
+              "@@ -1 +1 @@",
+              "-old value",
+              "+new value",
+              "",
+            ].join("\n"),
+            truncated: false,
+            nextCursor: null,
+            files: [],
+          })),
+        };
+        const provider = makeSapPullRequestProvider({ getBridge: () => multiFileBridge });
+
+        const result = yield* provider.getDiffFilePaths!({ ...BASE_REF, number: 1 });
+        expect(result.files).toEqual([
+          { oldPath: "src/zcl_first.clas.abap", newPath: "src/zcl_first.clas.abap" },
+          { oldPath: "src/zcl_second.clas.abap", newPath: "src/zcl_second.clas.abap" },
+        ]);
+      }),
+  );
+
   it.effect("preserves binary and truncated file error details in mapBridgeError", () =>
     Effect.gen(function* () {
       const record = makeRecord({ id: "pr-1", number: 1 });
