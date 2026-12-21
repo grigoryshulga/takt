@@ -59,22 +59,34 @@ beforeAll(async () => {
     setNotificationBadge: setBadgeMock,
   }));
 
-  ({ useSapBugReportStore } = await import("@sap-ade/ui/bug-report-store"));
-  ({ useSapStore } = await import("@sap-ade/ui/store"));
-  ({ useComposerDraftStore } = await import("../composerDraftStore"));
-  ({ useRightPanelStore } = await import("../rightPanelStore"));
-  ({ notifySap } = await import("../sapAde"));
-  ({ environmentSummaries } = await import("../state/presentation"));
-  ({ environmentThreadShells } = await import("../state/threads"));
-  ({ resetSapBindingsStoreForTests, setSapBindingsStoreDepsForTests } =
-    await import("./sapBindingsStore"));
-  ({ resetSapAgentDeduplicator, dispatchSapActionToAgent } = await import("./sapChatBridge"));
-  ({
-    createSapNotificationPresenter,
-    SAP_HYDRATE_JOBS_LIST_LIMIT,
-    SAP_HYDRATE_PR_LIST_LIMIT,
-    startSapNotificationsWithAdapter,
-  } = await import("./sapNotifications"));
+  [
+    { useSapBugReportStore },
+    { useSapStore },
+    { useComposerDraftStore },
+    { useRightPanelStore },
+    { notifySap },
+    { environmentSummaries },
+    { environmentThreadShells },
+    { resetSapBindingsStoreForTests, setSapBindingsStoreDepsForTests },
+    { resetSapAgentDeduplicator, dispatchSapActionToAgent },
+    {
+      createSapNotificationPresenter,
+      SAP_HYDRATE_JOBS_LIST_LIMIT,
+      SAP_HYDRATE_PR_LIST_LIMIT,
+      startSapNotificationsWithAdapter,
+    },
+  ] = await Promise.all([
+    import("@sap-ade/ui/bug-report-store"),
+    import("@sap-ade/ui/store"),
+    import("../composerDraftStore"),
+    import("../rightPanelStore"),
+    import("../sapAde"),
+    import("../state/presentation"),
+    import("../state/threads"),
+    import("./sapBindingsStore"),
+    import("./sapChatBridge"),
+    import("./sapNotifications"),
+  ]);
 });
 
 afterAll(() => {
