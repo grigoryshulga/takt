@@ -952,6 +952,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
+        link.host.trim().toLowerCase() === "sap-pr.local" ||
         (typeof trigger === "object" && threadPullRequestKeyOf(link) !== trigger.pullRequest)
           ? []
           : [{ thread, link, watch: link.watch }],
