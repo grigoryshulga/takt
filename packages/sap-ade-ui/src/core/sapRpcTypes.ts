@@ -3567,6 +3567,7 @@ export const SAP_RPC_METHODS = [
   "sap.pr.reconcile",
   "sap.pr.resumeMerge",
   "sap.pr.acceptSapState",
+  "sap.pr.syncBaseline",
   "sap.settingsSetPrWritingStyle",
   "sap.binding.get",
   "sap.binding.set",
@@ -3988,6 +3989,10 @@ export interface SapRpcMethodMap {
     readonly input: SapPrAcceptSapStateParams;
     readonly output: SapPrAcceptSapStateResult;
   };
+  readonly "sap.pr.syncBaseline": {
+    readonly input: SapPrSyncBaselineParams;
+    readonly output: SapPrSyncBaselineResult;
+  };
   readonly "sap.settingsSetPrWritingStyle": {
     readonly input: SapSettingsSetPrWritingStyleParams;
     readonly output: SapSettingsSetPrWritingStyleResult;
@@ -4319,6 +4324,12 @@ export interface SapPullRequest {
   readonly mergeJob?: SapPrMergeJob | undefined;
   readonly lastReconcile?: SapPrReconcileReport | undefined;
   readonly reconcileReport?: SapPrReconcileReport | undefined;
+  readonly reasons?:
+    | {
+        readonly stale?: boolean | undefined;
+        readonly [key: string]: unknown;
+      }
+    | undefined;
   readonly stack?: SapPrStackInfo | undefined;
   readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
   readonly postAtc?: SapPostAtcResult | undefined;
@@ -4654,6 +4665,19 @@ export interface SapPrAcceptSapStateParams {
 
 export interface SapPrAcceptSapStateResult {
   readonly pr: SapPullRequest;
+}
+
+export interface SapPrSyncBaselineParams {
+  readonly prId: string;
+  readonly profileId?: string | undefined;
+  readonly workspaceRoot?: string | undefined;
+}
+
+export interface SapPrSyncBaselineResult {
+  readonly pr?: SapPullRequest | undefined;
+  readonly pullRequest?: SapPullRequest | undefined;
+  readonly job?: SapBackgroundJob | undefined;
+  readonly ok?: boolean | undefined;
 }
 
 export interface SapJobChangedEvent {

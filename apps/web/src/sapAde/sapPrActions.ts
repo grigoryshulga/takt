@@ -32,6 +32,8 @@ import type {
   SapPrRecheckResult,
   SapPrReconcileResult,
   SapPrResumeMergeResult,
+  SapPrSyncBaselineParams,
+  SapPrSyncBaselineResult,
   SapPrUpdateResult,
   SapPullRequest,
 } from "@sap-ade/ui/rpc-types";
@@ -130,6 +132,71 @@ function notifyActionError(title: string, error: unknown, fallback: string): voi
     title,
     description: errorMessageOf(error, fallback),
   });
+}
+
+const SYNC_BASELINE_ERROR_FALLBACK = "Проверьте подключение к SAP и повторите попытку.";
+
+function extractFirstReadableLine(text: string): string | null {
+  const firstLine = text.trim().split("\n")[0]?.trim() ?? "";
+  if (!firstLine || /^at\s+/.test(firstLine)) return null;
+  if (
+    (firstLine.startsWith("{") && firstLine.endsWith("}")) ||
+    (firstLine.startsWith("[") && firstLine.endsWith("]"))
+  ) {
+    return null;
+  }
+  return firstLine;
+}
+
+function parseTrailingJsonMessage(
+  raw: string,
+): { readonly parsed: true; readonly message: string | null } | { readonly parsed: false } {
+  const start = raw.search(/[[{]/);
+  if (start === -1) return { parsed: false };
+  const candidateJson = raw.slice(start).trim();
+  try {
+    const value = JSON.parse(candidateJson) as unknown;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      for (const key of ["message", "error", "detail"]) {
+        const candidate = record[key];
+        if (typeof candidate === "string") {
+          const line = extractFirstReadableLine(candidate);
+          if (line) return { parsed: true, message: line };
+        }
+      }
+    }
+    return { parsed: true, message: null };
+  } catch {
+    return { parsed: false };
+  }
+}
+
+function formatReadableSyncError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const trimmed = raw.trim();
+  if (!trimmed) return SYNC_BASELINE_ERROR_FALLBACK;
+
+  // Strip stack-frame lines before inspecting for JSON payloads (e.g. `{...}\n    at fn`).
+  const nonStackLines = trimmed.split("\n").filter((line) => !/^\s*at\s+/.test(line));
+  const body = nonStackLines.join("\n").trim();
+  if (!body) return SYNC_BASELINE_ERROR_FALLBACK;
+
+  const jsonStart = body.search(/[[{]/);
+  if (jsonStart !== -1) {
+    const result = parseTrailingJsonMessage(body);
+    if (result.parsed) {
+      if (result.message) return result.message;
+      const prefix = body
+        .slice(0, jsonStart)
+        .trim()
+        .replace(/[:\-\s]+$/, "");
+      if (!prefix) return SYNC_BASELINE_ERROR_FALLBACK;
+      return extractFirstReadableLine(prefix) ?? SYNC_BASELINE_ERROR_FALLBACK;
+    }
+  }
+
+  return extractFirstReadableLine(body) ?? SYNC_BASELINE_ERROR_FALLBACK;
 }
 
 function buildInvalidationKey(environmentId: EnvironmentId, reference?: PullRequestRef): string {
@@ -415,6 +482,59 @@ export async function acceptSapPrState(
     return result;
   } catch (error) {
     notifyActionError("Не удалось принять состояние SAP", error, "Ошибка принятия состояния SAP.");
+    throw error;
+  }
+}
+
+export async function syncSapPrBaseline(
+  target: SapPrActionTarget & { readonly workspaceRoot?: string | undefined },
+): Promise<SapPrSyncBaselineResult> {
+  const client = resolveClient(target.environmentId, target.deps);
+  if (!client) {
+    const err = new Error("Подключение к серверу SAP ADE недоступно.");
+    toastManager.add({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: formatReadableSyncError(err),
+    });
+    throw err;
+  }
+  const caller = makeHumanSapCaller(target.pr.workspaceId, target.threadRef?.threadId);
+  const params: SapPrSyncBaselineParams = {
+    prId: target.pr.id,
+    ...(target.pr.profileId ? { profileId: target.pr.profileId } : {}),
+    ...(target.workspaceRoot ? { workspaceRoot: target.workspaceRoot } : {}),
+  };
+  try {
+    const result = client.prSyncBaseline
+      ? await client.prSyncBaseline(params, { caller })
+      : await client.request("sap.pr.syncBaseline", params, { caller });
+    const nextPr = result.pr ?? result.pullRequest;
+    hydrateMutationResponse(nextPr ? { pr: nextPr, job: result.job } : { job: result.job });
+    const repo = target.pr.repository ?? target.reference?.repository;
+    if (!nextPr && repo) {
+      await hydrateSapPrDetail(target.environmentId, repo, target.pr.number, {
+        workspaceId: target.pr.workspaceId,
+        force: true,
+        deps: target.deps,
+      });
+    }
+    await invalidateNativePullRequest(target.environmentId, target.reference, {
+      force: true,
+      deps: target.deps,
+    });
+    toastManager.add({
+      type: "success",
+      title: "База синхронизирована с SAP",
+      description: "Проверка ETag обновлена. Можно повторить слияние PR.",
+    });
+    return result;
+  } catch (error) {
+    toastManager.add({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: formatReadableSyncError(error),
+    });
     throw error;
   }
 }

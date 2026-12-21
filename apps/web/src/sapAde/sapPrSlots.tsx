@@ -30,6 +30,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { Button } from "../components/ui/button";
 import type { ThreadPr } from "../components/ThreadStatusIndicators";
 import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "../components/chat/rightPanelSurfacePreload";
@@ -110,6 +111,121 @@ function isChecksRunning(pr: SapPullRequest | null, job: SapBackgroundJob | null
 
 export function hasCommitsTab(detail: Pick<PullRequestDetail, "provider"> | null): boolean {
   return isSapPrProvider(detail?.provider);
+}
+
+function isStaleSourceError(
+  errorCode: string | undefined,
+  errorMessage: string | undefined,
+): boolean {
+  const code = (errorCode ?? "").trim().toUpperCase();
+  if (code === "STALE_SOURCE" || code === "412") return true;
+  const msg = (errorMessage ?? "").toUpperCase();
+  return msg.includes("STALE_SOURCE") || /\bHTTP\s*412\b/.test(msg);
+}
+
+export function isSapPrStaleSource(
+  pr: Pick<SapPullRequest, "state" | "checks" | "reasons" | "lastMergeJob" | "mergeJob">,
+  activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
+): boolean {
+  if (pr.state === "merged" || pr.state === "closed") return false;
+  if (pr.reasons?.stale === true) return true;
+  if (pr.reasons?.stale === false) return false;
+  const preflightEtag = (pr.checks ?? []).find((check) => {
+    const key = (check.kind ?? check.name ?? check.id ?? "").trim().toLowerCase();
+    return key === "preflight_etag";
+  });
+  if (preflightEtag) {
+    const status = String(preflightEtag.status ?? "")
+      .trim()
+      .toLowerCase();
+    if (status === "failure" || status === "failed") return true;
+    if (status === "success") return false;
+  }
+  if (
+    pr.lastMergeJob &&
+    isStaleSourceError(pr.lastMergeJob.errorCode, pr.lastMergeJob.errorMessage)
+  ) {
+    return true;
+  }
+  if (pr.mergeJob && isStaleSourceError(pr.mergeJob.errorCode, pr.mergeJob.errorMessage)) {
+    return true;
+  }
+  if (
+    activeJob?.kind === "pr_merge" &&
+    isStaleSourceError(activeJob.errorCode, activeJob.errorMessage)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export interface SapPrStaleBannerProps {
+  readonly onSync: () => Promise<void>;
+}
+
+export function SapPrStaleBanner({ onSync }: SapPrStaleBannerProps) {
+  const [confirming, setConfirming] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const inFlightRef = useRef(false);
+
+  const handleConfirm = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setSyncing(true);
+    try {
+      await onSync();
+    } catch {
+      // Error toast is handled by syncSapPrBaseline; keep banner visible for retry.
+    } finally {
+      inFlightRef.current = false;
+      setSyncing(false);
+      setConfirming(false);
+    }
+  };
+
+  return (
+    <div
+      className="flex flex-col items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5"
+      data-slot="sap-pr-stale-banner"
+      role="alert"
+    >
+      <div className="flex w-full min-w-0 flex-col gap-1">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+          <span>Объект изменён в SAP</span>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          После создания PR код изменился напрямую в SAP (например, в SE24). Синхронизируйте базу с
+          SAP, чтобы разблокировать слияние. При следующем слиянии правки из PR перезапишут внешние
+          изменения.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {syncing ? (
+          <Button disabled size="xs" variant="outline">
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3 visible-animate-spin motion-reduce:animate-none"
+            />
+            <span>Синхронизация…</span>
+          </Button>
+        ) : confirming ? (
+          <>
+            <Button onClick={() => void handleConfirm()} size="xs" variant="destructive">
+              Подтвердить синхронизацию?
+            </Button>
+            <Button onClick={() => setConfirming(false)} size="xs" variant="ghost">
+              Отмена
+            </Button>
+          </>
+        ) : (
+          <Button onClick={() => setConfirming(true)} size="xs" variant="outline">
+            Синхронизировать с SAP
+          </Button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 interface SapPrDetailBannerSlotProps {
@@ -199,8 +315,28 @@ function SapPrDetailBannerSlot({
     number: detail.number,
   };
 
+  const showStaleBanner = isSapPrStaleSource(pr, activeJob);
+
   return (
     <div className="col-span-2 min-w-0">
+      {showStaleBanner ? (
+        <div className="px-3 pt-2.5 pb-1">
+          <SapPrStaleBanner
+            key={`${environmentId}:${pr.id}`}
+            onSync={async () => {
+              const { syncSapPrBaseline } = await loadSapPrActions();
+              await syncSapPrBaseline({
+                environmentId,
+                pr,
+                reference,
+                threadRef,
+                workspaceRoot: detail.workspaceRoot,
+              });
+              onRefresh?.();
+            }}
+          />
+        </div>
+      ) : null}
       <SapPrMergeStatusBanner
         activeJob={activeJob}
         className="[&>*:last-child]:border-b-0"

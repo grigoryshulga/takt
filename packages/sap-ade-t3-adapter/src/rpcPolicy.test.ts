@@ -17,15 +17,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 173 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(173);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(173);
+  it("covers exactly the 174 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(174);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(174);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
     expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(73);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(100);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(173);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(101);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(174);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -409,6 +409,7 @@ describe("SAP ADE RPC policy", () => {
       "sap.pr.reconcile",
       "sap.pr.resumeMerge",
       "sap.pr.acceptSapState",
+      "sap.pr.syncBaseline",
       "sap.settingsSetPrWritingStyle",
     ];
 
@@ -423,7 +424,13 @@ describe("SAP ADE RPC policy", () => {
     }
 
     expect(SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS).toEqual(
-      new Set(["sap.pr.merge", "sap.pr.reconcile", "sap.pr.resumeMerge", "sap.pr.acceptSapState"]),
+      new Set([
+        "sap.pr.merge",
+        "sap.pr.reconcile",
+        "sap.pr.resumeMerge",
+        "sap.pr.acceptSapState",
+        "sap.pr.syncBaseline",
+      ]),
     );
     for (const method of SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS) {
       expect(isSapAdeHumanOnlyRpc(method)).toBe(true);

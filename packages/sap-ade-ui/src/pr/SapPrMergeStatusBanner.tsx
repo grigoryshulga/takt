@@ -71,6 +71,63 @@ export interface SapPrMergeStatusBannerProps {
   readonly className?: string | undefined;
 }
 
+const SAP_UNAVAILABLE_PATTERN =
+  /\b(timeout|timed out|connection refused|econnrefused|etimedout|enotfound|econnreset|http\s*50[234]|unavailable|sap_unavailable|bridge_unavailable|network_error|offline|failed to fetch)\b|обрыв связи/i;
+
+function isStaleSourceFailure(
+  errorCode: string | undefined,
+  errorMessage: string | undefined,
+): boolean {
+  const code = (errorCode ?? "").trim().toUpperCase();
+  if (code === "STALE_SOURCE" || code === "412") return true;
+  const message = (errorMessage ?? "").toUpperCase();
+  return message.includes("STALE_SOURCE") || /\bHTTP\s*412\b/.test(message);
+}
+
+function selectLatestCommit(
+  commits: SapPullRequest["commits"],
+): SapPullRequest["commits"][number] | undefined {
+  if (commits.length === 0) return undefined;
+  let latest = commits[0]!;
+  for (let i = 1; i < commits.length; i += 1) {
+    const candidate = commits[i]!;
+    const latestSeq = typeof latest.seq === "number" ? latest.seq : undefined;
+    const candidateSeq = typeof candidate.seq === "number" ? candidate.seq : undefined;
+    if (latestSeq !== undefined && candidateSeq !== undefined) {
+      if (candidateSeq >= latestSeq) latest = candidate;
+      continue;
+    }
+    const latestMs = Date.parse(latest.createdAt ?? latest.timestamp ?? "");
+    const candidateMs = Date.parse(candidate.createdAt ?? candidate.timestamp ?? "");
+    if (Number.isFinite(latestMs) && Number.isFinite(candidateMs)) {
+      if (candidateMs >= latestMs) latest = candidate;
+      continue;
+    }
+    latest = candidate;
+  }
+  return latest;
+}
+
+function isAttemptOutdatedForHead(
+  attemptCommitOid: string | undefined,
+  attemptTimestamp: string | undefined,
+  currentHeadOid: string | undefined,
+  latestCommitTimestamp: string | undefined,
+): boolean {
+  const trimmedAttemptOid = attemptCommitOid?.trim();
+  if (trimmedAttemptOid && currentHeadOid) {
+    return trimmedAttemptOid !== currentHeadOid;
+  }
+  if (!trimmedAttemptOid && attemptTimestamp && latestCommitTimestamp) {
+    const attemptMs = Date.parse(attemptTimestamp);
+    const commitMs = Date.parse(latestCommitTimestamp);
+    if (Number.isFinite(attemptMs) && Number.isFinite(commitMs)) {
+      return commitMs > attemptMs;
+    }
+  }
+  return false;
+}
+
 function isActivationOrCompileError(
   reason: string | undefined,
   errorCode: string | undefined,
@@ -163,16 +220,70 @@ export function SapPrMergeStatusBanner({
   const remainingCount =
     remainingSteps.length > 0 ? remainingSteps.length : Math.max(0, totalSteps - recordedCount);
 
+  const latestCommit = selectLatestCommit(pr.commits);
+  const currentHeadOid = (pr.headCommitOid ?? latestCommit?.oid)?.trim() || undefined;
+  const latestCommitTimestamp = latestCommit?.createdAt ?? latestCommit?.timestamp;
+  const effectiveReconcileReport =
+    reconcileReport &&
+    !isAttemptOutdatedForHead(
+      reconcileReport.commitOid,
+      reconcileReport.checkedAt,
+      currentHeadOid,
+      latestCommitTimestamp,
+    )
+      ? reconcileReport
+      : undefined;
+  const effectiveMergeJob =
+    mergeJob &&
+    !isAttemptOutdatedForHead(
+      mergeJob.commitOid,
+      mergeJob.finishedAt ?? mergeJob.startedAt,
+      currentHeadOid,
+      latestCommitTimestamp,
+    )
+      ? mergeJob
+      : undefined;
+  const effectiveRecordedSteps = effectiveReconcileReport?.recordedSteps ?? [];
+
+  const isStaleSourceOpenRetry =
+    isStaleSourceFailure(effectiveMergeJob?.errorCode, effectiveMergeJob?.errorMessage) ||
+    isStaleSourceFailure(
+      effectiveReconcileReport?.conflictReason,
+      effectiveReconcileReport?.summary,
+    );
+
   const hasZeroMutationOpenRetry =
     pr.state === "open" &&
-    ((reconcileReport &&
-      recordedSteps.length === 0 &&
+    !isStaleSourceOpenRetry &&
+    ((effectiveReconcileReport &&
+      effectiveRecordedSteps.length === 0 &&
       Boolean(
-        reconcileReport.conflictReason ||
-        reconcileReport.summary ||
-        reconcileReport.outcome === "zero_mutations",
+        effectiveReconcileReport.conflictReason ||
+        effectiveReconcileReport.summary ||
+        effectiveReconcileReport.outcome === "zero_mutations",
       )) ||
-      (mergeJob?.state === "failed" && (mergeJob.completedSteps ?? 0) === 0));
+      (effectiveMergeJob?.state === "failed" && (effectiveMergeJob.completedSteps ?? 0) === 0));
+
+  const combinedRetryErrorText = [
+    effectiveMergeJob?.errorCode,
+    effectiveMergeJob?.errorMessage,
+    effectiveReconcileReport?.conflictReason,
+    effectiveReconcileReport?.summary,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .join(" ");
+  const hasExplicitNonNetworkError =
+    combinedRetryErrorText.length > 0 && !SAP_UNAVAILABLE_PATTERN.test(combinedRetryErrorText);
+  const isSapUnavailableOpenRetry =
+    SAP_UNAVAILABLE_PATTERN.test(combinedRetryErrorText) ||
+    (effectiveReconcileReport?.outcome === "zero_mutations" && !hasExplicitNonNetworkError);
+  const openRetryFailureDetail =
+    effectiveReconcileReport?.summary ||
+    effectiveMergeJob?.errorMessage ||
+    effectiveReconcileReport?.conflictReason ||
+    effectiveMergeJob?.errorCode ||
+    activeJob?.errorMessage ||
+    "обнаружено расхождение при публикации";
 
   const stackMembership = pr.stack?.membership;
   const postAtcBlocker = pr.blockedByPostAtc;
@@ -323,8 +434,10 @@ export function SapPrMergeStatusBanner({
       </div>,
     );
   } else if (hasZeroMutationOpenRetry) {
+    const retryAttempt = activeJob?.resumeAttempt ?? effectiveMergeJob?.resumeAttempt;
+    const retryMaxAttempts = activeJob?.maxResumeAttempts ?? effectiveMergeJob?.maxResumeAttempts;
     const attemptSuffix =
-      resumeAttempt && maxResumeAttempts ? ` (попытки ${resumeAttempt}/${maxResumeAttempts})` : "";
+      retryAttempt && retryMaxAttempts ? ` (попытки ${retryAttempt}/${retryMaxAttempts})` : "";
 
     blocks.push(
       <div
@@ -336,11 +449,15 @@ export function SapPrMergeStatusBanner({
           <div className="font-medium text-foreground text-xs">
             {postAtcBlocker
               ? `Публикация заблокирована ATC${attemptSuffix}`
-              : `SAP недоступен${attemptSuffix}`}
+              : isSapUnavailableOpenRetry
+                ? `SAP недоступен${attemptSuffix}`
+                : `Публикация не выполнена${attemptSuffix}`}
           </div>
           {!postAtcBlocker ? (
             <div className="text-xs text-muted-foreground">
-              В SAP ничего не записано. Можно безопасно повторить публикацию.
+              {isSapUnavailableOpenRetry
+                ? "В SAP ничего не записано. Можно безопасно повторить публикацию."
+                : openRetryFailureDetail}
             </div>
           ) : null}
         </div>

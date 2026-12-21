@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => ({
   detailAtom: null as Atom.Atom<AsyncResult.AsyncResult<PullRequestDetail, unknown>> | null,
   resumeMerge: vi.fn(),
   acceptSapState: vi.fn(),
+  syncBaseline: vi.fn(),
   fixWithAgent: vi.fn(),
   openTransport: vi.fn(),
   hydrateDetail: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock(import("./sapPrActions"), () => ({
   mergeSapPr: vi.fn(),
   resumeSapPrMerge: harness.resumeMerge,
   acceptSapPrState: harness.acceptSapState,
+  syncSapPrBaseline: harness.syncBaseline,
   reconcileSapPr: vi.fn(),
   recheckSapPr: vi.fn(),
   detachSapPrDependency: vi.fn(),
@@ -101,7 +103,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestRow } from "~/components/pullRequest/PullRequestRow";
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
-import { renderSapThreadPrRow } from "./sapPrSlots";
+import { isSapPrStaleSource, renderSapThreadPrRow } from "./sapPrSlots";
 
 const environmentId = EnvironmentId.make("env-sap");
 const projectId = ProjectId.make("proj-sap");
@@ -551,5 +553,170 @@ describe("sapPrSlots native UI seams", () => {
     expect(statusBadge?.textContent).toContain("Внимание");
     expect(document.querySelector('[data-slot="sap-thread-pr-resume"]')).toBeNull();
     expect(screen.container.textContent).not.toContain("Долить");
+  });
+
+  it("renders SapPrStaleBanner for stale PRs with 2-click confirm, cancel, loading state, and Takt tokens", async () => {
+    resetHarness();
+    let resolveSync!: () => void;
+    harness.syncBaseline.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSync = resolve;
+        }),
+    );
+
+    expect(
+      isSapPrStaleSource(
+        makeSapPr({
+          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isSapPrStaleSource(
+        makeSapPr({
+          checks: [
+            {
+              id: "preflight_etag",
+              kind: "preflight_etag",
+              status: "failed" as SapPullRequest["checks"] extends readonly (infer C)[] | undefined
+                ? C extends { status: infer S }
+                  ? S
+                  : never
+                : never,
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
+    expect(isSapPrStaleSource(makeSapPr({ reasons: { stale: true } }))).toBe(true);
+    expect(
+      isSapPrStaleSource(
+        makeSapPr({
+          lastMergeJob: {
+            jobId: "m-1",
+            state: "failed",
+            errorCode: "STALE_SOURCE",
+            errorMessage: "HTTP 412 Precondition Failed",
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isSapPrStaleSource(
+        makeSapPr({
+          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isSapPrStaleSource(
+        makeSapPr({
+          state: "merged",
+          reasons: { stale: true },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isSapPrStaleSource(
+        makeSapPr({
+          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
+          lastMergeJob: {
+            jobId: "m-1",
+            state: "failed",
+            errorCode: "STALE_SOURCE",
+            errorMessage: "HTTP 412 Precondition Failed",
+          },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isSapPrStaleSource(
+        makeSapPr({
+          reasons: { stale: false },
+          lastMergeJob: {
+            jobId: "m-1",
+            state: "failed",
+            errorCode: "STALE_SOURCE",
+          },
+        }),
+      ),
+    ).toBe(false);
+
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
+      }),
+    ]);
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(makeDetail()),
+    );
+
+    await using screen = await render(
+      <div className="h-[720px] w-[380px]">
+        <PullRequestDetailPanel
+          environmentId={environmentId}
+          getShortcutContext={() => ({}) as never}
+          reference={{ projectId, host: "sap-pr.local", repository: "sap-pr/dev-main", number: 2 }}
+          shortcutsEnabled={false}
+        />
+      </div>,
+    );
+
+    const banner = document.querySelector('[data-slot="sap-pr-stale-banner"]');
+    expect(banner).not.toBeNull();
+    const className = banner?.className ?? "";
+    expect(className).toContain("rounded-lg");
+    expect(className).toContain("border-warning/30");
+    expect(className).toContain("bg-warning/5");
+    expect(className).toContain("flex-col");
+    expect(className).not.toMatch(/\bborder-l-[234]\b/);
+    expect(className).not.toMatch(/\b(amber|yellow)-/);
+
+    const bannerText = banner?.textContent ?? "";
+    expect(bannerText).toContain("Объект изменён в SAP");
+    expect(bannerText).toContain(
+      "После создания PR код изменился напрямую в SAP (например, в SE24). Синхронизируйте базу с SAP, чтобы разблокировать слияние. При следующем слиянии правки из PR перезапишут внешние изменения.",
+    );
+    expect(bannerText).not.toContain("·");
+
+    // 1st click -> inline confirm + cancel; cancel returns to initial state without calling RPC.
+    const syncBtn = screen.getByRole("button", { name: "Синхронизировать с SAP" });
+    await userEvent.click(syncBtn);
+    await expect
+      .element(screen.getByRole("button", { name: "Подтвердить синхронизацию?" }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Отмена" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Синхронизировать с SAP" }))
+      .toBeVisible();
+    expect(harness.syncBaseline).not.toHaveBeenCalled();
+
+    // 2nd click flow -> loading state blocks duplicates and hides cancel.
+    await userEvent.click(screen.getByRole("button", { name: "Синхронизировать с SAP" }));
+    await userEvent.click(screen.getByRole("button", { name: "Подтвердить синхронизацию?" }));
+    const loadingBtn = screen.getByRole("button", { name: "Синхронизация…" });
+    await expect.element(loadingBtn).toBeVisible();
+    await expect.element(loadingBtn).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Отмена" }).query()).toBeNull();
+    expect(harness.syncBaseline).toHaveBeenCalledTimes(1);
+    expect(harness.syncBaseline).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId,
+        workspaceRoot: "/workspace",
+      }),
+    );
+
+    // Resolve RPC and simulate updated PR check -> banner disappears.
+    await act(async () => {
+      useSapStore.getState().hydratePrs([
+        makeSapPr({
+          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
+        }),
+      ]);
+      resolveSync();
+    });
+    expect(document.querySelector('[data-slot="sap-pr-stale-banner"]')).toBeNull();
   });
 });

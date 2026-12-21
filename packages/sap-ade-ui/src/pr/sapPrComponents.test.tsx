@@ -491,4 +491,160 @@ describe("SAP PR flat UI components", () => {
     );
     expect(hasFatalUnsupportedPrError(makePr({ state: "needs_attention" }))).toBe(false);
   });
+
+  it("classifies zero-mutation open-retry errors accurately and hides outdated attempts (#169)", () => {
+    const networkHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-net",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "ECONNREFUSED",
+            errorMessage: "connect ECONNREFUSED 10.0.0.5:443",
+          },
+        })}
+      />,
+    );
+    expect(networkHtml).toContain("SAP недоступен");
+    expect(networkHtml).toContain(
+      "В SAP ничего не записано. Можно безопасно повторить публикацию.",
+    );
+
+    const gateway503Html = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-503",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorMessage: "HTTP 503 Service Unavailable",
+          },
+        })}
+      />,
+    );
+    expect(gateway503Html).toContain("SAP недоступен");
+
+    const preflightHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-preflight",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "PREFLIGHT_FAILED",
+            errorMessage: "Объект не прошёл предварительную проверку",
+          },
+        })}
+      />,
+    );
+    expect(preflightHtml).not.toContain("SAP недоступен");
+    expect(preflightHtml).toContain("Публикация не выполнена");
+    expect(preflightHtml).toContain("Объект не прошёл предварительную проверку");
+    expect(preflightHtml).toContain("Опубликовать в SAP");
+
+    const syntaxWithZeroMutationsHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-syntax",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "SYNTAX_CHECK_FAILED",
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:25:00.000Z",
+            recordedSteps: [],
+            outcome: "zero_mutations",
+            conflictReason: "SYNTAX_CHECK_FAILED",
+          },
+        })}
+      />,
+    );
+    expect(syntaxWithZeroMutationsHtml).not.toContain("SAP недоступен");
+    expect(syntaxWithZeroMutationsHtml).toContain("Публикация не выполнена");
+    expect(syntaxWithZeroMutationsHtml).toContain("SYNTAX_CHECK_FAILED");
+
+    const staleSourceHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          lastMergeJob: {
+            jobId: "j-stale",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "STALE_SOURCE",
+            errorMessage: "HTTP 412 Precondition Failed",
+          },
+        })}
+      />,
+    );
+    expect(staleSourceHtml).not.toContain("SAP недоступен");
+    expect(staleSourceHtml).not.toContain('data-banner-kind="open-retry"');
+
+    const outdatedByCommitOidHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          headCommitOid: "newhead000000000000000000000000000000000",
+          checks: [{ kind: "preflight", status: "success" }],
+          lastMergeJob: {
+            jobId: "j-old-oid",
+            commitOid: "4c91e0b111111111111111111111111111111111",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "SYNTAX_CHECK_FAILED",
+          },
+        })}
+      />,
+    );
+    expect(outdatedByCommitOidHtml).not.toContain('data-banner-kind="open-retry"');
+
+    const outdatedByTimestampHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          commits: [
+            {
+              oid: "newcommit9999999999999999999999999999999",
+              seq: 3,
+              title: "Исправлена ошибка проверки",
+              author: { kind: "agent", name: "Агент" },
+              createdAt: "2026-12-16T09:00:00.000Z",
+              additions: 1,
+              deletions: 1,
+              changedFiles: 1,
+            },
+          ],
+          checks: [{ kind: "preflight", status: "success" }],
+          lastMergeJob: {
+            jobId: "j-old-ts",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            finishedAt: "2026-12-16T08:30:00.000Z",
+            errorCode: "ECONNREFUSED",
+          },
+        })}
+      />,
+    );
+    expect(outdatedByTimestampHtml).not.toContain('data-banner-kind="open-retry"');
+  });
 });

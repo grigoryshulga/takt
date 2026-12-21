@@ -889,6 +889,8 @@ export type {
   SapPrStepState,
   SapPrSubmitReviewParams,
   SapPrSubmitReviewResult,
+  SapPrSyncBaselineParams,
+  SapPrSyncBaselineResult,
   SapPrThread,
   SapPrUpdateParams,
   SapPrUpdateResult,
