@@ -18508,6 +18508,8 @@
   "8c1ea46356f640a8": "Intervall der Anbieter-Zustandsprüfung verringern",
   "a36126c542953a4f": "Intervall der Anbieter-Zustandsprüfung in Sekunden",
   "0992fd545f355637": "Intervall der Anbieter-Zustandsprüfung erhöhen",
+  "332cbe7e900d6819": "Erkannte Binärdatei",
+  "8ec33e76dbecb2eb": ["v", ["version"], " verwenden"],
   "dafdcff7a36c60ef": "Grok Build-Konto",
   "5c1087e4c251fd0e": "CURSOR_API_KEY wird verwendet. Entferne ihn aus der Umgebung dieses Anbieters, um die Browser-Anmeldung zu nutzen.",
   "8692642720160391": ["Anbietereinstellungen für ", ["provider"], " auf Standard zurücksetzen"],

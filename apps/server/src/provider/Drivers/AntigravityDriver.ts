@@ -537,6 +537,8 @@ export const AntigravityDriver: ProviderDriver<
       }
     });
     let activeObservation: AntigravityActiveObservation | undefined;
+    let lastObservedVersion: string | undefined;
+    let refreshModelsOnVersionChange: Effect.Effect<void> | undefined;
     const resolveMaintenance = Effect.gen(function* () {
       const initial = yield* managedRuntimeState;
       if (initial === undefined) return manualAntigravityMaintenance;
@@ -1090,6 +1092,17 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      if (version !== undefined) {
+        const previousVersion = lastObservedVersion;
+        lastObservedVersion = version;
+        if (
+          previousVersion !== undefined &&
+          previousVersion !== version &&
+          refreshModelsOnVersionChange
+        ) {
+          yield* Effect.forkIn(refreshModelsOnVersionChange, driverScope);
+        }
+      }
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -1328,6 +1341,12 @@ export const AntigravityDriver: ProviderDriver<
             }),
       ),
     );
+    refreshModelsOnVersionChange = provider.snapshot.getSnapshot.pipe(
+      Effect.flatMap((snapshot) =>
+        snapshot.auth.status === "authenticated" ? refreshModels() : Effect.void,
+      ),
+      Effect.ignore({ log: true }),
+    );
 
     return {
       instanceId,
@@ -1367,6 +1386,7 @@ export const AntigravityDriver: ProviderDriver<
       textGeneration,
       auth: authFlow.controller,
       invalidateCaches: installation.invalidateUpdateCheck,
+      afterUpdate: refreshModels().pipe(Effect.ignore({ log: true })),
       refreshModels,
     } satisfies ProviderInstance;
   }),

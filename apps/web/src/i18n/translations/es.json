@@ -18437,6 +18437,8 @@
   "8c1ea46356f640a8": "Reducir el intervalo de comprobación de estado de proveedores",
   "a36126c542953a4f": "Intervalo de comprobación de estado de proveedores en segundos",
   "0992fd545f355637": "Aumentar el intervalo de comprobación de estado de proveedores",
+  "332cbe7e900d6819": "Binario detectado",
+  "8ec33e76dbecb2eb": ["Usar v", ["version"]],
   "dafdcff7a36c60ef": "Cuenta de Grok Build",
   "5c1087e4c251fd0e": "Usando CURSOR_API_KEY. Quítala del entorno de este proveedor para iniciar sesión en el navegador.",
   "8692642720160391": [

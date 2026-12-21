@@ -27,6 +27,11 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeUtil from "node:util";
 
 import * as ModelManifest from "./ModelManifest.ts";
+import { inspectAntigravityUpdaterForEnv } from "./antigravityUpdaterStatus.ts";
+import {
+  formatAntigravityLockMessage,
+  formatProviderUpdateFailureMessage,
+} from "./providerUpdateDiagnostics.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
@@ -385,6 +390,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const serviceScope = yield* Effect.scope;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  const hostPlatform = yield* HostProcess.Platform;
+  const hostEnvironment = yield* HostProcess.Environment;
+  const hostHome = yield* HostProcess.HomeDirectory;
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
     onProgress: (line: string) => Effect.Effect<void>,
@@ -701,6 +709,15 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     verified.versionAdvisory?.status === "current",
                 );
               if (alreadyCurrent) {
+                const versionChanged = precheck.verifiedProviders.some(
+                  (verified) =>
+                    prior !== undefined &&
+                    verified.version !== null &&
+                    verified.version !== prior.version,
+                );
+                if (versionChanged) {
+                  yield* providerRegistry.refreshAfterUpdate(provider, instanceId);
+                }
                 return yield* finish(
                   makeUpdateState({
                     status: "succeeded",
@@ -717,6 +734,29 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             let postDrainFailure: string | null = null;
             // The drain can also outlast the reason an automatic update was started.
             let drainedOut = false;
+            const inspectAntigravityLock = (env?: NodeJS.ProcessEnv) =>
+              provider === ProviderDriverKind.make("antigravity") && command !== null
+                ? inspectAntigravityUpdaterForEnv({
+                    platform: hostPlatform,
+                    env: { ...hostEnvironment, ...env },
+                    home: hostHome,
+                    fileSystem,
+                  })
+                : Effect.succeed(null);
+            const preflightAntigravityStatus = yield* inspectAntigravityLock(command?.env);
+            const preflightLockMessage = preflightAntigravityStatus
+              ? formatAntigravityLockMessage(preflightAntigravityStatus)
+              : null;
+            if (preflightLockMessage !== null) {
+              return yield* finish(
+                makeUpdateState({
+                  status: "unchanged",
+                  startedAt,
+                  finishedAt: yield* nowIso,
+                  message: preflightLockMessage,
+                }),
+              );
+            }
             const result = yield* command
               ? setRunningMessage("Waiting for running provider work to finish.").pipe(
                   Effect.andThen(
@@ -796,6 +836,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               );
             }
             if (result.exitCode !== 0) {
+              const postFailureAntigravityStatus = yield* inspectAntigravityLock(command?.env);
+              const message = formatProviderUpdateFailureMessage({
+                provider,
+                stdout: result.stdout,
+                stderr: result.stderr,
+                fallbackMessage: failureMessage(result),
+                updaterStatus: postFailureAntigravityStatus,
+              });
               yield* Effect.logWarning("Provider update command failed", {
                 provider,
                 command: command && describeCommand(command),
@@ -807,7 +855,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   status: "failed",
                   startedAt,
                   finishedAt,
-                  message: failureMessage(result),
+                  message,
                   output: commandOutput(result),
                 }),
               );

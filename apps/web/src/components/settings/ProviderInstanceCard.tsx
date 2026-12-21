@@ -1541,6 +1541,7 @@ export function ProviderInstanceCard({
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
+          {runtime}
           {runtimeFields}
         </SettingsSection>
       ) : null}

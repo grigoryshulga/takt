@@ -64,6 +64,7 @@ import {
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { makeLazyOpenCodeBinarySelection } from "./binaryDiscovery.ts";
 import {
   makeOpenCodeRuntimeProbe,
   probeOpenCodeRuntime,
@@ -314,8 +315,28 @@ export const OpenCodeDriver: ProviderDriver<
       // The instance registry has already read a referenced password from its secret provider.
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
+    const binarySelector = yield* makeLazyOpenCodeBinarySelection({
+      enabled,
+      serverUrl: config.serverUrl,
+      configuredBinaryPath: effectiveConfig.binaryPath,
+      env: providerProbeEnvironment(processEnv),
+      platform: yield* HostProcess.Platform,
+      path: pathService,
+      fileSystem,
+      probeBinary: (candidate) =>
+        probeOpenCodeBinary(candidate, providerProbeEnvironment(processEnv)).pipe(
+          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+        ),
+    });
+    const selectedOpenCodeRuntime = binarySelector.wrapRuntime(openCodeRuntime);
     const probeRuntime = (probeEnv: NodeJS.ProcessEnv) =>
-      probeOpenCodeRuntime(effectiveConfig, probeEnv).pipe(
+      binarySelector.get.pipe(
+        Effect.flatMap((selection) =>
+          probeOpenCodeRuntime(
+            { ...effectiveConfig, binaryPath: selection?.binaryPath ?? effectiveConfig.binaryPath },
+            probeEnv,
+          ),
+        ),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
       );
@@ -346,11 +367,18 @@ export const OpenCodeDriver: ProviderDriver<
         Effect.flatMap((generation) =>
           Option.isNone(generation)
             ? Effect.succeed(noUpdate)
-            : resolveProviderMaintenanceCapabilitiesEffect(openCodeUpdateFor(generation.value), {
-                binaryPath: effectiveConfig.binaryPath,
-                env: processEnv,
-                npmCacheDir: pathService.join(host.paths.providerStatusCacheDir, "npm"),
-              }),
+            : binarySelector.get.pipe(
+                Effect.flatMap((selection) =>
+                  resolveProviderMaintenanceCapabilitiesEffect(
+                    openCodeUpdateFor(generation.value),
+                    {
+                      binaryPath: selection?.binaryPath ?? effectiveConfig.binaryPath,
+                      env: processEnv,
+                      npmCacheDir: pathService.join(host.paths.providerStatusCacheDir, "npm"),
+                    },
+                  ),
+                ),
+              ),
         ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -373,8 +401,8 @@ export const OpenCodeDriver: ProviderDriver<
       !effectiveConfig.enabled
         ? Effect.succeed(noUpdate)
         : options?.fresh === true
-          ? runtimeProbe.refresh.pipe(
-              Effect.ignore,
+          ? binarySelector.invalidate.pipe(
+              Effect.andThen(Effect.ignore(runtimeProbe.refresh)),
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
@@ -410,7 +438,7 @@ export const OpenCodeDriver: ProviderDriver<
         return !(yield* host.settings.get).backgroundCompactionEnabled;
       }).pipe(Effect.orElseSucceed(() => true)),
     }).pipe(
-      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, selectedOpenCodeRuntime),
       Effect.provideService(
         OpenCode2Client.OpenCode2Client,
         yield* OpenCode2Client.makeLazy.pipe(
@@ -578,7 +606,7 @@ export const OpenCodeDriver: ProviderDriver<
       directory: host.paths.cwd,
       ...(effectiveConfig.serverPassword ? { serverPassword: effectiveConfig.serverPassword } : {}),
       environment: processEnv,
-    });
+    }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, selectedOpenCodeRuntime));
     const textGeneration = selectOpenCodeRuntimeTextGeneration(
       resolveRuntime,
       yield* makeLazyProviderTextGeneration({
@@ -677,11 +705,16 @@ export const OpenCodeDriver: ProviderDriver<
       },
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.map(({ provider, usageLimits, installedVersion }) => ({
-        ...provider,
-        usageLimits,
-        ...(installedVersion === undefined ? {} : { installedVersion }),
-      })),
+      Effect.map(({ provider, usageLimits, installedVersion }) => {
+        const selected = binarySelector.peek();
+        return {
+          ...provider,
+          usageLimits,
+          ...(installedVersion === undefined ? {} : { installedVersion }),
+          ...(selected?.activeBinaryPath ? { activeBinaryPath: selected.activeBinaryPath } : {}),
+          ...(selected?.alternateBinary ? { alternateBinary: selected.alternateBinary } : {}),
+        };
+      }),
       Effect.map(stampIdentity),
       Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
@@ -852,7 +885,7 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.provideService(HttpClient.HttpClient, httpClient),
               Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
               Effect.flatMap((enrichedSnapshot) => {
-                enriched = enrichedSnapshot;
+                enriched = binarySelector.applyAdvisory(enrichedSnapshot);
                 advisoryReady = true;
                 return publish;
               }),
@@ -1000,7 +1033,7 @@ export const OpenCodeDriver: ProviderDriver<
               ),
             ),
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
-      invalidateCaches: openCode2Server.forget,
+      invalidateCaches: Effect.andThen(binarySelector.invalidate, openCode2Server.forget),
       // On Windows a running server locks the executable the installer must replace.
       beforeUpdate: Effect.all([serverOwner.closeIdle, openCode2Server.closeIdle], {
         concurrency: "unbounded",
