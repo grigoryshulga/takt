@@ -226,8 +226,35 @@ export function ProfileListCard({
     );
   }
 
+  const normalizedLabelOf = (profile: SettingsProfile) =>
+    profile.label.trim().length > 0 ? profile.label.trim() : profile.id.trim();
+  const labelCounts = new Map<string, number>();
+  const labelDisplay = new Map<string, string>();
+  const labelSystemCounts = new Map<string, number>();
+  for (const profile of profiles) {
+    const labelText = normalizedLabelOf(profile);
+    const labelKey = labelText.toLowerCase();
+    labelCounts.set(labelKey, (labelCounts.get(labelKey) ?? 0) + 1);
+    if (!labelDisplay.has(labelKey)) labelDisplay.set(labelKey, labelText);
+    const labelSystemKey = `${labelKey}\u0000${profile.system.trim().toLowerCase()}`;
+    labelSystemCounts.set(labelSystemKey, (labelSystemCounts.get(labelSystemKey) ?? 0) + 1);
+  }
+  const duplicateLabels = [...labelCounts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([key]) => labelDisplay.get(key) ?? key);
+
   return (
-    <div data-slot="sap-profile-list">
+    <div className="space-y-2.5" data-slot="sap-profile-list">
+      {duplicateLabels.length > 0 ? (
+        <div
+          className="rounded-lg border border-warning/30 bg-warning-surface/50 px-3 py-2 text-warning-foreground text-xs"
+          data-slot="sap-profile-duplicate-warning"
+          role="status"
+        >
+          Обнаружены профили с одинаковым названием: {duplicateLabels.join(", ")}. В переключателе
+          они различаются по системе.
+        </div>
+      ) : null}
       <SapSettingsGroup className="overflow-visible">
         {profiles.map((profile) => {
           const isDefault = Boolean(
@@ -238,6 +265,9 @@ export function ProfileListCard({
           );
           const envs = profileEnvList(profile);
           const status = profileConnectionStatus(profile);
+          const labelText = normalizedLabelOf(profile);
+          const labelSystemKey = `${labelText.toLowerCase()}\u0000${profile.system.trim().toLowerCase()}`;
+          const isDuplicateLabelAndSystem = (labelSystemCounts.get(labelSystemKey) ?? 0) > 1;
           return (
             <div
               className="flex min-w-0 flex-col gap-2 px-3.5 py-3 transition-colors hover:bg-accent/25 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4"
@@ -253,7 +283,7 @@ export function ProfileListCard({
                 >
                   <span className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="min-w-0 truncate font-medium text-foreground text-sm">
-                      {profile.label}
+                      {labelText}
                     </span>
                     {isDefault ? (
                       <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-2xs text-muted-foreground leading-none">
@@ -262,7 +292,9 @@ export function ProfileListCard({
                     ) : null}
                   </span>
                   <span className="min-w-0 truncate text-muted-foreground text-xs">
-                    {profile.system || "SAP"}
+                    {isDuplicateLabelAndSystem
+                      ? `${profile.system || "SAP"} (${profile.id})`
+                      : profile.system || "SAP"}
                   </span>
                 </button>
 

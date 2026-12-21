@@ -27,8 +27,15 @@ const UNSUPPORTED_SERVER_MESSAGE = "Обновите сервер для выб�
 export interface SapProfileChoice {
   readonly id: string;
   readonly label: string;
+  readonly disambiguator?: string | undefined;
   readonly availableEnvs: readonly SapEnvironment[];
   readonly verified: boolean;
+}
+
+export function formatProfileChoiceLabel(
+  choice: Pick<SapProfileChoice, "label" | "disambiguator">,
+): string {
+  return choice.disambiguator ? `${choice.label} (${choice.disambiguator})` : choice.label;
 }
 
 export type SapProfileBlockActionKind =
@@ -134,23 +141,65 @@ export function projectProfileChoices(
   profiles: readonly SettingsProfile[] | null | undefined,
 ): readonly SapProfileChoice[] {
   if (!Array.isArray(profiles)) return [];
-  const result: SapProfileChoice[] = [];
+  const raw: Array<{
+    readonly id: string;
+    readonly label: string;
+    readonly system: string | undefined;
+    readonly availableEnvs: readonly SapEnvironment[];
+    readonly verified: boolean;
+  }> = [];
   for (const profile of profiles) {
     if (!profile || typeof profile.id !== "string" || !profile.id.trim()) continue;
     const availableEnvs = normalizeAvailableEnvs(profile);
     const verified = profile.verification !== "unverified" && availableEnvs.length > 0;
+    const id = profile.id.trim();
     const label =
       typeof profile.label === "string" && profile.label.trim().length > 0
         ? profile.label.trim()
-        : profile.id.trim();
-    result.push({
-      id: profile.id.trim(),
+        : id;
+    const system =
+      typeof profile.system === "string" && profile.system.trim().length > 0
+        ? profile.system.trim()
+        : undefined;
+    raw.push({
+      id,
       label,
+      system,
       availableEnvs,
       verified,
     });
   }
-  return result;
+  const labelCounts = new Map<string, number>();
+  const labelSystemCounts = new Map<string, number>();
+  for (const item of raw) {
+    const labelKey = item.label.toLowerCase();
+    labelCounts.set(labelKey, (labelCounts.get(labelKey) ?? 0) + 1);
+    const labelSystemKey = `${labelKey}\u0000${(item.system ?? "").toLowerCase()}`;
+    labelSystemCounts.set(labelSystemKey, (labelSystemCounts.get(labelSystemKey) ?? 0) + 1);
+  }
+  return raw.map((item) => {
+    const labelKey = item.label.toLowerCase();
+    const isDuplicateLabel = (labelCounts.get(labelKey) ?? 0) > 1;
+    let disambiguator: string | undefined;
+    if (isDuplicateLabel) {
+      const labelSystemKey = `${labelKey}\u0000${(item.system ?? "").toLowerCase()}`;
+      const isDuplicateSystem = (labelSystemCounts.get(labelSystemKey) ?? 0) > 1;
+      if (item.system && !isDuplicateSystem) {
+        disambiguator = item.system;
+      } else if (item.system) {
+        disambiguator = `${item.system} / ${item.id}`;
+      } else {
+        disambiguator = item.id;
+      }
+    }
+    return {
+      id: item.id,
+      label: item.label,
+      ...(disambiguator === undefined ? {} : { disambiguator }),
+      availableEnvs: item.availableEnvs,
+      verified: item.verified,
+    };
+  });
 }
 
 export function remainingUndoMs(undo: SapProfileUndoState | null, nowMs: number): number {
@@ -520,7 +569,7 @@ function resolveBindingLabel(
 ): string | null {
   if (!binding || binding.mode === "unbound" || !binding.profileId) return null;
   const matched = profiles.find((profile) => profile.id === binding.profileId);
-  return matched ? matched.label : binding.profileId;
+  return matched ? formatProfileChoiceLabel(matched) : binding.profileId;
 }
 
 function formatUndoCountdown(remainingMs: number): string {
@@ -1071,11 +1120,15 @@ function SapProfileSwitcherInner({
   let displayLabel: string;
   if (pendingAction === "set") {
     displayLabel =
-      (isBound ? (matchedProfile?.label ?? binding.profileId) : null) || "Выбрать профиль SAP";
+      (isBound
+        ? matchedProfile
+          ? formatProfileChoiceLabel(matchedProfile)
+          : binding.profileId
+        : null) || "Выбрать профиль SAP";
   } else if (hasDiagnosticProblem) {
     displayLabel = "Профиль недоступен";
   } else if (isBound) {
-    displayLabel = matchedProfile?.label ?? binding.profileId;
+    displayLabel = matchedProfile ? formatProfileChoiceLabel(matchedProfile) : binding.profileId;
   } else if (noProfiles) {
     displayLabel = "Добавить профиль SAP";
   } else {
@@ -1275,6 +1328,14 @@ function SapProfileSwitcherInner({
                                 </span>
                                 <span className="min-w-0 flex-1 truncate font-medium">
                                   {profile.label}
+                                  {profile.disambiguator ? (
+                                    <span
+                                      className="ml-1 font-normal text-muted-foreground"
+                                      data-slot="sap-profile-disambiguator"
+                                    >
+                                      ({profile.disambiguator})
+                                    </span>
+                                  ) : null}
                                 </span>
                               </span>
                               <span className="flex shrink-0 items-center gap-1">

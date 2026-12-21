@@ -770,6 +770,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
+  /** Enabled MCP server names available to this provider (T3-managed and provider-native). */
+  mcpServers: Schema.optional(Schema.Array(Schema.String)),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,

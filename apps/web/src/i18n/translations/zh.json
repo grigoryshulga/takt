@@ -9367,6 +9367,10 @@
     " token"
   ],
   "5e304d3afa0b58f1": "被引导打断",
+  "a8af5332a0b1868b": "Could not switch model and retry",
+  "675b4f1b4e1516e2": "Alternative model",
+  "e7b259a165f8665c": "Switching...",
+  "53c038516d58c32e": "Switch model and retry",
   "a060187e70ab99ff": "新模型",
   "9c02cb24883723b8": "新",
   "6be60e9733a1cef6": "取消收藏",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { SettingsProfile } from "../models";
 import { SapRpcError } from "../sapApiClient";
 import {
+  formatProfileChoiceLabel,
   describeSapBindingError,
   projectProfileChoices,
   remainingUndoMs,
@@ -83,6 +84,25 @@ describe("projectProfileChoices", () => {
     for (const choice of choices) {
       expect(Object.keys(choice).sort()).toEqual(["availableEnvs", "id", "label", "verified"]);
     }
+  });
+
+  it("disambiguates duplicate profile labels by system and falls back to id when system also matches", () => {
+    const choices = projectProfileChoices([
+      makeProfile({ id: "erp-1", label: "SAP ERP", system: "S4D" }),
+      makeProfile({ id: "erp-2", label: "SAP ERP", system: "EWM" }),
+      makeProfile({ id: "dup-a", label: "Same Both", system: "QAS" }),
+      makeProfile({ id: "dup-b", label: "Same Both", system: "QAS" }),
+      makeProfile({ id: "unique", label: "Unique", system: "PRD" }),
+    ]);
+
+    expect(choices.map((c) => formatProfileChoiceLabel(c))).toEqual([
+      "SAP ERP (S4D)",
+      "SAP ERP (EWM)",
+      "Same Both (QAS / dup-a)",
+      "Same Both (QAS / dup-b)",
+      "Unique",
+    ]);
+    expect(choices[4]?.disambiguator).toBeUndefined();
   });
 });
 

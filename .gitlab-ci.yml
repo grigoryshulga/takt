@@ -606,7 +606,7 @@ sap-ade:test:
       pids=""
       seam_tests=""
       if [ "$run_full" -eq 1 ] || [ "$run_server_seam" -eq 1 ] || [ "$run_core" -eq 1 ] || [ "$run_adapter" -eq 1 ]; then
-        seam_tests="$seam_tests apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts apps/server/src/issue/IssueService.sapCoexistence.test.ts apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts apps/server/src/orchestration-v2/Adapters/CodexAdapter.mcpResume.test.ts apps/server/src/sourceControl/sapSourceControlRegistration.test.ts apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts apps/server/src/sapAde/sapEventPipeline.invariant.test.ts apps/server/src/sapAde/sapCheckpointBaseline.test.ts apps/server/src/feedback/FeedbackReport.test.ts apps/server/src/mcp/McpHttpServer.test.ts apps/server/src/provider/acp/AntigravitySessionFiles.test.ts packages/shared/src/git.test.ts"
+        seam_tests="$seam_tests apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts apps/server/src/issue/IssueService.sapCoexistence.test.ts apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts apps/server/src/orchestration-v2/Adapters/CodexAdapter.mcpResume.test.ts apps/server/src/sourceControl/sapSourceControlRegistration.test.ts apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts apps/server/src/sapAde/sapEventPipeline.invariant.test.ts apps/server/src/sapAde/sapCheckpointBaseline.test.ts apps/server/src/feedback/FeedbackReport.test.ts apps/server/src/mcp/McpHttpServer.test.ts apps/server/src/provider/acp/AntigravitySessionFiles.test.ts packages/shared/src/git.test.ts apps/server/src/mcp/providerMcpCapabilities.test.ts"
       fi
       if [ "$run_issue_tracker" -eq 1 ]; then
         seam_tests="$seam_tests packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts"
@@ -780,7 +780,7 @@ sap-ade:web-test:
         fi
       fi
       # shellcheck disable=SC2086
-      pnpm --filter @t3tools/web exec vp test run --project unit --no-isolate $web_changed_args src/sapAde src/components/desktopUpdate.sapAde.test.ts src/components/issue/sapTransportIssueUrl.test.ts
+      pnpm --filter @t3tools/web exec vp test run --project unit --no-isolate $web_changed_args src/sapAde src/components/desktopUpdate.sapAde.test.ts src/components/issue/sapTransportIssueUrl.test.ts src/components/chat/ModelFailoverRetryAction.test.ts
       if [ "$run_browser" -eq 1 ]; then
         # shellcheck disable=SC2086
         pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde
