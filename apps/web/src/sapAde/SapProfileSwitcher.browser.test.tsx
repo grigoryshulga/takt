@@ -722,4 +722,64 @@ describe("SapProfileSwitcher (Chromium)", () => {
     expect(fake.calls.get).toContain("t-remote-149");
     expect(fake.calls.settings).toBeGreaterThanOrEqual(1);
   });
+
+  it("disambiguates duplicate profile labels by system in trigger and menu", async () => {
+    const fake = createFakeClient({
+      settings: {
+        ...baseSettings,
+        profiles: [
+          {
+            id: "erp-s4d",
+            label: "SAP ERP",
+            system: "S4D",
+            client: "100",
+            baseUrl: "https://s4d.example.invalid",
+            git: null,
+            verification: "verified",
+            credentialMode: "files",
+            defaultEnv: "DEV",
+            availableEnvs: ["DEV"],
+          },
+          {
+            id: "erp-ewm",
+            label: "SAP ERP",
+            system: "EWM",
+            client: "200",
+            baseUrl: "https://ewm.example.invalid",
+            git: null,
+            verification: "verified",
+            credentialMode: "files",
+            defaultEnv: "DEV",
+            availableEnvs: ["DEV"],
+          },
+        ],
+      },
+      binding: {
+        threadId: "t-dup-182",
+        version: 1,
+        profileId: "erp-s4d",
+        source: "manual",
+        mode: "bound",
+        mixed: false,
+      },
+    });
+    await using screen = await render(
+      <div className="w-[360px] bg-background text-foreground">
+        <SapProfileSwitcher
+          canOperate
+          client={fake.client}
+          environmentId="env-local"
+          onOpenSettings={vi.fn()}
+          threadId="t-dup-182"
+          workspaceId="/tmp/wt-dup-182"
+        />
+      </div>,
+    );
+
+    const trigger = screen.getByRole("button", { name: /SAP ERP \(S4D\)/ });
+    await expect.element(trigger).toBeVisible();
+    await trigger.click();
+    await expect.element(screen.getByText("(S4D)")).toBeVisible();
+    await expect.element(screen.getByText("(EWM)")).toBeVisible();
+  });
 });

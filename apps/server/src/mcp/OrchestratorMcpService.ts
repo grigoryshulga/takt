@@ -171,6 +171,9 @@ import {
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as AgentMcpServers from "./AgentMcpServers.ts";
+import { resolveProviderMcpServers } from "./providerMcpCapabilities.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
@@ -3263,6 +3266,11 @@ const make = Effect.gen(function* () {
         toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
+      const agentMcpService = yield* Effect.serviceOption(AgentMcpServers.AgentMcpServers);
+      const agentMcpServers = Option.isSome(agentMcpService)
+        ? (yield* agentMcpService.value.list).servers
+        : [];
+      const homeDir = Option.getOrUndefined(yield* Effect.serviceOption(HostProcess.HomeDirectory));
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
@@ -3317,6 +3325,15 @@ const make = Effect.gen(function* () {
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
+            mcpServers: resolveProviderMcpServers({
+              provider,
+              settings,
+              projectId: parent?.thread.projectId ?? null,
+              threadOverrides: parent?.thread.toolOverrides,
+              agentMcpServers,
+              cwd,
+              homeDir,
+            }),
             ...(provider.supportedRuntimeModes === undefined ||
             provider.supportedRuntimeModes.length === 0
               ? {}

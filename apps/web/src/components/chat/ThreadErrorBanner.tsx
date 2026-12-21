@@ -1,4 +1,8 @@
-import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ProviderFailureClass,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
@@ -14,6 +18,7 @@ import { CircleAlertIcon, XIcon } from "lucide-react";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { ExpandableText } from "../settings/ExpandableText";
+import { isFailedPreconditionError, ModelFailoverRetryAction } from "./ModelFailoverRetryAction";
 
 export function copyAdminRequest() {
   void writeTextToClipboard(CHATGPT_WORKSPACE_ADMIN_REQUEST, {
@@ -89,17 +94,23 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss,
   errorClass,
   errorCode,
+  environmentId,
+  threadId,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
+  environmentId?: EnvironmentId;
+  threadId?: ThreadId;
   onDismiss?: () => void;
 }) {
   const gt = useGT();
   if (!error) return null;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
-  const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
+  const failedPrecondition = isFailedPreconditionError(error, errorCode);
+  const variant =
+    errorClass === "usage_limit" || chatGptLimit || failedPrecondition ? "warning" : "error";
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3">
       <Alert variant={variant} surface="glass" controlAlignment="first-line" data-variant={variant}>
@@ -121,7 +132,16 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               ) : null}
             </div>
           ) : (
-            <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            <div className="min-w-0">
+              <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+              {failedPrecondition && environmentId && threadId ? (
+                <ModelFailoverRetryAction
+                  environmentId={environmentId}
+                  onRetried={onDismiss}
+                  threadId={threadId}
+                />
+              ) : null}
+            </div>
           )}
         </AlertDescription>
         {(chatGptLimit || onDismiss) && (
