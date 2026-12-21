@@ -103,7 +103,7 @@ jobs:
           wait "$pid_adapter"
 
       - name: Seam tests
-        run: pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts
+        run: pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/orchestration-v2/Adapters/CodexAdapter.mcpResume.test.ts
 
       - name: Lint SAP ADE files
         run: >-
