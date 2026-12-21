@@ -26,7 +26,7 @@ import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { ExportReport, TransportStatus, Workspace } from "../core/models";
-import { objectTypeCode, relativeTimeRu } from "../core/models";
+import { normalizeSapWarnings, objectTypeCode, relativeTimeRu } from "../core/models";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -861,7 +861,7 @@ export function WorktreeTransportsTab({
           { signal },
         );
         if (!isCurrent()) return;
-        const warnings = Array.isArray(step.warnings) ? step.warnings : [];
+        const warnings = normalizeSapWarnings(step.warnings);
         if (step.status === "saved") totals.saved += 1;
         else if (step.status === "present") totals.present += 1;
         else if (step.status === "blocked") totals.blocked += 1;

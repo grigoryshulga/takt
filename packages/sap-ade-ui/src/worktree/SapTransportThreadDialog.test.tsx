@@ -190,6 +190,62 @@ describe("SapTransportThreadDialog helpers and pipeline", () => {
     });
   });
 
+  it("normalizes structured CTS lock warnings from sap.exportTransportStep", async () => {
+    const client = createMockClient(async (method) => {
+      if (method === "sap.create") {
+        return {
+          workspaceId: "ws-tr-warn",
+          worktreePath: "/repo/.worktrees/s4dk900143",
+          branch: "sap/s4dk900143",
+        };
+      }
+      if (method === "sap.bindTransport") {
+        return {
+          number: "S4DK900143",
+          text: "Locked object export",
+          exportPlan: { id: "plan-warn", total: 1, unsupported: 0 },
+        };
+      }
+      if (method === "sap.exportTransportStep") {
+        return {
+          step: {
+            type: "CLAS",
+            name: "ZCL_LOCKED",
+            status: "blocked",
+            warnings: [
+              "  Текстовое предупреждение  ",
+              {
+                code: "CTS_LOCKED",
+                message: "Объект заблокирован",
+                lock: { trkorr: "S4DK900777", owner: "DEV01" },
+              },
+              {},
+            ],
+          },
+          done: 1,
+          total: 1,
+        };
+      }
+      throw new Error(`Unexpected RPC method: ${method}`);
+    });
+
+    const { warnings } = await executeSapTransportThreadCreation({
+      client,
+      mode: "list",
+      profileId: "prof-dev",
+      projectId: "proj-1",
+      baseBranch: "main",
+      selectedTrkorr: "S4DK900143",
+      selectedText: "Locked object export",
+      exportBaseline: true,
+    });
+
+    expect(warnings).toEqual([
+      "Текстовое предупреждение",
+      "Объект заблокирован (S4DK900777, DEV01)",
+    ]);
+  });
+
   it("renders initial loading state cleanly in SSR", () => {
     const html = renderToStaticMarkup(
       <SapTransportThreadDialog

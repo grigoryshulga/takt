@@ -21,7 +21,7 @@ import { isAtcCheckableObjectType } from "../atc/atcModel";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
-import { objectTypeCode, relativeTimeRu } from "../core/models";
+import { normalizeSapWarnings, objectTypeCode, relativeTimeRu } from "../core/models";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -933,7 +933,7 @@ export function WorktreeObjectsTab({
           { signal },
         );
         if (!isCurrent()) return;
-        setCheckoutWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+        setCheckoutWarnings(normalizeSapWarnings(result.warnings));
         if (result.status === "blocked") {
           return result.diffOpenError
             ? `${result.message} Не удалось открыть diff. ${result.diffOpenError}`

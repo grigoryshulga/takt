@@ -344,12 +344,68 @@ export interface ExportPlan {
   readonly total: number;
   readonly unsupported: number;
 }
+export interface SapCheckoutWarningObject {
+  readonly code?: string | undefined;
+  readonly message?: string | undefined;
+  readonly lock?:
+    | {
+        readonly trkorr?: string | undefined;
+        readonly owner?: string | undefined;
+        readonly description?: string | undefined;
+        readonly [key: string]: unknown;
+      }
+    | undefined;
+  readonly [key: string]: unknown;
+}
+export type SapCheckoutWarning = string | SapCheckoutWarningObject;
+
+function trimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function formatSapWarning(warning: unknown): string {
+  if (typeof warning === "string") return warning.trim();
+  if (!warning || typeof warning !== "object" || Array.isArray(warning)) return "";
+  const record = warning as Record<string, unknown>;
+  const message = trimmedString(record.message);
+  const code = trimmedString(record.code);
+  const lockRecord =
+    record.lock && typeof record.lock === "object" && !Array.isArray(record.lock)
+      ? (record.lock as Record<string, unknown>)
+      : undefined;
+  const trkorr = trimmedString(lockRecord?.trkorr);
+  const owner = trimmedString(lockRecord?.owner);
+  const lockDetail = [trkorr, owner].filter(Boolean).join(", ");
+
+  if (message) {
+    if (trkorr && !message.toUpperCase().includes(trkorr.toUpperCase())) {
+      return `${message} (${lockDetail})`;
+    }
+    return message;
+  }
+
+  if (code && lockDetail) return `${code} (${lockDetail})`;
+  if (code) return code;
+  if (lockDetail) return lockDetail;
+  return "";
+}
+
+export function normalizeSapWarnings(warnings: unknown): string[] {
+  if (!Array.isArray(warnings)) return [];
+  const normalized: string[] = [];
+  for (const warning of warnings) {
+    const text = formatSapWarning(warning);
+    if (text) normalized.push(text);
+  }
+  return normalized;
+}
+
 export interface ExportStep {
   readonly type: string;
   readonly name: string;
   readonly status: "saved" | "present" | "blocked" | "failed";
   readonly message?: string | undefined;
-  readonly warnings: readonly string[];
+  readonly warnings: readonly SapCheckoutWarning[];
 }
 export interface ExportReport {
   readonly number: string;
@@ -367,13 +423,13 @@ export interface CheckoutReady {
   readonly status: "ready";
   readonly created: boolean;
   readonly baseline: Baseline;
-  readonly warnings: readonly string[];
+  readonly warnings: readonly SapCheckoutWarning[];
 }
 export interface CheckoutBlocked {
   readonly status: "blocked";
   readonly message: string;
   readonly diffOpenError?: string | undefined;
-  readonly warnings: readonly string[];
+  readonly warnings: readonly SapCheckoutWarning[];
 }
 export type Checkout = CheckoutReady | CheckoutBlocked;
 export type StatusArea = "attachment" | "transports" | "object";
