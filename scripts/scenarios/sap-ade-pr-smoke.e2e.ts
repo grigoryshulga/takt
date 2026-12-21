@@ -242,9 +242,15 @@ test(
       await expect(
         screen.getByRole("button", /Diff scope: Итерация 1: обновить номер заказа/),
       ).toBeVisible({ timeout: 20_000 });
-      await expect(screen.getByText(/zcl_order_service\.clas\.abap/).first()).toBeVisible({
-        timeout: 20_000,
-      });
+      const diffHeader = browser
+        .locator('[data-slot="sap-pr-diff-object-title"][data-sap-diff-object-type="CLAS"]')
+        .first();
+      await expect(diffHeader).toBeVisible({ timeout: 20_000 });
+      await expect(diffHeader).toContainText("ZCL_ORDER_SERVICE");
+      await expect(diffHeader).toHaveAttribute(
+        "data-sap-diff-tooltip",
+        /zcl_order_service\.clas\.abap/,
+      );
       const expandAllBtn = screen.getByRole("button", "Expand all files");
       if ((await expandAllBtn.count()) > 0) {
         await expandAllBtn.first().tap();
