@@ -764,6 +764,34 @@ describe("sapPrSlots native UI seams", () => {
         }),
       ),
     ).toBe("foreign-lock");
+    expect(
+      resolveSapPrStaleBannerState(
+        makeSapPr({
+          checks: [
+            {
+              id: "preflight_etag",
+              name: "Актуальность в SAP (ETag)",
+              status: "failed",
+              description: "Объект заблокирован: LOCKED_BY_OTHER_TRANSPORT",
+            },
+          ],
+        }),
+      ),
+    ).toBe("foreign-lock");
+    expect(
+      resolveSapPrStaleBannerState(
+        makeSapPr({
+          checks: [
+            {
+              id: "preflight_etag",
+              name: "Актуальность в SAP (ETag)",
+              status: "failed",
+              description: "Исходный код в SAP изменился после создания PR",
+            },
+          ],
+        }),
+      ),
+    ).toBe("sync-conflict");
 
     useSapStore.getState().hydratePrs([
       makeSapPr({
@@ -771,6 +799,8 @@ describe("sapPrSlots native UI seams", () => {
         lastMergeJob: {
           jobId: "m-lock",
           state: "failed",
+          completedSteps: 0,
+          totalSteps: 3,
           errorCode: "LOCKED_BY_OTHER_TRANSPORT",
         },
       }),
@@ -803,6 +833,8 @@ describe("sapPrSlots native UI seams", () => {
     expect(bannerText).toContain("Объект заблокирован другим запросом");
     expect(bannerText).not.toContain("Синхронизировать с SAP");
     expect(screen.getByRole("button", { name: "Синхронизировать с SAP" }).query()).toBeNull();
+    expect(document.querySelector('[data-banner-kind="open-retry"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Опубликовать в SAP" }).query()).toBeNull();
 
     // Passing preflight_etag clears historical foreign-lock error from lastMergeJob.
     expect(

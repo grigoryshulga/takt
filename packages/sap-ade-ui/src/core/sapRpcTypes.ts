@@ -4075,6 +4075,7 @@ export type SapPrCheckState =
   | "success"
   | "warning"
   | "failure"
+  | "failed"
   | "skipped"
   | "neutral"
   | "cancelled"

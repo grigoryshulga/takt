@@ -30,6 +30,11 @@ import {
   formatCheckDisplayName,
   formatSapPrEnv,
   hasFatalUnsupportedPrError,
+  hasForeignLockInDetails,
+  isForeignLockSignal,
+  isPreflightEtagCheck,
+  isPreflightEtagForeignLockFailure,
+  isStaleSourceError,
   resolvePrAttentionReason,
   resolvePrTransportCode,
   summarizePrChecks,
@@ -74,14 +79,15 @@ export interface SapPrMergeStatusBannerProps {
 const SAP_UNAVAILABLE_PATTERN =
   /\b(timeout|timed out|connection refused|econnrefused|etimedout|enotfound|econnreset|http\s*50[234]|unavailable|sap_unavailable|bridge_unavailable|network_error|offline|failed to fetch)\b|обрыв связи/i;
 
-function isStaleSourceFailure(
+function isOpenRetrySuppressedFailure(
   errorCode: string | undefined,
   errorMessage: string | undefined,
 ): boolean {
-  const code = (errorCode ?? "").trim().toUpperCase();
-  if (code === "STALE_SOURCE" || code === "412") return true;
-  const message = (errorMessage ?? "").toUpperCase();
-  return message.includes("STALE_SOURCE") || /\bHTTP\s*412\b/.test(message);
+  return (
+    isStaleSourceError(errorCode, errorMessage) ||
+    isForeignLockSignal(errorCode) ||
+    isForeignLockSignal(errorMessage)
+  );
 }
 
 function selectLatestCommit(
@@ -245,16 +251,29 @@ export function SapPrMergeStatusBanner({
       : undefined;
   const effectiveRecordedSteps = effectiveReconcileReport?.recordedSteps ?? [];
 
-  const isStaleSourceOpenRetry =
-    isStaleSourceFailure(effectiveMergeJob?.errorCode, effectiveMergeJob?.errorMessage) ||
-    isStaleSourceFailure(
+  const preflightEtagCheck = (pr.checks ?? []).find(isPreflightEtagCheck);
+  const isPreflightEtagForeignLock = isPreflightEtagForeignLockFailure(preflightEtagCheck);
+
+  const isForeignLockOpenRetry =
+    pr.reasons?.foreignLock === true ||
+    pr.reasons?.lockedByOtherTransport === true ||
+    isForeignLockSignal(pr.reasons?.blockedReason) ||
+    isPreflightEtagForeignLock ||
+    hasForeignLockInDetails(effectiveReconcileReport?.details) ||
+    (activeJob?.kind === "pr_merge" &&
+      (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage)));
+
+  const isSuppressedOpenRetry =
+    isForeignLockOpenRetry ||
+    isOpenRetrySuppressedFailure(effectiveMergeJob?.errorCode, effectiveMergeJob?.errorMessage) ||
+    isOpenRetrySuppressedFailure(
       effectiveReconcileReport?.conflictReason,
       effectiveReconcileReport?.summary,
     );
 
   const hasZeroMutationOpenRetry =
     pr.state === "open" &&
-    !isStaleSourceOpenRetry &&
+    !isSuppressedOpenRetry &&
     ((effectiveReconcileReport &&
       effectiveRecordedSteps.length === 0 &&
       Boolean(

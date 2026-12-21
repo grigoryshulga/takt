@@ -12,6 +12,11 @@ import {
   SapPrRowProgressPill,
   SapTargetBadge,
   hasFatalUnsupportedPrError,
+  hasForeignLockInDetails,
+  isForeignLockSignal,
+  isPreflightEtagCheck,
+  isPreflightEtagForeignLockFailure,
+  isStaleSourceError,
   normalizeSapEnvironment,
   selectActiveJobForPr,
   selectSapPrByNumber,
@@ -115,30 +120,6 @@ export function hasCommitsTab(detail: Pick<PullRequestDetail, "provider"> | null
 
 export type SapPrStaleBannerState = "none" | "foreign-lock" | "sync-conflict";
 
-function isForeignLockSignal(value: unknown): boolean {
-  if (typeof value !== "string") return false;
-  const upper = value.trim().toUpperCase();
-  return upper.includes("LOCKED_BY_OTHER_TRANSPORT") || upper === "FOREIGN_LOCK";
-}
-
-function hasForeignLockInDetails(details: Readonly<Record<string, unknown>> | undefined): boolean {
-  if (!details) return false;
-  if (details.foreignLock === true || details.lockedByOtherTransport === true) return true;
-  if (isForeignLockSignal(details.blockedReason)) return true;
-  if (isForeignLockSignal(details.errorCode) || isForeignLockSignal(details.code)) return true;
-  return false;
-}
-
-function isStaleSourceError(
-  errorCode: string | undefined,
-  errorMessage: string | undefined,
-): boolean {
-  const code = (errorCode ?? "").trim().toUpperCase();
-  if (code === "STALE_SOURCE" || code === "412") return true;
-  const msg = (errorMessage ?? "").toUpperCase();
-  return msg.includes("STALE_SOURCE") || /\bHTTP\s*412\b/.test(msg);
-}
-
 export function resolveSapPrStaleBannerState(
   pr: Pick<
     SapPullRequest,
@@ -154,10 +135,7 @@ export function resolveSapPrStaleBannerState(
 ): SapPrStaleBannerState {
   if (pr.state === "merged" || pr.state === "closed") return "none";
 
-  const preflightEtag = (pr.checks ?? []).find((check) => {
-    const key = (check.kind ?? check.name ?? check.id ?? "").trim().toLowerCase();
-    return key === "preflight_etag";
-  });
+  const preflightEtag = (pr.checks ?? []).find(isPreflightEtagCheck);
   const preflightEtagStatus = preflightEtag
     ? String(preflightEtag.status ?? "")
         .trim()
@@ -175,12 +153,7 @@ export function resolveSapPrStaleBannerState(
 
   const isPreflightEtagFailed =
     preflightEtagStatus === "failure" || preflightEtagStatus === "failed";
-  if (
-    isPreflightEtagFailed &&
-    (isForeignLockSignal(preflightEtag?.reason) ||
-      isForeignLockSignal(preflightEtag?.summary) ||
-      hasForeignLockInDetails(preflightEtag?.details))
-  ) {
+  if (isPreflightEtagForeignLockFailure(preflightEtag)) {
     return "foreign-lock";
   }
 

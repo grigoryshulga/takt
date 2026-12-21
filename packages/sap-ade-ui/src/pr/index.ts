@@ -52,7 +52,12 @@ export {
 export {
   formatCheckDisplayName,
   hasFatalUnsupportedPrError,
+  hasForeignLockInDetails,
+  isForeignLockSignal,
   isLegacyAtcPrCheck,
+  isPreflightEtagCheck,
+  isPreflightEtagForeignLockFailure,
+  isStaleSourceError,
   summarizePrChecks,
   visiblePrChecks,
 } from "./sapPrFormatting";

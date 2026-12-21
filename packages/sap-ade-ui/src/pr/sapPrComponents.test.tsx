@@ -646,5 +646,106 @@ describe("SAP PR flat UI components", () => {
       />,
     );
     expect(outdatedByTimestampHtml).not.toContain('data-banner-kind="open-retry"');
+
+    const foreignLockJobHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          lastMergeJob: {
+            jobId: "j-lock",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "LOCKED_BY_OTHER_TRANSPORT",
+            errorMessage: "Object locked by another transport",
+          },
+        })}
+      />,
+    );
+    expect(foreignLockJobHtml).not.toContain('data-banner-kind="open-retry"');
+    expect(foreignLockJobHtml).not.toContain("Опубликовать в SAP");
+
+    const foreignLockSlugHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-lock-slug",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "foreign-lock",
+          },
+        })}
+      />,
+    );
+    expect(foreignLockSlugHtml).not.toContain('data-banner-kind="open-retry"');
+    expect(foreignLockSlugHtml).not.toContain("Опубликовать в SAP");
+
+    const foreignLockReasonHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          reasons: { foreignLock: true },
+          mergeJob: {
+            jobId: "j-lock-reason",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "PREFLIGHT_FAILED",
+          },
+        })}
+      />,
+    );
+    expect(foreignLockReasonHtml).not.toContain('data-banner-kind="open-retry"');
+    expect(foreignLockReasonHtml).not.toContain("Опубликовать в SAP");
+
+    const lockedByOtherTransportReasonHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          reasons: { lockedByOtherTransport: true },
+          mergeJob: {
+            jobId: "j-lock-tr-reason",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "PREFLIGHT_FAILED",
+          },
+        })}
+      />,
+    );
+    expect(lockedByOtherTransportReasonHtml).not.toContain('data-banner-kind="open-retry"');
+    expect(lockedByOtherTransportReasonHtml).not.toContain("Опубликовать в SAP");
+
+    const preflightEtagWireForeignLockHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          checks: [
+            {
+              id: "preflight_etag",
+              name: "Актуальность в SAP (ETag)",
+              status: "failed",
+              description: "Объект заблокирован: LOCKED_BY_OTHER_TRANSPORT",
+            },
+          ],
+          mergeJob: {
+            jobId: "j-lock-wire",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "PREFLIGHT_FAILED",
+          },
+        })}
+      />,
+    );
+    expect(preflightEtagWireForeignLockHtml).not.toContain('data-banner-kind="open-retry"');
+    expect(preflightEtagWireForeignLockHtml).not.toContain("Опубликовать в SAP");
   });
 });
