@@ -204,14 +204,100 @@ type SapHeaderInput = {
   readonly method: "GET" | "POST";
   readonly url: string;
   readonly rejectedAccessToken?: string | undefined;
+  readonly rebaseRelayUrl?: boolean | undefined;
 };
-export const declaredAuthHeaders = Effect.fn("sapAde.authHeaders")(function* (
-  input: SapHeaderInput,
-) {
+type SapResolvedAuthRequest = {
+  readonly url: string;
+  readonly httpBaseUrl: string;
+  readonly headers: Record<string, string>;
+};
+
+function rebaseRequestUrl(rawUrl: string, previousBaseUrl: string, nextBaseUrl: string): string {
+  const prevBase = previousBaseUrl.replace(/\/+$/, "");
+  const nextBase = nextBaseUrl.replace(/\/+$/, "");
+  if (!prevBase || !nextBase || prevBase === nextBase) return rawUrl;
+  if (!rawUrl.startsWith(prevBase)) return rawUrl;
+  const rest = rawUrl.slice(prevBase.length);
+  if (rest !== "" && !/^[/?#]/.test(rest)) return rawUrl;
+  return `${nextBase}${rest}`;
+}
+
+const declaredAuthRequest = Effect.fn("sapAde.authRequest")(function* (input: SapHeaderInput) {
   const remote = yield* Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
-  return yield* resolveSapAuthHeaders(input, Option.getOrUndefined(remote));
+  return yield* resolveSapAuthRequest(input, Option.getOrUndefined(remote));
+});
+
+export const declaredAuthHeaders = Effect.fn("sapAde.authHeaders")(function* (
+  input: SapHeaderInput,
+) {
+  return (yield* declaredAuthRequest({ ...input, rebaseRelayUrl: false })).headers;
+});
+
+export const resolveSapAuthRequest = Effect.fn("sapAde.resolveAuthRequest")(function* (
+  input: SapHeaderInput,
+  remote?: Pick<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"],
+    "authorizeDirectDpopHttp" | "authorizeDpopHttp"
+  >,
+) {
+  let httpBaseUrl = input.prepared.httpBaseUrl;
+  let authorization = input.prepared.httpAuthorization;
+  if (authorization === null) {
+    return { url: input.url, httpBaseUrl, headers: {} } satisfies SapResolvedAuthRequest;
+  }
+  if (authorization._tag === "Bearer") {
+    return {
+      url: input.url,
+      httpBaseUrl,
+      headers: { Authorization: `Bearer ${authorization.token}` },
+    } satisfies SapResolvedAuthRequest;
+  }
+  if (remote) {
+    const direct = authorization.directConnection;
+    if (direct !== undefined) {
+      const refreshed = yield* remote
+        .authorizeDirectDpopHttp(direct, input.rejectedAccessToken)
+        .pipe(Effect.option);
+      if (Option.isSome(refreshed)) {
+        authorization = refreshed.value;
+      }
+    } else {
+      const refreshed = yield* remote
+        .authorizeDpopHttp({
+          expectedEnvironmentId: input.prepared.environmentId,
+          ...(input.rejectedAccessToken === undefined
+            ? {}
+            : { rejectedAccessToken: input.rejectedAccessToken }),
+        })
+        .pipe(Effect.option);
+      if (Option.isSome(refreshed)) {
+        if (input.prepared.target._tag === "RelayConnectionTarget") {
+          httpBaseUrl = refreshed.value.httpBaseUrl;
+        }
+        authorization = refreshed.value.httpAuthorization;
+      }
+    }
+  }
+  const effectiveUrl =
+    input.rebaseRelayUrl === false
+      ? input.url
+      : rebaseRequestUrl(input.url, input.prepared.httpBaseUrl, httpBaseUrl);
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  if (Option.isNone(signer)) {
+    return { url: effectiveUrl, httpBaseUrl, headers: {} } satisfies SapResolvedAuthRequest;
+  }
+  const proof = yield* signer.value.createProof({
+    method: input.method,
+    url: effectiveUrl,
+    accessToken: authorization.accessToken,
+  });
+  return {
+    url: effectiveUrl,
+    httpBaseUrl,
+    headers: { Authorization: `DPoP ${authorization.accessToken}`, DPoP: proof },
+  } satisfies SapResolvedAuthRequest;
 });
 
 export const resolveSapAuthHeaders = Effect.fn("sapAde.resolveAuthHeaders")(function* (
@@ -221,41 +307,7 @@ export const resolveSapAuthHeaders = Effect.fn("sapAde.resolveAuthHeaders")(func
     "authorizeDirectDpopHttp" | "authorizeDpopHttp"
   >,
 ) {
-  let authorization = input.prepared.httpAuthorization;
-  if (authorization === null) return {};
-  if (authorization._tag === "Bearer") {
-    return { Authorization: `Bearer ${authorization.token}` };
-  }
-  if (remote) {
-    const direct = authorization.directConnection;
-    const refreshed =
-      direct !== undefined
-        ? yield* remote
-            .authorizeDirectDpopHttp(direct, input.rejectedAccessToken)
-            .pipe(Effect.option)
-        : yield* remote
-            .authorizeDpopHttp({
-              expectedEnvironmentId: input.prepared.environmentId,
-              ...(input.rejectedAccessToken === undefined
-                ? {}
-                : { rejectedAccessToken: input.rejectedAccessToken }),
-            })
-            .pipe(
-              Effect.map((current) => current.httpAuthorization),
-              Effect.option,
-            );
-    if (Option.isSome(refreshed)) {
-      authorization = refreshed.value;
-    }
-  }
-  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-  if (Option.isNone(signer)) return {};
-  const proof = yield* signer.value.createProof({
-    method: input.method,
-    url: input.url,
-    accessToken: authorization.accessToken,
-  });
-  return { Authorization: `DPoP ${authorization.accessToken}`, DPoP: proof };
+  return (yield* resolveSapAuthRequest({ ...input, rebaseRelayUrl: false }, remote)).headers;
 });
 
 const sapAdeHeadersCommand = createRuntimeCommand(connectionAtomRuntime, {
@@ -408,48 +460,75 @@ const sapAdeConnectionListAtom = environmentAtomList(
 
 const EMPTY_CONNECTION_ATOM = Atom.make<SapConnectionConfig | null>(null);
 
-const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
+const SAP_HEALTH_TIMEOUT_MS = 10_000;
+const SAP_HEALTH_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
+
+export const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
     .atom((get) =>
       Effect.gen(function* () {
         const prepared = Option.getOrNull(
           get(environmentSession.preparedConnectionValueAtom(environmentId)),
         );
-        if (prepared === null) return false;
-        const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/api/sap-ade/health`;
+        // Probe only once a transport session is established, and re-probe on
+        // reconnect so a transient failure cannot latch SAP ADE disabled.
+        const session = AsyncResult.getOrElse(
+          get(environmentSession.transportSessionAtom(environmentId)),
+          () => Option.none(),
+        );
+        if (prepared === null || Option.isNone(session)) {
+          return yield* Effect.never;
+        }
         const credentials: RequestCredentials =
           prepared.httpAuthorization === null ? "include" : "omit";
-        let headers = yield* declaredAuthHeaders({ prepared, method: "GET", url });
-        let response = yield* Effect.promise(() =>
-          // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
-          fetch(url, {
-            credentials,
-            headers: { accept: "application/json", ...headers },
-          }).catch(() => null),
-        );
-        if (response?.status === 401) {
-          const rejectedAccessToken = extractDpopAccessToken(headers);
-          if (rejectedAccessToken !== undefined) {
-            const refreshed = yield* declaredAuthHeaders({
-              prepared,
-              method: "GET",
-              url,
-              rejectedAccessToken,
-            });
-            const refreshedToken = extractDpopAccessToken(refreshed);
-            if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
-              headers = refreshed;
-              response = yield* Effect.promise(() =>
-                // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- retry once after refreshing an expired DPoP access token.
-                fetch(url, {
-                  credentials,
-                  headers: { accept: "application/json", ...headers },
-                }).catch(() => null),
-              );
+        const initialUrl = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/api/sap-ade/health`;
+        for (let attempt = 0; attempt <= SAP_HEALTH_RETRY_DELAYS_MS.length; attempt += 1) {
+          const auth = yield* declaredAuthRequest({ prepared, method: "GET", url: initialUrl });
+          let url = auth.url;
+          let headers = auth.headers;
+          let response = yield* Effect.promise(() =>
+            // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
+            fetch(url, {
+              credentials,
+              headers: { accept: "application/json", ...headers },
+              signal: AbortSignal.timeout(SAP_HEALTH_TIMEOUT_MS),
+            }).catch(() => null),
+          );
+          if (response?.status === 401) {
+            const rejectedAccessToken = extractDpopAccessToken(headers);
+            if (rejectedAccessToken !== undefined) {
+              const refreshed = yield* declaredAuthRequest({
+                prepared,
+                method: "GET",
+                url: initialUrl,
+                rejectedAccessToken,
+              });
+              const refreshedToken = extractDpopAccessToken(refreshed.headers);
+              if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
+                url = refreshed.url;
+                headers = refreshed.headers;
+                response = yield* Effect.promise(() =>
+                  // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- retry once after refreshing an expired DPoP access token.
+                  fetch(url, {
+                    credentials,
+                    headers: { accept: "application/json", ...headers },
+                    signal: AbortSignal.timeout(SAP_HEALTH_TIMEOUT_MS),
+                  }).catch(() => null),
+                );
+              }
             }
           }
+          const transient = response === null || response.status >= 500;
+          if (!transient) {
+            return yield* Effect.promise(() => isSapAdeHealthResponse(response));
+          }
+          const delayMs = SAP_HEALTH_RETRY_DELAYS_MS[attempt];
+          if (delayMs === undefined) {
+            return false;
+          }
+          yield* Effect.sleep(`${delayMs} millis`);
         }
-        return yield* Effect.promise(() => isSapAdeHealthResponse(response));
+        return false;
       }).pipe(Effect.orElseSucceed(() => false)),
     )
     .pipe(Atom.withLabel(`sap-ade-health:${environmentId}`)),
@@ -532,14 +611,24 @@ function useResolvedSapEnvironment(input: {
     addId(environment.environmentId);
   }
 
+  const phaseByEnvironmentId = new Map(
+    environments.map((environment) => [environment.environmentId, environment.connection.phase]),
+  );
   const healthResults = useAtomValue(sapAdeHealthListAtom(environmentIdsKey(candidateIds)));
   const availabilityByEnvironmentId = new Map<EnvironmentId, SapAdeAvailability>();
   for (let index = 0; index < candidateIds.length; index += 1) {
     const id = candidateIds[index]!;
     const result = healthResults[index];
+    const phase = phaseByEnvironmentId.get(id);
+    const isActivelyConnecting =
+      phase === undefined ||
+      phase === "connected" ||
+      phase === "connecting" ||
+      phase === "reconnecting";
+    const availability = result === undefined ? "disabled" : healthResultToAvailability(result);
     availabilityByEnvironmentId.set(
       id,
-      result === undefined ? "disabled" : healthResultToAvailability(result),
+      availability === "checking" && !isActivelyConnecting ? "disabled" : availability,
     );
   }
 
@@ -1054,7 +1143,7 @@ export function startSapNotifications(
     readConnection: readSapAdeConnection,
     isEnabled: (reg, envId) => {
       const result = reg.get(sapAdeHealthAtom(envId));
-      return result._tag === "Success" && result.value;
+      return healthResultToAvailability(result) === "enabled";
     },
     subscribeEnabled: (reg, envId, onChange) =>
       reg.subscribe(sapAdeHealthAtom(envId), () => onChange()),

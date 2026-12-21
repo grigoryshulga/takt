@@ -7,6 +7,7 @@ import {
   deriveSapAgentActionEventKey,
   extractSapPrList,
   formatBugReportIssueLabel,
+  formatSapAgentActionMessage,
   isLegacyAtcPrCheck,
   localizeBugReportComponent,
   normalizeSapLandscapeEnv,
@@ -292,6 +293,7 @@ export function startSapNotificationsWithAdapter(
   const envWatchers = new Map<EnvironmentId, () => void>();
   const healthWatchers = new Map<EnvironmentId, () => void>();
   const knownPendingByWorkspace = new Map<string, number>();
+  const notifiedFailedPrChecks = new Set<string>();
 
   const seedApprovalCounts = (environmentId: EnvironmentId) => {
     const summary = readSapBindingsSummary(environmentId);
@@ -564,13 +566,22 @@ export function startSapNotificationsWithAdapter(
       const targetThread = threads.find((thread) => thread.id === targetThreadId);
       if (!targetThread || targetThread.archivedAt !== null) return;
 
-      const sendPrActionToAgent = (actionEvent: SapAgentActionEvent) => {
-        const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
+      const sendPrActionToAgent = (actionEvent: SapAgentActionEvent, onRollback?: () => void) => {
+        const renderedText = formatSapAgentActionMessage(actionEvent).trim();
+        if (!renderedText) {
+          onRollback?.();
+          return;
+        }
+        const eventKey = deriveSapAgentActionEventKey(actionEvent, renderedText);
+        const leaseTtlMs =
+          actionEvent.kind === "sap_pr_checks_failed" && actionEvent.commitId?.trim()
+            ? 60 * 60_000
+            : 30_000;
         const lease = acquireCrossTabCollisionLease(
           environmentId,
           targetThread.id,
           eventKey,
-          30_000,
+          leaseTtlMs,
         );
         if (!lease.acquired) return;
         void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
@@ -588,6 +599,7 @@ export function startSapNotificationsWithAdapter(
               result.reason === "thread_not_ready")
           ) {
             releaseCrossTabCollisionLease(lease.storageKey);
+            onRollback?.();
           }
         });
       };
@@ -614,29 +626,83 @@ export function startSapNotificationsWithAdapter(
       }
 
       if (previousPr !== null && rawPr?.checks && rawPr.checks.length > 0) {
-        const prevFailedIds = new Set(
-          (previousPr?.checks ?? [])
+        const checkFailureKey = (check: {
+          readonly id?: string | undefined;
+          readonly kind?: string | undefined;
+          readonly name?: string | undefined;
+        }) =>
+          (asString(check.kind) ?? asString(check.name) ?? asString(check.id) ?? "").toLowerCase();
+        const fallbackCommitId = (pr: SapPullRequest) =>
+          asString(pr.headCommitOid) ??
+          (Array.isArray(pr.commits) ? asString(pr.commits.at(-1)?.oid) : undefined);
+        const prevCommitFallback = fallbackCommitId(previousPr);
+        const nextCommitFallback = fallbackCommitId(rawPr);
+        const prevFailedKeys = new Set(
+          (previousPr.checks ?? [])
             .filter((c) => c.status === "failure" || c.status === "action-required")
-            .map((c) => c.id ?? c.kind ?? c.name ?? ""),
+            .map((c) => {
+              const key = checkFailureKey(c);
+              if (!key) return "";
+              const commitId = asString(c.commitOid) ?? prevCommitFallback ?? "";
+              return `${commitId}\n${key}`;
+            })
+            .filter(Boolean),
         );
-        const newlyFailedRequired = rawPr.checks.filter(
-          (c) =>
-            !isLegacyAtcPrCheck(c) &&
-            (c.required === true || c.blocking === true) &&
-            (c.status === "failure" || c.status === "action-required") &&
-            !prevFailedIds.has(c.id ?? c.kind ?? c.name ?? ""),
-        );
-        if (newlyFailedRequired.length > 0) {
-          sendPrActionToAgent({
-            kind: "sap_pr_checks_failed",
-            prId,
-            ...(prNumber !== undefined ? { prNumber } : {}),
-            failedChecks: newlyFailedRequired.map((c) => ({
-              name: c.name ?? c.kind ?? "check",
-              summary: c.summary ?? c.description,
-            })),
-            explicit: true,
+        const failedByCommit = new Map<
+          string,
+          {
+            readonly commitId: string | undefined;
+            readonly keys: string[];
+            readonly checks: Array<{
+              readonly name: string;
+              readonly summary?: string | undefined;
+            }>;
+          }
+        >();
+        for (const c of rawPr.checks) {
+          if (
+            isLegacyAtcPrCheck(c) ||
+            !(c.required === true || c.blocking === true) ||
+            !(c.status === "failure" || c.status === "action-required")
+          ) {
+            continue;
+          }
+          const checkKey = checkFailureKey(c);
+          if (!checkKey) continue;
+          const commitId = asString(c.commitOid) ?? nextCommitFallback;
+          if (prevFailedKeys.has(`${commitId ?? ""}\n${checkKey}`)) continue;
+          const notifiedKey = `${environmentId}\n${targetThread.id}\n${prId}\n${commitId ?? ""}\n${checkKey}`;
+          if (notifiedFailedPrChecks.has(notifiedKey)) continue;
+          notifiedFailedPrChecks.add(notifiedKey);
+          const groupKey = commitId ?? "";
+          let group = failedByCommit.get(groupKey);
+          if (!group) {
+            group = { commitId, keys: [], checks: [] };
+            failedByCommit.set(groupKey, group);
+          }
+          group.keys.push(notifiedKey);
+          group.checks.push({
+            name: checkKey,
+            summary: c.summary ?? c.description,
           });
+        }
+        for (const group of failedByCommit.values()) {
+          if (group.checks.length === 0) continue;
+          sendPrActionToAgent(
+            {
+              kind: "sap_pr_checks_failed",
+              prId,
+              ...(prNumber !== undefined ? { prNumber } : {}),
+              ...(group.commitId ? { commitId: group.commitId } : {}),
+              failedChecks: group.checks,
+              explicit: true,
+            },
+            () => {
+              for (const notifiedKey of group.keys) {
+                notifiedFailedPrChecks.delete(notifiedKey);
+              }
+            },
+          );
         }
       }
       return;

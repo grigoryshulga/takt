@@ -669,4 +669,47 @@ describe("SapProfileSwitcher (Chromium)", () => {
       }
     }
   });
+
+  it("renders SapProfileSwitcher for a connected remote environment thread", async () => {
+    const remoteContext = {
+      environmentId: EnvironmentId.make("env-phoenix"),
+      threadId: ThreadId.make("t-remote-149"),
+      projectId: ProjectId.make("proj-remote"),
+      worktreePath: "/srv/phoenix/worktrees/wt-149",
+      isServerThread: true,
+    };
+    const branch = <div data-testid="remote-branch">feat/remote-profile</div>;
+    expect(withSapProfile(remoteContext, branch)).not.toBe(branch);
+
+    const fake = createFakeClient({
+      binding: {
+        threadId: "t-remote-149",
+        version: 1,
+        profileId: "erp-dev",
+        source: "manual",
+        mode: "bound",
+        mixed: false,
+      },
+    });
+    await using screen = await render(
+      <div className="w-[360px] bg-background text-foreground">
+        <div data-slot="sap-profile-slot">
+          <SapProfileSwitcher
+            canOperate
+            client={fake.client}
+            environmentId="env-phoenix"
+            onOpenSettings={vi.fn()}
+            threadId="t-remote-149"
+            workspaceId="/srv/phoenix/worktrees/wt-149"
+          />
+        </div>
+        {branch}
+      </div>,
+    );
+
+    const trigger = screen.getByRole("button", { name: /ERP-DEV/ });
+    await expect.element(trigger).toBeVisible();
+    expect(fake.calls.get).toContain("t-remote-149");
+    expect(fake.calls.settings).toBeGreaterThanOrEqual(1);
+  });
 });

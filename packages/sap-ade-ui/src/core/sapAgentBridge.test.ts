@@ -577,4 +577,60 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     expect(res2.status).toBe("drafted");
     expect(inserted).toEqual(["Fix tests"]);
   });
+
+  it("deduplicates sap_pr_checks_failed by (prId, commitId, sorted check names) across summary changes and 60s window", () => {
+    const first: SapAgentActionEvent = {
+      kind: "sap_pr_checks_failed",
+      prId: "pr-148",
+      prNumber: 148,
+      commitId: "commit-abc",
+      failedChecks: [{ name: "syntax_arch", summary: "Тип ZFOO неизвестен" }],
+      explicit: true,
+    };
+    const sameCommitDifferentSummary: SapAgentActionEvent = {
+      kind: "sap_pr_checks_failed",
+      prId: "pr-148",
+      prNumber: 148,
+      commitId: "commit-abc",
+      failedChecks: [
+        { name: "SYNTAX_ARCH", summary: "Повторная проверка: ошибка синтаксиса" },
+        { name: " syntax_arch ", summary: "Дублирующая запись" },
+      ],
+      explicit: true,
+    };
+    const nextCommit: SapAgentActionEvent = {
+      kind: "sap_pr_checks_failed",
+      prId: "pr-148",
+      prNumber: 148,
+      commitId: "commit-def",
+      failedChecks: [{ name: "syntax_arch", summary: "Тип ZFOO неизвестен" }],
+      explicit: true,
+    };
+
+    const key1 = deriveSapAgentActionEventKey(first, formatSapAgentActionMessage(first));
+    const key1Empty = deriveSapAgentActionEventKey(first, "");
+    const key2 = deriveSapAgentActionEventKey(
+      sameCommitDifferentSummary,
+      formatSapAgentActionMessage(sameCommitDifferentSummary),
+    );
+    const key3 = deriveSapAgentActionEventKey(nextCommit, formatSapAgentActionMessage(nextCommit));
+
+    expect(key1).toBe("sap_pr_checks_failed:pr-148:commit-abc:syntax_arch");
+    expect(key1Empty).toBe(key1);
+    expect(key2).toBe(key1);
+    expect(key3).toBe("sap_pr_checks_failed:pr-148:commit-def:syntax_arch");
+    expect(key3).not.toBe(key1);
+
+    let clock = 1_000;
+    const dedup = createSapAgentEventDeduplicator({ now: () => clock });
+    expect(dedup.tryAcquire(key1)).toBe(true);
+    dedup.complete(key1, true);
+    clock += 30_000;
+    expect(dedup.tryAcquire(key2)).toBe(false);
+    expect(dedup.tryAcquire(key3)).toBe(true);
+    dedup.complete(key3, true);
+    clock += 30_000;
+    expect(dedup.tryAcquire(key1)).toBe(true);
+    dedup.complete(key1, true);
+  });
 });

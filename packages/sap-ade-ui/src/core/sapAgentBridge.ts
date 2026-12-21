@@ -277,6 +277,7 @@ export type SapAgentActionEvent =
       readonly kind: "sap_pr_checks_failed";
       readonly prId: string;
       readonly prNumber?: number | undefined;
+      readonly commitId?: string | undefined;
       readonly failedChecks: readonly {
         readonly name: string;
         readonly summary?: string | undefined;
@@ -780,11 +781,19 @@ export function deriveSapAgentActionEventKey(
       return `sap_pr_review_submitted:${event.prId}:${event.reviewId ?? event.verdict}:${suffix}`;
     case "sap_pr_state_changed":
       return `sap_pr_state_changed:${event.prId}:${event.state}:${suffix}`;
-    case "sap_pr_checks_failed":
-      return `sap_pr_checks_failed:${event.prId}:${event.failedChecks
-        .map((item) => item.name)
+    case "sap_pr_checks_failed": {
+      const signature = [
+        ...new Set(
+          event.failedChecks.map((item) => item.name.trim().toLowerCase()).filter(Boolean),
+        ),
+      ]
         .sort()
-        .join(",")}:${suffix}`;
+        .join(",");
+      const commitId = event.commitId?.trim();
+      return commitId
+        ? `sap_pr_checks_failed:${event.prId}:${commitId}:${signature}`
+        : `sap_pr_checks_failed:${event.prId}:${signature}:${suffix}`;
+    }
     case "custom":
       return `custom:${suffix}`;
   }
@@ -808,7 +817,9 @@ export function createSapAgentEventDeduplicator(options?: {
   const inFlight = new Set<string>();
 
   const resolveWindowMs = (key: string): number =>
-    key.includes("worktree_collision_ownership:") || key.includes("bug_report_decision:")
+    key.includes("worktree_collision_ownership:") ||
+    key.includes("bug_report_decision:") ||
+    key.includes("sap_pr_checks_failed:")
       ? collisionWindowMs
       : defaultWindowMs;
 
