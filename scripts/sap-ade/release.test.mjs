@@ -1,15 +1,27 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 import * as NodeTest from "node:test";
+import * as NodeURL from "node:url";
 
 import {
+  buildShipCommands,
   buildTagPushCommands,
   bumpPatchVersion,
+  checkReleaseNotesHygiene,
   formatReleaseTag,
+  formatShipCommitMessage,
   insertChangelogEntry,
+  parseArgs,
   parseConventionalCommits,
   renderChangelogEntry,
   renderDesktopReleaseNotes,
 } from "./release.mjs";
+
+const RELEASE_SCRIPT = NodeURL.fileURLToPath(new URL("./release.mjs", import.meta.url));
 
 NodeTest.test("formatReleaseTag validates SemVer and produces URL-safe SAP ADE tags", () => {
   NodeAssert.equal(formatReleaseTag("0.5.0", "0.1.14"), "sap-ade-v0.5.0-t3.0.1.14");
@@ -210,5 +222,170 @@ NodeTest.test(
       spawnGh: () => ({ status: 1, stdout: "", stderr: "release not found" }),
     });
     NodeAssert.throws(failed, /Could not verify GitHub release/);
+  },
+);
+
+NodeTest.test("parseArgs supports ship command with --notes, --yes, and --dry-run", () => {
+  const parsed = parseArgs([
+    "ship",
+    "--version",
+    "1.5.0",
+    "--upstream",
+    "0.1.16",
+    "--notes",
+    "/tmp/1.5.0.md",
+    "--yes",
+    "--dry-run",
+  ]);
+  NodeAssert.equal(parsed.command, "ship");
+  NodeAssert.equal(parsed.version, "1.5.0");
+  NodeAssert.equal(parsed.upstream, "0.1.16");
+  NodeAssert.equal(parsed.notesPath, "/tmp/1.5.0.md");
+  NodeAssert.equal(parsed.yes, true);
+  NodeAssert.equal(parsed.dryRun, true);
+});
+
+NodeTest.test("checkReleaseNotesHygiene allows clean notes and catches sensitive patterns", () => {
+  const clean = `**v1.5.0** · 2 изменений (T3 Code 0.1.16)
+
+- **SHA-256 / UTF-8.** Проверена кодировка и суммы на DEV / TEST / PRD (#157).
+`;
+  NodeAssert.deepEqual(checkReleaseNotesHygiene(clean), []);
+
+  const dirty = [
+    "https://gl.example.sdvor.com/sap-agent-tools/takt",
+    "Check on QAS system or SAP_SID=EQ1",
+    "glpat-1234567890abcdefghij",
+    "ghp_1234567890abcdefghijklmnop",
+    "Fixed issue PROJ-123 and SAP-42",
+  ].join("\n");
+
+  const rules = new Set(checkReleaseNotesHygiene(dirty).map((item) => item.rule));
+  NodeAssert.deepEqual([...rules].toSorted(), [
+    "corp-domain",
+    "jira-key",
+    "sap-sid",
+    "secret-token",
+  ]);
+});
+
+NodeTest.test("buildShipCommands commits with [ci skip] and never pushes main to github", () => {
+  const tag = "sap-ade-v1.5.0-t3.0.1.16";
+  const commitMessage = formatShipCommitMessage(tag);
+  NodeAssert.equal(commitMessage, "chore(release): sap-ade-v1.5.0-t3.0.1.16 [ci skip]");
+
+  const commands = buildShipCommands({
+    tag,
+    notesPath: "/tmp/docs/sap-ade/releases/1.5.0.md",
+    commitMessage,
+    filesToStage: ["docs/sap-ade/releases/1.5.0.md", "CHANGELOG.md"],
+  });
+
+  NodeAssert.deepEqual(commands, [
+    ["add", "--", "docs/sap-ade/releases/1.5.0.md", "CHANGELOG.md"],
+    ["commit", "-m", "chore(release): sap-ade-v1.5.0-t3.0.1.16 [ci skip]"],
+    ["tag", "-a", tag, "-F", "/tmp/docs/sap-ade/releases/1.5.0.md"],
+    ["push", "origin", "main"],
+    ["push", "origin", tag],
+    ["push", "github", tag],
+  ]);
+
+  const githubPush = commands.find((args) => args[0] === "push" && args[1] === "github");
+  NodeAssert.ok(githubPush);
+  NodeAssert.equal(githubPush.includes("main"), false);
+
+  const tagOnly = buildShipCommands({
+    tag,
+    notesPath: "/tmp/docs/sap-ade/releases/1.5.0.md",
+    commitMessage,
+    filesToStage: [],
+  });
+  NodeAssert.deepEqual(tagOnly, [
+    ["tag", "-a", tag, "-F", "/tmp/docs/sap-ade/releases/1.5.0.md"],
+    ["push", "origin", tag],
+    ["push", "github", tag],
+  ]);
+});
+
+NodeTest.test(
+  "release ship CLI --dry-run prints plan and rejects unsafe notes or missing --yes",
+  async () => {
+    const tempDir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "sap-ade-ship-"));
+    try {
+      const cleanNotes = NodePath.join(tempDir, "clean.md");
+      await NodeFS.promises.writeFile(
+        cleanNotes,
+        "**v9.9.9** · 1 изменение (T3 Code 0.1.16)\n\n- **Release.** Test ship plan.\n",
+        "utf8",
+      );
+
+      const dryRun = NodeChildProcess.spawnSync(
+        NodeProcess.execPath,
+        [
+          RELEASE_SCRIPT,
+          "ship",
+          "--version",
+          "9.9.9",
+          "--upstream",
+          "0.1.16",
+          "--notes",
+          cleanNotes,
+          "--dry-run",
+        ],
+        { encoding: "utf8" },
+      );
+      NodeAssert.equal(dryRun.status, 0, dryRun.stderr);
+      NodeAssert.match(
+        dryRun.stdout,
+        /\[dry-run\] Release plan for sap-ade-v9\.9\.9-t3\.0\.1\.16:/,
+      );
+      NodeAssert.match(dryRun.stdout, /\[ci skip\]/);
+      NodeAssert.match(
+        dryRun.stdout,
+        /origin main, origin sap-ade-v9\.9\.9-t3\.0\.1\.16, github sap-ade-v9\.9\.9-t3\.0\.1\.16/,
+      );
+
+      const dirtyNotes = NodePath.join(tempDir, "dirty.md");
+      await NodeFS.promises.writeFile(
+        dirtyNotes,
+        "**v9.9.9** · Leak https://gl.corp.sdvor.com/foo\n",
+        "utf8",
+      );
+      const rejected = NodeChildProcess.spawnSync(
+        NodeProcess.execPath,
+        [
+          RELEASE_SCRIPT,
+          "ship",
+          "--version",
+          "9.9.9",
+          "--upstream",
+          "0.1.16",
+          "--notes",
+          dirtyNotes,
+          "--dry-run",
+        ],
+        { encoding: "utf8" },
+      );
+      NodeAssert.equal(rejected.status, 2);
+      NodeAssert.match(rejected.stderr, /corp-domain/);
+
+      const withoutYes = NodeChildProcess.spawnSync(
+        NodeProcess.execPath,
+        [
+          RELEASE_SCRIPT,
+          "ship",
+          "--version",
+          "9.9.9",
+          "--upstream",
+          "0.1.16",
+          "--notes",
+          cleanNotes,
+        ],
+        { encoding: "utf8" },
+      );
+      NodeAssert.equal(withoutYes.status, 2);
+    } finally {
+      await NodeFS.promises.rm(tempDir, { recursive: true, force: true });
+    }
   },
 );

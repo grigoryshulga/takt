@@ -39,17 +39,20 @@ Usage:
   node scripts/sap-ade/release.mjs status
   node scripts/sap-ade/release.mjs prepare [--version <X.Y.Z>] [--upstream <X.Y.Z>] [--no-branch] [--dry-run]
   node scripts/sap-ade/release.mjs tag [--version <X.Y.Z>] [--upstream <X.Y.Z>] [--yes] [--dry-run]
+  node scripts/sap-ade/release.mjs ship --version <X.Y.Z> [--upstream <X.Y.Z>] [--notes <path>] [--yes] [--dry-run]
   node scripts/sap-ade/release.mjs sync [--tag <sap-ade-v...>] [--wait] [--dry-run]
 
 Commands:
   status    Show git tags, unreleased commits, and live GitLab GPR feed manifests.
   prepare   Create release branch, draft docs/sap-ade/releases/<X.Y.Z>.md and update CHANGELOG.md.
   tag       Verify release notes on main, create annotated tag, push to origin + github.
+  ship      One-step release on main: validate/draft notes, commit [ci skip], tag, and push.
   sync      Pull GitHub Release (Windows + Linux) and publish into GitLab GPR + latest feed + Release.
 
 Options:
   --version <X.Y.Z>    Clean SemVer release version (e.g. 0.5.0). Prompted if interactive.
   --upstream <X.Y.Z>   Upstream T3 Code base version (default: from .gitlab-ci.yml SAP_ADE_BASE_TAG).
+  --notes <path>       For ship: path to release notes Markdown file.
   --tag <name>         Explicit release tag for sync (default: latest sap-ade-v* tag).
   --no-branch          For prepare: write files on the current branch without creating a release branch.
   --wait               For sync: wait for GitHub Release assets to appear before downloading.
@@ -255,6 +258,7 @@ export function parseArgs(argv) {
     help: !command || command === "--help" || command === "-h",
     version: undefined,
     upstream: undefined,
+    notesPath: undefined,
     tag: undefined,
     noBranch: false,
     wait: false,
@@ -263,7 +267,7 @@ export function parseArgs(argv) {
   };
   if (config.help) return config;
 
-  const valueOptions = new Set(["--version", "--upstream", "--tag"]);
+  const valueOptions = new Set(["--version", "--upstream", "--notes", "--tag"]);
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index];
     if (token === "--help" || token === "-h") {
@@ -296,6 +300,7 @@ export function parseArgs(argv) {
     index += 1;
     if (token === "--version") config.version = value;
     else if (token === "--upstream") config.upstream = value;
+    else if (token === "--notes") config.notesPath = value;
     else if (token === "--tag") config.tag = value;
   }
   return config;
@@ -473,6 +478,105 @@ export function buildTagPushCommands(tag, notesPath) {
   ];
 }
 
+const RELEASE_NOTES_CORP_DOMAIN_RE = /\b(?:[a-z0-9-]+\.)?(?:sdvor\.com|itlabs\.io)\b/gi;
+const RELEASE_NOTES_SAP_SID_RE =
+  /\b(?:QAS|qas)\b|\b(?:SAP_SID|sap-sid)\s*[:=]\s*[A-Z][A-Z0-9]{2}\b/g;
+const RELEASE_NOTES_SECRET_RE =
+  /\b(?:glpat-[A-Za-z0-9_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b|\b(?:PRIVATE-TOKEN|JOB-TOKEN|Authorization)\s*:\s*(?:Bearer\s+)?[A-Za-z0-9._~+/-]{8,}|\b(?:API_KEY|SECRET|TOKEN|PASSWORD)\s*[:=]\s*["']?[A-Za-z0-9/+_-]{12,}/gi;
+const RELEASE_NOTES_JIRA_KEY_RE = /\b([A-Z]{2,10})-\d+\b/g;
+const TECHNICAL_HYPHEN_PREFIXES = new Set([
+  "SHA",
+  "UTF",
+  "RFC",
+  "CVE",
+  "ISO",
+  "HTTP",
+  "HTTPS",
+  "AES",
+  "RSA",
+  "TLS",
+  "SSL",
+  "HTML",
+  "CSS",
+  "ECMA",
+  "NODE",
+  "WIN",
+  "ARM",
+  "AMD",
+  "X86",
+  "X64",
+  "JDK",
+  "JRE",
+  "GTK",
+  "QT",
+  "GL",
+  "OS",
+  "ES",
+  "EC",
+]);
+
+export function checkReleaseNotesHygiene(text) {
+  const violations = [];
+  const lines = String(text ?? "").split(/\r?\n/);
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const lineNumber = index + 1;
+
+    for (const match of line.matchAll(RELEASE_NOTES_CORP_DOMAIN_RE)) {
+      violations.push({ rule: "corp-domain", line: lineNumber, match: match[0] });
+    }
+    for (const match of line.matchAll(RELEASE_NOTES_SAP_SID_RE)) {
+      violations.push({ rule: "sap-sid", line: lineNumber, match: match[0] });
+    }
+    for (const match of line.matchAll(RELEASE_NOTES_SECRET_RE)) {
+      violations.push({ rule: "secret-token", line: lineNumber, match: match[0] });
+    }
+    for (const match of line.matchAll(RELEASE_NOTES_JIRA_KEY_RE)) {
+      if (TECHNICAL_HYPHEN_PREFIXES.has(match[1])) continue;
+      violations.push({ rule: "jira-key", line: lineNumber, match: match[0] });
+    }
+  }
+
+  return violations;
+}
+
+export function formatShipCommitMessage(tag) {
+  return `chore(release): ${tag} [ci skip]`;
+}
+
+export function buildShipCommands({ tag, notesPath, commitMessage, filesToStage = [] }) {
+  const tagCommands = buildTagPushCommands(tag, notesPath);
+  if (filesToStage.length === 0) {
+    return tagCommands;
+  }
+  return [
+    ["add", "--", ...filesToStage],
+    ["commit", "-m", commitMessage],
+    tagCommands[0],
+    ["push", "origin", "main"],
+    ...tagCommands.slice(1),
+  ];
+}
+
+function assertCleanWorktree(message) {
+  const dirty = runGit(["status", "--porcelain"]).stdout.trim();
+  if (dirty) {
+    throw new UsageError(message);
+  }
+}
+
+function assertMainSyncedWithOrigin() {
+  runGit(["fetch", "origin", "main"], { inherit: true });
+  const localSha = runGit(["rev-parse", "HEAD"]).stdout.trim();
+  const remoteSha = runGit(["rev-parse", "origin/main"]).stdout.trim();
+  if (localSha !== remoteSha) {
+    throw new UsageError(
+      `Local main (${localSha.slice(0, 8)}) differs from origin/main (${remoteSha.slice(0, 8)}). Pull/merge first.`,
+    );
+  }
+}
+
 export function validateReleaseSidecarLock(repoRoot = REPO_ROOT) {
   const lockPath = NodePath.join(repoRoot, SIDECAR_LOCK_RELATIVE_PATH);
   try {
@@ -563,10 +667,7 @@ export function verifySidecarGithubAssets(
 }
 
 async function runTag(config) {
-  const dirty = runGit(["status", "--porcelain"]).stdout.trim();
-  if (dirty) {
-    throw new UsageError("Working tree is not clean. Commit or stash changes before tagging.");
-  }
+  assertCleanWorktree("Working tree is not clean. Commit or stash changes before tagging.");
 
   const branch = runGit(["branch", "--show-current"]).stdout.trim();
   if (branch !== "main" && !config.dryRun) {
@@ -613,14 +714,7 @@ async function runTag(config) {
   }
 
   if (!config.dryRun) {
-    runGit(["fetch", "origin", "main"], { inherit: true });
-    const localSha = runGit(["rev-parse", "HEAD"]).stdout.trim();
-    const remoteSha = runGit(["rev-parse", "origin/main"]).stdout.trim();
-    if (localSha !== remoteSha) {
-      throw new UsageError(
-        `Local main (${localSha.slice(0, 8)}) differs from origin/main (${remoteSha.slice(0, 8)}). Pull/merge first.`,
-      );
-    }
+    assertMainSyncedWithOrigin();
   }
 
   const ok = await confirm(
@@ -711,6 +805,151 @@ async function runSync(config) {
   }
 }
 
+async function runShip(config) {
+  const isDirty = Boolean(runGit(["status", "--porcelain"]).stdout.trim());
+  if (isDirty && !config.dryRun) {
+    throw new UsageError("Working tree is not clean. Commit or stash changes before shipping.");
+  }
+
+  const branch = runGit(["branch", "--show-current"]).stdout.trim();
+  if (branch !== "main" && !config.dryRun) {
+    throw new UsageError(`Releases must be shipped from main (currently on "${branch}").`);
+  }
+
+  const lastTag = latestSapAdeTag();
+  const suggestedVersion = bumpPatchVersion(
+    lastTag ? resolveBuildVersionFromRef(lastTag) : undefined,
+  );
+  const upstream = config.upstream ?? parseUpstreamBaseVersion();
+  const version = config.version ?? (await promptLine("Release SemVer (X.Y.Z)", suggestedVersion));
+  const tag = formatReleaseTag(version, upstream);
+
+  const existingTag = runGit(["tag", "--list", tag]).stdout.trim();
+  if (existingTag) {
+    throw new UsageError(`Tag "${tag}" already exists locally.`);
+  }
+
+  const targetNotesPath = NodePath.join(REPO_ROOT, "docs", "sap-ade", "releases", `${version}.md`);
+  const targetNotesRel = NodePath.relative(REPO_ROOT, targetNotesPath);
+  const changelogPath = NodePath.join(REPO_ROOT, "CHANGELOG.md");
+  const hasExistingTargetNotes = NodeFS.existsSync(targetNotesPath);
+  const existingTargetNotes = hasExistingTargetNotes
+    ? await NodeFS.promises.readFile(targetNotesPath, "utf8")
+    : undefined;
+
+  const baseRef = lastTag ?? `v${upstream}`;
+  const commits = listCommitsSince(baseRef);
+
+  let releaseNotes;
+  let notesSource;
+  let notesNeedWrite = false;
+  if (config.notesPath) {
+    const resolvedNotesPath = NodePath.resolve(config.notesPath);
+    if (!NodeFS.existsSync(resolvedNotesPath)) {
+      throw new UsageError(`Release notes file not found: ${config.notesPath}`);
+    }
+    releaseNotes = await NodeFS.promises.readFile(resolvedNotesPath, "utf8");
+    notesSource = `file (${config.notesPath})`;
+    notesNeedWrite = !hasExistingTargetNotes || existingTargetNotes !== releaseNotes;
+  } else if (hasExistingTargetNotes) {
+    releaseNotes = existingTargetNotes;
+    notesSource = `existing (${targetNotesRel})`;
+  } else {
+    releaseNotes = renderDesktopReleaseNotes({ version, upstreamVersion: upstream, commits });
+    notesSource = `generated from ${commits.length} commit(s) since ${baseRef}`;
+    notesNeedWrite = true;
+  }
+
+  const hygieneViolations = checkReleaseNotesHygiene(releaseNotes);
+  if (hygieneViolations.length > 0) {
+    const summary = hygieneViolations
+      .map((item) => `  - [${item.rule}] line ${item.line}: ${item.match}`)
+      .join("\n");
+    throw new UsageError(`Release notes failed hygiene/anonymization check:\n${summary}`);
+  }
+
+  const existingChangelog = NodeFS.existsSync(changelogPath)
+    ? await NodeFS.promises.readFile(changelogPath, "utf8")
+    : "# Changelog\n\n## [Unreleased]\n";
+  const changelogHasVersion = existingChangelog.includes(`## [${version}]`);
+  const changelogNeedsUpdate = !changelogHasVersion;
+  const date = new Date().toISOString().slice(0, 10);
+  const nextChangelog = changelogNeedsUpdate
+    ? insertChangelogEntry(
+        existingChangelog,
+        renderChangelogEntry({ version, upstreamVersion: upstream, date, commits }),
+        version,
+      )
+    : existingChangelog;
+
+  const sidecarLock = validateReleaseSidecarLock();
+
+  const filesToStage = [];
+  if (notesNeedWrite) filesToStage.push(targetNotesRel);
+  if (changelogNeedsUpdate) filesToStage.push("CHANGELOG.md");
+
+  const commitMessage = formatShipCommitMessage(tag);
+  const commands = buildShipCommands({
+    tag,
+    notesPath: targetNotesPath,
+    commitMessage,
+    filesToStage,
+  });
+
+  const prefix = config.dryRun ? "[dry-run] " : "";
+  NodeProcess.stdout.write(`${prefix}Release plan for ${tag}:\n`);
+  NodeProcess.stdout.write(`  Branch:       ${branch} (upstream base v${upstream})\n`);
+  NodeProcess.stdout.write(`  Notes:        ${notesSource} -> ${targetNotesRel} (hygiene OK)\n`);
+  NodeProcess.stdout.write(
+    `  CHANGELOG:    ${changelogNeedsUpdate ? `update with ## [${version}]` : "already present"}\n`,
+  );
+  NodeProcess.stdout.write(
+    `  Sidecar lock: v${sidecarLock.version} (${SIDECAR_TARGETS.join(", ")})\n`,
+  );
+  NodeProcess.stdout.write(
+    `  Commit:       ${filesToStage.length > 0 ? `${commitMessage} [${filesToStage.join(", ")}]` : "(none)"}\n`,
+  );
+  NodeProcess.stdout.write(
+    `  Push refs:    ${filesToStage.length > 0 ? `origin main, origin ${tag}, github ${tag}` : `origin ${tag}, github ${tag}`}\n`,
+  );
+  for (const args of commands) {
+    NodeProcess.stdout.write(`  ${prefix}git ${args.join(" ")}\n`);
+  }
+
+  if (config.dryRun) {
+    return;
+  }
+
+  if (!config.yes) {
+    throw new UsageError(
+      `Refusing to ship ${tag} without --yes. Re-run with --yes to commit/tag/push, or --dry-run to preview.`,
+    );
+  }
+
+  assertMainSyncedWithOrigin();
+  const sidecarCheck = verifySidecarGithubAssets(sidecarLock);
+  NodeProcess.stdout.write(
+    `Sidecar GitHub prerelease ${sidecarCheck.tag} verified (${sidecarCheck.assets.length} assets).\n`,
+  );
+
+  if (notesNeedWrite) {
+    await NodeFS.promises.mkdir(NodePath.dirname(targetNotesPath), { recursive: true });
+    await NodeFS.promises.writeFile(targetNotesPath, releaseNotes, "utf8");
+  }
+  if (changelogNeedsUpdate) {
+    await NodeFS.promises.writeFile(changelogPath, nextChangelog, "utf8");
+  }
+
+  for (const args of commands) {
+    runGit(args, { inherit: true });
+  }
+
+  NodeProcess.stdout.write(`\nShipped ${tag}: committed [ci skip], tagged, and pushed.\n`);
+  NodeProcess.stdout.write(
+    `Once GitHub Release finishes, sync Windows + Linux artifacts to GitLab:\n  node scripts/sap-ade/release.mjs sync --tag ${tag} --wait\n`,
+  );
+}
+
 async function main() {
   const config = parseArgs(NodeProcess.argv.slice(2));
   if (config.help) {
@@ -721,6 +960,7 @@ async function main() {
   if (config.command === "status") return runStatus();
   if (config.command === "prepare") return runPrepare(config);
   if (config.command === "tag") return runTag(config);
+  if (config.command === "ship") return runShip(config);
   if (config.command === "sync") return runSync(config);
 
   throw new UsageError(`Unknown command "${config.command}". Run with --help for usage.`);

@@ -8,10 +8,12 @@ import {
   buildReleaseAssetLinks,
   classifyFeedArtifacts,
   computeStaleFeedFileIds,
+  downloadGitHubReleaseAssets,
   injectReleaseNotesIntoManifest,
   parseManifestReferencedFiles,
   publishArtifacts,
   resolveBuildVersionFromRef,
+  runWithConcurrency,
   sanitizeArchiveVersion,
 } from "./publish-gitlab-updates.mjs";
 
@@ -364,3 +366,213 @@ NodeTest.test("buildReleaseAssetLinks includes installers and checksums only", (
     ],
   );
 });
+
+NodeTest.test(
+  "downloadGitHubReleaseAssets works tokenless via browser_download_url and respects tokens",
+  async () => {
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "sap-ade-gh-dl-"));
+    try {
+      const seen = [];
+      const mockFetch = async (url, init) => {
+        seen.push({ url, headers: init?.headers ?? {}, redirect: init?.redirect });
+        if (url.includes("/releases/tags/")) {
+          return new Response(
+            JSON.stringify({
+              assets: [
+                {
+                  name: "latest.yml",
+                  url: "https://api.github.com/repos/owner/repo/releases/assets/1",
+                  browser_download_url:
+                    "https://github.com/owner/repo/releases/download/v1.0.0/latest.yml",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("version: 1.0.0\n", { status: 200 });
+      };
+
+      await downloadGitHubReleaseAssets({
+        repo: "owner/repo",
+        tag: "v1.0.0",
+        targetDir: dir,
+        env: {},
+        fetchFn: mockFetch,
+      });
+
+      NodeAssert.equal(seen.length, 2);
+      NodeAssert.equal(seen[0].headers.Authorization, undefined);
+      NodeAssert.ok(seen[0].headers["User-Agent"]);
+      NodeAssert.equal(seen[0].redirect, "follow");
+      NodeAssert.equal(
+        seen[1].url,
+        "https://github.com/owner/repo/releases/download/v1.0.0/latest.yml",
+      );
+      NodeAssert.equal(seen[1].headers.Authorization, undefined);
+      NodeAssert.equal(
+        await NodeFS.promises.readFile(NodePath.join(dir, "latest.yml"), "utf8"),
+        "version: 1.0.0\n",
+      );
+
+      seen.length = 0;
+      await downloadGitHubReleaseAssets({
+        repo: "owner/repo",
+        tag: "v1.0.0",
+        targetDir: dir,
+        env: { GH_TOKEN: "test-token" },
+        fetchFn: mockFetch,
+      });
+      NodeAssert.equal(seen[0].headers.Authorization, "Bearer test-token");
+      NodeAssert.equal(seen[1].headers.Authorization, "Bearer test-token");
+      NodeAssert.equal(seen[1].url, "https://api.github.com/repos/owner/repo/releases/assets/1");
+
+      await NodeAssert.rejects(
+        () =>
+          downloadGitHubReleaseAssets({
+            repo: "owner/repo",
+            tag: "v1.0.0",
+            targetDir: dir,
+            env: {},
+            fetchFn: async () => new Response("API rate limit exceeded", { status: 403 }),
+          }),
+        /rate limit/i,
+      );
+
+      await NodeAssert.rejects(
+        () =>
+          downloadGitHubReleaseAssets({
+            repo: "owner/repo",
+            tag: "missing",
+            targetDir: dir,
+            env: {},
+            fetchFn: async () => new Response("Not Found", { status: 404 }),
+          }),
+        /not found.*GH_TOKEN/i,
+      );
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test("runWithConcurrency limits parallel workers", async () => {
+  let active = 0;
+  let maxActive = 0;
+  const done = [];
+  const gates = [];
+  let releaseAll;
+  const barrier = new Promise((resolve) => {
+    releaseAll = resolve;
+  });
+  await runWithConcurrency([1, 2, 3, 4, 5, 6], 3, async (item) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    if (gates.length < 3) {
+      gates.push(item);
+      if (gates.length === 3) releaseAll();
+      await barrier;
+    }
+    done.push(item);
+    active -= 1;
+  });
+  NodeAssert.equal(done.length, 6);
+  NodeAssert.equal(maxActive, 3);
+});
+
+NodeTest.test(
+  "publishArtifacts runs phase 1 in parallel and skips manifests if any phase 1 upload fails",
+  async () => {
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "sap-ade-par-pub-"));
+    try {
+      await NodeFS.promises.writeFile(NodePath.join(dir, "A-app.AppImage"), "a");
+      await NodeFS.promises.writeFile(NodePath.join(dir, "B-app.deb"), "b");
+      await NodeFS.promises.writeFile(NodePath.join(dir, "C-app.exe"), "c");
+      await NodeFS.promises.writeFile(NodePath.join(dir, "SHA256SUMS.txt"), "sum");
+      await NodeFS.promises.writeFile(NodePath.join(dir, "latest.yml"), "version: 1.0.0\n");
+      await NodeFS.promises.writeFile(NodePath.join(dir, "latest-linux.yml"), "version: 1.0.0\n");
+
+      let active = 0;
+      let maxPhase1Active = 0;
+      let activePhase1WhenManifestStarted = 0;
+      let manifestStarted = false;
+      let entered = 0;
+      let releaseWave;
+      const waveBarrier = new Promise((resolve) => {
+        releaseWave = resolve;
+      });
+      const client = {
+        async uploadGenericFile(_pkg, _ver, fileName) {
+          const isManifest = fileName.endsWith(".yml");
+          if (isManifest) {
+            manifestStarted = true;
+            activePhase1WhenManifestStarted = Math.max(activePhase1WhenManifestStarted, active);
+          } else {
+            NodeAssert.equal(manifestStarted, false, "manifest uploaded before phase 1 finished");
+            active += 1;
+            maxPhase1Active = Math.max(maxPhase1Active, active);
+            entered += 1;
+            if (entered === 3) releaseWave();
+            if (entered <= 3) await waveBarrier;
+            active -= 1;
+          }
+        },
+        async findPackageId() {
+          return null;
+        },
+      };
+
+      await publishArtifacts({
+        dir,
+        archiveVersion: "sap-ade-v1.0.0-t3.0.1.16",
+        channel: "latest",
+        updateFeed: false,
+        packageName: "t3code-sap-ade",
+        concurrency: 3,
+        client,
+        log: () => {},
+      });
+
+      NodeAssert.ok(
+        maxPhase1Active >= 2 && maxPhase1Active <= 3,
+        `expected parallel phase 1 uploads, got maxActive=${maxPhase1Active}`,
+      );
+      NodeAssert.equal(activePhase1WhenManifestStarted, 0);
+
+      const attempted = [];
+      const failingClient = {
+        async uploadGenericFile(_pkg, _ver, fileName) {
+          attempted.push(fileName);
+          if (fileName === "B-app.deb") {
+            throw new Error("boom");
+          }
+        },
+        async findPackageId() {
+          return null;
+        },
+      };
+
+      await NodeAssert.rejects(
+        () =>
+          publishArtifacts({
+            dir,
+            archiveVersion: "sap-ade-v1.0.0-t3.0.1.16",
+            channel: "latest",
+            updateFeed: true,
+            packageName: "t3code-sap-ade",
+            concurrency: 2,
+            client: failingClient,
+            log: () => {},
+          }),
+        /boom/,
+      );
+      NodeAssert.equal(
+        attempted.some((name) => name.endsWith(".yml")),
+        false,
+        `manifest should not be uploaded when phase 1 fails: ${attempted.join(", ")}`,
+      );
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
