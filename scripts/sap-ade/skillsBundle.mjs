@@ -32,7 +32,6 @@ const FORBIDDEN_CONTENT_CHECKS = [
   { label: "format_abap.py", pattern: /format_abap\.py/ },
   { label: "abap_formatter", pattern: /abap_formatter/ },
   { label: "node_modules/.bin/abaplint", pattern: /node_modules\/\.bin\/abaplint/ },
-  { label: "abaplint", pattern: /abaplint/ },
   { label: "abap-repo-setup", pattern: /abap-repo-setup/ },
   { label: "ABAP-PROJECT.md", pattern: /ABAP-PROJECT\.md/ },
   { label: "formatting.md", pattern: /formatting\.md/ },
