@@ -7,6 +7,7 @@ import type {
   SapProjectSettings,
   SapSecretProtection,
   SapSettingsSnapshot,
+  SapSettingsTestRequest,
   SapUiPreferences,
   SapWorkflowSettings,
 } from "../core/sapRpcTypes";
@@ -140,6 +141,34 @@ function createEnvEditor(
     login: emptyLogin,
     capabilities: existing?.capabilities ?? defaultEnvCapabilities(env),
     tested: false,
+  };
+}
+
+export function buildEnvTestRequest(envEditor: EnvironmentEditorState): SapSettingsTestRequest {
+  const user = envEditor.login.user.trim();
+  const password = envEditor.login.password;
+  return {
+    profileId: envEditor.profileId,
+    env: envEditor.env,
+    environment: {
+      env: envEditor.env,
+      system: envEditor.system.trim(),
+      client: envEditor.client.trim(),
+      baseUrl: envEditor.baseUrl.trim(),
+      ...(envEditor.credentialMode === "files"
+        ? {
+            userFile: envEditor.files.userFile.trim(),
+            passwordFile: envEditor.files.passwordFile.trim(),
+          }
+        : user || password
+          ? {
+              credentials: {
+                user,
+                password,
+              },
+            }
+          : {}),
+    },
   };
 }
 
@@ -1456,36 +1485,24 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     setTestBusy(true);
     setError("");
     setMessage("");
-    const profilePayload: Record<string, unknown> = {
-      label: `${envEditor.profileLabel} ${formatEnvLabel(envEditor.env)}`,
-      system: envEditor.system.trim(),
-      client: envEditor.client.trim(),
-      baseUrl: envEditor.baseUrl.trim(),
-      ...(envEditor.credentialMode === "files"
-        ? {
-            userFile: envEditor.files.userFile.trim(),
-            passwordFile: envEditor.files.passwordFile.trim(),
-          }
-        : envEditor.login.user || envEditor.login.password
-          ? { credentials: envEditor.login }
-          : {}),
-    };
+    const request = buildEnvTestRequest(envEditor);
     void (async () => {
       try {
-        const result = await client.request(
-          "sap.settingsTest",
-          { profile: profilePayload },
-          { signal: controller.signal, timeoutMs: 45_000 },
-        );
+        const result = await client.request("sap.settingsTest", request, {
+          signal: controller.signal,
+          timeoutMs: 45_000,
+        });
         if (controller.signal.aborted) return;
         if (result.connected) {
           setEnvEditor((current) => (current ? { ...current, tested: true } : current));
           setMessage("Чтение подтверждено.");
         } else {
+          setEnvEditor((current) => (current ? { ...current, tested: false } : current));
           setError("Проверка входа не прошла.");
         }
       } catch (failure) {
         if (testAbort.current === controller && !controller.signal.aborted) {
+          setEnvEditor((current) => (current ? { ...current, tested: false } : current));
           setError(messageOf(failure, "Проверка входа не прошла."));
         }
       } finally {
@@ -1704,10 +1721,12 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           setEditor((current) => (current ? { ...current, tested: true } : current));
           setMessage("Чтение подтверждено.");
         } else {
+          setEditor((current) => (current ? { ...current, tested: false } : current));
           setError("Проверка входа не прошла.");
         }
       } catch (failure) {
         if (testAbort.current === controller && !controller.signal.aborted) {
+          setEditor((current) => (current ? { ...current, tested: false } : current));
           setError(messageOf(failure, "Проверка входа не прошла."));
         }
       } finally {

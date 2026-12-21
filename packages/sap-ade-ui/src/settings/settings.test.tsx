@@ -23,16 +23,29 @@ import { LandscapeProfileCard } from "./LandscapeProfileCard";
 import { EnvironmentEditorForm } from "./EnvironmentEditorForm";
 import { SapSyncSection } from "./SapSyncSection";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
-import { defaultEnvCapabilities } from "../core/models";
+import {
+  buildProfileInput,
+  defaultEnvCapabilities,
+  resolveProfileEnvironment,
+} from "../core/models";
 import {
   DEFAULT_SAP_UI_PREFERENCES,
   DEFAULT_SAP_WORKFLOW_SETTINGS,
   SAP_WORKFLOW_SETTINGS_STORAGE_KEY,
   createSapStore,
 } from "../core/sapStore";
-import { SapSettingsPage, buildAtcProfileSyncPayload } from "./SapSettingsPage";
+import {
+  SapSettingsPage,
+  buildAtcProfileSyncPayload,
+  buildEnvTestRequest,
+} from "./SapSettingsPage";
 import { ProfileListCard } from "./ProfileListCard";
-import { SapProfileDetailScreen } from "./SapLandscapeScreens";
+import {
+  SapProfileDetailScreen,
+  buildContourTestRequest,
+  createContourDraft,
+  runContourSettingsTest,
+} from "./SapLandscapeScreens";
 
 const noop = () => {};
 
@@ -1096,5 +1109,269 @@ describe("takt #115 settings sections S1-S5", () => {
     expect(advancedHtml).toContain("Перенос снимка настроек");
     expect(advancedHtml).not.toContain("sap-folded-settings-section");
     expect(advancedHtml).not.toContain("sap-profile-list");
+  });
+});
+
+describe("sap.settingsTest single-env keyring regression (#172)", () => {
+  const storedProfile = {
+    id: "prof-keyring",
+    label: "Sandbox ERP",
+    system: "sbx-dev",
+    client: "100",
+    baseUrl: "https://sap-dev.example.invalid",
+    credentialMode: "stored" as const,
+    user: "USER_DEV",
+    git: null,
+    verification: "verified" as const,
+    environments: {
+      DEV: {
+        env: "DEV" as const,
+        system: "sbx-dev",
+        client: "100",
+        baseUrl: "https://sap-dev.example.invalid",
+        enabled: true,
+        credentialMode: "stored" as const,
+        user: "USER_DEV",
+        verification: "verified" as const,
+        accessMode: "read-write" as const,
+        writable: true,
+        capabilities: defaultEnvCapabilities("DEV"),
+      },
+      TEST: {
+        env: "TEST" as const,
+        system: "sbx-test",
+        client: "200",
+        baseUrl: "https://sap-test.example.invalid",
+        enabled: true,
+        credentialMode: "stored" as const,
+        user: "USER_TEST",
+        verification: "verified" as const,
+        accessMode: "read-only" as const,
+        writable: false,
+        capabilities: defaultEnvCapabilities("TEST"),
+      },
+      PRD: {
+        env: "PRD" as const,
+        system: "sbx-prd",
+        client: "300",
+        baseUrl: "https://sap-prd.example.invalid",
+        enabled: true,
+        credentialMode: "stored" as const,
+        user: "USER_PRD",
+        verification: "verified" as const,
+        accessMode: "restricted" as const,
+        writable: false,
+        capabilities: defaultEnvCapabilities("PRD"),
+      },
+    },
+  };
+
+  it("sends profileId, env, and environment without credentials for stored DEV/TEST/PRD contours", async () => {
+    for (const env of ["DEV", "TEST", "PRD"] as const) {
+      const existing = resolveProfileEnvironment(storedProfile, env);
+      const initial = createContourDraft(storedProfile, env, existing, true);
+      const request = buildContourTestRequest({
+        profile: storedProfile,
+        env,
+        draft: initial,
+        initial,
+        hasStoredSecret: true,
+      });
+
+      expect(request).toEqual({
+        profileId: "prof-keyring",
+        env,
+        environment: {
+          env,
+          system: existing!.system,
+          client: existing!.client,
+          baseUrl: existing!.baseUrl,
+        },
+      });
+      expect(request.environment).not.toHaveProperty("credentials");
+      expect(request.environment).not.toHaveProperty("userFile");
+      expect(request.environment).not.toHaveProperty("passwordFile");
+
+      const sentPayloads: unknown[] = [];
+      const client = createSapApiClient(
+        { environmentId: "test", httpBaseUrl: "https://t3.example.invalid" },
+        {
+          fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body ?? "{}")) as { params?: unknown };
+            sentPayloads.push(body.params);
+            return new Response(JSON.stringify({ ok: true, data: { connected: true } }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }) as typeof fetch,
+        },
+      );
+
+      const outcome = await runContourSettingsTest(client, request, initial.baseUrl);
+      expect(sentPayloads).toEqual([request]);
+      expect(outcome).toEqual({ busy: false, ok: true, error: null });
+    }
+  });
+
+  it("sends newly entered credentials in environment.credentials when replacing stored secret", () => {
+    const existing = resolveProfileEnvironment(storedProfile, "TEST");
+    const initial = createContourDraft(storedProfile, "TEST", existing, true);
+    const updated = {
+      ...initial,
+      replaceSecret: true,
+      user: "  NEW_USER  ",
+      password: "new-secret-value",
+    };
+
+    const request = buildContourTestRequest({
+      profile: storedProfile,
+      env: "TEST",
+      draft: updated,
+      initial,
+      hasStoredSecret: true,
+    });
+
+    expect(request).toEqual({
+      profileId: "prof-keyring",
+      env: "TEST",
+      environment: {
+        env: "TEST",
+        system: "sbx-test",
+        client: "200",
+        baseUrl: "https://sap-test.example.invalid",
+        credentials: {
+          user: "NEW_USER",
+          password: "new-secret-value",
+        },
+      },
+    });
+  });
+
+  it("returns ok: false with error on unknown_system or connected: false", async () => {
+    const existing = resolveProfileEnvironment(storedProfile, "PRD");
+    const initial = createContourDraft(storedProfile, "PRD", existing, true);
+    const request = buildContourTestRequest({
+      profile: storedProfile,
+      env: "PRD",
+      draft: initial,
+      initial,
+      hasStoredSecret: true,
+    });
+
+    const rejectedClient = createSapApiClient(
+      { environmentId: "test", httpBaseUrl: "https://t3.example.invalid" },
+      {
+        fetch: (async () =>
+          new Response(
+            JSON.stringify({
+              ok: false,
+              code: "unknown_system",
+              error: "Система не найдена в настройках шлюза.",
+            }),
+            { status: 400, headers: { "content-type": "application/json" } },
+          )) as typeof fetch,
+      },
+    );
+
+    const rejectedOutcome = await runContourSettingsTest(rejectedClient, request, initial.baseUrl);
+    expect(rejectedOutcome.ok).toBe(false);
+    expect(rejectedOutcome.busy).toBe(false);
+    expect(rejectedOutcome.error).toContain("Система не найдена");
+
+    const disconnectedClient = createSapApiClient(
+      { environmentId: "test", httpBaseUrl: "https://t3.example.invalid" },
+      {
+        fetch: (async () =>
+          new Response(JSON.stringify({ ok: true, data: { connected: false } }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })) as typeof fetch,
+      },
+    );
+
+    const disconnectedOutcome = await runContourSettingsTest(
+      disconnectedClient,
+      request,
+      initial.baseUrl,
+    );
+    expect(disconnectedOutcome.ok).toBe(false);
+    expect(disconnectedOutcome.busy).toBe(false);
+    expect(disconnectedOutcome.error).toContain(initial.baseUrl);
+  });
+
+  it("builds single-env payload in buildEnvTestRequest for stored, replaced, and file modes", () => {
+    const baseEnvEditor = {
+      profileId: "prof-keyring",
+      profileLabel: "Sandbox ERP",
+      env: "TEST" as const,
+      existing: storedProfile.environments.TEST,
+      system: " sbx-test ",
+      client: " 200 ",
+      baseUrl: " https://sap-test.example.invalid ",
+      credentialMode: "stored" as const,
+      files: { userFile: "", passwordFile: "" },
+      login: { user: "", password: "" },
+      capabilities: defaultEnvCapabilities("TEST"),
+      tested: false,
+    };
+
+    const storedReq = buildEnvTestRequest(baseEnvEditor);
+    expect(storedReq).toEqual({
+      profileId: "prof-keyring",
+      env: "TEST",
+      environment: {
+        env: "TEST",
+        system: "sbx-test",
+        client: "200",
+        baseUrl: "https://sap-test.example.invalid",
+      },
+    });
+    expect(storedReq.environment).not.toHaveProperty("credentials");
+    expect(storedReq.environment).not.toHaveProperty("userFile");
+    expect(storedReq.environment).not.toHaveProperty("passwordFile");
+
+    const replacedReq = buildEnvTestRequest({
+      ...baseEnvEditor,
+      login: { user: " NEW_TEST_USER ", password: "updated-password" },
+    });
+    expect(replacedReq.environment?.credentials).toEqual({
+      user: "NEW_TEST_USER",
+      password: "updated-password",
+    });
+
+    const filesReq = buildEnvTestRequest({
+      ...baseEnvEditor,
+      credentialMode: "files",
+      files: { userFile: " /secrets/user ", passwordFile: " /secrets/pass " },
+    });
+    expect(filesReq.environment?.userFile).toBe("/secrets/user");
+    expect(filesReq.environment?.passwordFile).toBe("/secrets/pass");
+    expect(filesReq.environment).not.toHaveProperty("credentials");
+  });
+
+  it("includes profile id and omits credentials in buildProfileInput for existing stored profile", () => {
+    const editor: SettingsEditor = {
+      original: storedProfile,
+      draft: {
+        label: storedProfile.label,
+        system: storedProfile.system,
+        client: storedProfile.client,
+        baseUrl: storedProfile.baseUrl,
+        git: null,
+      },
+      credentialMode: "stored",
+      files: { userFile: "", passwordFile: "" },
+      fromOutside: false,
+      manual: false,
+      namespaces: "",
+      tested: false,
+      systems: null,
+    };
+
+    const payload = buildProfileInput(editor, { user: "", password: "" });
+    expect(payload.id).toBe("prof-keyring");
+    expect(payload).not.toHaveProperty("credentials");
+    expect(payload).not.toHaveProperty("userFile");
+    expect(payload).not.toHaveProperty("passwordFile");
   });
 });
