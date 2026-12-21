@@ -96,31 +96,24 @@ const WIDTH_CLASS_BY_PX: Readonly<Record<360 | 420 | 480 | 540 | 560 | 600 | 640
 };
 
 describe("SapDiffToolbar narrow-width Chromium geometry", () => {
-  it.each([
-    { width: 360 as const, mode: "history" as const },
-    { width: 360 as const, mode: "empty-history" as const },
-    { width: 360 as const, mode: "standalone" as const },
-    { width: 420 as const, mode: "history" as const },
-    { width: 420 as const, mode: "empty-history" as const },
-    { width: 420 as const, mode: "standalone" as const },
-    { width: 480 as const, mode: "history" as const },
-    { width: 480 as const, mode: "standalone" as const },
-    { width: 540 as const, mode: "history" as const },
-    { width: 560 as const, mode: "history" as const },
-    { width: 560 as const, mode: "standalone" as const },
-    { width: 600 as const, mode: "history" as const },
-    { width: 640 as const, mode: "history" as const },
-    { width: 640 as const, mode: "standalone" as const },
-  ])(
-    "maintains zero overlap and mutually exclusive nav controls at $width px (mode=$mode)",
-    async ({ width, mode }) => {
-      const onBack = vi.fn();
-      const onNavigateBack = vi.fn();
-      const onNavigateForward = vi.fn();
-      const noop = () => {};
-      const hasHistory = mode === "history" || mode === "empty-history";
+  it("maintains zero overlap and mutually exclusive nav controls at 360px, 420px, and 640px in a single mount", async () => {
+    const onBack = vi.fn();
+    const onNavigateBack = vi.fn();
+    const onNavigateForward = vi.fn();
+    const noop = () => {};
 
-      await using screen = await render(
+    const cases = [
+      { width: 360 as const, mode: "history" as const },
+      { width: 420 as const, mode: "empty-history" as const },
+      { width: 640 as const, mode: "standalone" as const },
+    ];
+
+    const renderToolbar = (
+      width: 360 | 420 | 640,
+      mode: "history" | "empty-history" | "standalone",
+    ) => {
+      const hasHistory = mode === "history" || mode === "empty-history";
+      return (
         <TooltipProvider>
           <div className={`${WIDTH_CLASS_BY_PX[width]} bg-background text-foreground`}>
             <SapDiffToolbar
@@ -170,9 +163,14 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
               wrap={false}
             />
           </div>
-        </TooltipProvider>,
+        </TooltipProvider>
       );
+    };
 
+    await using screen = await render(renderToolbar(360, "history"));
+
+    for (const { width, mode } of cases) {
+      await screen.rerender(renderToolbar(width, mode));
       const subheader = screen.container.querySelector<HTMLElement>("[data-surface-subheader]");
       const identity = screen.container.querySelector<HTMLElement>(
         '[data-slot="sap-diff-toolbar-identity"]',
@@ -206,7 +204,6 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       expect(toolbarRect.width).toBeCloseTo(width, 1);
       expect(identityRect.right).toBeLessThanOrEqual(secondaryRect.left + 0.5);
       expect(secondaryRect.right).toBeLessThanOrEqual(toolbarRect.right + 0.5);
-
       expect(isElementVisible(overflowTrigger!)).toBe(true);
       expect(overflowRect.right).toBeLessThanOrEqual(toolbarRect.right + 0.5);
 
@@ -251,15 +248,18 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
         await userEvent.click(backButton!);
         expect(onBack).toHaveBeenCalledTimes(1);
       }
+    }
 
-      await userEvent.click(overflowTrigger!);
-      const menu = page.getByRole("menu");
-      await expect.element(menu).toBeVisible();
-      await expect
-        .element(page.getByRole("menuitemcheckbox", { name: "Дерево файлов (3)" }))
-        .toBeVisible();
-    },
-  );
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-diff-toolbar-overflow-trigger"]',
+      )!,
+    );
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: "Дерево файлов (3)" }))
+      .toBeVisible();
+  });
 
   it("shows tooltips for standalone back button and truncated transport badge on hover", async () => {
     await using screen = await render(

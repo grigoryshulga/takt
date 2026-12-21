@@ -1,0 +1,18 @@
+{
+  "_rpc": "sap.package.info",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "env": "DEV",
+      "system": "erp-dev-sample",
+      "client": "100",
+      "writable": true,
+      "packageName": "SLIS",
+      "exists": true,
+      "isLocal": false,
+      "transportLayer": "SAP",
+      "parent": "BASIS"
+    }
+  }
+}

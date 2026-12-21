@@ -1,0 +1,103 @@
+{
+  "_rpc": "sap.repository.children",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "entries": [
+        {
+          "name": "ALTR",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "ASEXDOM",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "KKBL",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "KKBL_EXT",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "KKRT",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SALV",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SFCC",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SKBB",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SKBE",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SKBH",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SKBS",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SKBW",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SLVC",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SLVC_ABC",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        },
+        {
+          "name": "SLVC_BATCH_SPOOL",
+          "type": "FUGR",
+          "packageName": "SLIS",
+          "description": ""
+        }
+      ],
+      "limitReached": true,
+      "_sampleTruncatedFrom": 1000
+    }
+  }
+}

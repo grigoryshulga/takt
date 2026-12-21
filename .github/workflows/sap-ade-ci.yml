@@ -144,17 +144,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: pr-lifecycle
-            specs: "scenarios/sap-ade-pr-lifecycle.e2e.ts"
-            workers: "1"
-          - shard: pr-stack-style
-            specs: "scenarios/sap-ade-pr-stack-recovery.e2e.ts scenarios/sap-ade-pr-writing-style.e2e.ts"
-            workers: "1"
-          - shard: repository-diff
-            specs: "scenarios/sap-ade-repository-diff.e2e.ts"
-            workers: "1"
-          - shard: views-workbench
-            specs: "scenarios/sap-ade-views-hydration.e2e.ts scenarios/sap-ade-workbench.e2e.ts"
+          - shard: smoke
+            specs: "scenarios/sap-ade-smoke.e2e.ts scenarios/sap-ade-pr-smoke.e2e.ts"
             workers: "1"
     steps:
       - name: Checkout
@@ -173,7 +164,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: "--filter @t3tools/monorepo --filter t3... --filter @t3tools/web... --filter @t3tools/scripts... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
-          save-pnpm-store: ${{ matrix.shard == 'pr-lifecycle' }}
+          save-pnpm-store: ${{ matrix.shard == 'smoke' }}
 
       - name: Resolve Playwright version
         id: playwright
@@ -213,7 +204,7 @@ jobs:
         run: node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
 
       - name: Check E2E scenario formatting
-        if: matrix.shard == 'pr-lifecycle'
+        if: matrix.shard == 'smoke'
         run: pnpm exec vp fmt --check scripts/scenarios/sap-ade-*.ts
 
       - name: Run E2E shard

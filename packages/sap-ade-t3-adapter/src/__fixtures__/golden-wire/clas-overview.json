@@ -1,0 +1,867 @@
+{
+  "_rpc": "sap.classOverview",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "abstract": true,
+      "aliases": [],
+      "attributes": [
+        {
+          "declaration": "DATA ABSOLUTE_NAME TYPE ABAP_ABSTYPENAME.",
+          "description": "Absolute type name",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "ABSOLUTE_NAME",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA DECIMALS TYPE I.",
+          "description": "Decimals with type P",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "DECIMALS",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA KIND TYPE ABAP_TYPECATEGORY.",
+          "description": "Type Category (See Constants KIND_xxx)",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "KIND",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS FALSE TYPE ABAP_BOOL VALUE ABAP_FALSE.",
+          "description": "Incorrect value",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "FALSE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA LENGTH TYPE I.",
+          "description": "Internal length",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "LENGTH",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA TYPE_KIND TYPE ABAP_TYPEKIND.",
+          "description": "Internal ABAP type",
+          "exposure": "PUBLIC",
+          "kind": "DATA",
+          "name": "TYPE_KIND",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS KIND_CLASS TYPE ABAP_TYPECATEGORY VALUE 'C'.",
+          "description": "Class",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "KIND_CLASS",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS KIND_ELEM TYPE ABAP_TYPECATEGORY VALUE 'E'.",
+          "description": "Elementary Type",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "KIND_ELEM",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS KIND_INTF TYPE ABAP_TYPECATEGORY VALUE 'I'.",
+          "description": "Interface",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "KIND_INTF",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS KIND_REF TYPE ABAP_TYPECATEGORY VALUE 'R'.",
+          "description": "Reference type",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "KIND_REF",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS KIND_STRUCT TYPE ABAP_TYPECATEGORY VALUE 'S'.",
+          "description": "Structured Type",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "KIND_STRUCT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS KIND_TABLE TYPE ABAP_TYPECATEGORY VALUE 'T'.",
+          "description": "Table Type",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "KIND_TABLE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TRUE TYPE ABAP_BOOL VALUE ABAP_TRUE.",
+          "description": "Correct value",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TRUE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_ANY TYPE ABAP_TYPEKIND VALUE '~'.",
+          "description": "Internal Type (Data Object or Object)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_ANY",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_CHAR TYPE ABAP_TYPEKIND VALUE 'C'.",
+          "description": "Internal type C",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_CHAR",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_CLASS TYPE ABAP_TYPEKIND VALUE '*'.",
+          "description": "Internal Type (Class)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_CLASS",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_CLIKE TYPE ABAP_TYPEKIND VALUE '&'.",
+          "description": "Internal Type (Data Object)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_CLIKE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_CSEQUENCE TYPE ABAP_TYPEKIND VALUE '?'.",
+          "description": "Internal Type (Data Object)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_CSEQUENCE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_DATA TYPE ABAP_TYPEKIND VALUE '#'.",
+          "description": "Internal Type (Data Object)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_DATA",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_DATE TYPE ABAP_TYPEKIND VALUE 'D'.",
+          "description": "Internal type D",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_DATE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_DECFLOAT TYPE ABAP_TYPEKIND VALUE '/'.",
+          "description": "Internal Type (Generic Decimal Floating Point Type)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_DECFLOAT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_DECFLOAT16 TYPE ABAP_TYPEKIND VALUE 'a'.",
+          "description": "Internal Type a (Decimal Floating Point, 16 Decimal Places)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_DECFLOAT16",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_DECFLOAT34 TYPE ABAP_TYPEKIND VALUE 'e'.",
+          "description": "Internal Type e (Decimal Floating Point, 34 Decimal Places)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_DECFLOAT34",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_DREF TYPE ABAP_TYPEKIND VALUE 'l'.",
+          "description": "Internal Type l (Data Object Reference)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_DREF",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_FLOAT TYPE ABAP_TYPEKIND VALUE 'F'.",
+          "description": "Internal type F",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_FLOAT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_HEX TYPE ABAP_TYPEKIND VALUE 'X'.",
+          "description": "Internal type X",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_HEX",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_INT TYPE ABAP_TYPEKIND VALUE 'I'.",
+          "description": "Internal type I",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_INT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_INT1 TYPE ABAP_TYPEKIND VALUE 'b'.",
+          "description": "Internal Type b (1 Byte Integer)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_INT1",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_INT2 TYPE ABAP_TYPEKIND VALUE 's'.",
+          "description": "Internal Type s (2 Byte Integer)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_INT2",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_INTF TYPE ABAP_TYPEKIND VALUE '+'.",
+          "description": "Internal Type (Interface)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_INTF",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_IREF TYPE ABAP_TYPEKIND VALUE 'm'.",
+          "description": "Internal Type m (Instance Reference)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_IREF",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_NUM TYPE ABAP_TYPEKIND VALUE 'N'.",
+          "description": "Internal type N",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_NUM",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_NUMERIC TYPE ABAP_TYPEKIND VALUE '%'.",
+          "description": "Internal Type (Data Object)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_NUMERIC",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_OREF TYPE ABAP_TYPEKIND VALUE 'r'.",
+          "description": "Internal type r (object reference)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_OREF",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_PACKED TYPE ABAP_TYPEKIND VALUE 'P'.",
+          "description": "Internal type P",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_PACKED",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_SIMPLE TYPE ABAP_TYPEKIND VALUE '$'.",
+          "description": "Internal Type (Data Object)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_SIMPLE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_STRING TYPE ABAP_TYPEKIND VALUE 'g'.",
+          "description": "Internal type g (character string)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_STRING",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_STRUCT1 TYPE ABAP_TYPEKIND VALUE 'u'.",
+          "description": "Internal type u (flat structure)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_STRUCT1",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_STRUCT2 TYPE ABAP_TYPEKIND VALUE 'v'.",
+          "description": "Internal type v (deep structure)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_STRUCT2",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_TABLE TYPE ABAP_TYPEKIND VALUE 'h'.",
+          "description": "Internal Type h (Internal Table)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_TABLE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_TIME TYPE ABAP_TYPEKIND VALUE 'T'.",
+          "description": "Internal type T",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_TIME",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_W TYPE ABAP_TYPEKIND VALUE 'w'.",
+          "description": "Internal type w (wide character)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_W",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_XSEQUENCE TYPE ABAP_TYPEKIND VALUE '!'.",
+          "description": "Internal Type (Data Object)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_XSEQUENCE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_XSTRING TYPE ABAP_TYPEKIND VALUE 'y'.",
+          "description": "Internal type y (byte string)",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_XSTRING",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEKIND_BREF TYPE ABAP_TYPEKIND VALUE 'j'.",
+          "description": "Internal Type for Boxed Components/Attributes",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEKIND_BREF",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEPROPKIND_DBMAXLEN TYPE ABAP_TYPEPROPKIND VALUE 'D'.",
+          "description": "Property DBMAXLEN",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEPROPKIND_DBMAXLEN",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS TYPEPROPKIND_HASCLIENT TYPE ABAP_TYPEPROPKIND VALUE 'C'.",
+          "description": "Has Structure Client Field",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "TYPEPROPKIND_HASCLIENT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CONSTANTS UNDEFINED TYPE ABAP_BOOL VALUE ABAP_UNDEFINED.",
+          "description": "Value unknown",
+          "exposure": "PUBLIC",
+          "kind": "CONSTANTS",
+          "name": "UNDEFINED",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CLASS-DATA ADMIN_TAB_LINE BEGIN OF ADMIN_TAB_LINE,\r\n      XTYPE   TYPE XTYPE_TYPE,\r\n      KIND(1) TYPE C,\r\n      REF   TYPE REF TO CL_ABAP_SOFT_REFERENCE,\r\n    END OF ADMIN_TAB_LINE.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-DATA",
+          "name": "ADMIN_TAB_LINE",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-DATA ADMIN_TAB ADMIN_TAB LIKE HASHED TABLE OF ADMIN_TAB_LINE\r\n                       WITH UNIQUE KEY XTYPE KIND.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-DATA",
+          "name": "ADMIN_TAB",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "DATA ME_XTYPE TYPE XTYPE_TYPE.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "DATA",
+          "name": "ME_XTYPE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CLASS-DATA RETURNING_REF TYPE REF TO CL_ABAP_TYPEDESCR.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-DATA",
+          "name": "RETURNING_REF",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "DATA DD_X031L_TABLE_CACHE TYPE REF TO DD_X031L_TABLE.",
+          "description": "-",
+          "exposure": "PRIVATE",
+          "kind": "DATA",
+          "name": "DD_X031L_TABLE_CACHE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "DATA X030L_CACHE TYPE X030L.",
+          "description": "-",
+          "exposure": "PRIVATE",
+          "kind": "DATA",
+          "name": "X030L_CACHE",
+          "redefinition": false,
+          "static": false
+        }
+      ],
+      "author": "SAP",
+      "category": "NORMAL",
+      "createdOn": "00000000",
+      "description": "Runtime Type Services",
+      "events": [
+        {
+          "declaration": "CLASS-EVENTS CREATE_ELEMDESCR.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-EVENTS",
+          "name": "CREATE_ELEMDESCR",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-EVENTS CREATE_STRUCTDESCR.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-EVENTS",
+          "name": "CREATE_STRUCTDESCR",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-EVENTS CREATE_CLASSDESCR.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-EVENTS",
+          "name": "CREATE_CLASSDESCR",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-EVENTS CREATE_INTFDESCR.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-EVENTS",
+          "name": "CREATE_INTFDESCR",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-EVENTS CREATE_TABLEDESCR.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-EVENTS",
+          "name": "CREATE_TABLEDESCR",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-EVENTS CREATE_REFDESCR.",
+          "description": "-",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-EVENTS",
+          "name": "CREATE_REFDESCR",
+          "redefinition": false,
+          "static": true
+        }
+      ],
+      "exposure": "PUBLIC",
+      "final": false,
+      "inactive": false,
+      "interfaces": [],
+      "methods": [
+        {
+          "declaration": "CLASS-METHODS DESCRIBE_BY_DATA.",
+          "description": "Description of data object type",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "DESCRIBE_BY_DATA",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-METHODS DESCRIBE_BY_NAME.",
+          "description": "Description of object type using relative/absolute names",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "DESCRIBE_BY_NAME",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-METHODS DESCRIBE_BY_OBJECT_REF.",
+          "description": "Description of object type using reference",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "DESCRIBE_BY_OBJECT_REF",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "CLASS-METHODS DESCRIBE_BY_DATA_REF.",
+          "description": "Description of data object type using reference",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "DESCRIBE_BY_DATA_REF",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "METHODS GET_PROPERTY.",
+          "description": "Returns Special Information for Specified Types",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "GET_PROPERTY",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS GET_RELATIVE_NAME.",
+          "description": "Returns the relative name of a type",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "GET_RELATIVE_NAME",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS IS_DDIC_TYPE.",
+          "description": "Returns ABAP_TRUE if it is a Dictionary type",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "IS_DDIC_TYPE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS GET_DDIC_HEADER.",
+          "description": "Returns the Nametab Header of a Dictionary Type",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "GET_DDIC_HEADER",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS GET_DDIC_OBJECT.",
+          "description": "Returns the Nametab Object of a Dictionary Type",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "GET_DDIC_OBJECT",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "METHODS HAS_PROPERTY.",
+          "description": "Ascertains whether a type has a specific attribute",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "HAS_PROPERTY",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CLASS-METHODS CLASS_CONSTRUCTOR.",
+          "description": "-",
+          "exposure": "PUBLIC",
+          "kind": "CLASS-METHODS",
+          "name": "CLASS_CONSTRUCTOR",
+          "redefinition": false,
+          "static": true
+        },
+        {
+          "declaration": "METHODS IS_INSTANTIATABLE ABSTRACT.",
+          "description": "Can Be Created of the Type (Data) Objects?",
+          "exposure": "PUBLIC",
+          "kind": "METHODS",
+          "name": "IS_INSTANTIATABLE",
+          "redefinition": false,
+          "static": false
+        },
+        {
+          "declaration": "CLASS-METHODS GET_BY_XTYPE.",
+          "exposure": "PROTECTED",
+          "kind": "CLASS-METHODS",
+          "name": "GET_BY_XTYPE",
+          "redefinition": false,
+          "static": true
+        }
+      ],
+      "name": "CL_ABAP_TYPEDESCR",
+      "objectType": "CLAS",
+      "packageName": "SABP_RTTI",
+      "parameters": [
+        {
+          "description": "XTYPE_TYPE",
+          "method": "CHECK_TYPE_USE",
+          "name": "XTYPE"
+        },
+        {
+          "description": "xtyype",
+          "method": "CREATE_CLASSDESCR",
+          "name": "XTYPE"
+        },
+        {
+          "description": "XTYPE",
+          "method": "CREATE_ELEMDESCR",
+          "name": "XTYPE"
+        },
+        {
+          "description": "XtTYPE",
+          "method": "CREATE_INTFDESCR",
+          "name": "XTYPE"
+        },
+        {
+          "description": "XTYP",
+          "method": "CREATE_REFDESCR",
+          "name": "XTYPE"
+        },
+        {
+          "description": "xtypde",
+          "method": "CREATE_STRUCTDESCR",
+          "name": "XTYPE"
+        },
+        {
+          "description": "XTYPe",
+          "method": "CREATE_TABLEDESCR",
+          "name": "XTYPE"
+        },
+        {
+          "description": "Field",
+          "method": "DESCRIBE_BY_DATA",
+          "name": "P_DATA"
+        },
+        {
+          "description": "Reference to description object",
+          "method": "DESCRIBE_BY_DATA",
+          "name": "P_DESCR_REF"
+        },
+        {
+          "description": "Reference to described data object",
+          "method": "DESCRIBE_BY_DATA_REF",
+          "name": "P_DATA_REF"
+        },
+        {
+          "description": "Reference to description object",
+          "method": "DESCRIBE_BY_DATA_REF",
+          "name": "P_DESCR_REF"
+        },
+        {
+          "description": "Reference invalid",
+          "method": "DESCRIBE_BY_DATA_REF",
+          "name": "REFERENCE_IS_INITIAL"
+        },
+        {
+          "description": "Reference to description object",
+          "method": "DESCRIBE_BY_NAME",
+          "name": "P_DESCR_REF"
+        },
+        {
+          "description": "Type name",
+          "method": "DESCRIBE_BY_NAME",
+          "name": "P_NAME"
+        },
+        {
+          "description": "Type with name p_name could not be found",
+          "method": "DESCRIBE_BY_NAME",
+          "name": "TYPE_NOT_FOUND"
+        },
+        {
+          "description": "Reference to description object",
+          "method": "DESCRIBE_BY_OBJECT_REF",
+          "name": "P_DESCR_REF"
+        },
+        {
+          "description": "Reference to described object",
+          "method": "DESCRIBE_BY_OBJECT_REF",
+          "name": "P_OBJECT_REF"
+        },
+        {
+          "description": "Reference invalid",
+          "method": "DESCRIBE_BY_OBJECT_REF",
+          "name": "REFERENCE_IS_INITIAL"
+        },
+        {
+          "description": "System Exception for 'Type Not Found'",
+          "method": "GET_BY_XTYPE",
+          "name": "CX_SY_UNKNOWN_TYPE"
+        },
+        {
+          "description": "Type could not be found",
+          "method": "GET_DDIC_HEADER",
+          "name": "NOT_FOUND"
+        },
+        {
+          "description": "Typ is not a Dictionary type",
+          "method": "GET_DDIC_HEADER",
+          "name": "NO_DDIC_TYPE"
+        },
+        {
+          "description": "Dictionary Header",
+          "method": "GET_DDIC_HEADER",
+          "name": "P_HEADER"
+        },
+        {
+          "description": "Type could not be found",
+          "method": "GET_DDIC_OBJECT",
+          "name": "NOT_FOUND"
+        },
+        {
+          "description": "Typ is not a Dictionary type",
+          "method": "GET_DDIC_OBJECT",
+          "name": "NO_DDIC_TYPE"
+        },
+        {
+          "description": "Dictionary Object",
+          "method": "GET_DDIC_OBJECT",
+          "name": "P_OBJECT"
+        },
+        {
+          "description": "Kind of Properties",
+          "method": "GET_PROPERTY",
+          "name": "P_PROPERTY_KIND"
+        },
+        {
+          "description": "Reference to Property Value",
+          "method": "GET_PROPERTY",
+          "name": "P_VALUE"
+        },
+        {
+          "description": "Relative Type Name",
+          "method": "GET_RELATIVE_NAME",
+          "name": "P_RELATIVE_NAME"
+        },
+        {
+          "description": "Flag whether property is available to type",
+          "method": "HAS_PROPERTY",
+          "name": "P_ABAP_BOOL"
+        },
+        {
+          "description": "Kind of Properties",
+          "method": "HAS_PROPERTY",
+          "name": "P_PROPERTY_KIND"
+        },
+        {
+          "description": "Return Code",
+          "method": "IS_DDIC_TYPE",
+          "name": "P_ABAP_BOOL"
+        },
+        {
+          "description": "Return Code",
+          "method": "IS_INSTANTIATABLE",
+          "name": "P_RESULT"
+        }
+      ],
+      "subClasses": [
+        {
+          "description": "Runtime Type Services",
+          "name": "CL_ABAP_DATADESCR"
+        },
+        {
+          "description": "Runtime Type Services",
+          "name": "CL_ABAP_OBJECTDESCR"
+        }
+      ],
+      "types": [
+        {
+          "declaration": "TYPES XTYPE_TYPE BEGIN OF XTYPE_TYPE,\r\n      I1 TYPE I,\r\n      I2 TYPE I,\r\n    END   OF XTYPE_TYPE.",
+          "description": "XTYPE_TYPE",
+          "exposure": "PROTECTED",
+          "kind": "TYPES",
+          "name": "XTYPE_TYPE",
+          "redefinition": false,
+          "static": false
+        }
+      ]
+    }
+  }
+}

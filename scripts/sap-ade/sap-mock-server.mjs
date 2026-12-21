@@ -87,13 +87,66 @@ function extractTransportFilter(where) {
   return new Set(matches.filter(Boolean));
 }
 
-function parseJsonBody(bodyText) {
-  if (!bodyText.trim()) return { ok: true, value: {} };
+export function parseJsonBody(bodyText) {
+  if (!String(bodyText ?? "").trim()) return { ok: true, value: {} };
   try {
     return { ok: true, value: JSON.parse(bodyText) };
   } catch {
     return { ok: false, value: null };
   }
+}
+
+export function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+// Aligns classOverview responses with the real SAP sidecar golden wire contract:
+// methods[] never carries nested parameters; parameters live in top-level data.parameters[].
+export function normalizeClassOverviewContract(overview) {
+  if (!overview || typeof overview !== "object") return overview;
+  const rawMethods = Array.isArray(overview.methods) ? overview.methods : [];
+  const topLevelParams = Array.isArray(overview.parameters) ? [...overview.parameters] : [];
+  const seenKeys = new Set(
+    topLevelParams.map(
+      (param) =>
+        `${String(param?.method ?? "").toUpperCase()}\0${String(param?.name ?? "").toUpperCase()}`,
+    ),
+  );
+  const methods = rawMethods.map((method) => {
+    if (!method || typeof method !== "object") return method;
+    if (!("parameters" in method)) return method;
+    const { parameters: nestedParams, ...rest } = method;
+    if (Array.isArray(nestedParams)) {
+      const methodName = String(rest.name ?? "").toUpperCase();
+      for (const param of nestedParams) {
+        if (!param || typeof param !== "object") continue;
+        const name = String(param.name ?? "");
+        const key = `${methodName}\0${name.toUpperCase()}`;
+        if (!name || seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const description =
+          typeof param.description === "string" && param.description.trim().length > 0
+            ? param.description
+            : [param.direction, param.type].filter(Boolean).join(" ");
+        topLevelParams.push({
+          method: methodName,
+          name,
+          description,
+        });
+      }
+    }
+    return rest;
+  });
+  return {
+    ...overview,
+    methods,
+    parameters: topLevelParams,
+  };
 }
 
 export function createSapWriteBarrierQueue() {
@@ -204,8 +257,13 @@ export async function startRuSapMockServer(options = {}) {
   const initialDelayMs = clampDelayMs(options.delayMs, 0);
   const whereUsedDelayMs = clampDelayMs(options.whereUsedDelayMs, 0);
 
-  const baseData = loadRuSapFixtures();
-  const baseSap = baseData.sap;
+  const loadDataset = () => {
+    if (typeof options.dataset === "function") return options.dataset();
+    if (options.dataset) return options.dataset;
+    return loadRuSapFixtures().sap;
+  };
+  const baseSap = loadDataset();
+  const defaultPackageName = baseSap.packages?.[0]?.name ?? "ZPKG_DEMO";
   const systemId = options.systemId ?? baseSap.system.id;
   const client = options.client ?? baseSap.system.client;
   const label = options.label ?? baseSap.system.label;
@@ -229,7 +287,7 @@ export async function startRuSapMockServer(options = {}) {
   const barrierQueue = createSapWriteBarrierQueue();
 
   const seedState = () => {
-    const fresh = loadRuSapFixtures().sap;
+    const fresh = loadDataset();
     objects = fresh.objects.map((object) => ({
       ...object,
       ...(object.lines ? { lines: [...object.lines] } : {}),
@@ -773,7 +831,7 @@ export async function startRuSapMockServer(options = {}) {
               type: reqType || "CLAS",
               apiType: reqType === "PROG" ? "REPORT" : "CLASS",
               name: reqName,
-              devclass: "ZPKG_DEMO",
+              devclass: defaultPackageName,
               description: reqName,
             },
           );
@@ -1082,7 +1140,7 @@ export async function startRuSapMockServer(options = {}) {
         const name = decodeURIComponent(overviewMatch[1] ?? "").toUpperCase();
         const overview = baseSap.classOverviews[name];
         if (!overview) return send(404, { detail: `Class ${name} not found` });
-        return send(200, overview);
+        return send(200, normalizeClassOverviewContract(overview));
       }
 
       const outlineMatch = /^\/api\/ide\/outline\/([^/]+)\/([^/]+)$/.exec(url.pathname);
@@ -1373,7 +1431,7 @@ export async function startRuSapMockServer(options = {}) {
           return {
             type,
             name,
-            packageName: found?.devclass ?? "ZPKG_DEMO",
+            packageName: found?.devclass ?? defaultPackageName,
             supported: true,
             entries: selected
               ? [

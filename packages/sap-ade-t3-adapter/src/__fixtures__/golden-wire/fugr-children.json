@@ -1,0 +1,11 @@
+{
+  "_rpc": "sap.repository.children",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "entries": [],
+      "limitReached": false
+    }
+  }
+}

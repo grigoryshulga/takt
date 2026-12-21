@@ -38,6 +38,7 @@ import {
   WORKTREE_ORDER_PATH,
 } from "./fixtures.mjs";
 import { SYNTHETIC_ENTITIES } from "./manifest.mjs";
+import { normalizeClassOverviewContract, readRequestBody } from "../sap-mock-server.mjs";
 import { acceptWebSocketUpgrade } from "./ws-server.mjs";
 
 const MIME_TYPES = {
@@ -145,15 +146,6 @@ function buildCompactServerConfig() {
   };
 }
 
-function readRequestBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
-}
-
 function sendJson(res, statusCode, data) {
   const body = JSON.stringify(data);
   res.writeHead(statusCode, {
@@ -178,7 +170,7 @@ export async function startDocsMockServer({ webDistDir }) {
     collisions: buildCollisions(),
     dumpsList: buildDumpsList(),
     dumpDetail: buildDumpDetail(),
-    classOverview: buildClassOverview(),
+    classOverview: normalizeClassOverviewContract(buildClassOverview()),
     tableDoc: buildTableDocument(),
     abapUnit: buildAbapUnitResult(),
     stms: buildStmsImportHistory(),

@@ -1,0 +1,262 @@
+{
+  "_rpc": "sap.table.data",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "data": {
+        "fields": [
+          "TRKORR",
+          "AS4POS",
+          "PGMID",
+          "OBJECT",
+          "OBJ_NAME",
+          "OBJFUNC",
+          "LOCKFLAG",
+          "GENNUM",
+          "LANG",
+          "ACTIVITY"
+        ],
+        "name": "E071",
+        "rows": [
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000001",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "SHMA_ATTRIBUTES",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000002",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "AAB_ID_PROP",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000003",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "AAB_ID_PROPT",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000004",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "SXC_ATTR",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000005",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "SXC_ATTRT",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000006",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "SXC_CLASS",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000007",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "SXC_EXIT",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000008",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "SXC_IMPSWH",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000009",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "O2XSLTDESC",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          },
+          {
+            "ACTIVITY": "",
+            "AS4POS": "000010",
+            "GENNUM": "",
+            "LANG": "",
+            "LOCKFLAG": "",
+            "OBJECT": "TABU",
+            "OBJFUNC": "K",
+            "OBJ_NAME": "O2XSLTTEXT",
+            "PGMID": "R3TR",
+            "TRKORR": "/CLMDV/TOOLIMPDATA"
+          }
+        ]
+      },
+      "definition": {
+        "fields": [
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TRKORR",
+            "fieldname": "TRKORR",
+            "keyflag": "X",
+            "leng": "000020",
+            "position": "0001",
+            "rollname": "TRKORR"
+          },
+          {
+            "datatype": "NUMC",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "DDPOSITION",
+            "fieldname": "AS4POS",
+            "keyflag": "X",
+            "leng": "000006",
+            "position": "0002",
+            "rollname": "DDPOSITION"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "PGMID",
+            "fieldname": "PGMID",
+            "keyflag": "",
+            "leng": "000004",
+            "position": "0003",
+            "rollname": "PGMID"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "OBJECT",
+            "fieldname": "OBJECT",
+            "keyflag": "",
+            "leng": "000004",
+            "position": "0004",
+            "rollname": "TROBJTYPE"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TROBJ_NAME",
+            "fieldname": "OBJ_NAME",
+            "keyflag": "",
+            "leng": "000120",
+            "position": "0005",
+            "rollname": "TROBJ_NAME"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "OBJFUNC",
+            "fieldname": "OBJFUNC",
+            "keyflag": "",
+            "leng": "000001",
+            "position": "0006",
+            "rollname": "OBJFUNC"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TR_IMPORT_STATUS",
+            "fieldname": "LOCKFLAG",
+            "keyflag": "",
+            "leng": "000001",
+            "position": "0007",
+            "rollname": "LOCKFLAG"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "TRGENNUM",
+            "fieldname": "GENNUM",
+            "keyflag": "",
+            "leng": "000003",
+            "position": "0008",
+            "rollname": "TRGENNUM"
+          },
+          {
+            "datatype": "LANG",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "SPRAS",
+            "fieldname": "LANG",
+            "keyflag": "",
+            "leng": "000001",
+            "position": "0009",
+            "rollname": "SPRAS"
+          },
+          {
+            "datatype": "CHAR",
+            "decimals": "000000",
+            "description": "Sample description text",
+            "domname": "CUS_IMG_AC",
+            "fieldname": "ACTIVITY",
+            "keyflag": "",
+            "leng": "000020",
+            "position": "0010",
+            "rollname": "TRACTIVITY"
+          }
+        ],
+        "name": "E071"
+      },
+      "env": "DEV"
+    }
+  }
+}

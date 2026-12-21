@@ -1,0 +1,52 @@
+{
+  "_rpc": "sap.objectDetails",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "name": "MANDT",
+      "type": "DTEL",
+      "packageName": "SZS",
+      "description": "Sample description text",
+      "attributes": [
+        {
+          "label": "Домен",
+          "value": "MANDT"
+        }
+      ],
+      "sections": [],
+      "ddic": {
+        "kind": "DTEL",
+        "dataElement": {
+          "domainName": "MANDT",
+          "dataType": "CLNT",
+          "length": 3,
+          "outputLength": 3,
+          "refKind": "D",
+          "labels": [
+            {
+              "kind": "short",
+              "length": 10,
+              "text": "Мандант"
+            },
+            {
+              "kind": "medium",
+              "length": 15,
+              "text": "Мандант"
+            },
+            {
+              "kind": "long",
+              "length": 20,
+              "text": "Мандант"
+            },
+            {
+              "kind": "heading",
+              "length": 3,
+              "text": "Мдт"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -12,7 +12,7 @@ import {
   sapFixtures,
   threads,
 } from "./fixtures/ru-sap/load.mjs";
-import { startRuSapMockServer } from "./sap-mock-server.mjs";
+import { normalizeClassOverviewContract, startRuSapMockServer } from "./sap-mock-server.mjs";
 
 const jsonHeaders = { "content-type": "application/json" };
 
@@ -26,6 +26,22 @@ async function withServer(options, fn) {
 }
 
 NodeTest.describe("ru-sap fixtures", () => {
+  NodeTest.it("normalizes classOverview responses to top-level parameters[] (#146)", () => {
+    const normalized = normalizeClassOverviewContract({
+      name: "ZCL_SAMPLE",
+      methods: [
+        {
+          name: "RUN",
+          parameters: [{ name: "IV_ID", direction: "IMPORTING", type: "CHAR10" }],
+        },
+      ],
+    });
+    NodeAssert.equal("parameters" in normalized.methods[0], false);
+    NodeAssert.deepEqual(normalized.parameters, [
+      { method: "RUN", name: "IV_ID", description: "IMPORTING CHAR10" },
+    ]);
+  });
+
   NodeTest.it("exposes backward-compatible exports and zero leakPattern matches", () => {
     NodeAssert.equal(meta.locale, "ru");
     NodeAssert.ok(projects.length >= 3);

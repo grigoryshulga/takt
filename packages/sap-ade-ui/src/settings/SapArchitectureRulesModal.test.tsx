@@ -84,4 +84,16 @@ describe("SapArchitectureRulesModal", () => {
     );
     expect(payload.profile).toMatchObject({ architecturePath: "legacy/rules.json" });
   });
+
+  it("accepts complex architecture rule objects and reports empty or malformed JSON", () => {
+    const valid = JSON.stringify({
+      version: 1,
+      rules: [{ id: "no-direct-select", target: "ZTAB_ORDERS", severity: "warn" }],
+    });
+    expect(validateArchitectureRulesJson(valid)).toBeNull();
+    expect(validateArchitectureRulesJson("")).toBe("Содержимое JSON пустое.");
+    expect(validateArchitectureRulesJson('{\n  "rules": [\n    { "id": }\n  ]\n}')).toContain(
+      "JSON",
+    );
+  });
 });

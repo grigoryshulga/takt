@@ -1,0 +1,40 @@
+{
+  "_rpc": "sap.objectDetails",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "name": "MANDT",
+      "type": "DOMA",
+      "packageName": "SABP",
+      "description": "Sample description text",
+      "attributes": [
+        {
+          "label": "Тип данных",
+          "value": "CLNT"
+        },
+        {
+          "label": "Длина",
+          "value": "000003"
+        },
+        {
+          "label": "Таблица значений",
+          "value": "T000"
+        }
+      ],
+      "sections": [],
+      "ddic": {
+        "kind": "DOMA",
+        "domain": {
+          "dataType": "CLNT",
+          "length": 3,
+          "outputLength": 3,
+          "lowercase": false,
+          "signFlag": false,
+          "valueTable": "T000",
+          "fixedValues": []
+        }
+      }
+    }
+  }
+}

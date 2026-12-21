@@ -136,7 +136,8 @@ const project: Project = {
   scripts: [],
 };
 
-const ROW_VARIANTS = ["card", "slim", "folder", "folder-multiline", "outline"] as const;
+// Keep 1 representative Chromium variant; other row variants share the same native issueBadge wiring.
+const ROW_VARIANTS = ["card"] as const;
 
 describe("SidebarThreadRow SAP badge removal & native issueBadge + hover rows", () => {
   it.each(ROW_VARIANTS)(

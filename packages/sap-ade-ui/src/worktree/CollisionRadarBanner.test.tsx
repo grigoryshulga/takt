@@ -98,6 +98,8 @@ describe("CollisionRadarBanner (v1.2.1 layout 6.3)", () => {
     expect(html).toContain('id="sap-collision-radar-error-body"');
     expect(html).toContain('data-slot="sap-collision-dismiss"');
     expect(html).toContain('aria-label="Закрыть уведомление"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('aria-controls="sap-collision-radar-error-body"');
     expect(html).not.toContain('title="Свернуть"');
     expect(html).not.toContain('title="Закрыть уведомление"');
     expect(html).not.toContain("Zero Human Proxying");
