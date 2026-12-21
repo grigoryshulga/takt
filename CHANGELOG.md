@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-21 (T3 Code 0.1.16)
+
+### Added
+
+- feat(sap-ade): native SAP PR UI, multi-level reply trees, and unified MCP PR tools (#122)
+- feat(sap-ade): thread-scoped SAP profile switcher above branch (#90, #91)
+- feat(sap-ade-ui): unified compact class view, shared object primitives, and DDIC table layout (#116, #123)
+- feat(sap-ade-ui): SAP ADE settings section S1-S5, profile subpage, and post-publish ATC checks (#113, #115)
+- feat(sap-ade): MCP Apps support in OpenCode 2 and minimal interactive MCP App frame (#112, #123)
+- feat(sap-ade): deterministic SAP mock server on anonymized fixtures and E2E DDIC definitions (#98)
+
+### Fixed
+
+- fix(sap-ade-ui): initialize default SE16 columns on first query and async document update
+- fix(sap-ade-ui): unify PRD labels, draft panel fallback, 380px header overlap, and transport checks (#104, #109, #118)
+- fix(sap-ade): thread binding context, PR merge fallback, and transport release status via sidecar v1.4.2
+- fix(issue): resolve self-hosted GitLab issues from cross-host origin (#119)
+
+### Changed
+
+- refactor(sap-ade): remove legacy publication panel and drop PR sandbox from v1.4.0 (#122)
+- chore(release): bump sidecar.lock.json to 1.4.2 (takt-core v1.4.2)
+- chore(ci): split SAP ADE PR E2E across 4 CI shards and add upstream drift guard (#107)
+- chore(skills): harden takt skills and standardize GitLab issue templates (#94, #128)
+
 ## [1.3.4] - 2026-12-17 (T3 Code 0.1.16)
 
 ### Added
