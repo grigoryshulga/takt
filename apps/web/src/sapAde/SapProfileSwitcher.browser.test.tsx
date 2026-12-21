@@ -200,6 +200,15 @@ describe("SapProfileSwitcher (Chromium)", () => {
     );
 
     await expect.element(screen.getByRole("button", { name: /ERP-DEV/ })).toBeVisible();
+    const triggerEl = screen.getByRole("button", { name: /ERP-DEV/ }).element();
+    expect(triggerEl.textContent).not.toContain("Этот тред");
+    expect(triggerEl.querySelector('svg[viewBox="0 0 24 24"] mask')).not.toBeNull();
+    expect(triggerEl.querySelector("svg.lucide-database")).toBeNull();
+    const chevronEl = triggerEl.querySelector("svg.lucide-chevron-down");
+    expect(chevronEl).not.toBeNull();
+    expect(
+      triggerEl.getBoundingClientRect().right - chevronEl!.getBoundingClientRect().right,
+    ).toBeLessThanOrEqual(16);
     expect(fake.calls.set).toHaveLength(0);
     expect(screen.container.querySelector('[data-slot="sap-profile-undo"]')).toBeNull();
   });
@@ -257,8 +266,9 @@ describe("SapProfileSwitcher (Chromium)", () => {
 
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
-    await expect.element(page.getByText("Профиль для этого треда")).toBeVisible();
-    await expect.element(page.getByText("Другие треды не меняются")).toBeVisible();
+    expect(menu.element().textContent).not.toContain("Профиль для этого треда");
+    expect(menu.element().textContent).not.toContain("Другие треды не меняются");
+    await expect.element(page.getByText("Настройки профилей")).toBeVisible();
     await expect.element(page.getByText("Не проверен")).toBeVisible();
 
     const unverified = page.getByRole("menuitemradio", { name: /ERP-NEW/ });

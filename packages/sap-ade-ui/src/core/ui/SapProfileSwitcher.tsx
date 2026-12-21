@@ -3,7 +3,6 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import {
   AlertTriangleIcon,
   ChevronDownIcon,
-  DatabaseIcon,
   LockIcon,
   PlusIcon,
   Settings2Icon,
@@ -14,6 +13,7 @@ import { normalizeSapEnvironment, type SapEnvironment, type SettingsProfile } fr
 import { SapRpcError, type SapApiClient } from "../sapApiClient";
 import type { SapCallerContext, SapThreadBinding, SapThreadBindingSetResult } from "../sapRpcTypes";
 import { cn } from "./cn";
+import { SapLogoIcon } from "./SapLogoIcon";
 import { SapSkeleton } from "./SapSkeleton";
 import { useDelayedLoading } from "./useDelayedLoading";
 
@@ -1112,18 +1112,18 @@ function SapProfileSwitcherInner({
     return (
       <div
         aria-busy="true"
-        className={cn("min-h-7 w-full min-w-0 px-2 py-0.5", className)}
+        className={cn("min-h-8 w-full min-w-0 px-2.5 py-0.5", className)}
         data-slot="sap-profile-switcher"
         data-state="loading"
       >
         {showSkeleton ? (
-          <div className="flex h-6 items-center gap-2">
-            <DatabaseIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />
+          <div className="flex h-7 items-center gap-2.5">
+            <SapLogoIcon className="size-4 shrink-0 text-muted-foreground/70" />
             <SapSkeleton className="h-3.5 w-24" />
             <span className="ml-auto text-3xs text-muted-foreground">Загрузка…</span>
           </div>
         ) : (
-          <div className="h-6" />
+          <div className="h-7" />
         )}
       </div>
     );
@@ -1177,18 +1177,17 @@ function SapProfileSwitcherInner({
             aria-haspopup="menu"
             aria-label={accessibleName}
             className={cn(
-              "flex min-h-7 w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md px-2 py-1 text-left text-xs text-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-70",
+              "flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-foreground/80 outline-none transition-colors hover:bg-black/[0.035] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] disabled:cursor-default disabled:opacity-70 dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
               hasDiagnosticProblem && "text-[var(--warning-foreground)]",
             )}
             data-slot="sap-profile-trigger"
             disabled={isBusy || (!canWrite && !isBound && profileList.length === 0)}
             ref={triggerRef}
           >
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <DatabaseIcon
-                aria-hidden
+            <span className="flex min-w-0 flex-1 items-center gap-2.5">
+              <SapLogoIcon
                 className={cn(
-                  "size-3.5 shrink-0",
+                  "size-4 shrink-0",
                   hasDiagnosticProblem
                     ? "text-[var(--warning-foreground)]"
                     : "text-muted-foreground",
@@ -1196,22 +1195,22 @@ function SapProfileSwitcherInner({
               />
               <span
                 className={cn(
-                  "min-w-0 truncate font-medium",
+                  "min-w-0 truncate",
                   !isBound && !hasDiagnosticProblem && "text-muted-foreground",
                 )}
               >
                 {displayLabel}
               </span>
-              <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
             </span>
-            <span className="shrink-0 text-3xs text-muted-foreground">
-              {pendingAction === "set"
-                ? "Меняем профиль…"
-                : pendingAction === "undo"
-                  ? "Отменяем смену…"
-                  : hasDiagnosticProblem
-                    ? "Выбрать другой"
-                    : "Этот тред"}
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
+              {pendingAction === "set" ? (
+                <span className="text-3xs text-muted-foreground">Меняем профиль…</span>
+              ) : pendingAction === "undo" ? (
+                <span className="text-3xs text-muted-foreground">Отменяем смену…</span>
+              ) : hasDiagnosticProblem ? (
+                <span className="text-3xs text-muted-foreground">Выбрать другой</span>
+              ) : null}
+              <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             </span>
           </MenuPrimitive.Trigger>
 
@@ -1228,10 +1227,6 @@ function SapProfileSwitcherInner({
                 data-slot="sap-profile-menu"
               >
                 <MenuPrimitive.Group>
-                  <MenuPrimitive.GroupLabel className="border-b border-border/50 px-2.5 py-2 text-xs font-medium text-muted-foreground">
-                    Профиль для этого треда
-                  </MenuPrimitive.GroupLabel>
-
                   {profilesError ? (
                     <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs text-error-foreground">
                       <span className="min-w-0 truncate">{profilesError.message}</span>
@@ -1339,10 +1334,6 @@ function SapProfileSwitcherInner({
                     />
                     <span>Настройки профилей</span>
                   </MenuPrimitive.Item>
-                </div>
-
-                <div className="border-t border-border/50 px-2.5 py-1.5 text-3xs text-muted-foreground">
-                  Другие треды не меняются
                 </div>
               </MenuPrimitive.Popup>
             </MenuPrimitive.Positioner>
