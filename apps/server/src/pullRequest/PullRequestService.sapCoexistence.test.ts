@@ -1115,3 +1115,123 @@ it.effect(
       );
     }).pipe(Effect.ensuring(cleanupGlobals)),
 );
+
+it.effect(
+  "normalizes sidecar panel/user review actors to viewer login in getActivity without rewriting PR author or bots",
+  () =>
+    Effect.gen(function* () {
+      const adapter = createSapPullRequestBridgeAdapter({
+        getViewerLogin: async () => "sap-reviewer",
+        prBridge: {
+          listPrs: async () => ({ prs: [] }),
+          getPr: async () => {
+            throw new Error("unused");
+          },
+          getActivity: async () => ({
+            entries: [],
+            author: { login: "panel", name: "panel", isBot: false },
+            comments: [
+              {
+                id: "rev-panel",
+                kind: "review",
+                author: { login: "panel", name: "panel", isBot: false },
+                body: "",
+                createdAt: "2026-07-02T10:00:00.000Z",
+                reviewState: "APPROVED",
+              },
+              {
+                id: "rev-user",
+                kind: "issue-comment",
+                author: { login: "user", name: "User" },
+                body: "LGTM",
+                createdAt: "2026-07-02T10:01:00.000Z",
+              },
+              {
+                id: "rev-bot",
+                kind: "review",
+                author: { login: "panel", name: "panel-bot", isBot: true },
+                body: "Automated check",
+                createdAt: "2026-07-02T10:02:00.000Z",
+                reviewState: "COMMENTED",
+              },
+            ],
+            reviewThreads: [
+              {
+                id: "th-1",
+                path: "src/zcl.clas.abap",
+                line: 5,
+                side: "right",
+                isResolved: false,
+                comments: [
+                  {
+                    id: "tc-panel",
+                    author: { login: "panel", name: "panel", isBot: false },
+                    body: "Reply from UI",
+                    createdAt: "2026-07-02T10:03:00.000Z",
+                  },
+                ],
+              },
+            ],
+            commits: [
+              {
+                oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                title: "Initial commit",
+                timestamp: "2026-07-02T10:00:00.000Z",
+                author: { login: "agent", name: "Agent", isBot: true },
+                additions: 0,
+                deletions: 0,
+                changedFiles: 0,
+              },
+            ],
+          }),
+          getDiff: async () => ({ patch: "" }),
+          getDiffFileContents: async () => ({
+            path: "src/zcl.clas.abap",
+            beforeContent: "",
+            afterContent: "",
+          }),
+          listJobs: async () => ({ jobs: [] }),
+          recheck: async () => ({ jobId: "j-1" }),
+          updatePr: async () => {
+            throw new Error("unused");
+          },
+          comment: async () => {
+            throw new Error("unused");
+          },
+          submitReview: async () => ({ review: { verdict: "approve" } }),
+          replyThread: async () => {
+            throw new Error("unused");
+          },
+          resolveThread: async () => {
+            throw new Error("unused");
+          },
+          close: async () => {
+            throw new Error("unused");
+          },
+          merge: async () => ({ jobId: "j-m" }),
+          reconcile: async () => ({ jobId: "j-r" }),
+          resumeMerge: async () => ({ jobId: "j-rm" }),
+          acceptSapState: async () => {
+            throw new Error("unused");
+          },
+          subscribePrEvents: () => () => undefined,
+        },
+      });
+
+      const viewer = yield* Effect.promise(() =>
+        adapter.getViewer({ cwd: "", repository: "sap-pr/dev" }),
+      );
+      const activity = yield* Effect.promise(() =>
+        adapter.getActivity({ cwd: "", repository: "sap-pr/dev", number: 1 }),
+      );
+
+      expect(viewer).toBe("sap-reviewer");
+      // PR author must NOT be rewritten to viewer (otherwise Approve button hides itself).
+      expect(activity.author?.login).toBe("panel");
+      expect(activity.comments[0]?.author?.login).toBe("sap-reviewer");
+      expect(activity.comments[1]?.author?.login).toBe("sap-reviewer");
+      // Bot accounts keep their original login.
+      expect(activity.comments[2]?.author?.login).toBe("panel");
+      expect(activity.reviewThreads[0]?.comments[0]?.author?.login).toBe("sap-reviewer");
+    }),
+);

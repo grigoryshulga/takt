@@ -51,6 +51,7 @@ type AdapterPrReconcileReport = NonNullable<AdapterPr["reconcileReport"]>;
 
 const HUMAN_PANEL_CALLER = { surface: "panel", contributionId: "sap" } as const;
 const AGENT_MCP_CALLER = { surface: "agent", contributionId: "sap" } as const;
+const PANEL_ACTOR_LOGINS = new Set(["panel", "user"]);
 const FALLBACK_ISO = "1970-01-01T00:00:00.000Z";
 
 export interface SapPullRequestBridgeAdapterDeps {
@@ -72,11 +73,27 @@ function normalizeString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function mapActor(actor: AdapterPrActor | null | undefined): SapPrActor | null {
+function rawActorLogin(actor: AdapterPrActor | null | undefined): string {
+  if (!actor) return "";
+  return normalizeString(actor.login) || normalizeString(actor.id) || normalizeString(actor.name);
+}
+
+function isPanelActor(actor: AdapterPrActor | null | undefined): boolean {
+  if (!actor || actor.isBot) return false;
+  const login = rawActorLogin(actor);
+  return login.length > 0 && PANEL_ACTOR_LOGINS.has(login.toLowerCase());
+}
+
+function mapActor(
+  actor: AdapterPrActor | null | undefined,
+  viewerLogin?: string | null,
+): SapPrActor | null {
   if (!actor) return null;
-  const login =
-    normalizeString(actor.login) || normalizeString(actor.id) || normalizeString(actor.name);
-  if (login.length === 0) return null;
+  const rawLogin = rawActorLogin(actor);
+  if (rawLogin.length === 0) return null;
+  const normalizedViewer = normalizeString(viewerLogin);
+  // Sidecar records panel-submitted reviews under caller surface ("panel"/"user") instead of the SAP profile login.
+  const login = normalizedViewer.length > 0 && isPanelActor(actor) ? normalizedViewer : rawLogin;
   return {
     login,
     name: actor.name ?? null,
@@ -218,12 +235,12 @@ function mapCommit(commit: AdapterPrCommit, index: number): SapPrCommit {
   };
 }
 
-function mapComment(comment: AdapterPrComment): SapPrComment {
+function mapComment(comment: AdapterPrComment, viewerLogin?: string | null): SapPrComment {
   const kind = mapCommentKind(comment.kind);
   return {
     id: comment.id,
     ...(kind === undefined ? {} : { kind }),
-    author: mapActor(comment.author),
+    author: mapActor(comment.author, viewerLogin),
     body: comment.body,
     createdAt: comment.createdAt,
     ...(comment.editedAt === undefined ? {} : { editedAt: comment.editedAt }),
@@ -232,7 +249,7 @@ function mapComment(comment: AdapterPrComment): SapPrComment {
   };
 }
 
-function mapReviewThread(thread: AdapterPrThread): SapPrReviewThread {
+function mapReviewThread(thread: AdapterPrThread, viewerLogin?: string | null): SapPrReviewThread {
   return {
     id: thread.id,
     path: thread.path,
@@ -242,7 +259,7 @@ function mapReviewThread(thread: AdapterPrThread): SapPrReviewThread {
     isOutdated: thread.isOutdated ?? false,
     comments: (thread.comments ?? []).map((comment) => ({
       id: comment.id,
-      author: mapActor(comment.author),
+      author: mapActor(comment.author, viewerLogin),
       body: comment.body,
       createdAt: comment.createdAt,
       ...(comment.editedAt === undefined ? {} : { editedAt: comment.editedAt }),
@@ -364,10 +381,12 @@ function mapPullRequestRecord(pr: AdapterPr, fallbackRepository?: string): SapPu
     headCommitOid,
     commits: commits.map(mapCommit),
     checks: (pr.checks ?? []).map(mapCheck),
-    ...(pr.comments === undefined ? {} : { comments: pr.comments.map(mapComment) }),
+    ...(pr.comments === undefined
+      ? {}
+      : { comments: pr.comments.map((comment) => mapComment(comment)) }),
     ...(pr.reviewThreads === undefined
       ? {}
-      : { reviewThreads: pr.reviewThreads.map(mapReviewThread) }),
+      : { reviewThreads: pr.reviewThreads.map((thread) => mapReviewThread(thread)) }),
     ...(pr.activeJobId === undefined ? {} : { activeJobId: pr.activeJobId }),
     ...(mergeJob === null ? {} : { mergeJob }),
     ...(reconcileReport === null ? {} : { reconcileReport }),
@@ -682,12 +701,21 @@ export function createSapPullRequestBridgeAdapter(
     },
 
     getActivity: async (input): Promise<SapPrActivityResult> => {
-      const result = await deps.prBridge.getActivity(await buildPrRefParams(input), {
+      const refParams = await buildPrRefParams(input);
+      const result = await deps.prBridge.getActivity(refParams, {
         caller: resolveCaller(),
       });
       const pr = result.pr ?? result.pullRequest;
-      const comments = (result.comments ?? pr?.comments ?? []).map(mapComment);
-      const reviewThreads = (result.reviewThreads ?? pr?.reviewThreads ?? []).map(mapReviewThread);
+      const rawComments = result.comments ?? pr?.comments ?? [];
+      const rawThreads = result.reviewThreads ?? pr?.reviewThreads ?? [];
+      const hasPanelActor =
+        rawComments.some((comment) => isPanelActor(comment.author)) ||
+        rawThreads.some((thread) =>
+          (thread.comments ?? []).some((comment) => isPanelActor(comment.author)),
+        );
+      const viewerLogin = hasPanelActor ? await getViewerLogin(refParams.profileId) : null;
+      const comments = rawComments.map((comment) => mapComment(comment, viewerLogin));
+      const reviewThreads = rawThreads.map((thread) => mapReviewThread(thread, viewerLogin));
       const commits = (result.commits ?? pr?.commits ?? []).map(mapCommit);
       return {
         author: mapActor(result.author ?? pr?.author),
