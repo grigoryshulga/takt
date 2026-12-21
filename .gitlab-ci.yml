@@ -81,6 +81,22 @@ variables:
       fi
       git checkout -q -f "$CI_COMMIT_SHA"
       git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/'
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] \
+         && [ "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+        if ! git rev-parse --verify "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" >/dev/null 2>&1; then
+          git fetch --no-tags --filter=blob:none --depth=1 origin "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" || true
+        fi
+        if git rev-parse --verify "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" >/dev/null 2>&1 \
+           && ! git merge-base "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD >/dev/null 2>&1; then
+          depth=64
+          while [ "$depth" -le 512 ] && ! git merge-base "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD >/dev/null 2>&1; do
+            git fetch --no-tags --filter=blob:none --deepen="$depth" origin "$target_ref" \
+              || git fetch --no-tags --filter=blob:none --deepen="$depth" origin "$CI_COMMIT_SHA" \
+              || break
+            depth=$((depth * 2))
+          done
+        fi
+      fi
 
 # Three-tier lazy dependency setup:
 #   1. Warm runner node_modules/.sap-ade-lock-hash -> 0s restore, 0s pnpm install.
@@ -261,16 +277,47 @@ sap-ade:gates:
         done
       fi
       if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] \
-         && [ "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" != "0000000000000000000000000000000000000000" ] \
-         && ! git rev-parse --verify "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" >/dev/null 2>&1; then
-        git fetch --no-tags --filter=blob:none --depth=1 origin "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" || true
+         && [ "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+        if ! git rev-parse --verify "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" >/dev/null 2>&1; then
+          git fetch --no-tags --filter=blob:none --depth=1 origin "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" || true
+        fi
+        if git rev-parse --verify "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" >/dev/null 2>&1 \
+           && ! git merge-base "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD >/dev/null 2>&1; then
+          depth=64
+          while [ "$depth" -le 512 ] && ! git merge-base "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD >/dev/null 2>&1; do
+            git fetch --no-tags --filter=blob:none --deepen="$depth" origin "$target_ref" \
+              || git fetch --no-tags --filter=blob:none --deepen="$depth" origin "$CI_COMMIT_SHA" \
+              || break
+            depth=$((depth * 2))
+          done
+        fi
       fi
   script:
     - node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/check-upstream-drift.mjs --upstream-base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/verify-desktop-packaging.mjs --json
     - node packages/sap-ade-t3-adapter/scripts/sync-skills.mjs --check
-    - node --test scripts/sap-ade/*.test.mjs
+    - |
+      run_script_tests=1
+      base_sha="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
+      if [ "${CI_PIPELINE_SOURCE:-}" = "merge_request_event" ] \
+         && [ -n "$base_sha" ] \
+         && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
+         && git rev-parse --verify "${base_sha}^{commit}" >/dev/null 2>&1; then
+        changed_files="$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null || git diff --name-only "${base_sha}" HEAD 2>/dev/null || true)"
+        if [ -n "$changed_files" ]; then
+          if printf '%s\n' "$changed_files" | grep -qE '^(scripts/sap-ade/|packages/sap-ade-core/sidecar\.lock\.json$|packages/sap-ade-core/skills/|packages/sap-ade-t3-adapter/scripts/sync-skills\.mjs$|packages/sap-ade-t3-adapter/skills/|package\.json$|\.gitlab-ci\.yml$)'; then
+            run_script_tests=1
+          else
+            run_script_tests=0
+          fi
+        fi
+      fi
+      if [ "$run_script_tests" -eq 1 ]; then
+        node --test scripts/sap-ade/*.test.mjs
+      else
+        echo "Skipping scripts/sap-ade/*.test.mjs (no matching changes against ${base_sha})"
+      fi
 
 # SAP ADE typecheck, package tests, seam tests, lint, format, and scoped knip.
 # Runs in parallel with sap-ade:gates (needs: []). Excludes @t3tools/web (~550 MB),
@@ -279,6 +326,9 @@ sap-ade:test:
   extends: .pnpm-setup
   stage: test
   needs: []
+  # Skip S3 cache restore/save (~90-120s overhead per job);
+  # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
+  cache: []
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
@@ -330,33 +380,121 @@ sap-ade:test:
     - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr
     - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
     - export SAP_ADE_REQUIRE_SIDECAR=1
-    - vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
-    # Only the Effect build of Oxlint knows the effecttsgo plugin, so lint runs through effect-tsgo.
-    - effect-tsgo vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
-    - vp fmt --check scripts/sap-ade docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - |
-      (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts) &
-      pid_ui=$!
-      (cd packages/sap-ade-t3-adapter && vp test run --no-isolate --config ../../vite.config.ts --dir .) &
-      pid_adapter=$!
-      (cd packages/sap-ade-core && vp test run --passWithNoTests --config ../../vite.config.ts --dir .)
-      wait "$pid_ui"
-      wait "$pid_adapter"
-    - |
-      vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts &
-      pid_seam=$!
-      knip \
-        --config scripts/sap-ade/knip.json \
-        --include files,dependencies \
-        --no-config-hints \
-        --cache \
-        --cache-location .ci-cache/test-v4/knip \
-        --workspace packages/sap-ade-core \
-        --workspace packages/sap-ade-t3-adapter \
-        --workspace packages/sap-ade-ui &
-      pid_knip=$!
-      wait "$pid_seam"
-      wait "$pid_knip"
+      run_full=1
+      run_core=0
+      run_adapter=0
+      run_ui=0
+      run_server_seam=0
+      run_docs_fmt=0
+      changed_arg=""
+      base_sha="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
+      if [ "${CI_PIPELINE_SOURCE:-}" = "merge_request_event" ] \
+         && [ -n "$base_sha" ] \
+         && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
+         && git merge-base "$base_sha" HEAD >/dev/null 2>&1; then
+        changed_files="$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null || true)"
+        if [ -n "$changed_files" ] \
+           && ! printf '%s\n' "$changed_files" | grep -qE '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.gitlab-ci\.yml$|packages/contracts/|packages/shared/|packages/client-runtime/|scripts/sap-ade/)'; then
+          run_full=0
+          changed_arg="--changed ${base_sha} --passWithNoTests"
+          printf '%s\n' "$changed_files" | grep -q '^packages/sap-ade-core/' && run_core=1 || true
+          printf '%s\n' "$changed_files" | grep -q '^packages/sap-ade-t3-adapter/' && run_adapter=1 || true
+          if [ "$run_core" -eq 1 ]; then
+            run_adapter=1
+          fi
+          printf '%s\n' "$changed_files" | grep -q '^packages/sap-ade-ui/' && run_ui=1 || true
+          printf '%s\n' "$changed_files" | grep -q '^apps/server/' && run_server_seam=1 || true
+          printf '%s\n' "$changed_files" | grep -q '^docs/sap-ade/' && run_docs_fmt=1 || true
+          echo "Scoping sap-ade:test against ${base_sha} (core=${run_core} adapter=${run_adapter} ui=${run_ui} server=${run_server_seam} docs=${run_docs_fmt})"
+        fi
+      fi
+      if [ "$run_full" -eq 1 ]; then
+        run_core=1
+        run_adapter=1
+        run_ui=1
+        run_server_seam=1
+        run_docs_fmt=1
+      fi
+      typecheck_filters=""
+      lint_paths=""
+      fmt_paths=""
+      knip_workspaces=""
+      if [ "$run_full" -eq 1 ]; then
+        lint_paths="scripts/sap-ade"
+        fmt_paths="scripts/sap-ade"
+      fi
+      if [ "$run_docs_fmt" -eq 1 ]; then
+        fmt_paths="$fmt_paths docs/sap-ade"
+      fi
+      if [ "$run_core" -eq 1 ]; then
+        typecheck_filters="$typecheck_filters --filter @sap-ade/core"
+        lint_paths="$lint_paths packages/sap-ade-core"
+        fmt_paths="$fmt_paths packages/sap-ade-core"
+        knip_workspaces="$knip_workspaces --workspace packages/sap-ade-core"
+      fi
+      if [ "$run_adapter" -eq 1 ]; then
+        typecheck_filters="$typecheck_filters --filter @sap-ade/t3-adapter"
+        lint_paths="$lint_paths packages/sap-ade-t3-adapter"
+        fmt_paths="$fmt_paths packages/sap-ade-t3-adapter"
+        knip_workspaces="$knip_workspaces --workspace packages/sap-ade-t3-adapter"
+      fi
+      if [ "$run_ui" -eq 1 ]; then
+        typecheck_filters="$typecheck_filters --filter @sap-ade/ui"
+        lint_paths="$lint_paths packages/sap-ade-ui"
+        fmt_paths="$fmt_paths packages/sap-ade-ui"
+        knip_workspaces="$knip_workspaces --workspace packages/sap-ade-ui"
+      fi
+      if [ -n "$typecheck_filters" ]; then
+        # shellcheck disable=SC2086
+        vp run --parallel $typecheck_filters typecheck
+      fi
+      if [ -n "$lint_paths" ]; then
+        # Only the Effect build of Oxlint knows the effecttsgo plugin, so lint runs through effect-tsgo.
+        # shellcheck disable=SC2086
+        effect-tsgo vp lint --report-unused-disable-directives $lint_paths
+      fi
+      if [ -n "$fmt_paths" ]; then
+        # shellcheck disable=SC2086
+        vp fmt --check $fmt_paths
+      fi
+      pids=""
+      if [ "$run_ui" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts $changed_arg) &
+        pids="$pids $!"
+      fi
+      if [ "$run_adapter" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        (cd packages/sap-ade-t3-adapter && vp test run --no-isolate --config ../../vite.config.ts --dir . $changed_arg) &
+        pids="$pids $!"
+      fi
+      if [ "$run_core" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        (cd packages/sap-ade-core && vp test run --passWithNoTests --config ../../vite.config.ts --dir . $changed_arg)
+      fi
+      for pid in $pids; do
+        wait "$pid"
+      done
+      pids=""
+      if [ "$run_full" -eq 1 ] || [ "$run_server_seam" -eq 1 ] || [ "$run_core" -eq 1 ] || [ "$run_adapter" -eq 1 ]; then
+        vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts &
+        pids="$pids $!"
+      fi
+      if [ -n "$knip_workspaces" ]; then
+        # shellcheck disable=SC2086
+        knip \
+          --config scripts/sap-ade/knip.json \
+          --include files,dependencies \
+          --no-config-hints \
+          --cache \
+          --cache-location .ci-cache/test-v4/knip \
+          $knip_workspaces &
+        pids="$pids $!"
+      fi
+      for pid in $pids; do
+        wait "$pid"
+      done
     - |
       if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
@@ -471,8 +609,24 @@ sap-ade:web-test:
       else
         echo "Playwright chromium_headless_shell hit in cache — skipping install"
       fi
-    - pnpm --filter @t3tools/web exec vp test run --project unit src/sapAde
-    - pnpm --filter @t3tools/web exec vp test run --project browser src/sapAde
+    - |
+      web_changed_args=""
+      base_sha="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
+      if [ "${CI_PIPELINE_SOURCE:-}" = "merge_request_event" ] \
+         && [ -n "$base_sha" ] \
+         && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
+         && git merge-base "$base_sha" HEAD >/dev/null 2>&1; then
+        changed_files="$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null || true)"
+        if [ -n "$changed_files" ] \
+           && ! printf '%s\n' "$changed_files" | grep -qE '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.gitlab-ci\.yml$|apps/web/vite\.config\.|apps/web/vitest|packages/contracts/|packages/shared/|packages/client-runtime/|packages/sap-ade-[^/]+/)'; then
+          web_changed_args="--changed ${base_sha} --passWithNoTests"
+          echo "Scoping sap-ade:web-test to changes against ${base_sha}"
+        fi
+      fi
+      # shellcheck disable=SC2086
+      pnpm --filter @t3tools/web exec vp test run --project unit $web_changed_args src/sapAde
+      # shellcheck disable=SC2086
+      pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde
     - |
       if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
@@ -522,6 +676,11 @@ sap-ade:e2e:
   # Skip S3 cache restore/save (~4m53s overhead per shard in baseline job 3610540);
   # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
   cache: []
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
   parallel:
     matrix:
       - E2E_SHARD: "pr-lifecycle"
@@ -535,7 +694,7 @@ sap-ade:e2e:
         E2E_WORKERS: "1"
       - E2E_SHARD: "views-workbench"
         E2E_SPECS: "scenarios/sap-ade-views-hydration.e2e.ts scenarios/sap-ade-workbench.e2e.ts"
-        E2E_WORKERS: "2"
+        E2E_WORKERS: "1"
   rules:
     # Tag commits are already validated on main; pure release-notes/changelog
     # edits (CHANGELOG.md, docs/sap-ade/releases/*) do not trigger browser E2E.

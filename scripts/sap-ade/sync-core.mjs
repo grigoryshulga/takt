@@ -29,6 +29,30 @@ import {
 } from "./skillsBundle.mjs";
 
 const repoRoot = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
+const defaultDestinationRoot = NodePath.join(repoRoot, "packages", "sap-ade-core");
+const defaultSyncSkillsScriptPath = NodePath.join(
+  repoRoot,
+  "packages",
+  "sap-ade-t3-adapter",
+  "scripts",
+  "sync-skills.mjs",
+);
+const defaultGeneratedSkillPaths = [
+  NodePath.join(
+    repoRoot,
+    "packages",
+    "sap-ade-t3-adapter",
+    "src",
+    "taktWorktreeSkill.generated.ts",
+  ),
+  NodePath.join(
+    repoRoot,
+    "packages",
+    "sap-ade-t3-adapter",
+    "src",
+    "taktAbapCodingSkill.generated.ts",
+  ),
+];
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 export class UsageError extends Error {}
@@ -353,6 +377,72 @@ const syncSkillsBundle = ({
   }
 };
 
+const readTextOrUndefined = (filePath) => {
+  try {
+    return NodeFS.readFileSync(filePath, "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
+export const syncGeneratedSkills = ({
+  checkOnly = false,
+  scriptPath = defaultSyncSkillsScriptPath,
+  cwd = repoRoot,
+  generatedPaths = defaultGeneratedSkillPaths,
+} = {}) => {
+  if (!NodeFS.existsSync(scriptPath)) {
+    return { ran: false, ok: true, status: 0, changed: [], stdout: "", stderr: "" };
+  }
+  const before = new Map(
+    generatedPaths.map((filePath) => [filePath, readTextOrUndefined(filePath)]),
+  );
+  const args = [scriptPath, ...(checkOnly ? ["--check"] : [])];
+  const result = NodeChildProcess.spawnSync(NodeProcess.execPath, args, {
+    cwd,
+    encoding: "utf8",
+  });
+  if (result.error) {
+    return {
+      ran: true,
+      ok: false,
+      status: 1,
+      changed: [],
+      stdout: "",
+      stderr: result.error.message,
+    };
+  }
+  const stdout = (result.stdout ?? "").trim();
+  const stderr = (result.stderr ?? "").trim();
+  const ok = result.status === 0;
+  const changed = [];
+  if (checkOnly && !ok) {
+    for (const filePath of generatedPaths) {
+      const baseName = NodePath.basename(filePath);
+      if (stderr.includes(baseName) || stdout.includes(baseName)) {
+        changed.push(NodePath.relative(cwd, filePath).split(NodePath.sep).join("/"));
+      }
+    }
+    if (changed.length === 0) {
+      changed.push("packages/sap-ade-t3-adapter/src/taktAbapCodingSkill.generated.ts");
+    }
+  } else if (!checkOnly && ok) {
+    for (const filePath of generatedPaths) {
+      if (readTextOrUndefined(filePath) !== before.get(filePath)) {
+        changed.push(NodePath.relative(cwd, filePath).split(NodePath.sep).join("/"));
+      }
+    }
+  }
+  return {
+    ran: true,
+    ok,
+    status: result.status ?? 1,
+    changed,
+    stdout,
+    stderr,
+  };
+};
+
 const findManifestInSource = (sourcePackage, sourceRepo, config) => {
   const candidates = [
     NodePath.join(sourcePackage, "bin", "manifest.json"),
@@ -588,8 +678,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
     return 0;
   }
 
-  const destinationRoot =
-    config.destinationRoot ?? NodePath.join(repoRoot, "packages", "sap-ade-core");
+  const destinationRoot = config.destinationRoot ?? defaultDestinationRoot;
   const contractsDirectory = NodePath.join(destinationRoot, "src", "contracts");
   const skillsBundleDestination = NodePath.join(
     destinationRoot,
@@ -608,6 +697,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
 
   let syncSourceLabel = "";
   let expectedLock;
+  let syncedSkillsBundle = false;
 
   if (config.skillsOnly) {
     const skillsBundleDir = resolveSkillsBundleForSkillsOnly(config, env);
@@ -618,6 +708,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
       legacySkillsBundlePath,
       checkOnly: config.checkOnly,
     });
+    syncedSkillsBundle = true;
   } else {
     const sourcePackage = resolveSourcePackage(config, env);
     const sourceRepo = NodePath.resolve(sourcePackage, "..", "..");
@@ -654,6 +745,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
         legacySkillsBundlePath,
         checkOnly: config.checkOnly,
       });
+      syncedSkillsBundle = true;
     }
 
     let manifest;
@@ -673,6 +765,23 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
     } catch (error) {
       NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
       return 1;
+    }
+  }
+
+  const isDefaultDestination =
+    NodePath.resolve(destinationRoot) === NodePath.resolve(defaultDestinationRoot);
+  if (syncedSkillsBundle && isDefaultDestination) {
+    const skillsResult = syncGeneratedSkills({ checkOnly: config.checkOnly });
+    if (skillsResult.ran) {
+      if (!skillsResult.ok && (!config.checkOnly || skillsResult.changed.length === 0)) {
+        NodeProcess.stderr.write(
+          `${skillsResult.stderr || skillsResult.stdout || "sync-skills.mjs failed."}\n`,
+        );
+        return 1;
+      }
+      for (const file of skillsResult.changed) {
+        changedFiles.push(file);
+      }
     }
   }
 
