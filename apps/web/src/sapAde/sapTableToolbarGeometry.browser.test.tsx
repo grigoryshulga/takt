@@ -339,7 +339,7 @@ function assertToolbarGeometry(
   expect(lastHeader.getBoundingClientRect().width).toBeGreaterThanOrEqual(100);
 }
 
-function renderTablePane(options: {
+function buildTablePaneTree(options: {
   readonly document: TableViewDocument;
   readonly width: TestWidth;
   readonly inlineMode: boolean;
@@ -367,7 +367,7 @@ function renderTablePane(options: {
     </div>
   );
 
-  return render(
+  return (
     <TooltipProvider>
       {options.inlineMode ? (
         <div className={options.theme} data-preview-panel-mode="inline" data-sap-panel-surface="">
@@ -380,29 +380,44 @@ function renderTablePane(options: {
           {paneNode}
         </div>
       )}
-    </TooltipProvider>,
+    </TooltipProvider>
   );
 }
 
+function renderTablePane(options: {
+  readonly document: TableViewDocument;
+  readonly width: TestWidth;
+  readonly inlineMode: boolean;
+  readonly theme?: "light" | "dark";
+}) {
+  return render(buildTablePaneTree(options));
+}
+
 describe("SapTablePane toolbar Chromium geometry", () => {
-  const cases = [
-    { inlineMode: true, mode: "data" as const, width: 360 as const },
-    { inlineMode: false, mode: "struct" as const, width: 420 as const },
-    { inlineMode: true, mode: "data" as const, width: 1200 as const },
-  ];
+  it("keeps toolbar above thead/tbody without clipping at 360px, 420px, and 1200px in a single mount", async () => {
+    const cases = [
+      { inlineMode: true, mode: "data" as const, width: 360 as const },
+      { inlineMode: false, mode: "struct" as const, width: 420 as const },
+      { inlineMode: true, mode: "data" as const, width: 1200 as const },
+    ];
 
-  it.each(cases)(
-    "keeps toolbar above thead/tbody without clipping at $width px (inline=$inlineMode, mode=$mode)",
-    async ({ inlineMode, mode, width }) => {
-      await using screen = await renderTablePane({
-        document: mode === "struct" ? structureDocument : dataDocument,
-        width,
-        inlineMode,
-      });
+    await using screen = await renderTablePane({
+      document: dataDocument,
+      width: 360,
+      inlineMode: true,
+    });
 
+    for (const { inlineMode, mode, width } of cases) {
+      await screen.rerender(
+        buildTablePaneTree({
+          document: mode === "struct" ? structureDocument : dataDocument,
+          width,
+          inlineMode,
+        }),
+      );
       assertToolbarGeometry(screen.container, width, mode);
-    },
-  );
+    }
+  });
 
   it("preserves geometry in dark theme, after switching to TEST strip, and after toggling Структура tab", async () => {
     await using screen = await renderTablePane({

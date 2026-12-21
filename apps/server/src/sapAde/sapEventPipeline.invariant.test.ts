@@ -19,44 +19,7 @@ interface DispatchedTurn {
   readonly creationSource?: string;
 }
 
-function rebaseRemoteApiUrl(rawUrl: string, remoteBaseUrl: string): string {
-  const target = new URL(remoteBaseUrl);
-  const parsed = new URL(rawUrl, target);
-  const basePath = target.pathname.replace(/\/+$/, "");
-  const pathname = parsed.pathname.startsWith("/") ? parsed.pathname : `/${parsed.pathname}`;
-  const rebasedPath =
-    basePath && !pathname.startsWith(`${basePath}/`) ? `${basePath}${pathname}` : pathname;
-  return `${target.origin}${rebasedPath}${parsed.search}`;
-}
-
-async function fetchWithRemoteDpopRefresh(input: {
-  readonly rawUrl: string;
-  readonly remoteBaseUrl: string;
-  readonly fetchImpl: typeof fetch;
-  readonly getDpopHeaders: (rejectedToken?: string) => Promise<{
-    readonly Authorization: string;
-    readonly DPoP: string;
-  }>;
-}): Promise<Response> {
-  const url = rebaseRemoteApiUrl(input.rawUrl, input.remoteBaseUrl);
-  let headers = await input.getDpopHeaders();
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const response = await input.fetchImpl(url, { method: "POST", headers });
-    if (response.status === 401 && attempt === 0) {
-      const rejectedToken = headers.Authorization.replace(/^DPoP\s+/i, "").trim();
-      const refreshed = await input.getDpopHeaders(rejectedToken);
-      const nextToken = refreshed.Authorization.replace(/^DPoP\s+/i, "").trim();
-      if (nextToken && nextToken !== rejectedToken) {
-        headers = refreshed;
-        continue;
-      }
-    }
-    return response;
-  }
-  throw new Error("Unexpected retry exhaustion");
-}
-
-describe("SAP event pipeline invariants (#160, #155, #148, #149)", () => {
+describe("SAP event pipeline invariants (#160, #155, #148)", () => {
   it.effect(
     "enforces single-emission per PR transition across 2 clients, rapid <30s needs_attention, and watcher isolation",
     () =>
@@ -378,49 +341,4 @@ describe("SAP event pipeline invariants (#160, #155, #148, #149)", () => {
         reactor.dispose();
       }),
   );
-
-  it("rebases remote environment RPC URLs and retries 401 once after DPoP token rotation", async () => {
-    const calls: Array<{ readonly url: string; readonly auth: string; readonly dpop: string }> = [];
-    const tokens = ["stale-dpop-token", "fresh-dpop-token"];
-    let tokenIndex = 0;
-
-    const response = await fetchWithRemoteDpopRefresh({
-      rawUrl: "http://localhost:3773/api/sap-ade/rpc/sap.pr.list?env=DEV",
-      remoteBaseUrl: "https://relay.example.test/env/remote-1",
-      getDpopHeaders: async (rejectedToken) => {
-        if (rejectedToken !== undefined && tokenIndex < tokens.length - 1) {
-          tokenIndex += 1;
-        }
-        const token = tokens[tokenIndex]!;
-        return {
-          Authorization: `DPoP ${token}`,
-          DPoP: `proof-${token}`,
-        };
-      },
-      fetchImpl: async (url, init) => {
-        const headers = new Headers(init?.headers);
-        const auth = headers.get("Authorization") ?? "";
-        const dpop = headers.get("DPoP") ?? "";
-        calls.push({ url: String(url), auth, dpop });
-        if (auth === "DPoP stale-dpop-token") {
-          return new Response(JSON.stringify({ ok: false, code: "auth_invalid" }), { status: 401 });
-        }
-        return new Response(JSON.stringify({ ok: true, data: { prs: [] } }), { status: 200 });
-      },
-    });
-
-    expect(response.status).toBe(200);
-    expect(calls).toEqual([
-      {
-        url: "https://relay.example.test/env/remote-1/api/sap-ade/rpc/sap.pr.list?env=DEV",
-        auth: "DPoP stale-dpop-token",
-        dpop: "proof-stale-dpop-token",
-      },
-      {
-        url: "https://relay.example.test/env/remote-1/api/sap-ade/rpc/sap.pr.list?env=DEV",
-        auth: "DPoP fresh-dpop-token",
-        dpop: "proof-fresh-dpop-token",
-      },
-    ]);
-  });
 });
