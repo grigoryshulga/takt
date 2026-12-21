@@ -184,6 +184,10 @@ export interface SapApiClient {
     params: SapRpcMethodMap["sap.pr.acceptSapState"]["input"],
     options?: SapRequestOptions,
   ) => Promise<SapRpcMethodMap["sap.pr.acceptSapState"]["output"]>;
+  prSyncBaseline?: (
+    params: SapRpcMethodMap["sap.pr.syncBaseline"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.syncBaseline"]["output"]>;
   settingsSetPrWritingStyle?: (
     params: SapRpcMethodMap["sap.settingsSetPrWritingStyle"]["input"],
     options?: SapRequestOptions,
@@ -1456,6 +1460,7 @@ export function createSapApiClient(
     prReconcile: (params, options) => request("sap.pr.reconcile", params, options),
     prResumeMerge: (params, options) => request("sap.pr.resumeMerge", params, options),
     prAcceptSapState: (params, options) => request("sap.pr.acceptSapState", params, options),
+    prSyncBaseline: (params, options) => request("sap.pr.syncBaseline", params, options),
     settingsSetPrWritingStyle: (params, options) =>
       request("sap.settingsSetPrWritingStyle", params, options),
     bindingGet: (params, options) => request("sap.binding.get", params, options),

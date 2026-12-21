@@ -12,6 +12,11 @@ import {
   SapPrRowProgressPill,
   SapTargetBadge,
   hasFatalUnsupportedPrError,
+  hasForeignLockInDetails,
+  isForeignLockSignal,
+  isPreflightEtagCheck,
+  isPreflightEtagForeignLockFailure,
+  isStaleSourceError,
   normalizeSapEnvironment,
   selectActiveJobForPr,
   selectSapPrByNumber,
@@ -21,7 +26,7 @@ import {
   type SapBackgroundJob,
   type SapPullRequest,
 } from "@sap-ade/ui";
-import { AlertTriangleIcon, CheckIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckIcon, LayersIcon, LoaderCircleIcon, LockIcon } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -30,6 +35,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { Button } from "../components/ui/button";
 import type { ThreadPr } from "../components/ThreadStatusIndicators";
 import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "../components/chat/rightPanelSurfacePreload";
@@ -110,6 +116,240 @@ function isChecksRunning(pr: SapPullRequest | null, job: SapBackgroundJob | null
 
 export function hasCommitsTab(detail: Pick<PullRequestDetail, "provider"> | null): boolean {
   return isSapPrProvider(detail?.provider);
+}
+
+export type SapPrStaleBannerState = "none" | "foreign-lock" | "sync-conflict";
+
+export function resolveSapPrStaleBannerState(
+  pr: Pick<
+    SapPullRequest,
+    | "state"
+    | "checks"
+    | "reasons"
+    | "lastMergeJob"
+    | "mergeJob"
+    | "reconcileReport"
+    | "lastReconcile"
+  >,
+  activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
+): SapPrStaleBannerState {
+  if (pr.state === "merged" || pr.state === "closed") return "none";
+
+  const preflightEtag = (pr.checks ?? []).find(isPreflightEtagCheck);
+  const preflightEtagStatus = preflightEtag
+    ? String(preflightEtag.status ?? "")
+        .trim()
+        .toLowerCase()
+    : "";
+
+  // Explicit active foreign-lock flags always hard-block.
+  if (
+    pr.reasons?.foreignLock === true ||
+    pr.reasons?.lockedByOtherTransport === true ||
+    isForeignLockSignal(pr.reasons?.blockedReason)
+  ) {
+    return "foreign-lock";
+  }
+
+  const isPreflightEtagFailed =
+    preflightEtagStatus === "failure" || preflightEtagStatus === "failed";
+  if (isPreflightEtagForeignLockFailure(preflightEtag)) {
+    return "foreign-lock";
+  }
+
+  if (pr.reasons?.stale === true) return "sync-conflict";
+  if (pr.reasons?.stale === false) return "none";
+  if (preflightEtagStatus === "success") return "none";
+  if (isPreflightEtagFailed) return "sync-conflict";
+
+  // Historical job/reconcile fallbacks when neither reasons nor preflight_etag settled state.
+  if (
+    isForeignLockSignal(pr.lastMergeJob?.errorCode) ||
+    isForeignLockSignal(pr.lastMergeJob?.errorMessage) ||
+    isForeignLockSignal(pr.mergeJob?.errorCode) ||
+    isForeignLockSignal(pr.mergeJob?.errorMessage) ||
+    (activeJob?.kind === "pr_merge" &&
+      (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage))) ||
+    isForeignLockSignal(pr.reconcileReport?.conflictReason) ||
+    hasForeignLockInDetails(pr.reconcileReport?.details) ||
+    isForeignLockSignal(pr.lastReconcile?.conflictReason) ||
+    hasForeignLockInDetails(pr.lastReconcile?.details)
+  ) {
+    return "foreign-lock";
+  }
+
+  if (
+    pr.lastMergeJob &&
+    isStaleSourceError(pr.lastMergeJob.errorCode, pr.lastMergeJob.errorMessage)
+  ) {
+    return "sync-conflict";
+  }
+  if (pr.mergeJob && isStaleSourceError(pr.mergeJob.errorCode, pr.mergeJob.errorMessage)) {
+    return "sync-conflict";
+  }
+  if (
+    activeJob?.kind === "pr_merge" &&
+    isStaleSourceError(activeJob.errorCode, activeJob.errorMessage)
+  ) {
+    return "sync-conflict";
+  }
+  return "none";
+}
+
+export function isSapPrStaleSource(
+  pr: Pick<
+    SapPullRequest,
+    | "state"
+    | "checks"
+    | "reasons"
+    | "lastMergeJob"
+    | "mergeJob"
+    | "reconcileReport"
+    | "lastReconcile"
+  >,
+  activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
+): boolean {
+  return resolveSapPrStaleBannerState(pr, activeJob) !== "none";
+}
+
+export interface SapPrStaleBannerProps {
+  readonly state?: Exclude<SapPrStaleBannerState, "none"> | undefined;
+  readonly onSync: () => Promise<void>;
+  readonly onResolveInThread?: (() => Promise<void> | void) | undefined;
+}
+
+export function SapPrStaleBanner({
+  state = "sync-conflict",
+  onSync,
+  onResolveInThread,
+}: SapPrStaleBannerProps) {
+  const [confirming, setConfirming] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const inFlightRef = useRef(false);
+
+  if (state === "foreign-lock") {
+    return (
+      <div
+        className="flex flex-col items-start gap-2 rounded-lg border border-error/30 bg-error/5 px-3 py-2.5"
+        data-slot="sap-pr-stale-banner"
+        data-state="foreign-lock"
+        role="alert"
+      >
+        <div className="flex w-full min-w-0 flex-col gap-1">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <LockIcon aria-hidden className="size-3.5 shrink-0 text-error" />
+            <span>Объект заблокирован другим запросом</span>
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Изменения в SAP удерживаются другим запросом. Публикация PR заблокирована до
+            освобождения блокировки.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const handleConfirm = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setSyncing(true);
+    try {
+      await onSync();
+    } catch {
+      // Error toast is handled by syncSapPrBaseline; keep banner visible for retry.
+    } finally {
+      inFlightRef.current = false;
+      setSyncing(false);
+      setConfirming(false);
+    }
+  };
+
+  const handleResolveInThread = async () => {
+    if (!onResolveInThread || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setResolving(true);
+    try {
+      await onResolveInThread();
+    } catch {
+      // Error toast is handled by fixSapPrWithAgent; keep banner visible for retry.
+    } finally {
+      inFlightRef.current = false;
+      setResolving(false);
+    }
+  };
+
+  return (
+    <div
+      className="flex flex-col items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5"
+      data-slot="sap-pr-stale-banner"
+      data-state="sync-conflict"
+      role="alert"
+    >
+      <div className="flex w-full min-w-0 flex-col gap-1">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+          <span>Объект изменён в SAP</span>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Автоматическая синхронизация не смогла объединить правки PR с изменениями в SAP. Разберите
+          конфликт в треде или выполните ручную синхронизацию базы с SAP. При следующем слиянии
+          правки из PR перезапишут внешние изменения.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {syncing ? (
+          <Button disabled size="xs" variant="outline">
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3 visible-animate-spin motion-reduce:animate-none"
+            />
+            <span>Синхронизация…</span>
+          </Button>
+        ) : confirming ? (
+          <>
+            <Button onClick={() => void handleConfirm()} size="xs" variant="destructive">
+              Подтвердить синхронизацию?
+            </Button>
+            <Button onClick={() => setConfirming(false)} size="xs" variant="ghost">
+              Отмена
+            </Button>
+          </>
+        ) : (
+          <>
+            {onResolveInThread ? (
+              <Button
+                disabled={resolving}
+                onClick={() => void handleResolveInThread()}
+                size="xs"
+                variant="outline"
+              >
+                {resolving ? (
+                  <>
+                    <LoaderCircleIcon
+                      aria-hidden
+                      className="size-3 visible-animate-spin motion-reduce:animate-none"
+                    />
+                    <span>Открываем тред…</span>
+                  </>
+                ) : (
+                  <span>Разобрать в треде</span>
+                )}
+              </Button>
+            ) : null}
+            <Button
+              disabled={resolving}
+              onClick={() => setConfirming(true)}
+              size="xs"
+              variant="outline"
+            >
+              Синхронизировать с SAP
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 
 interface SapPrDetailBannerSlotProps {
@@ -199,8 +439,37 @@ function SapPrDetailBannerSlot({
     number: detail.number,
   };
 
+  const staleBannerState = resolveSapPrStaleBannerState(pr, activeJob);
+
   return (
     <div className="col-span-2 min-w-0">
+      {staleBannerState !== "none" ? (
+        <div className="px-3 pt-2.5 pb-1">
+          <SapPrStaleBanner
+            key={`${environmentId}:${pr.id}`}
+            onResolveInThread={
+              threadRef
+                ? async () => {
+                    const { fixSapPrWithAgent } = await loadSapPrActions();
+                    await fixSapPrWithAgent({ environmentId, pr, threadRef });
+                  }
+                : undefined
+            }
+            onSync={async () => {
+              const { syncSapPrBaseline } = await loadSapPrActions();
+              await syncSapPrBaseline({
+                environmentId,
+                pr,
+                reference,
+                threadRef,
+                workspaceRoot: detail.workspaceRoot,
+              });
+              onRefresh?.();
+            }}
+            state={staleBannerState}
+          />
+        </div>
+      ) : null}
       <SapPrMergeStatusBanner
         activeJob={activeJob}
         className="[&>*:last-child]:border-b-0"

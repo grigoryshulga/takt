@@ -173,6 +173,59 @@ export function resolveActorDisplayName(actor: SapPrCommit["author"] | undefined
   return "Разработчик";
 }
 
+export function isForeignLockSignal(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const upper = value.trim().toUpperCase();
+  return (
+    upper.includes("LOCKED_BY_OTHER_TRANSPORT") ||
+    upper.includes("FOREIGN_LOCK") ||
+    upper.includes("FOREIGN-LOCK")
+  );
+}
+
+export function hasForeignLockInDetails(
+  details: Readonly<Record<string, unknown>> | undefined,
+): boolean {
+  if (!details) return false;
+  return (
+    details.foreignLock === true ||
+    details.lockedByOtherTransport === true ||
+    isForeignLockSignal(details.blockedReason) ||
+    isForeignLockSignal(details.errorCode) ||
+    isForeignLockSignal(details.code)
+  );
+}
+
+export function isStaleSourceError(
+  errorCode: string | undefined,
+  errorMessage: string | undefined,
+): boolean {
+  const code = (errorCode ?? "").trim().toUpperCase();
+  if (code === "STALE_SOURCE" || code === "412") return true;
+  const message = (errorMessage ?? "").toUpperCase();
+  return message.includes("STALE_SOURCE") || /\bHTTP\s*412\b/.test(message);
+}
+
+export function isPreflightEtagCheck(check: Pick<SapPrCheck, "id" | "kind" | "name">): boolean {
+  return [check.id, check.kind, check.name].some(
+    (value) => (value ?? "").trim().toLowerCase() === "preflight_etag",
+  );
+}
+
+export function isPreflightEtagForeignLockFailure(check: SapPrCheck | undefined): boolean {
+  if (!check) return false;
+  const status = String(check.status ?? "")
+    .trim()
+    .toLowerCase();
+  if (status !== "failure" && status !== "failed") return false;
+  return (
+    isForeignLockSignal(check.reason) ||
+    isForeignLockSignal(check.summary) ||
+    isForeignLockSignal(check.description) ||
+    hasForeignLockInDetails(check.details)
+  );
+}
+
 export function hasFatalUnsupportedPrError(
   pr: Pick<SapPullRequest, "reconcileReport" | "lastReconcile" | "mergeJob" | "lastMergeJob">,
   activeJob?: Pick<SapBackgroundJob, "errorCode"> | null | undefined,

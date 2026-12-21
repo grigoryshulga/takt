@@ -30,6 +30,7 @@ let recheckSapPr: typeof import("./sapPrActions").recheckSapPr;
 let reconcileSapPr: typeof import("./sapPrActions").reconcileSapPr;
 let resetSapPrActionsCachesForTests: typeof import("./sapPrActions").resetSapPrActionsCachesForTests;
 let resumeSapPrMerge: typeof import("./sapPrActions").resumeSapPrMerge;
+let syncSapPrBaseline: typeof import("./sapPrActions").syncSapPrBaseline;
 let tryOpenSyntheticSapUrl: typeof import("./sapPrActions").tryOpenSyntheticSapUrl;
 
 beforeAll(async () => {
@@ -72,6 +73,7 @@ beforeAll(async () => {
     reconcileSapPr,
     resetSapPrActionsCachesForTests,
     resumeSapPrMerge,
+    syncSapPrBaseline,
     tryOpenSyntheticSapUrl,
   } = await import("./sapPrActions"));
 });
@@ -473,5 +475,181 @@ describe("sapPrActions", () => {
     const list = await hydrateWorkspaceSapPrs(envId, "ws-1", { force: true, deps });
     expect(list).toHaveLength(1);
     expect(selectSapPrByNumber(useSapStore.getState(), 6)?.id).toBe("pr-fallback-6");
+  });
+
+  it("syncSapPrBaseline calls sap.pr.syncBaseline, updates PR store, and shows success toast", async () => {
+    const request = vi.fn().mockResolvedValue({
+      pr: makePr({
+        checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
+      }),
+    });
+    const invalidateNative = vi.fn().mockResolvedValue(undefined);
+    const client = {
+      environmentId: envId,
+      request,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(),
+    } as unknown as SapApiClient;
+
+    await syncSapPrBaseline({
+      environmentId: envId,
+      pr: makePr({
+        checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
+      }),
+      threadRef,
+      workspaceRoot: "/workspace/repo",
+      deps: {
+        readConnection: () => connection,
+        createClient: () => client,
+        invalidateNative,
+      },
+    });
+
+    expect(request).toHaveBeenCalledWith(
+      "sap.pr.syncBaseline",
+      {
+        prId: "pr-1",
+        profileId: "dev-main",
+        workspaceRoot: "/workspace/repo",
+      },
+      {
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: "ws-1",
+          threadId,
+        },
+      },
+    );
+    expect(invalidateNative).toHaveBeenCalledTimes(1);
+    expect(
+      selectSapPrByNumber(useSapStore.getState(), 2, { repository: "sap-pr/dev-main" })?.checks?.[0]
+        ?.status,
+    ).toBe("success");
+    expect(mocks.toastAdd).toHaveBeenCalledWith({
+      type: "success",
+      title: "База синхронизирована с SAP",
+      description: "Проверка ETag обновлена. Можно повторить слияние PR.",
+    });
+  });
+
+  it("syncSapPrBaseline shows readable error toast without raw JSON or stacktrace", async () => {
+    const makeDeps = (error: Error) => {
+      const client = {
+        environmentId: envId,
+        request: vi.fn().mockRejectedValue(error),
+        getHealth: vi.fn(),
+        subscribeEvents: vi.fn(),
+      } as unknown as SapApiClient;
+      return {
+        readConnection: () => connection,
+        createClient: () => client,
+        invalidateNative: vi.fn().mockResolvedValue(undefined),
+      };
+    };
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error('{"code":"INTERNAL","stack":"Error: boom\\n    at fn"}')),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "Проверьте подключение к SAP и повторите попытку.",
+    });
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error('{"message":"Объект заблокирован в SE24"}')),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "Объект заблокирован в SE24",
+    });
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error("Ошибка связи с SAP\n    at SapClient.sync (client.ts:12:5)")),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "Ошибка связи с SAP",
+    });
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error('HTTP 500: {"code":"INTERNAL"}')),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "HTTP 500",
+    });
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error('{"code":"INTERNAL"}\n    at SapClient.sync (client.ts:12:5)')),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "Проверьте подключение к SAP и повторите попытку.",
+    });
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error('{"message":"    at fn (x.ts:1:1)"}')),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "Проверьте подключение к SAP и повторите попытку.",
+    });
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error("[SAP] Объект заблокирован")),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "[SAP] Объект заблокирован",
+    });
+
+    await expect(
+      syncSapPrBaseline({
+        environmentId: envId,
+        pr: makePr(),
+        deps: makeDeps(new Error("Ошибка [423]: занят")),
+      }),
+    ).rejects.toThrow();
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith({
+      type: "error",
+      title: "Не удалось синхронизировать с SAP",
+      description: "Ошибка [423]: занят",
+    });
   });
 });
