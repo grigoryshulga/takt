@@ -1610,4 +1610,155 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     retryBtn.click();
     expect(retried).toBe(true);
   });
+
+  it("renders SapPrChatAnchorCard from spilled PR envelope metadata without live store entry", async () => {
+    setup("");
+    mocks.turnItemDetailById = {
+      "item-pr-flat": {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: {},
+          output: {
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    spilled: true,
+                    sapUri: "sap://pr/dev-main/42",
+                    metadata: {
+                      prId: "pr-42",
+                      prNumber: 42,
+                      profileId: "dev-main",
+                      title: "Fix spilled PR card parsing",
+                      state: "merged",
+                      baseEnv: "TEST",
+                      sapUri: "sap://pr/dev-main/42",
+                      transport: "DEVK900123",
+                    },
+                  }),
+                },
+              ],
+            },
+          },
+        },
+      },
+      "item-pr-nested": {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: {},
+          output: {
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    spilled: true,
+                    sapUri: "sap://pr/prd-main/77",
+                    metadata: {
+                      pr: {
+                        id: "pr-77",
+                        title: "Nested spilled PR metadata",
+                        state: "open",
+                        baseEnv: "PRD",
+                      },
+                    },
+                  }),
+                },
+              ],
+            },
+          },
+        },
+      },
+      "item-pr-empty": {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: {},
+          output: {
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ spilled: true }) }],
+            },
+          },
+        },
+      },
+    };
+
+    await using screen = await render(
+      <div className="flex flex-col gap-2">
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-pr-flat")}
+          revision="1"
+          app={{
+            attachmentId: "att-pr-flat",
+            server: "sap-ade",
+            tool: "sap_pr_commit",
+            resourceUri: "ui://sap-ade/sap-pr-card",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-pr-nested")}
+          revision="1"
+          app={{
+            attachmentId: "att-pr-nested",
+            server: "sap-ade",
+            tool: "sap_pr_commit",
+            resourceUri: "ui://sap-ade/sap-pr-card",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-pr-empty")}
+          revision="1"
+          app={{
+            attachmentId: "att-pr-empty",
+            server: "sap-ade",
+            tool: "sap_pr_commit",
+            resourceUri: "ui://sap-ade/sap-pr-card",
+          }}
+          onSendMessage={undefined}
+        />
+      </div>,
+    );
+
+    const cards = Array.from(
+      screen.container.querySelectorAll('[data-sap-mcp-app-kind="sap-pr-card"]'),
+    );
+    expect(cards).toHaveLength(3);
+
+    const flatCard = cards[0]!;
+    expect(flatCard.textContent).not.toContain("SAP Pull Request details are unavailable.");
+    expect(flatCard.textContent).toContain("Fix spilled PR card parsing");
+    expect(flatCard.textContent).toContain("#42");
+    expect(flatCard.textContent).toContain("TEST");
+    expect(flatCard.textContent).toContain("DEVK900123");
+    (flatCard.querySelector("button") as HTMLButtonElement).click();
+
+    const nestedCard = cards[1]!;
+    expect(nestedCard.textContent).not.toContain("SAP Pull Request details are unavailable.");
+    expect(nestedCard.textContent).toContain("Nested spilled PR metadata");
+    expect(nestedCard.textContent).toContain("#77");
+    expect(nestedCard.textContent).toContain("PRD");
+    (nestedCard.querySelector("button") as HTMLButtonElement).click();
+
+    expect(mocks.dispatchedLinks).toEqual([
+      { kind: "pr", prNumber: 42, profileId: "dev-main" },
+      { kind: "pr", prNumber: 77, profileId: "prd-main" },
+    ]);
+
+    const emptyCard = cards[2]!;
+    expect(emptyCard.textContent).toContain("SAP Pull Request details are unavailable.");
+  });
 });

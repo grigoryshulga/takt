@@ -167,6 +167,19 @@ function asPositiveNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
+function pushPrCandidates(candidates: unknown[], value: Record<string, unknown>) {
+  if (isPlainObject(value.pr)) candidates.push(value.pr);
+  if (value.spilled === true && isPlainObject(value.metadata)) {
+    const metadata = value.metadata;
+    const topSapUri = asNonEmptyString(value.sapUri);
+    const withSapUri = (record: Record<string, unknown>) =>
+      topSapUri && !asNonEmptyString(record.sapUri) ? { ...record, sapUri: topSapUri } : record;
+    if (isPlainObject(metadata.pr)) candidates.push(withSapUri(metadata.pr));
+    candidates.push(withSapUri(metadata));
+  }
+  candidates.push(value);
+}
+
 function parseFallbackSapPr(
   toolResult: McpAppCallToolResult | undefined,
   toolArgs: unknown,
@@ -180,8 +193,7 @@ function parseFallbackSapPr(
   if (isPlainObject(toolResult)) {
     const structured = (toolResult as { readonly structuredContent?: unknown }).structuredContent;
     if (isPlainObject(structured)) {
-      if (isPlainObject(structured.pr)) candidates.push(structured.pr);
-      candidates.push(structured);
+      pushPrCandidates(candidates, structured);
     }
     const content = (toolResult as { readonly content?: unknown }).content;
     if (Array.isArray(content)) {
@@ -190,8 +202,7 @@ function parseFallbackSapPr(
           try {
             const parsed = JSON.parse(block.text) as unknown;
             if (isPlainObject(parsed)) {
-              if (isPlainObject(parsed.pr)) candidates.push(parsed.pr);
-              candidates.push(parsed);
+              pushPrCandidates(candidates, parsed);
             }
           } catch {
             // Non-JSON text block; ignore.
@@ -206,9 +217,13 @@ function parseFallbackSapPr(
 
   for (const candidate of candidates) {
     if (!isPlainObject(candidate)) continue;
-    const number = asPositiveNumber(candidate.number) ?? asPositiveNumber(candidate.prNumber);
+    const sapUri = asNonEmptyString(candidate.sapUri);
+    const parsedUri = sapUri ? parseSapUri(sapUri) : null;
+    const uriPr = parsedUri?.kind === "pr" ? parsedUri : undefined;
+    const number =
+      asPositiveNumber(candidate.number) ?? asPositiveNumber(candidate.prNumber) ?? uriPr?.prNumber;
     const id = asNonEmptyString(candidate.id) ?? asNonEmptyString(candidate.prId);
-    const profileId = asNonEmptyString(candidate.profileId);
+    const profileId = asNonEmptyString(candidate.profileId) ?? uriPr?.profileId;
     const title = asNonEmptyString(candidate.title) ?? asNonEmptyString(candidate.prTitle);
     if (number !== undefined && (id || title)) {
       const stateRaw = asNonEmptyString(candidate.state);
@@ -228,6 +243,9 @@ function parseFallbackSapPr(
           : baseEnvRaw === "TEST" || baseEnvRaw === "QAS"
             ? "TEST"
             : "DEV";
+      const transport =
+        asNonEmptyString(candidate.transport) ?? asNonEmptyString(candidate.resolvedTransport);
+      const resolvedTransport = asNonEmptyString(candidate.resolvedTransport) ?? transport;
       const pr: SapPullRequest = {
         ...(candidate as unknown as SapPullRequest),
         id: id ?? `pr-${number}`,
@@ -238,6 +256,8 @@ function parseFallbackSapPr(
         // oxlint-disable-next-line t3code/no-untranslated-copy -- SAP PR technical fallback identifier
         title: title ?? `SAP PR #${number}`,
         state,
+        ...(transport ? { transport } : {}),
+        ...(resolvedTransport ? { resolvedTransport } : {}),
         commits: Array.isArray(candidate.commits)
           ? (candidate.commits as SapPullRequest["commits"])
           : [],
