@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "@effect/vitest";
+import {
+  diffFileSection,
+  parseDiffFilePaths as parseGitDiffFilePaths,
+} from "@t3tools/source-control-core/server/diffFileRevisions";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -452,6 +456,171 @@ describe("SapPullRequestProvider", () => {
           { oldPath: "src/zcl_first.clas.abap", newPath: "src/zcl_first.clas.abap" },
           { oldPath: "src/zcl_second.clas.abap", newPath: "src/zcl_second.clas.abap" },
         ]);
+      }),
+  );
+
+  it.effect(
+    "normalizes legacy SAP PR patches and strips a/ b/ prefixes across getDiff, getDiffFilePaths, and getDiffFileContents (#184)",
+    () =>
+      Effect.gen(function* () {
+        const record = makeRecord({ id: "pr-184", number: 184 });
+        const legacyPatch = [
+          "--- a/src/zcl_mp_document_service.clas.abap",
+          "+++ b/src/zcl_mp_document_service.clas.abap",
+          "@@ -10,3 +10,2 @@",
+          " METHOD process.",
+          "--- comment inside hunk",
+          "-  rv_ok = abap_false.",
+          "+  rv_ok = abap_true.",
+          "--- a/src/zcl_mob_pick_task_service.clas.testclasses.abap",
+          "+++ b/src/zcl_mob_pick_task_service.clas.testclasses.abap",
+          "@@ -1,1 +1,1 @@",
+          "-  cl_abap_unit_assert=>fail( ).",
+          "+  cl_abap_unit_assert=>assert_true( abap_true ).",
+          "--- /dev/null",
+          "+++ b/src/zcl_added.clas.abap",
+          "@@ -0,0 +1,1 @@",
+          "+CLASS zcl_added DEFINITION.",
+          "--- a/src/zcl_deleted.clas.abap",
+          "+++ /dev/null",
+          "@@ -1,1 +0,0 @@",
+          "-CLASS zcl_deleted DEFINITION.",
+          "",
+        ].join("\n");
+
+        const { bridge, spies } = makeStubBridge([record], {
+          getDiff: vi.fn(async () => ({
+            patch: legacyPatch,
+            truncated: false,
+            nextCursor: null,
+            files: [
+              {
+                oldPath: "a/src/zcl_mp_document_service.clas.abap",
+                newPath: "b/src/zcl_mp_document_service.clas.abap",
+              },
+              {
+                oldPath: "a/src/zcl_mob_pick_task_service.clas.testclasses.abap",
+                newPath: "b/src/zcl_mob_pick_task_service.clas.testclasses.abap",
+              },
+              {
+                oldPath: "/dev/null",
+                newPath: "b/src/zcl_added.clas.abap",
+              },
+              {
+                oldPath: "a/src/zcl_deleted.clas.abap",
+                newPath: "/dev/null",
+              },
+            ],
+          })),
+        });
+        const provider = makeSapPullRequestProvider({ getBridge: () => bridge });
+
+        const diff = yield* provider.getDiff({ ...BASE_REF, number: 184 });
+        expect(diff.patch).toContain(
+          "diff --git a/src/zcl_mp_document_service.clas.abap b/src/zcl_mp_document_service.clas.abap\n--- a/src/zcl_mp_document_service.clas.abap",
+        );
+        expect(diff.patch).toContain(
+          "diff --git a/src/zcl_mob_pick_task_service.clas.testclasses.abap b/src/zcl_mob_pick_task_service.clas.testclasses.abap\n--- a/src/zcl_mob_pick_task_service.clas.testclasses.abap",
+        );
+        expect(diff.patch).toContain(
+          "diff --git a/src/zcl_added.clas.abap b/src/zcl_added.clas.abap\nnew file mode 100644\n--- /dev/null",
+        );
+        expect(diff.patch).toContain(
+          "diff --git a/src/zcl_deleted.clas.abap b/src/zcl_deleted.clas.abap\ndeleted file mode 100644\n--- a/src/zcl_deleted.clas.abap",
+        );
+        expect(diff.patch).not.toContain("diff --git a/comment");
+
+        const parsedFromUpstream = parseGitDiffFilePaths(diff.patch).map(
+          ({ oldPath, newPath }) => ({
+            oldPath: oldPath ?? newPath ?? "",
+            newPath: newPath ?? oldPath ?? "",
+          }),
+        );
+        const providerPaths = yield* provider.getDiffFilePaths!({ ...BASE_REF, number: 184 });
+        const expectedFiles = [
+          {
+            oldPath: "src/zcl_mp_document_service.clas.abap",
+            newPath: "src/zcl_mp_document_service.clas.abap",
+          },
+          {
+            oldPath: "src/zcl_mob_pick_task_service.clas.testclasses.abap",
+            newPath: "src/zcl_mob_pick_task_service.clas.testclasses.abap",
+          },
+          {
+            oldPath: "src/zcl_added.clas.abap",
+            newPath: "src/zcl_added.clas.abap",
+          },
+          {
+            oldPath: "src/zcl_deleted.clas.abap",
+            newPath: "src/zcl_deleted.clas.abap",
+          },
+        ];
+        expect(parsedFromUpstream).toEqual(expectedFiles);
+        expect(providerPaths.files).toEqual(expectedFiles);
+
+        const section = diffFileSection(diff.patch, "src/zcl_mp_document_service.clas.abap");
+        expect(section).not.toBeNull();
+        expect(section).toContain("rv_ok = abap_true.");
+        expect(section).toContain("--- comment inside hunk");
+
+        const fileKey = (oldPath: string, newPath: string) => `${oldPath}\0${newPath}`;
+        const knownKeys = new Set(providerPaths.files.map((f) => fileKey(f.oldPath, f.newPath)));
+        for (const entry of parsedFromUpstream) {
+          expect(knownKeys.has(fileKey(entry.oldPath, entry.newPath))).toBe(true);
+        }
+
+        const contents = yield* provider.getDiffFileContents!({
+          ...BASE_REF,
+          number: 184,
+          changeType: "change",
+          oldPath: "a/src/zcl_mp_document_service.clas.abap",
+          newPath: "b/src/zcl_mp_document_service.clas.abap",
+        });
+        expect(contents.oldContents).toBe("old@pr");
+        expect(spies.getDiffFileContents).toHaveBeenCalledWith(
+          expect.objectContaining({
+            oldPath: "src/zcl_mp_document_service.clas.abap",
+            newPath: "src/zcl_mp_document_service.clas.abap",
+          }),
+        );
+
+        // Idempotency: patch that already contains `diff --git ` headers must not be duplicated.
+        const alreadyNormalized = diff.patch;
+        const { bridge: modernBridge } = makeStubBridge([record], {
+          getDiff: vi.fn(async () => ({
+            patch: alreadyNormalized,
+            truncated: false,
+            nextCursor: null,
+          })),
+        });
+        const modernProvider = makeSapPullRequestProvider({ getBridge: () => modernBridge });
+        const modernDiff = yield* modernProvider.getDiff({ ...BASE_REF, number: 184 });
+        expect(modernDiff.patch).toBe(alreadyNormalized);
+
+        // Headerless section with an explicit mode line keeps `diff --git ` first.
+        const modeBeforeHeader = [
+          "new file mode 100644",
+          "--- /dev/null",
+          "+++ b/src/zcl_mode_only.clas.abap",
+          "@@ -0,0 +1,1 @@",
+          "+CLASS zcl_mode_only DEFINITION.",
+          "",
+        ].join("\n");
+        const { bridge: modeBridge } = makeStubBridge([record], {
+          getDiff: vi.fn(async () => ({
+            patch: modeBeforeHeader,
+            truncated: false,
+            nextCursor: null,
+          })),
+        });
+        const modeProvider = makeSapPullRequestProvider({ getBridge: () => modeBridge });
+        const modeDiff = yield* modeProvider.getDiff({ ...BASE_REF, number: 184 });
+        expect(modeDiff.patch).toContain(
+          "diff --git a/src/zcl_mode_only.clas.abap b/src/zcl_mode_only.clas.abap\nnew file mode 100644\n--- /dev/null",
+        );
+        expect(diffFileSection(modeDiff.patch, "src/zcl_mode_only.clas.abap")).toContain(
+          "new file mode 100644",
+        );
       }),
   );
 

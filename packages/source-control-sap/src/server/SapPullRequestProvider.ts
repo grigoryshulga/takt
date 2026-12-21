@@ -431,6 +431,155 @@ function stripDiffPrefix(path: string): string {
   return path.replace(/^[ab]\//u, "");
 }
 
+function normalizeDiffPathPair(entry: { readonly oldPath: string; readonly newPath: string }): {
+  readonly oldPath: string;
+  readonly newPath: string;
+} {
+  const oldPath = stripDiffPrefix(entry.oldPath);
+  const newPath = stripDiffPrefix(entry.newPath);
+  return {
+    oldPath: oldPath || newPath,
+    newPath: newPath || oldPath,
+  };
+}
+
+/** Ensures legacy unified diffs from SAP PR sidecar carry `diff --git` headers so parsers strip `a/`/`b/` prefixes. */
+function normalizeSapDiffPatch(patch: string): string {
+  if (patch.length === 0) return patch;
+  const lines = patch.split(/\r?\n/u);
+  const output: Array<string> = [];
+  let remainingOld = 0;
+  let remainingNew = 0;
+  let inHunk = false;
+  let sectionHasDiffGit = false;
+  let pendingNewFileMode: string | null = null;
+  let pendingDeletedFileMode: string | null = null;
+
+  const flushPendingModes = () => {
+    if (pendingNewFileMode !== null) {
+      output.push(pendingNewFileMode);
+      pendingNewFileMode = null;
+    }
+    if (pendingDeletedFileMode !== null) {
+      output.push(pendingDeletedFileMode);
+      pendingDeletedFileMode = null;
+    }
+  };
+
+  const resetSection = () => {
+    flushPendingModes();
+    sectionHasDiffGit = false;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (inHunk) {
+      if (line.startsWith("\\")) {
+        output.push(line);
+        continue;
+      }
+      if (line.startsWith(" ")) {
+        remainingOld = Math.max(0, remainingOld - 1);
+        remainingNew = Math.max(0, remainingNew - 1);
+      } else if (line.startsWith("-")) {
+        remainingOld = Math.max(0, remainingOld - 1);
+      } else if (line.startsWith("+")) {
+        remainingNew = Math.max(0, remainingNew - 1);
+      } else {
+        inHunk = false;
+        remainingOld = 0;
+        remainingNew = 0;
+        resetSection();
+      }
+      if (inHunk) {
+        output.push(line);
+        if (remainingOld === 0 && remainingNew === 0) {
+          inHunk = false;
+          resetSection();
+        }
+        continue;
+      }
+    }
+
+    if (line.startsWith("diff --git ")) {
+      flushPendingModes();
+      sectionHasDiffGit = true;
+      output.push(line);
+      continue;
+    }
+    if (line.startsWith("new file mode ")) {
+      if (sectionHasDiffGit) {
+        output.push(line);
+      } else {
+        pendingNewFileMode = line;
+      }
+      continue;
+    }
+    if (line.startsWith("deleted file mode ")) {
+      if (sectionHasDiffGit) {
+        output.push(line);
+      } else {
+        pendingDeletedFileMode = line;
+      }
+      continue;
+    }
+
+    const hunkMatch = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u.exec(line);
+    if (hunkMatch !== null) {
+      flushPendingModes();
+      remainingOld = hunkMatch[1] === undefined ? 1 : Number(hunkMatch[1]);
+      remainingNew = hunkMatch[2] === undefined ? 1 : Number(hunkMatch[2]);
+      inHunk = remainingOld > 0 || remainingNew > 0;
+      if (!inHunk) {
+        resetSection();
+      }
+      output.push(line);
+      continue;
+    }
+
+    if (
+      line.startsWith("--- ") &&
+      index + 1 < lines.length &&
+      lines[index + 1]!.startsWith("+++ ")
+    ) {
+      const nextLine = lines[index + 1]!;
+      if (!sectionHasDiffGit) {
+        const rawOld = line.slice(4).split("\t")[0]!.trim();
+        const rawNew = nextLine.slice(4).split("\t")[0]!.trim();
+        const { oldPath: resolvedOld, newPath: resolvedNew } = normalizeDiffPathPair({
+          oldPath: rawOld,
+          newPath: rawNew,
+        });
+        if (resolvedOld.length > 0 || resolvedNew.length > 0) {
+          output.push(`diff --git a/${resolvedOld} b/${resolvedNew}`);
+          if (pendingNewFileMode !== null) {
+            output.push(pendingNewFileMode);
+            pendingNewFileMode = null;
+          } else if (rawOld === "/dev/null") {
+            output.push("new file mode 100644");
+          }
+          if (pendingDeletedFileMode !== null) {
+            output.push(pendingDeletedFileMode);
+            pendingDeletedFileMode = null;
+          } else if (rawNew === "/dev/null") {
+            output.push("deleted file mode 100644");
+          }
+        }
+      }
+      output.push(line, nextLine);
+      index += 1;
+      resetSection();
+      continue;
+    }
+
+    flushPendingModes();
+    output.push(line);
+  }
+
+  flushPendingModes();
+  return output.join("\n");
+}
+
 function parseDiffFilePaths(
   patch: string,
 ): ReadonlyArray<{ readonly oldPath: string; readonly newPath: string }> {
@@ -790,7 +939,7 @@ export function makeSapPullRequestProvider(
         }),
       );
       return {
-        patch: diff.patch,
+        patch: normalizeSapDiffPatch(diff.patch),
         truncated: diff.truncated,
         nextCursor: diff.nextCursor,
         ...(diff.omittedFileStats !== undefined ? { omittedFileStats: diff.omittedFileStats } : {}),
@@ -806,13 +955,19 @@ export function makeSapPullRequestProvider(
   )(function* (input) {
     return yield* callBridge("getDiffFilePaths", async (bridge): Promise<ProviderDiffFilePaths> => {
       if (bridge.getDiffFilePaths !== undefined) {
-        return bridge.getDiffFilePaths({
+        const result = await bridge.getDiffFilePaths({
           cwd: input.cwd,
           repository: input.repository,
           number: input.number,
           ...(input.commit !== undefined ? { commit: input.commit } : {}),
           ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
         });
+        return {
+          files: result.files
+            .map(normalizeDiffPathPair)
+            .filter((entry) => entry.oldPath.length > 0 || entry.newPath.length > 0),
+          nextCursor: result.nextCursor,
+        };
       }
       const diff = await bridge.getDiff({
         cwd: input.cwd,
@@ -821,8 +976,14 @@ export function makeSapPullRequestProvider(
         ...(input.commit !== undefined ? { commit: input.commit } : {}),
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
       });
+      const rawFiles =
+        diff.files && diff.files.length > 0
+          ? diff.files
+          : parseDiffFilePaths(normalizeSapDiffPatch(diff.patch));
       return {
-        files: diff.files && diff.files.length > 0 ? diff.files : parseDiffFilePaths(diff.patch),
+        files: rawFiles
+          .map(normalizeDiffPathPair)
+          .filter((entry) => entry.oldPath.length > 0 || entry.newPath.length > 0),
         nextCursor: diff.nextCursor,
       };
     });
@@ -838,8 +999,8 @@ export function makeSapPullRequestProvider(
         number: input.number,
         ...(input.commit !== undefined ? { commit: input.commit } : {}),
         changeType: input.changeType,
-        oldPath: input.oldPath,
-        newPath: input.newPath,
+        oldPath: stripDiffPrefix(input.oldPath),
+        newPath: stripDiffPrefix(input.newPath),
       }),
     );
   });
