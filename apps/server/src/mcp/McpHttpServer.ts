@@ -1798,20 +1798,27 @@ const layerToolExposure = Layer.effect(
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
 /**
- * agy requires a display-only `toolSummary` on every MCP call and models copy it into the
- * proxied arguments, where the target tool's strict argument check would reject the call.
+ * agy requires a display-only `toolSummary` (and occasionally leaks `Name`) on MCP calls; models
+ * copy them into proxied arguments, where strict argument validation rejects the call.
  */
+const AGY_EXTRA_ARG_KEYS = ["toolSummary", "Name"] as const;
+
 const withoutUndeclaredToolSummary = (
   args: Record<string, unknown>,
   inputSchema: unknown,
 ): Record<string, unknown> => {
-  if (!("toolSummary" in args)) return args;
   const properties = Predicate.isObject(inputSchema)
     ? (inputSchema as { readonly properties?: unknown }).properties
     : undefined;
-  if (Predicate.isObject(properties) && "toolSummary" in properties) return args;
-  const { toolSummary: _toolSummary, ...rest } = args;
-  return rest;
+  const declared = Predicate.isObject(properties) ? properties : undefined;
+  let next: Record<string, unknown> | undefined;
+  for (const key of AGY_EXTRA_ARG_KEYS) {
+    if (key in args && !(declared !== undefined && key in declared)) {
+      next ??= { ...args };
+      delete next[key];
+    }
+  }
+  return next ?? args;
 };
 
 /**

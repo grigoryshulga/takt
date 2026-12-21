@@ -65,6 +65,7 @@ import {
   parseSapOpenLinkRequest,
   parseSapSt22DumpPayload,
   parseSapTablePayload,
+  parseSapTransportStatusBatchPayload,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
 } from "~/sapAde/sapMcpApps";
 import {
@@ -74,6 +75,7 @@ import {
   SapAbapUnitCard,
   SapMcpAppTableView,
   SapSt22DumpCard,
+  SapTransportStatusBatchCard,
 } from "~/sapAde/SapMcpAppMinimal";
 import {
   isLatestCollapsibleSapMcpApp,
@@ -278,6 +280,63 @@ function parseFallbackSapPr(
   return { pr: null };
 }
 
+function unwrapToolArgs(toolArgs: unknown): Record<string, unknown> | undefined {
+  if (!isPlainObject(toolArgs)) return undefined;
+  if (isPlainObject(toolArgs.Arguments)) return toolArgs.Arguments;
+  if (isPlainObject(toolArgs.arguments)) return toolArgs.arguments;
+  return toolArgs;
+}
+
+function isSapPrDryRun(toolResult: McpAppCallToolResult | undefined, toolArgs: unknown): boolean {
+  if (unwrapToolArgs(toolArgs)?.dryRun === true) return true;
+  if (isPlainObject(toolResult)) {
+    const structured = (toolResult as { readonly structuredContent?: unknown }).structuredContent;
+    if (isPlainObject(structured) && structured.dryRun === true) return true;
+    const content = (toolResult as { readonly content?: unknown }).content;
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (isPlainObject(block) && block.type === "text" && typeof block.text === "string") {
+          try {
+            const parsed = JSON.parse(block.text) as unknown;
+            if (isPlainObject(parsed) && parsed.dryRun === true) return true;
+          } catch {
+            // Non-JSON text block; ignore.
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function hasExplicitNullPrWithoutRef(toolResult: McpAppCallToolResult | undefined): boolean {
+  if (!isPlainObject(toolResult)) return false;
+  const checkRecord = (record: Record<string, unknown>): boolean =>
+    record.spilled !== true &&
+    "pr" in record &&
+    record.pr === null &&
+    asNonEmptyString(record.prId) === undefined &&
+    asPositiveNumber(record.prNumber) === undefined &&
+    asNonEmptyString(record.sapUri) === undefined;
+
+  const structured = (toolResult as { readonly structuredContent?: unknown }).structuredContent;
+  if (isPlainObject(structured) && checkRecord(structured)) return true;
+  const content = (toolResult as { readonly content?: unknown }).content;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (isPlainObject(block) && block.type === "text" && typeof block.text === "string") {
+        try {
+          const parsed = JSON.parse(block.text) as unknown;
+          if (isPlainObject(parsed) && checkRecord(parsed)) return true;
+        } catch {
+          // Non-JSON text block; ignore.
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
   const detail = useTurnItemDetail({
     environmentId: props.environmentId,
@@ -296,6 +355,9 @@ function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
         }
       : undefined;
 
+  const suppressCard =
+    isSapPrDryRun(toolCall?.result, toolCall?.arguments) ||
+    hasExplicitNullPrWithoutRef(toolCall?.result);
   const fallback = parseFallbackSapPr(toolCall?.result, toolCall?.arguments);
 
   const livePr = useSapStore((state) => {
@@ -326,6 +388,10 @@ function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
         })
       : null,
   );
+
+  if (suppressCard) {
+    return null;
+  }
 
   if (!resolvedPr) {
     if (showSkeleton) {
@@ -595,6 +661,14 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     storedItem?.status === "running" ||
     storedItem?.status === "waiting";
   const isTableApp = meta.kind === "table-preview" || meta.kind === "data-explorer";
+  const inlineTransportBatchPayload =
+    displayMode !== "fullscreen" &&
+    !detail.isPending &&
+    !isItemInProgress &&
+    toolCall?.result?.isError !== true &&
+    meta.kind === "transport-status"
+      ? parseSapTransportStatusBatchPayload(toolCall?.result, toolCall?.arguments)
+      : null;
   const inlineTablePayload =
     displayMode !== "fullscreen" &&
     !detail.isPending &&
@@ -644,6 +718,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     hasBeenExpanded &&
     appDocument === null &&
     inlineTablePayload === null &&
+    inlineTransportBatchPayload === null &&
     !inlineTableError &&
     !isInlineTablePending;
   const asset = useLongLivedAssetUrl(shouldFetchIframeAsset ? props.environmentId : null, resource);
@@ -1202,6 +1277,18 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
         onToggle={handleToggle}
         state="error"
         title={summary.title || meta.title}
+      />
+    );
+  }
+
+  if (inlineTransportBatchPayload) {
+    return (
+      <SapTransportStatusBatchCard
+        collapsible
+        expanded={expanded}
+        onOpenLink={dispatchHref}
+        onToggle={handleToggle}
+        payload={inlineTransportBatchPayload}
       />
     );
   }

@@ -20,6 +20,7 @@ import {
   type SapAbapUnitPayload,
   type SapMcpTablePayload,
   type SapSt22DumpPayload,
+  type SapTransportStatusBatchPayload,
 } from "./sapMcpApps";
 import {
   formatIntRu,
@@ -797,6 +798,150 @@ export function SapSt22DumpCard({
             );
           },
         )}
+      </div>
+    </McpAppFrameMinimal>
+  );
+}
+
+const BATCH_STMS_BADGE_CLASSES: Readonly<Record<"ok" | "warning" | "error" | "pending", string>> = {
+  ok: "border-transparent bg-success/12 text-success-foreground dark:bg-success/18",
+  warning: "border-transparent bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
+  error: "border-transparent bg-error-surface text-error-foreground",
+  pending: "border-transparent bg-muted/70 text-muted-foreground",
+};
+
+const BATCH_STMS_DOT_CLASSES: Readonly<Record<"ok" | "warning" | "error" | "pending", string>> = {
+  ok: "bg-success",
+  warning: "bg-[var(--sap-env-test)]",
+  error: "bg-error",
+  pending: "bg-muted-foreground/50",
+};
+
+export interface SapTransportStatusBatchCardProps {
+  readonly payload: SapTransportStatusBatchPayload;
+  readonly onOpenLink?: ((href: string) => void) | undefined;
+  readonly collapsible?: boolean | undefined;
+  readonly expanded?: boolean | undefined;
+  readonly onToggle?: (() => void) | undefined;
+  readonly className?: string | undefined;
+}
+
+export function SapTransportStatusBatchCard({
+  payload,
+  onOpenLink,
+  collapsible,
+  expanded,
+  onToggle,
+  className,
+}: SapTransportStatusBatchCardProps) {
+  const count = payload.items.length;
+  const countLabel = `${formatIntRu(count)} ${pluralizeRu(count, "запрос", "запроса", "запросов")}`;
+
+  return (
+    <McpAppFrameMinimal
+      className={className}
+      collapsible={collapsible}
+      emptyMessage="Данные по транспортам не найдены."
+      expanded={expanded}
+      headerExtra={
+        <SapBadge
+          className="h-4.5 rounded-sm border-transparent bg-muted/70 px-1.5 font-sans font-medium text-3xs text-muted-foreground"
+          variant="outline"
+        >
+          {countLabel}
+        </SapBadge>
+      }
+      kind="transport-status"
+      onToggle={onToggle}
+      state={count === 0 ? "empty" : "ready"}
+      title="Статус транспортов"
+    >
+      <div className="overflow-x-auto" data-slot="sap-transport-batch-table">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-border/60 text-2xs text-muted-foreground">
+              <th className="h-7 px-3 font-medium">Транспорт</th>
+              <th className="hidden h-7 px-2 font-medium @[440px]:table-cell">Описание</th>
+              <th className="h-7 px-2 font-medium">STMS</th>
+              <th className="hidden h-7 px-3 text-right font-medium @[440px]:table-cell">
+                Объекты
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/50">
+            {withUniqueKeys(payload.items, (item) => item.trkorr).map(({ item, key }) => {
+              const href = `sap://transport/${encodeURIComponent(item.trkorr)}`;
+              return (
+                <tr
+                  className="h-8 transition-colors hover:bg-accent/50"
+                  data-slot="sap-transport-batch-row"
+                  data-trkorr={item.trkorr}
+                  key={key}
+                >
+                  <td className="px-3 py-1.5 align-middle">
+                    {onOpenLink ? (
+                      <button
+                        className="inline-flex cursor-pointer items-center gap-0.5 font-medium font-mono text-foreground text-xs hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        onClick={() => onOpenLink(href)}
+                        type="button"
+                      >
+                        <span>{item.trkorr}</span>
+                        <ArrowUpRight
+                          aria-hidden
+                          className="size-3 shrink-0 text-muted-foreground"
+                        />
+                      </button>
+                    ) : (
+                      <span className="font-medium font-mono text-foreground text-xs">
+                        {item.trkorr}
+                      </span>
+                    )}
+                    {item.description ? (
+                      <div className="truncate text-2xs text-muted-foreground @[440px]:hidden">
+                        {item.description}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="hidden max-w-[260px] truncate px-2 py-1.5 align-middle text-muted-foreground @[440px]:table-cell">
+                    {item.description ?? "-"}
+                  </td>
+                  <td className="px-2 py-1.5 align-middle">
+                    <span
+                      className="inline-flex items-center gap-1"
+                      data-slot="sap-transport-batch-stms"
+                    >
+                      {item.stages.map((stage) => (
+                        <SapBadge
+                          className={cn(
+                            "h-4.5 shrink-0 gap-1 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tracking-tight",
+                            BATCH_STMS_BADGE_CLASSES[stage.status],
+                          )}
+                          data-stms-env={stage.env}
+                          data-stms-status={stage.status}
+                          key={stage.env}
+                          title={stage.tooltip}
+                          variant="outline"
+                        >
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              BATCH_STMS_DOT_CLASSES[stage.status],
+                            )}
+                          />
+                          <span className="leading-none">{stage.env}</span>
+                        </SapBadge>
+                      ))}
+                    </span>
+                  </td>
+                  <td className="hidden px-3 py-1.5 text-right align-middle text-muted-foreground tabular-nums @[440px]:table-cell">
+                    {item.objectCount !== undefined ? formatIntRu(item.objectCount) : "-"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </McpAppFrameMinimal>
   );

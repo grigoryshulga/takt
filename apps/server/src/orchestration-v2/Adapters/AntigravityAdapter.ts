@@ -43,7 +43,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
+import {
+  antigravitySessionBelongsToOtherWorkspace,
+  copyAntigravitySessionArtifacts,
+} from "../../provider/acp/AntigravitySessionFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -218,6 +221,21 @@ export function makeAntigravityAcpAdapterFlavor(
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
+        forkSession: (sessionId, forkOptions, meta) =>
+          runtime.forkSession(sessionId, forkOptions, meta).pipe(
+            Effect.tap((forked) =>
+              profileDirectory === undefined
+                ? Effect.void
+                : copyAntigravitySessionArtifacts({
+                    profileDirectory,
+                    sourceSessionId: sessionId,
+                    targetSessionId: forked.sessionId,
+                  }).pipe(
+                    Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                    Effect.provideService(Path.Path, options.path),
+                  ),
+            ),
+          ),
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
             handler(request, context).pipe(

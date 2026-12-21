@@ -269,7 +269,7 @@ function formatStmsTooltip(
   if (timestamp) {
     parts.push(timestamp);
   }
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 function extractStmsStages(
@@ -415,6 +415,42 @@ function extractTableOrExplorerSummary(
 
 function extractTransportStatusSummary(ctx: SummaryContext): SapMcpAppSummary {
   const { data, args } = ctx;
+  const batchRequests = Array.isArray(args?.transportRequests)
+    ? args.transportRequests.filter(
+        (item): item is string => typeof item === "string" && item.trim().length > 0,
+      )
+    : undefined;
+  const batchItems = Array.isArray(data?.transports)
+    ? data.transports
+    : Array.isArray(data?.results)
+      ? data.results
+      : Array.isArray(data?.items) &&
+          data.items.some(
+            (item) =>
+              isRecord(item) &&
+              (asNonEmptyString(item.transport) ??
+                asNonEmptyString(item.trkorr) ??
+                asNonEmptyString(item.number)),
+          )
+        ? data.items
+        : undefined;
+  const batchCount =
+    batchItems?.length ??
+    (batchRequests && batchRequests.length > 1 ? batchRequests.length : undefined);
+  if (batchCount !== undefined && batchCount > 0) {
+    const title = `Транспорты (${formatIntRu(batchCount)})`;
+    const subtitle = `${formatIntRu(batchCount)} ${pluralizeRu(batchCount, "запрос", "запроса", "запросов")}`;
+    const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+    if (pendingOrError) return pendingOrError;
+    return buildSummary(ctx, {
+      title,
+      subtitle,
+      showEnvBadge: false,
+      tone: "neutral",
+      status: { kind: "ready", label: "Готово" },
+    });
+  }
+
   const trkorr = resolveTransportNumber(data, args);
   const title = trkorr ? `Транспорт ${trkorr}` : "Статус транспорта";
 

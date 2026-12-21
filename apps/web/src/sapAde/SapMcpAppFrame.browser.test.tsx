@@ -1761,4 +1761,136 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     const emptyCard = cards[2]!;
     expect(emptyCard.textContent).toContain("SAP Pull Request details are unavailable.");
   });
+
+  it("suppresses sap-pr-card for sap_pr_commit dryRun: true and renders batch transport-status table (#181)", async () => {
+    mocks.turnItemDetailById = {
+      "item-pr-dry-run": {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { Arguments: { dryRun: true, title: "Preview only" } },
+          output: {
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ dryRun: true, ok: true }) }],
+            },
+          },
+        },
+      },
+      "item-pr-null": {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { title: "No PR object" },
+          output: {
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ ok: true, pr: null }) }],
+            },
+          },
+        },
+      },
+      "item-tr-batch": {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { transportRequests: ["DEVK900100", "DEVK900101"] },
+          output: {
+            result: {
+              content: [],
+              structuredContent: {
+                transports: [
+                  {
+                    trkorr: "DEVK900100",
+                    description: "Picking login fix",
+                    objectCount: 2,
+                    systems: [
+                      { role: "DEV", maxRc: 0, status: "ok" },
+                      { role: "TEST", maxRc: 4, status: "warning" },
+                      { role: "PRD", status: "pending" },
+                    ],
+                  },
+                  {
+                    trkorr: "DEVK900101",
+                    description: "Unit tests",
+                    objectCount: 1,
+                    systems: [
+                      { role: "DEV", maxRc: 0, status: "ok" },
+                      { role: "TEST", maxRc: 8, status: "error" },
+                      { role: "PRD", status: "pending" },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+
+    await using screen = await render(
+      <div className="flex flex-col gap-2">
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-pr-dry-run")}
+          revision="1"
+          app={{
+            attachmentId: "att-pr-dry-run",
+            server: "sap-ade",
+            tool: "sap_pr_commit",
+            resourceUri: "ui://sap-ade/sap-pr-card",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-pr-null")}
+          revision="1"
+          app={{
+            attachmentId: "att-pr-null",
+            server: "sap-ade",
+            tool: "sap_pr_commit",
+            resourceUri: "ui://sap-ade/sap-pr-card",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-tr-batch")}
+          revision="1"
+          app={{
+            attachmentId: "att-tr-batch",
+            server: "sap-ade",
+            tool: "sap_transport_import_history",
+            resourceUri: "ui://sap-ade/transport-status",
+          }}
+          onSendMessage={undefined}
+        />
+      </div>,
+    );
+
+    expect(screen.container.querySelectorAll('[data-sap-mcp-app-kind="sap-pr-card"]')).toHaveLength(
+      0,
+    );
+
+    const batchRows = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-transport-batch-row"]'),
+    );
+    expect(batchRows).toHaveLength(2);
+    expect(screen.container.textContent).toContain("DEVK900100");
+    expect(screen.container.textContent).toContain("DEVK900101");
+    expect(screen.container.textContent).not.toContain("·");
+    expect(screen.container.innerHTML).not.toMatch(/border-l-[234]/);
+    const stageBadges = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-transport-batch-stms"] [data-stms-env]'),
+    );
+    expect(stageBadges.length).toBe(6);
+    expect(stageBadges.every((badge) => !/\d/.test(badge.textContent ?? ""))).toBe(true);
+    expect(stageBadges[0]?.getAttribute("title")).toContain("RC 0");
+    expect(stageBadges[4]?.getAttribute("title")).toContain("RC 8");
+  });
 });

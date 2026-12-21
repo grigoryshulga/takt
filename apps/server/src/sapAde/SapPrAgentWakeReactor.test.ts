@@ -843,4 +843,254 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
         reactor.dispose();
       }),
   );
+
+  it.effect(
+    "deduplicates needs_attention wake-ups by (prId, jobId, errorCode) and drops stale STALE_SOURCE (#174)",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-sap-174");
+        const projectId = ProjectId.make("proj-sap-174");
+        const listeners = new Set<(event: SapPrBridgeEvent) => void>();
+        const dispatched: Array<{ readonly text: string }> = [];
+        const emit = (event: SapPrBridgeEvent) => {
+          for (const listener of listeners) listener(event);
+        };
+
+        const reactor = createSapPrAgentWakeReactor({
+          prBridge: {
+            listPrs: vi.fn(async () => ({
+              prs: [
+                {
+                  id: "pr-174",
+                  number: 5,
+                  repository: "sap-pr/dev",
+                  workspaceId: "ws-174",
+                  worktreePath: "/worktrees/sap-174",
+                  profileId: "dev",
+                  baseEnv: "DEV" as const,
+                  title: "PR #5",
+                  state: "open" as const,
+                  headCommitOid: "c1",
+                  commits: [{ oid: "c1", additions: 1, deletions: 0, changedFiles: 1 }],
+                  checks: [],
+                  createdAt: "2026-12-21T05:00:00.000Z",
+                  updatedAt: "2026-12-21T05:00:00.000Z",
+                },
+              ],
+            })),
+            subscribePrEvents: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+          },
+          orchestrator: {
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command as { readonly text: string });
+                return {} as never;
+              }),
+          },
+          projections: {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [
+                  {
+                    id: threadId,
+                    projectId,
+                    branch: "feat/sap-174",
+                    worktreePath: "/worktrees/sap-174",
+                    archivedAt: null,
+                    deletedAt: null,
+                    pullRequests: [],
+                  },
+                ],
+              } as never),
+          },
+          canonicalizePath: (rawPath) => rawPath.replace(/\/+$/u, ""),
+        });
+
+        yield* reactor.start();
+
+        // 1. First failure: job-7bf846c1 / STALE_SOURCE -> emits 1 wake
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174",
+            prNumber: 5,
+            state: "needs_attention",
+            pr: {
+              id: "pr-174",
+              number: 5,
+              worktreePath: "/worktrees/sap-174",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T10:00:10.000Z",
+              mergeJob: {
+                jobId: "job-7bf846c1",
+                errorCode: "STALE_SOURCE",
+                errorMessage: "ETag mismatch",
+              },
+            },
+          } as never,
+        });
+        // 2. Duplicate replay with newer updatedAt -> MUST be deduplicated by (prId, jobId, errorCode)
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174",
+            prNumber: 5,
+            state: "needs_attention",
+            pr: {
+              id: "pr-174",
+              number: 5,
+              worktreePath: "/worktrees/sap-174",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T10:00:15.000Z",
+              mergeJob: {
+                jobId: "job-7bf846c1",
+                errorCode: "STALE_SOURCE",
+                errorMessage: "ETag mismatch",
+              },
+            },
+          } as never,
+        });
+        // 3. Bounce open -> needs_attention with SAME (prId, jobId, errorCode) -> still deduplicated!
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174",
+            prNumber: 5,
+            state: "open",
+            pr: {
+              id: "pr-174",
+              number: 5,
+              worktreePath: "/worktrees/sap-174",
+              state: "open",
+              updatedAt: "2026-12-21T10:00:16.000Z",
+            },
+          } as never,
+        });
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174",
+            prNumber: 5,
+            state: "needs_attention",
+            pr: {
+              id: "pr-174",
+              number: 5,
+              worktreePath: "/worktrees/sap-174",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T10:00:17.000Z",
+              mergeJob: {
+                jobId: "job-7bf846c1",
+                errorCode: "STALE_SOURCE",
+                errorMessage: "ETag mismatch",
+              },
+            },
+          } as never,
+        });
+        // 4. New job & new errorCode while in needs_attention -> emits 2nd wake
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174",
+            prNumber: 5,
+            state: "needs_attention",
+            pr: {
+              id: "pr-174",
+              number: 5,
+              worktreePath: "/worktrees/sap-174",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T10:01:00.000Z",
+              mergeJob: {
+                jobId: "job-9c406bbe",
+                errorCode: "SYNTAX_CHECK_FAILED",
+                errorMessage: "Missing ENDCLASS",
+              },
+            },
+          } as never,
+        });
+        // 5. Late stale STALE_SOURCE from earlier timestamp -> MUST be suppressed
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174",
+            prNumber: 5,
+            state: "needs_attention",
+            pr: {
+              id: "pr-174",
+              number: 5,
+              worktreePath: "/worktrees/sap-174",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T10:00:20.000Z",
+              mergeJob: {
+                jobId: "job-stale-late",
+                errorCode: "STALE_SOURCE",
+                errorMessage: "Stale ETag mismatch",
+              },
+            },
+          } as never,
+        });
+
+        yield* Effect.promise(() => reactor.drain());
+        expect(dispatched).toHaveLength(2);
+        expect(dispatched[0]?.text).toContain("ETag mismatch");
+        expect(dispatched[1]?.text).toContain("Missing ENDCLASS");
+
+        // 6. First live sighting of an unseen PR in needs_attention seeds dedup so open -> needs_attention bounce does not wake
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174-unseen",
+            prNumber: 9,
+            state: "needs_attention",
+            pr: {
+              id: "pr-174-unseen",
+              number: 9,
+              worktreePath: "/worktrees/sap-174",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T10:02:00.000Z",
+              mergeJob: { jobId: "job-seed-1", errorCode: "STALE_SOURCE", errorMessage: "Seeded" },
+            },
+          } as never,
+        });
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174-unseen",
+            prNumber: 9,
+            state: "open",
+            pr: {
+              id: "pr-174-unseen",
+              number: 9,
+              worktreePath: "/worktrees/sap-174",
+              state: "open",
+              updatedAt: "2026-12-21T10:02:05.000Z",
+            },
+          } as never,
+        });
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-174-unseen",
+            prNumber: 9,
+            state: "needs_attention",
+            pr: {
+              id: "pr-174-unseen",
+              number: 9,
+              worktreePath: "/worktrees/sap-174",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T10:02:10.000Z",
+              mergeJob: { jobId: "job-seed-1", errorCode: "STALE_SOURCE", errorMessage: "Seeded" },
+            },
+          } as never,
+        });
+        yield* Effect.promise(() => reactor.drain());
+        expect(dispatched).toHaveLength(2);
+
+        reactor.dispose();
+      }),
+  );
 });

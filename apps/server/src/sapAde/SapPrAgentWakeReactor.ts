@@ -19,6 +19,14 @@ export interface SapPrWakePrCheckLike {
   readonly description?: string | undefined;
 }
 
+export interface SapPrWakeMergeJobLike {
+  readonly jobId?: string | undefined;
+  readonly id?: string | undefined;
+  readonly errorCode?: string | null | undefined;
+  readonly errorMessage?: string | null | undefined;
+  readonly updatedAt?: string | undefined;
+}
+
 export interface SapPrWakePrLike {
   readonly id: string;
   readonly number?: number | undefined;
@@ -32,6 +40,7 @@ export interface SapPrWakePrLike {
   readonly updatedAt?: string | undefined;
   readonly resolvedTransport?: string | undefined;
   readonly transport?: string | undefined;
+  readonly activeJobId?: string | null | undefined;
   readonly commits?: ReadonlyArray<{ readonly oid?: string | undefined }> | undefined;
   readonly checks?: ReadonlyArray<SapPrWakePrCheckLike> | undefined;
   readonly comments?:
@@ -42,7 +51,8 @@ export interface SapPrWakePrLike {
     | undefined;
   readonly reconcileReport?: { readonly conflictReason?: string | undefined } | undefined;
   readonly lastReconcile?: { readonly conflictReason?: string | undefined } | undefined;
-  readonly mergeJob?: { readonly errorMessage?: string | undefined } | undefined;
+  readonly mergeJob?: SapPrWakeMergeJobLike | null | undefined;
+  readonly lastMergeJob?: SapPrWakeMergeJobLike | null | undefined;
 }
 
 export interface SapPrWakeInlineCommentLike {
@@ -314,13 +324,71 @@ function extractPrFromPayload(
   return typeof record.id === "string" && record.id.trim().length > 0 ? record : undefined;
 }
 
+function asTimestampMs(value: unknown): number | undefined {
+  const text = asString(value);
+  if (!text) return undefined;
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function extractAttentionMeta(
+  payload: Readonly<Record<string, unknown>>,
+  pr: SapPrWakePrLike | undefined,
+): {
+  readonly jobId?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly updatedAtMs?: number | undefined;
+} {
+  const payloadMergeJob = asRecord(payload.mergeJob);
+  const jobId =
+    asString(payload.jobId) ??
+    asString(payloadMergeJob?.jobId) ??
+    asString(payloadMergeJob?.id) ??
+    asString(pr?.mergeJob?.jobId) ??
+    asString(pr?.mergeJob?.id) ??
+    asString(pr?.lastMergeJob?.jobId) ??
+    asString(pr?.lastMergeJob?.id) ??
+    asString(pr?.activeJobId);
+  const rawErrorCode =
+    asString(payload.errorCode) ??
+    asString(payloadMergeJob?.errorCode) ??
+    asString(pr?.mergeJob?.errorCode) ??
+    asString(pr?.lastMergeJob?.errorCode);
+  const errorCode = rawErrorCode?.toUpperCase();
+  const updatedAtMs =
+    asTimestampMs(payload.updatedAt) ??
+    asTimestampMs(payloadMergeJob?.updatedAt) ??
+    asTimestampMs(pr?.updatedAt) ??
+    asTimestampMs(pr?.mergeJob?.updatedAt) ??
+    asTimestampMs(pr?.lastMergeJob?.updatedAt);
+  return { jobId, errorCode, updatedAtMs };
+}
+
+function attentionDedupKey(
+  prId: string,
+  jobId: string | undefined,
+  errorCode: string | undefined,
+): string | undefined {
+  if (!jobId && !errorCode) return undefined;
+  return `${prId}\nneeds_attention\n${jobId ?? ""}\n${errorCode ?? ""}`;
+}
+
 export function createSapPrAgentWakeReactor(
   deps: SapPrAgentWakeReactorDeps,
 ): SapPrAgentWakeReactorHandle {
   const lastStateByPrId = new Map<string, string>();
   const lastPrMetaByPrId = new Map<string, SapPrWakePrLike>();
+  const lastAttentionByPrId = new Map<
+    string,
+    {
+      readonly jobId?: string | undefined;
+      readonly errorCode?: string | undefined;
+      readonly updatedAtMs?: number | undefined;
+    }
+  >();
   const seenCheckFailureKeys = new Set<string>();
   const seenStateKeys = new Set<string>();
+  const seenAttentionJobErrorKeys = new Set<string>();
   const seenReviewKeys = new Set<string>();
   const eventLock = Semaphore.makeUnsafe(1);
   let stateTransitionSeq = 0;
@@ -405,6 +473,16 @@ export function createSapPrAgentWakeReactor(
       setBoundedMap(lastStateByPrId, pr.id, state, MAX_TRACKED_PRS);
     }
     setBoundedMap(lastPrMetaByPrId, pr.id, pr, MAX_TRACKED_PRS);
+    if (state === "needs_attention") {
+      const meta = extractAttentionMeta({}, pr);
+      const dedupKey = attentionDedupKey(pr.id, meta.jobId, meta.errorCode);
+      if (dedupKey) {
+        addBoundedSet(seenAttentionJobErrorKeys, dedupKey, MAX_SEEN_KEYS);
+      }
+      if (meta.jobId || meta.errorCode || meta.updatedAtMs !== undefined) {
+        setBoundedMap(lastAttentionByPrId, pr.id, meta, MAX_TRACKED_PRS);
+      }
+    }
     const headCommitOid = resolveHeadCommitOid(pr);
     if (headCommitOid && Array.isArray(pr.checks)) {
       const failedIds = [
@@ -468,36 +546,92 @@ export function createSapPrAgentWakeReactor(
     });
     if (threadId === null || disposed) return;
 
-    // Only emit state_changed on a real transition relative to a previously known server snapshot.
+    // Only emit state_changed on a real transition relative to a previously known server snapshot,
+    // or when a needs_attention PR reports a new (jobId, errorCode) failure pair.
     // Never emit on cold hydration or first sighting of an already closed/merged/needs_attention PR.
-    if (
+    const attentionMeta =
+      nextState === "needs_attention" ? extractAttentionMeta(payload, rawPr) : undefined;
+    const attentionKey =
+      attentionMeta !== undefined
+        ? attentionDedupKey(prId, attentionMeta.jobId, attentionMeta.errorCode)
+        : undefined;
+    const isRealTransition =
       nextState !== undefined &&
       TERMINAL_OR_ATTENTION_STATES.has(nextState) &&
       prevState !== undefined &&
-      prevState !== nextState
-    ) {
-      const marker = asString(rawPr?.updatedAt) ?? String(++stateTransitionSeq);
-      const stateKey = `${threadId}\n${prId}\nstate\n${nextState}\n${stateCommitOid}\n${marker}`;
-      if (!seenStateKeys.has(stateKey)) {
-        addBoundedSet(seenStateKeys, stateKey, MAX_SEEN_KEYS);
-        const reason =
-          asString(payload.reason) ??
-          asString(rawPr?.reconcileReport?.conflictReason) ??
-          asString(rawPr?.lastReconcile?.conflictReason) ??
-          asString(rawPr?.mergeJob?.errorMessage);
-        const transport =
-          asString(rawPr?.resolvedTransport) ??
-          asString(rawPr?.transport) ??
-          asString(prevMeta?.resolvedTransport);
-        const text = formatStateChangedMessage({
-          prId,
-          prNumber,
-          state: nextState as "merged" | "closed" | "needs_attention",
-          title: asString(rawPr?.title) ?? asString(prevMeta?.title),
-          transport,
-          reason,
-        });
-        yield* dispatchWake({ threadId, key: stateKey, text });
+      prevState !== nextState;
+    const isNewAttentionJobError =
+      nextState === "needs_attention" &&
+      prevState === "needs_attention" &&
+      attentionKey !== undefined &&
+      !seenAttentionJobErrorKeys.has(attentionKey);
+    if (nextState === "needs_attention" && prevState === undefined && attentionMeta !== undefined) {
+      // Seed first live sighting so a later open -> needs_attention bounce for the same job/error never replays.
+      if (attentionKey !== undefined) {
+        addBoundedSet(seenAttentionJobErrorKeys, attentionKey, MAX_SEEN_KEYS);
+      }
+      if (
+        attentionMeta.jobId ||
+        attentionMeta.errorCode ||
+        attentionMeta.updatedAtMs !== undefined
+      ) {
+        setBoundedMap(lastAttentionByPrId, prId, attentionMeta, MAX_TRACKED_PRS);
+      }
+    }
+    if (isRealTransition || isNewAttentionJobError) {
+      let shouldEmit = true;
+      if (nextState === "needs_attention" && attentionMeta !== undefined) {
+        const lastAttention = lastAttentionByPrId.get(prId);
+        // Never replay an older needs_attention error (e.g. stale STALE_SOURCE) over a newer one.
+        const isStaleError =
+          lastAttention?.updatedAtMs !== undefined &&
+          attentionMeta.updatedAtMs !== undefined &&
+          attentionMeta.updatedAtMs < lastAttention.updatedAtMs;
+        if (isStaleError) {
+          shouldEmit = false;
+        } else if (attentionKey !== undefined && seenAttentionJobErrorKeys.has(attentionKey)) {
+          shouldEmit = false;
+        } else if (attentionKey !== undefined) {
+          addBoundedSet(seenAttentionJobErrorKeys, attentionKey, MAX_SEEN_KEYS);
+        }
+        if (
+          shouldEmit &&
+          (attentionMeta.jobId ||
+            attentionMeta.errorCode ||
+            attentionMeta.updatedAtMs !== undefined)
+        ) {
+          setBoundedMap(lastAttentionByPrId, prId, attentionMeta, MAX_TRACKED_PRS);
+        }
+      }
+      if (shouldEmit) {
+        const marker = asString(rawPr?.updatedAt) ?? String(++stateTransitionSeq);
+        const stateKey =
+          attentionKey !== undefined
+            ? `${threadId}\n${attentionKey}`
+            : `${threadId}\n${prId}\nstate\n${nextState}\n${stateCommitOid}\n${marker}`;
+        if (!seenStateKeys.has(stateKey)) {
+          addBoundedSet(seenStateKeys, stateKey, MAX_SEEN_KEYS);
+          const reason =
+            asString(payload.reason) ??
+            asString(rawPr?.reconcileReport?.conflictReason) ??
+            asString(rawPr?.lastReconcile?.conflictReason) ??
+            asString(rawPr?.mergeJob?.errorMessage) ??
+            asString(rawPr?.lastMergeJob?.errorMessage) ??
+            attentionMeta?.errorCode;
+          const transport =
+            asString(rawPr?.resolvedTransport) ??
+            asString(rawPr?.transport) ??
+            asString(prevMeta?.resolvedTransport);
+          const text = formatStateChangedMessage({
+            prId,
+            prNumber,
+            state: nextState as "merged" | "closed" | "needs_attention",
+            title: asString(rawPr?.title) ?? asString(prevMeta?.title),
+            transport,
+            reason,
+          });
+          yield* dispatchWake({ threadId, key: stateKey, text });
+        }
       }
     }
 
@@ -698,8 +832,10 @@ export function createSapPrAgentWakeReactor(
     }
     lastStateByPrId.clear();
     lastPrMetaByPrId.clear();
+    lastAttentionByPrId.clear();
     seenCheckFailureKeys.clear();
     seenStateKeys.clear();
+    seenAttentionJobErrorKeys.clear();
     seenReviewKeys.clear();
   };
 

@@ -174,6 +174,28 @@ describe("sapMcpAppSummary", () => {
     expect(withoutStms.showEnvBadge).toBe(true);
     expect(withoutStms.env).toBe("DEV");
     expect(withoutStms.status).toEqual({ kind: "ready", label: "Готово" });
+
+    const batch = extractSapMcpAppSummary({
+      meta,
+      toolInput: { transportRequests: ["DEVK900100", "DEVK900101", "DEVK900102"] },
+      toolResult: {
+        content: [],
+        structuredContent: {
+          transports: [
+            { trkorr: "DEVK900100", description: "One" },
+            { trkorr: "DEVK900101", description: "Two" },
+            { trkorr: "DEVK900102", description: "Three" },
+          ],
+        },
+      },
+    });
+    expect(batch.title).toBe("Транспорты (3)");
+    expect(batch.subtitle).toBe("3 запроса");
+    expect(batch.showEnvBadge).toBe(false);
+    expect(batch.status).toEqual({ kind: "ready", label: "Готово" });
+    if (withStms.status.kind === "stms") {
+      expect(withStms.status.stages[0]?.tooltip).not.toContain("·");
+    }
   });
 
   it("summarizes benchmark speedup and plain timing", () => {

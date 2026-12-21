@@ -50,6 +50,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
+  buildFallbackBranchNameFromMessage,
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
@@ -768,6 +769,23 @@ const make = Effect.gen(function* () {
                 branch: result.branch,
                 exactName: settings.branchNamingMode === "custom",
               })),
+              Effect.catch((error) => {
+                const fallback = buildFallbackBranchNameFromMessage(message.text, {
+                  mode: settings.branchNamingMode,
+                  prefix: settings.branchNamePrefix,
+                  instructions: settings.branchNameInstructions,
+                });
+                if (fallback === null) return Effect.fail(error);
+                return Effect.logWarning(
+                  "Branch name generation failed; using deterministic message slug fallback",
+                  { threadId, fallback, error: error.message },
+                ).pipe(
+                  Effect.as({
+                    branch: fallback,
+                    exactName: false,
+                  }),
+                );
+              }),
             );
         },
       );
