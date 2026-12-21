@@ -1309,4 +1309,391 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       globalThis.fetch = origFetch;
     }
   });
+
+  it("publishes sap_pr_checks_failed strictly once per (prId, commitId, check kind) and notifies again on a new commit", async () => {
+    const data = new Map<string, string>();
+    const originalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => (data.has(key) ? data.get(key)! : null),
+        setItem: (key: string, value: string) => {
+          data.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+          data.delete(key);
+        },
+        clear: () => {
+          data.clear();
+        },
+        key: (index: number) => [...data.keys()][index] ?? null,
+        get length() {
+          return data.size;
+        },
+      },
+    });
+
+    try {
+      const wsInstances: FakeBindingsWs[] = [];
+      setSapBindingsStoreDepsForTests({
+        createWebSocket: (url) => {
+          const ws = new FakeBindingsWs(url);
+          wsInstances.push(ws);
+          return ws;
+        },
+        fetch: vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                ok: true,
+                data: {
+                  "ws-pr-148": {
+                    workspaceId: "ws-pr-148",
+                    worktreePath: "/worktrees/pr-148",
+                    systemId: "DEV",
+                    client: "800",
+                    profileLabel: "ERP DEV",
+                    environmentTone: "DEV",
+                    pendingApprovals: 0,
+                  },
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+        ) as unknown as typeof fetch,
+      });
+
+      const router = {
+        state: { matches: [], location: { pathname: "/" } },
+        navigate: vi.fn(async () => {}),
+      } as unknown as AnyRouter;
+      const targetThreadId = ThreadId.make("thread-pr-148");
+      const sendTurn = vi.fn(async () => ({ _tag: "Success" as const }));
+      const fetchPrs = vi.fn(async () => ({
+        prs: [
+          {
+            id: "pr-dedup-148",
+            number: 148,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-148",
+            worktreePath: "/worktrees/pr-148",
+            profileId: "dev",
+            baseEnv: "DEV" as const,
+            title: "Stacked child PR",
+            state: "open" as const,
+            headCommitOid: "commit-1",
+            commits: [{ oid: "commit-1", additions: 0, deletions: 0, changedFiles: 0 }],
+            checks: [
+              {
+                id: "chk-run-0",
+                kind: "syntax_arch" as const,
+                name: "syntax_arch" as const,
+                status: "pending" as const,
+                required: true,
+              },
+            ],
+            createdAt: "2026-12-21T05:00:00.000Z",
+            updatedAt: "2026-12-21T05:00:00.000Z",
+          },
+        ],
+      }));
+      const registry = {
+        get: vi.fn((atom: unknown) => {
+          if (atom === environmentSummaries.environmentIdsAtom) return [envId];
+          return [
+            {
+              id: targetThreadId,
+              worktreePath: "/worktrees/pr-148",
+              archivedAt: null,
+              status: "idle",
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            },
+          ];
+        }),
+        subscribe: vi.fn(() => () => {}),
+      } as unknown as AtomRegistry.AtomRegistry;
+
+      const stop = startSapNotificationsWithAdapter(registry, router, {
+        readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://127.0.0.1:3773" }),
+        isEnabled: () => true,
+        subscribeEnabled: () => () => {},
+        sendTurn,
+        fetchBugReports: vi.fn(async () => ({
+          reports: [],
+          pendingCount: 0,
+          config: { mode: "off" as const },
+        })),
+        fetchPrs,
+        fetchJobs: vi.fn(async () => ({ jobs: [] })),
+      });
+
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      const ws = wsInstances[0]!;
+
+      const makePrChanged = (opts: {
+        commitOid: string;
+        checkId: string;
+        summary: string;
+        updatedAt: string;
+        timestamp: number;
+      }) => ({
+        type: "event" as const,
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-dedup-148",
+          prNumber: 148,
+          workspaceId: "ws-pr-148",
+          state: "open",
+          pr: {
+            id: "pr-dedup-148",
+            number: 148,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-148",
+            worktreePath: "/worktrees/pr-148",
+            profileId: "dev",
+            baseEnv: "DEV",
+            title: "Stacked child PR",
+            state: "open",
+            headCommitOid: opts.commitOid,
+            commits: [{ oid: opts.commitOid, additions: 0, deletions: 0, changedFiles: 0 }],
+            checks: [
+              {
+                id: opts.checkId,
+                kind: "syntax_arch",
+                name: "syntax_arch",
+                status: "failure",
+                required: true,
+                commitOid: opts.commitOid,
+                summary: opts.summary,
+              },
+            ],
+            createdAt: "2026-12-21T05:00:00.000Z",
+            updatedAt: opts.updatedAt,
+          },
+        },
+        timestamp: opts.timestamp,
+      });
+
+      ws.emit(
+        makePrChanged({
+          commitOid: "commit-1",
+          checkId: "chk-run-1",
+          summary: "Тип ZPARENT неизвестен",
+          updatedAt: "2026-12-21T05:01:00.000Z",
+          timestamp: 10,
+        }),
+      );
+      ws.emit(
+        makePrChanged({
+          commitOid: "commit-1",
+          checkId: "chk-run-2",
+          summary: "Тип ZPARENT неизвестен (повтор)",
+          updatedAt: "2026-12-21T05:02:00.000Z",
+          timestamp: 11,
+        }),
+      );
+      // Flicker pending -> failure on the same commit must NOT notify again
+      ws.emit({
+        type: "event",
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-dedup-148",
+          prNumber: 148,
+          workspaceId: "ws-pr-148",
+          state: "open",
+          pr: {
+            id: "pr-dedup-148",
+            number: 148,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-148",
+            worktreePath: "/worktrees/pr-148",
+            profileId: "dev",
+            baseEnv: "DEV",
+            title: "Stacked child PR",
+            state: "open",
+            headCommitOid: "commit-1",
+            commits: [{ oid: "commit-1", additions: 0, deletions: 0, changedFiles: 0 }],
+            checks: [
+              {
+                id: "chk-run-2p",
+                kind: "syntax_arch",
+                name: "syntax_arch",
+                status: "pending",
+                required: true,
+                commitOid: "commit-1",
+              },
+            ],
+            createdAt: "2026-12-21T05:00:00.000Z",
+            updatedAt: "2026-12-21T05:02:30.000Z",
+          },
+        },
+        timestamp: 12,
+      });
+      ws.emit(
+        makePrChanged({
+          commitOid: "commit-1",
+          checkId: "chk-run-2f",
+          summary: "Тип ZPARENT неизвестен (после pending)",
+          updatedAt: "2026-12-21T05:02:45.000Z",
+          timestamp: 13,
+        }),
+      );
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(1);
+
+      // Direct transition to a new commit failing the same required check (no pending event) notifies once
+      ws.emit(
+        makePrChanged({
+          commitOid: "commit-2",
+          checkId: "chk-run-4",
+          summary: "Новая ошибка на commit-2",
+          updatedAt: "2026-12-21T05:04:00.000Z",
+          timestamp: 14,
+        }),
+      );
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(2);
+
+      // Multi-check failure on commit-3 followed by subset flicker on one check notifies only once per check
+      ws.emit({
+        type: "event",
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-dedup-148",
+          prNumber: 148,
+          workspaceId: "ws-pr-148",
+          state: "open",
+          pr: {
+            id: "pr-dedup-148",
+            number: 148,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-148",
+            worktreePath: "/worktrees/pr-148",
+            profileId: "dev",
+            baseEnv: "DEV",
+            title: "Stacked child PR",
+            state: "open",
+            headCommitOid: "commit-3",
+            checks: [
+              {
+                id: "chk-3a",
+                kind: "syntax_arch",
+                name: "syntax_arch",
+                status: "failure",
+                required: true,
+                commitOid: "commit-3",
+              },
+              {
+                id: "chk-3b",
+                kind: "unit_tests",
+                name: "unit_tests",
+                status: "failure",
+                required: true,
+                commitOid: "commit-3",
+              },
+            ],
+            createdAt: "2026-12-21T05:00:00.000Z",
+            updatedAt: "2026-12-21T05:05:00.000Z",
+          },
+        },
+        timestamp: 15,
+      });
+      ws.emit({
+        type: "event",
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-dedup-148",
+          prNumber: 148,
+          workspaceId: "ws-pr-148",
+          state: "open",
+          pr: {
+            id: "pr-dedup-148",
+            number: 148,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-148",
+            worktreePath: "/worktrees/pr-148",
+            profileId: "dev",
+            baseEnv: "DEV",
+            title: "Stacked child PR",
+            state: "open",
+            headCommitOid: "commit-3",
+            checks: [
+              {
+                id: "chk-3a-r",
+                kind: "syntax_arch",
+                name: "syntax_arch",
+                status: "pending",
+                required: true,
+                commitOid: "commit-3",
+              },
+              {
+                id: "chk-3b-r",
+                kind: "unit_tests",
+                name: "unit_tests",
+                status: "failure",
+                required: true,
+                commitOid: "commit-3",
+              },
+            ],
+            createdAt: "2026-12-21T05:00:00.000Z",
+            updatedAt: "2026-12-21T05:06:00.000Z",
+          },
+        },
+        timestamp: 16,
+      });
+      ws.emit({
+        type: "event",
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-dedup-148",
+          prNumber: 148,
+          workspaceId: "ws-pr-148",
+          state: "open",
+          pr: {
+            id: "pr-dedup-148",
+            number: 148,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-148",
+            worktreePath: "/worktrees/pr-148",
+            profileId: "dev",
+            baseEnv: "DEV",
+            title: "Stacked child PR",
+            state: "open",
+            headCommitOid: "commit-3",
+            checks: [
+              {
+                id: "chk-3a-f",
+                kind: "syntax_arch",
+                name: "syntax_arch",
+                status: "failure",
+                required: true,
+                commitOid: "commit-3",
+              },
+              {
+                id: "chk-3b-f",
+                kind: "unit_tests",
+                name: "unit_tests",
+                status: "failure",
+                required: true,
+                commitOid: "commit-3",
+              },
+            ],
+            createdAt: "2026-12-21T05:00:00.000Z",
+            updatedAt: "2026-12-21T05:07:00.000Z",
+          },
+        },
+        timestamp: 17,
+      });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(3);
+
+      stop();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
+  });
 });

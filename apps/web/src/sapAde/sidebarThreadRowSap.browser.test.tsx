@@ -2,11 +2,17 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "@t3tools/client-runtime/thread-row-layout";
 import { IssueTrackerKind, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import type { SapBindingsSummaryMap, SapSidebarBindingSummary } from "@sap-ade/ui";
+import type * as Context from "effect/Context";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { ENVIRONMENT_ID, PROJECT_ID, installFakeEnvironment } from "../../test/fakeEnvironment";
+import {
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  installFakeEnvironment,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../test/render";
 import { SidebarThreadRow } from "../components/sidebar/SidebarThreadRow";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -20,6 +26,17 @@ import {
   subscribeSapBindingsSummary,
   type SapBindingsWsLike,
 } from "./sapBindingsStore";
+
+// Match the other browser tests using installFakeEnvironment so transportSessionAtom resolves.
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Browser test uses fakeDriver so transportSessionAtom resolves without a live WebSocket server.
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
 
 const worktreePath = "/worktrees/s4d-order";
 

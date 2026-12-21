@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   resolveSapAuthHeaders,
+  resolveSapAuthRequest,
   isSapAdeHealthResponse,
   readSapActiveThreadId,
   readSapActiveWorkspaceId,
@@ -214,4 +215,103 @@ describe("SAP ADE availability, auth refresh, and environment selection", () => 
       enabledEnvironmentIds: [],
     });
   });
+
+  effectIt.effect(
+    "rebases URL and signs DPoP proof against rotated RelayConnectionTarget httpBaseUrl in a single authorizeDpopHttp call",
+    () =>
+      Effect.gen(function* () {
+        const authorizeCalls: Array<string | undefined> = [];
+        const signerCalls: Array<{ readonly url: string; readonly accessToken: string }> = [];
+        const remote: NonNullable<Parameters<typeof resolveSapAuthRequest>[1]> = {
+          authorizeDirectDpopHttp: () => Effect.die("unexpected direct call"),
+          authorizeDpopHttp: (input) => {
+            authorizeCalls.push(input.rejectedAccessToken);
+            return Effect.succeed({
+              environmentId: EnvironmentId.make("env-relay-sap"),
+              label: "Relay SAP",
+              httpBaseUrl: "https://relay-rotated.example",
+              httpAuthorization: {
+                _tag: "Dpop" as const,
+                accessToken: input.rejectedAccessToken ? "reissued-relay-token" : "relay-token",
+                expiresAtEpochMs: 1_700_000_000_000,
+              },
+            });
+          },
+        };
+        const signerLayer = Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, {
+          createProof: (input: { readonly url: string; readonly accessToken: string }) => {
+            signerCalls.push({ url: input.url, accessToken: input.accessToken });
+            return Effect.succeed(`proof-for-${input.accessToken}`);
+          },
+        } as unknown as ManagedRelay.ManagedRelayDpopSigner["Service"]);
+        const prepared = {
+          environmentId: EnvironmentId.make("env-relay-sap"),
+          label: "Relay SAP",
+          target: { _tag: "RelayConnectionTarget" as const },
+          httpBaseUrl: "https://relay-old.example",
+          httpAuthorization: {
+            _tag: "Dpop" as const,
+            accessToken: "stale-relay-token",
+            expiresAtEpochMs: 1_700_000_000_000,
+          },
+        } as unknown as Parameters<typeof resolveSapAuthRequest>[0]["prepared"];
+
+        const resolved = yield* resolveSapAuthRequest(
+          {
+            prepared,
+            method: "GET",
+            url: "https://relay-old.example/api/sap-ade/health",
+          },
+          remote,
+        ).pipe(Effect.provide(signerLayer));
+
+        expect(resolved).toEqual({
+          url: "https://relay-rotated.example/api/sap-ade/health",
+          httpBaseUrl: "https://relay-rotated.example",
+          headers: {
+            Authorization: "DPoP relay-token",
+            DPoP: "proof-for-relay-token",
+          },
+        });
+        expect(authorizeCalls).toEqual([undefined]);
+        expect(signerCalls).toEqual([
+          {
+            url: "https://relay-rotated.example/api/sap-ade/health",
+            accessToken: "relay-token",
+          },
+        ]);
+
+        signerCalls.length = 0;
+        const headersOnly = yield* resolveSapAuthHeaders(
+          {
+            prepared,
+            method: "GET",
+            url: "https://relay-old.example/api/sap-ade/prs",
+          },
+          remote,
+        ).pipe(Effect.provide(signerLayer));
+
+        expect(headersOnly).toEqual({
+          Authorization: "DPoP relay-token",
+          DPoP: "proof-for-relay-token",
+        });
+        expect(signerCalls).toEqual([
+          {
+            url: "https://relay-old.example/api/sap-ade/prs",
+            accessToken: "relay-token",
+          },
+        ]);
+
+        const partialPrefix = yield* resolveSapAuthRequest(
+          {
+            prepared,
+            method: "GET",
+            url: "https://relay-old.example:8443/api/sap-ade/health",
+          },
+          remote,
+        ).pipe(Effect.provide(signerLayer));
+
+        expect(partialPrefix.url).toBe("https://relay-old.example:8443/api/sap-ade/health");
+      }),
+  );
 });
