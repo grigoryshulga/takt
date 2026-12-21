@@ -42,6 +42,9 @@ describe("BugReportingSettingsSection", () => {
     expect(htmlConsent).not.toContain(bugReportingModeDescription("auto"));
     expect(htmlConsent).not.toContain(bugReportingModeDescription("off"));
     expect(htmlConsent).not.toMatch(/border-l-[234]/);
+    expect(htmlConsent).toContain("flex-wrap");
+    expect(htmlConsent).toContain("overflow-visible");
+    expect(htmlConsent).toContain("sm:flex-nowrap");
 
     const htmlAuto = renderToStaticMarkup(
       <BugReportingSettingsSection

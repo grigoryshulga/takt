@@ -153,6 +153,7 @@ export function BugReportingSettingsSection({
             <div className="font-medium text-foreground text-sm">Режим отправки</div>
             <SapTabs
               ariaLabel="Режим отправки отчётов об ошибках"
+              className="flex-wrap overflow-visible max-sm:[&>button]:grow max-sm:[&>button]:justify-center max-sm:[&>button]:px-2 max-sm:[&>button]:text-2xs sm:flex-nowrap sm:overflow-x-auto"
               dataSlot="bug-reporting-mode-tabs"
               items={BUG_REPORTING_MODE_ITEMS.map((item) => ({
                 ...item,
