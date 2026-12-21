@@ -187,17 +187,126 @@ const normalizeJobs = (pr: SapPullRequest | null, jobs: readonly SapBackgroundJo
   ];
 };
 
-const extractHeadSteps = (pr: SapPullRequest | null): readonly unknown[] | null => {
+const orderedCommits = (pr: SapPullRequest): readonly SapPullRequest["commits"][number][] => {
+  const commits = pr.commits ?? [];
+  if (commits.length <= 1) return commits;
+  const byOid = new Map(commits.map((commit) => [commit.oid, commit] as const));
+  const hasParentLink = commits.some(
+    (commit) => commit.parentOid !== undefined && byOid.has(commit.parentOid),
+  );
+  if (!hasParentLink) return commits;
+  const head = (pr.headCommitOid ? byOid.get(pr.headCommitOid) : undefined) ?? commits.at(-1);
+  if (!head) return commits;
+  const chain: SapPullRequest["commits"][number][] = [];
+  const visited = new Set<string>();
+  let current: SapPullRequest["commits"][number] | undefined = head;
+  while (current && !visited.has(current.oid)) {
+    visited.add(current.oid);
+    chain.push(current);
+    current = current.parentOid ? byOid.get(current.parentOid) : undefined;
+  }
+  chain.reverse();
+  if (chain.length === commits.length || (pr.headCommitOid !== undefined && chain.length > 1)) {
+    return chain;
+  }
+  return commits;
+};
+
+const computeRevertedPaths = (
+  pr: SapPullRequest,
+  commits: readonly SapPullRequest["commits"][number][],
+): Set<string> => {
+  const baseFiles = new Map<string, string>();
+  if (isRecord(pr.baseBaseline)) {
+    for (const [path, content] of Object.entries(pr.baseBaseline)) {
+      if (typeof content === "string") baseFiles.set(path, content);
+    }
+  }
+  const headFiles = new Map<string, string>();
+  for (const commit of commits) {
+    if (isRecord(commit.beforeFiles)) {
+      for (const [path, content] of Object.entries(commit.beforeFiles)) {
+        if (typeof content === "string" && !baseFiles.has(path) && !headFiles.has(path)) {
+          baseFiles.set(path, content);
+        }
+      }
+    }
+    if (isRecord(commit.afterFiles)) {
+      for (const [path, content] of Object.entries(commit.afterFiles)) {
+        if (typeof content === "string") headFiles.set(path, content);
+      }
+    }
+  }
+  const reverted = new Set<string>();
+  for (const [path, headContent] of headFiles) {
+    if (baseFiles.has(path) && baseFiles.get(path) === headContent) {
+      reverted.add(path);
+    }
+  }
+  return reverted;
+};
+
+const extractStepPath = (step: unknown): string | null => {
+  if (!isRecord(step)) return null;
+  const direct = asNonEmptyString(step.path);
+  if (direct !== null) return direct;
+  const nested = isRecord(step.params) ? step.params : isRecord(step.args) ? step.args : null;
+  return nested ? asNonEmptyString(nested.path) : null;
+};
+
+const stepKeyOf = (step: unknown, fallbackKey: string): string => {
+  if (!isRecord(step)) return fallbackKey;
+  const path = extractStepPath(step);
+  if (path !== null) return `path:${path}`;
+  const nested = isRecord(step.params) ? step.params : isRecord(step.args) ? step.args : null;
+  const objectType =
+    asNonEmptyString(step.objectType) ?? (nested ? asNonEmptyString(nested.objectType) : null);
+  const objectName =
+    asNonEmptyString(step.objectName) ?? (nested ? asNonEmptyString(nested.objectName) : null);
+  if (objectType !== null && objectName !== null) {
+    return `obj:${objectType.toUpperCase()}:${objectName.toUpperCase()}`;
+  }
+  const id =
+    asNonEmptyString(step.id) ?? asNonEmptyString(step.stepId) ?? asNonEmptyString(step.key);
+  if (id !== null) return `id:${id}`;
+  const name = asNonEmptyString(step.name);
+  if (name !== null) return `name:${name}`;
+  return fallbackKey;
+};
+
+const extractAggregatedSteps = (pr: SapPullRequest | null): readonly unknown[] | null => {
   if (pr === null) return null;
   const rawPr = pr as unknown as Record<string, unknown>;
   if (Array.isArray(rawPr.steps)) return rawPr.steps;
-  const commits = pr.commits ?? [];
+  const commits = orderedCommits(pr);
   if (commits.length === 0) return [];
-  const head =
-    (pr.headCommitOid ? commits.find((commit) => commit.oid === pr.headCommitOid) : undefined) ??
-    commits.at(-1);
-  if (!head) return [];
-  return Array.isArray(head.steps) ? head.steps : null;
+  const revertedPaths = computeRevertedPaths(pr, commits);
+  const byKey = new Map<string, unknown[]>();
+  let sawSteps = false;
+  for (const [commitIndex, commit] of commits.entries()) {
+    if (!Array.isArray(commit.steps)) continue;
+    sawSteps = true;
+    const commitByKey = new Map<string, unknown[]>();
+    for (const [stepIndex, step] of commit.steps.entries()) {
+      const key = stepKeyOf(step, `${commitIndex}:${stepIndex}`);
+      const list = commitByKey.get(key);
+      if (list) list.push(step);
+      else commitByKey.set(key, [step]);
+    }
+    for (const [key, entries] of commitByKey) {
+      byKey.set(key, entries);
+    }
+  }
+  if (!sawSteps) return null;
+  const result: unknown[] = [];
+  for (const entries of byKey.values()) {
+    for (const step of entries) {
+      const path = extractStepPath(step);
+      if (path !== null && revertedPaths.has(path)) continue;
+      result.push(step);
+    }
+  }
+  return result;
 };
 
 const extractChangedPaths = (pr: SapPullRequest | null): readonly string[] => {
@@ -403,7 +512,7 @@ export function summarizeSapPrStatus(
         ).values(),
       ],
       changedPaths: extractChangedPaths(pr),
-      steps: extractHeadSteps(pr),
+      steps: extractAggregatedSteps(pr),
     },
     transport: {
       trkorr: trkorr && !trkorr.startsWith("$") ? trkorr : null,
