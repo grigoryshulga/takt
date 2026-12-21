@@ -4327,6 +4327,9 @@ export interface SapPullRequest {
   readonly reasons?:
     | {
         readonly stale?: boolean | undefined;
+        readonly foreignLock?: boolean | undefined;
+        readonly lockedByOtherTransport?: boolean | undefined;
+        readonly blockedReason?: string | undefined;
         readonly [key: string]: unknown;
       }
     | undefined;

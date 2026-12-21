@@ -103,7 +103,12 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestRow } from "~/components/pullRequest/PullRequestRow";
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
-import { isSapPrStaleSource, renderSapThreadPrRow } from "./sapPrSlots";
+import {
+  isSapPrStaleSource,
+  renderSapThreadPrRow,
+  resolveSapPrStaleBannerState,
+  SapPrStaleBanner,
+} from "./sapPrSlots";
 
 const environmentId = EnvironmentId.make("env-sap");
 const projectId = ProjectId.make("proj-sap");
@@ -676,9 +681,10 @@ describe("sapPrSlots native UI seams", () => {
     const bannerText = banner?.textContent ?? "";
     expect(bannerText).toContain("Объект изменён в SAP");
     expect(bannerText).toContain(
-      "После создания PR код изменился напрямую в SAP (например, в SE24). Синхронизируйте базу с SAP, чтобы разблокировать слияние. При следующем слиянии правки из PR перезапишут внешние изменения.",
+      "Автоматическая синхронизация не смогла объединить правки PR с изменениями в SAP. Разберите конфликт в треде или выполните ручную синхронизацию базы с SAP. При следующем слиянии правки из PR перезапишут внешние изменения.",
     );
     expect(bannerText).not.toContain("·");
+    expect(banner?.getAttribute("data-state")).toBe("sync-conflict");
 
     // 1st click -> inline confirm + cancel; cancel returns to initial state without calling RPC.
     const syncBtn = screen.getByRole("button", { name: "Синхронизировать с SAP" });
@@ -718,5 +724,122 @@ describe("sapPrSlots native UI seams", () => {
       resolveSync();
     });
     expect(document.querySelector('[data-slot="sap-pr-stale-banner"]')).toBeNull();
+  });
+
+  it("renders foreign-lock hard block without sync button when another transport holds the lock", async () => {
+    resetHarness();
+
+    expect(
+      resolveSapPrStaleBannerState(
+        makeSapPr({
+          reasons: { foreignLock: true, stale: true },
+        }),
+      ),
+    ).toBe("foreign-lock");
+    expect(
+      resolveSapPrStaleBannerState(
+        makeSapPr({
+          reasons: { lockedByOtherTransport: true },
+        }),
+      ),
+    ).toBe("foreign-lock");
+    expect(
+      resolveSapPrStaleBannerState(
+        makeSapPr({
+          reasons: { blockedReason: "foreign_lock" },
+        }),
+      ),
+    ).toBe("foreign-lock");
+    expect(
+      resolveSapPrStaleBannerState(
+        makeSapPr({
+          checks: [
+            {
+              id: "preflight_etag",
+              kind: "preflight_etag",
+              status: "failure",
+              reason: "LOCKED_BY_OTHER_TRANSPORT",
+            },
+          ],
+        }),
+      ),
+    ).toBe("foreign-lock");
+
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        reasons: { blockedReason: "foreign_lock", stale: true },
+        lastMergeJob: {
+          jobId: "m-lock",
+          state: "failed",
+          errorCode: "LOCKED_BY_OTHER_TRANSPORT",
+        },
+      }),
+    ]);
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(makeDetail()),
+    );
+
+    await using screen = await render(
+      <div className="h-[720px] w-[380px]">
+        <PullRequestDetailPanel
+          environmentId={environmentId}
+          getShortcutContext={() => ({}) as never}
+          reference={{ projectId, host: "sap-pr.local", repository: "sap-pr/dev-main", number: 2 }}
+          shortcutsEnabled={false}
+        />
+      </div>,
+    );
+
+    const banner = document.querySelector('[data-slot="sap-pr-stale-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute("data-state")).toBe("foreign-lock");
+    const className = banner?.className ?? "";
+    expect(className).toContain("flex-col");
+    expect(className).toContain("rounded-lg");
+    expect(className).not.toMatch(/\bborder-l-[234]\b/);
+    expect(className).not.toMatch(/\b(amber|yellow)-/);
+
+    const bannerText = banner?.textContent ?? "";
+    expect(bannerText).toContain("Объект заблокирован другим запросом");
+    expect(bannerText).not.toContain("Синхронизировать с SAP");
+    expect(screen.getByRole("button", { name: "Синхронизировать с SAP" }).query()).toBeNull();
+
+    // Passing preflight_etag clears historical foreign-lock error from lastMergeJob.
+    expect(
+      resolveSapPrStaleBannerState(
+        makeSapPr({
+          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
+          lastMergeJob: {
+            jobId: "m-lock",
+            state: "failed",
+            errorCode: "LOCKED_BY_OTHER_TRANSPORT",
+          },
+        }),
+      ),
+    ).toBe("none");
+  });
+
+  it("renders resolve-in-thread action alongside sync fallback in sync-conflict banner", async () => {
+    const onResolveInThread = vi.fn().mockResolvedValue(undefined);
+    const onSync = vi.fn().mockResolvedValue(undefined);
+
+    await using screen = await render(
+      <div className="w-[380px]">
+        <SapPrStaleBanner
+          onResolveInThread={onResolveInThread}
+          onSync={onSync}
+          state="sync-conflict"
+        />
+      </div>,
+    );
+
+    const resolveBtn = screen.getByRole("button", { name: "Разобрать в треде" });
+    await expect.element(resolveBtn).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Синхронизировать с SAP" }))
+      .toBeVisible();
+    await userEvent.click(resolveBtn);
+    expect(onResolveInThread).toHaveBeenCalledTimes(1);
+    expect(onSync).not.toHaveBeenCalled();
   });
 });
