@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-21 (T3 Code 0.1.16)
+
+### Fixed
+
+- fix(sap-pr): normalize panel/user review actors to viewer login so approved PRs show «Одобрено» (#120)
+- fix(sap-ade): enrich bare class overview method declarations from source in sidecar v1.4.3 (#146)
+- fix(sap-pr): extract diff and touchedObjects from `steps[]`, validate step schema, and update PR title/body in sidecar v1.4.3 (#147)
+- fix(sap-ade): skip `OWN_TASK_REQUIRED` preflight for `sap_create_transport_task` and make task creation idempotent in sidecar v1.4.3 (#145)
+- fix(sap-ade): defer `syntax_arch` for stacked child PRs and deduplicate failed PR check notices (#148)
+- fix(sap-ade): restore thread SAP profile switcher for connected remote environments (#149)
+
+### Changed
+
+- chore(release): bump sidecar.lock.json and contracts to takt-core v1.4.3
+
 ## [1.4.0] - 2026-12-21 (T3 Code 0.1.16)
 
 ### Added
