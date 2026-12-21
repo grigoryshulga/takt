@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { sapViewSurfaceId, useSapStore } from "@sap-ade/ui";
+import { useSapStore } from "@sap-ade/ui/store";
+import { sapViewSurfaceId } from "@sap-ade/ui/views";
 
 import { rightPanelHostRef, useRightPanelStore, type RightPanelSurface } from "../rightPanelStore";
 

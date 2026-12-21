@@ -1,10 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
-import {
-  normalizeSapEnvironmentTone,
-  type SapEnvironmentTone,
-  type SapSidebarBindingSummary,
-  type SapSidebarTransportSummary,
-} from "@sap-ade/ui";
+import { normalizeSapEnvironmentTone } from "@sap-ade/ui/models";
+import type {
+  SapEnvironmentTone,
+  SapSidebarBindingSummary,
+  SapSidebarTransportSummary,
+} from "@sap-ade/ui/types";
 import { AlertTriangleIcon, PackageIcon } from "lucide-react";
 
 import { formatSapRoute } from "./sapBindingsStore";

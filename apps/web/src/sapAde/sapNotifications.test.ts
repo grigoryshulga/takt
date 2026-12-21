@@ -1,7 +1,8 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Isolates SAP notification presenter and WS Zero Human Proxying without booting host toast/settings/audio subsystems.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useSapBugReportStore, useSapStore } from "@sap-ade/ui";
+import { useSapBugReportStore } from "@sap-ade/ui/bug-report-store";
+import { useSapStore } from "@sap-ade/ui/store";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";

@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { selectActiveJobForPr, selectSapPrByNumber, useSapStore } from "@sap-ade/ui";
+import { selectActiveJobForPr, selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
 import { describe, expect, it } from "vite-plus/test";
 import { isSapMarkdownHref, parseSapUri } from "./sapLinks";
 import { getSapMcpAppMetadata, isSapPrCardMcpApp, SAP_PR_CARD_RESOURCE_URI } from "./sapMcpApps";

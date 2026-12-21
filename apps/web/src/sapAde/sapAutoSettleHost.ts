@@ -1,7 +1,6 @@
 import {
   createAutoSettleCoordinator,
   evaluateAutoSettleForGroup,
-  useSapStore,
   type AutoSettleCoordinator,
   type AutoSettleDecision,
   type AutoSettleStmsStage,
@@ -10,7 +9,8 @@ import {
   type AutoSettleUndoRecord,
   type AutoSettleUndoResult,
   type SapAutoSettleAction,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/auto-settle";
+import { useSapStore } from "@sap-ade/ui/store";
 
 const sharedAutoSettleCoordinator: AutoSettleCoordinator = createAutoSettleCoordinator();
 

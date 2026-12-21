@@ -50,6 +50,8 @@ NodeTest.describe("classifyChangedPaths", () => {
     NodeAssert.deepEqual(plan.typecheckPackages, []);
     NodeAssert.deepEqual(plan.unitTestPackages, []);
     NodeAssert.equal(plan.runSeamTests, false);
+    NodeAssert.deepEqual(plan.seamTestFiles, []);
+    NodeAssert.equal(plan.runWebUnitTests, false);
     NodeAssert.equal(plan.runBrowserTests, false);
     NodeAssert.deepEqual(plan.knipWorkspaces, []);
   });
@@ -64,12 +66,49 @@ NodeTest.describe("classifyChangedPaths", () => {
     NodeAssert.deepEqual(plan.typecheckPackages, ["@sap-ade/t3-adapter", "@sap-ade/ui"]);
     NodeAssert.deepEqual(plan.unitTestPackages, ["@sap-ade/t3-adapter", "@sap-ade/ui"]);
     NodeAssert.equal(plan.runSeamTests, true);
+    NodeAssert.equal(plan.runWebUnitTests, true);
     NodeAssert.deepEqual(plan.knipWorkspaces, ["packages/sap-ade-t3-adapter"]);
   });
+
+  NodeTest.it(
+    "maps issue tracker, source control, desktop, and web changes to their SAP tests",
+    () => {
+      const issuePlan = classifyChangedPaths([
+        "packages/issue-tracker-sap-transport/src/server/driver.ts",
+      ]);
+      NodeAssert.equal(issuePlan.runSeamTests, true);
+      NodeAssert.deepEqual(issuePlan.seamTestFiles, [
+        "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
+        "packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts",
+      ]);
+      NodeAssert.equal(issuePlan.runWebUnitTests, false);
+
+      const scPlan = classifyChangedPaths(["packages/source-control-sap/src/server/driver.ts"]);
+      NodeAssert.equal(scPlan.runSeamTests, true);
+      NodeAssert.deepEqual(scPlan.seamTestFiles, [
+        "apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts",
+        "apps/server/src/sourceControl/sapSourceControlRegistration.test.ts",
+        "packages/source-control-sap/src/server/SapPullRequestProvider.test.ts",
+      ]);
+
+      const desktopPlan = classifyChangedPaths(["apps/desktop/src/updates/DesktopUpdates.ts"]);
+      NodeAssert.equal(desktopPlan.runSeamTests, true);
+      NodeAssert.deepEqual(desktopPlan.seamTestFiles, [
+        "apps/desktop/src/updates/DesktopUpdates.sapAde.test.ts",
+      ]);
+
+      const webPlan = classifyChangedPaths([
+        "apps/web/src/components/issue/sapTransportIssueUrl.ts",
+      ]);
+      NodeAssert.equal(webPlan.runSeamTests, false);
+      NodeAssert.equal(webPlan.runWebUnitTests, true);
+    },
+  );
 
   NodeTest.it("selects @sap-ade/ui unit tests and apps/web browser tests in --ui mode", () => {
     const plan = classifyChangedPaths([], { mode: "ui", runUi: true });
     NodeAssert.deepEqual(plan.unitTestPackages, ["@sap-ade/ui"]);
+    NodeAssert.equal(plan.runWebUnitTests, false);
     NodeAssert.equal(plan.runBrowserTests, true);
     NodeAssert.equal(plan.runScriptTests, false);
     NodeAssert.deepEqual(plan.knipWorkspaces, []);
@@ -79,6 +118,8 @@ NodeTest.describe("classifyChangedPaths", () => {
     const plan = classifyChangedPaths([], { mode: "full", runUi: false });
     NodeAssert.equal(plan.runScriptTests, true);
     NodeAssert.equal(plan.runSeamTests, true);
+    NodeAssert.equal(plan.seamTestFiles.length, 9);
+    NodeAssert.equal(plan.runWebUnitTests, true);
     NodeAssert.equal(plan.runBrowserTests, false);
     NodeAssert.equal(plan.typecheckPackages.length, 3);
     NodeAssert.equal(plan.unitTestPackages.length, 3);

@@ -1,4 +1,5 @@
-import { createAutoSettleCoordinator, useSapStore } from "@sap-ade/ui";
+import { createAutoSettleCoordinator } from "@sap-ade/ui/auto-settle";
+import { useSapStore } from "@sap-ade/ui/store";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { handleSapStmsAutoSettleEvent, undoSapAutoSettle } from "./sapAutoSettleHost";
 

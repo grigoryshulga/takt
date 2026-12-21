@@ -1,11 +1,11 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import {
-  normalizeSapEnvironmentTone,
-  useSapStore,
-  type SapEnvironmentTone,
-  type SapSidebarBindingSummary,
-  type SapSidebarTransportSummary,
-} from "@sap-ade/ui";
+import { normalizeSapEnvironmentTone } from "@sap-ade/ui/models";
+import { useSapStore } from "@sap-ade/ui/store";
+import type {
+  SapEnvironmentTone,
+  SapSidebarBindingSummary,
+  SapSidebarTransportSummary,
+} from "@sap-ade/ui/types";
 import { AlertTriangleIcon, LockIcon } from "lucide-react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";

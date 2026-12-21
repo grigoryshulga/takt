@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { useSapStore, type SapApiClient, type SapConnectionConfig } from "@sap-ade/ui";
+import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { useSapStore } from "@sap-ade/ui/store";
 import type { Nodes } from "hast";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

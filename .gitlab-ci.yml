@@ -321,7 +321,7 @@ sap-ade:gates:
 
 # SAP ADE typecheck, package tests, seam tests, lint, format, and scoped knip.
 # Runs in parallel with sap-ade:gates (needs: []). Excludes @t3tools/web (~550 MB),
-# apps/mobile, apps/desktop, apps/marketing, apps/docs, infra/*, evals, and postinstalls.
+# apps/mobile, apps/marketing, apps/docs, infra/*, evals, and postinstalls.
 sap-ade:test:
   extends: .pnpm-setup
   stage: test
@@ -343,11 +343,30 @@ sap-ade:test:
       variables:
         S3_CACHE_POLICY: "pull-push"
     - if: $CI_COMMIT_BRANCH == "main"
-    - changes:
+      changes:
         - apps/server/**/*
+        - apps/desktop/**/*
         - packages/sap-ade-core/**/*
         - packages/sap-ade-t3-adapter/**/*
         - packages/sap-ade-ui/**/*
+        - packages/issue-tracker-sap-transport/**/*
+        - packages/source-control-sap/**/*
+        - packages/shared/**/*
+        - packages/contracts/**/*
+        - packages/client-runtime/**/*
+        - scripts/sap-ade/**/*
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .gitlab-ci.yml
+    - changes:
+        - apps/server/**/*
+        - apps/desktop/**/*
+        - packages/sap-ade-core/**/*
+        - packages/sap-ade-t3-adapter/**/*
+        - packages/sap-ade-ui/**/*
+        - packages/issue-tracker-sap-transport/**/*
+        - packages/source-control-sap/**/*
         - packages/shared/**/*
         - packages/contracts/**/*
         - packages/client-runtime/**/*
@@ -357,19 +376,22 @@ sap-ade:test:
         - pnpm-workspace.yaml
         - .gitlab-ci.yml
   variables:
-    CI_CACHE_SCOPE: "test-v4"
-    CI_CACHE_BUNDLE_NAME: "sap-ade-test"
-    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v4/pnpm-store"
-    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v4/pnpm-meta"
+    CI_CACHE_SCOPE: "test-v5"
+    CI_CACHE_BUNDLE_NAME: "sap-ade-test-v5"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v5/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v5/pnpm-meta"
   script:
-    - rm -rf "${CI_PROJECT_DIR}/.ci-cache/test" "${CI_PROJECT_DIR}/.ci-cache/test-v3"
+    - rm -rf "${CI_PROJECT_DIR}/.ci-cache/test" "${CI_PROJECT_DIR}/.ci-cache/test-v3" "${CI_PROJECT_DIR}/.ci-cache/test-v4"
     - |
       if [ "$NODE_MODULES_HIT" != "true" ]; then
         pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
           --filter @t3tools/monorepo \
           --filter t3... \
           --filter '!@t3tools/web' \
+          --filter @t3tools/desktop... \
           --filter @t3tools/shared... \
+          --filter @t3tools/issue-tracker-sap-transport... \
+          --filter @t3tools/source-control-sap... \
           --filter @sap-ade/core... \
           --filter @sap-ade/t3-adapter... \
           --filter @sap-ade/ui... \
@@ -386,6 +408,9 @@ sap-ade:test:
       run_adapter=0
       run_ui=0
       run_server_seam=0
+      run_issue_tracker=0
+      run_source_control=0
+      run_desktop=0
       run_docs_fmt=0
       changed_arg=""
       base_sha="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
@@ -405,8 +430,11 @@ sap-ade:test:
           fi
           printf '%s\n' "$changed_files" | grep -q '^packages/sap-ade-ui/' && run_ui=1 || true
           printf '%s\n' "$changed_files" | grep -q '^apps/server/' && run_server_seam=1 || true
+          printf '%s\n' "$changed_files" | grep -q '^packages/issue-tracker-sap-transport/' && run_issue_tracker=1 || true
+          printf '%s\n' "$changed_files" | grep -q '^packages/source-control-sap/' && run_source_control=1 || true
+          printf '%s\n' "$changed_files" | grep -q '^apps/desktop/' && run_desktop=1 || true
           printf '%s\n' "$changed_files" | grep -q '^docs/sap-ade/' && run_docs_fmt=1 || true
-          echo "Scoping sap-ade:test against ${base_sha} (core=${run_core} adapter=${run_adapter} ui=${run_ui} server=${run_server_seam} docs=${run_docs_fmt})"
+          echo "Scoping sap-ade:test against ${base_sha} (core=${run_core} adapter=${run_adapter} ui=${run_ui} server=${run_server_seam} issue_tracker=${run_issue_tracker} source_control=${run_source_control} desktop=${run_desktop} docs=${run_docs_fmt})"
         fi
       fi
       if [ "$run_full" -eq 1 ]; then
@@ -414,6 +442,9 @@ sap-ade:test:
         run_adapter=1
         run_ui=1
         run_server_seam=1
+        run_issue_tracker=1
+        run_source_control=1
+        run_desktop=1
         run_docs_fmt=1
       fi
       typecheck_filters=""
@@ -477,8 +508,28 @@ sap-ade:test:
         wait "$pid"
       done
       pids=""
+      seam_tests=""
       if [ "$run_full" -eq 1 ] || [ "$run_server_seam" -eq 1 ] || [ "$run_core" -eq 1 ] || [ "$run_adapter" -eq 1 ]; then
-        vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts &
+        seam_tests="$seam_tests apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts apps/server/src/issue/IssueService.sapCoexistence.test.ts apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts apps/server/src/sourceControl/sapSourceControlRegistration.test.ts"
+      fi
+      if [ "$run_issue_tracker" -eq 1 ]; then
+        seam_tests="$seam_tests packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts"
+        if [ "$run_full" -ne 1 ] && [ "$run_server_seam" -ne 1 ] && [ "$run_core" -ne 1 ] && [ "$run_adapter" -ne 1 ]; then
+          seam_tests="$seam_tests apps/server/src/issue/IssueService.sapCoexistence.test.ts"
+        fi
+      fi
+      if [ "$run_source_control" -eq 1 ]; then
+        seam_tests="$seam_tests packages/source-control-sap/src/server/SapPullRequestProvider.test.ts"
+        if [ "$run_full" -ne 1 ] && [ "$run_server_seam" -ne 1 ] && [ "$run_core" -ne 1 ] && [ "$run_adapter" -ne 1 ]; then
+          seam_tests="$seam_tests apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts apps/server/src/sourceControl/sapSourceControlRegistration.test.ts"
+        fi
+      fi
+      if [ "$run_desktop" -eq 1 ]; then
+        seam_tests="$seam_tests apps/desktop/src/updates/DesktopUpdates.sapAde.test.ts"
+      fi
+      if [ -n "$seam_tests" ]; then
+        # shellcheck disable=SC2086
+        vp test run $seam_tests &
         pids="$pids $!"
       fi
       if [ -n "$knip_workspaces" ]; then
@@ -488,7 +539,7 @@ sap-ade:test:
           --include files,dependencies \
           --no-config-hints \
           --cache \
-          --cache-location .ci-cache/test-v4/knip \
+          --cache-location .ci-cache/test-v5/knip \
           $knip_workspaces &
         pids="$pids $!"
       fi
@@ -532,13 +583,16 @@ sap-ade:test:
         fi
       fi
 
-# Web SAP ADE unit + Chromium browser tests (`apps/web/src/sapAde/*.test.*`).
+# Web SAP ADE unit + Chromium browser tests (`apps/web/src/sapAde/*.test.*` and coexistence unit tests).
 # Runs in parallel with sap-ade:test (needs: []) so sap-ade:test stays lightweight.
 sap-ade:web-test:
   extends: .pnpm-setup
   image: $E2E_IMAGE
   stage: test
   needs: []
+  # Skip S3 cache restore/save (~90-120s overhead per job);
+  # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
+  cache: []
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
@@ -555,7 +609,7 @@ sap-ade:web-test:
     - if: $CI_COMMIT_BRANCH == "main"
       changes:
         - apps/web/**/*
-        - packages/sap-ade-*/**/*
+        - packages/sap-ade-ui/**/*
         - packages/contracts/**/*
         - packages/shared/**/*
         - packages/client-runtime/**/*
@@ -565,7 +619,7 @@ sap-ade:web-test:
         - .gitlab-ci.yml
     - changes:
         - apps/web/**/*
-        - packages/sap-ade-*/**/*
+        - packages/sap-ade-ui/**/*
         - packages/contracts/**/*
         - packages/shared/**/*
         - packages/client-runtime/**/*
@@ -600,16 +654,7 @@ sap-ade:web-test:
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
     - |
-      if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
-        apps/web/node_modules/.bin/playwright install-deps chromium
-      fi
-    - |
-      if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
-        apps/web/node_modules/.bin/playwright install --only-shell chromium
-      else
-        echo "Playwright chromium_headless_shell hit in cache — skipping install"
-      fi
-    - |
+      run_browser=1
       web_changed_args=""
       base_sha="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
       if [ "${CI_PIPELINE_SOURCE:-}" = "merge_request_event" ] \
@@ -617,18 +662,37 @@ sap-ade:web-test:
          && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
          && git merge-base "$base_sha" HEAD >/dev/null 2>&1; then
         changed_files="$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null || true)"
-        if [ -n "$changed_files" ] \
-           && ! printf '%s\n' "$changed_files" | grep -qE '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.gitlab-ci\.yml$|apps/web/vite\.config\.|apps/web/vitest|packages/contracts/|packages/shared/|packages/client-runtime/|packages/sap-ade-[^/]+/)'; then
-          web_changed_args="--changed ${base_sha} --passWithNoTests"
-          echo "Scoping sap-ade:web-test to changes against ${base_sha}"
+        if [ -n "$changed_files" ]; then
+          if ! printf '%s\n' "$changed_files" | grep -qE '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.gitlab-ci\.yml$|apps/web/vite\.config\.|apps/web/vitest|packages/contracts/|packages/shared/|packages/client-runtime/|packages/sap-ade-ui/)'; then
+            web_changed_args="--changed ${base_sha} --passWithNoTests"
+            echo "Scoping sap-ade:web-test to changes against ${base_sha}"
+            if ! printf '%s\n' "$changed_files" | grep -qE '(\.browser\.test\.|^apps/web/src/sapAde/.*\.tsx$)'; then
+              run_browser=0
+              echo "Skipping Playwright Chromium install and --project browser (no UI/browser test changes)"
+            fi
+          fi
+        fi
+      fi
+      if [ "$run_browser" -eq 1 ]; then
+        if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
+          apps/web/node_modules/.bin/playwright install-deps chromium
+        fi
+        if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
+          apps/web/node_modules/.bin/playwright install --only-shell chromium
+        else
+          echo "Playwright chromium_headless_shell hit in cache — skipping install"
         fi
       fi
       # shellcheck disable=SC2086
-      pnpm --filter @t3tools/web exec vp test run --project unit $web_changed_args src/sapAde
-      # shellcheck disable=SC2086
-      pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde
+      pnpm --filter @t3tools/web exec vp test run --project unit --no-isolate $web_changed_args src/sapAde src/components/desktopUpdate.sapAde.test.ts src/components/issue/sapTransportIssueUrl.test.ts
+      if [ "$run_browser" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde
+      fi
     - |
-      if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+      if [ -d "$pnpm_config_store_dir" ] \
+         && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ] \
+         && find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
         if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
           mkdir -p "${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/ms-playwright"
           part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"

@@ -1,14 +1,9 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- isolates post-publish ATC PR actions without booting host toast/router subsystems.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import {
-  selectSapPrByNumber,
-  useSapStore,
-  type SapApiClient,
-  type SapConnectionConfig,
-  type SapPostAtcResult,
-  type SapPullRequest,
-} from "@sap-ade/ui";
+import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
+import type { SapPostAtcResult, SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({

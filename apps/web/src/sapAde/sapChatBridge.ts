@@ -12,13 +12,13 @@ import {
   formatSapAgentActionMessage,
   resolveSapActionRoute,
   summarizeSapActionForContext,
-  useSapStore,
   type SapAgentActionEvent,
   type SapAgentDeliveryMode,
   type SapAgentDispatchResult,
   type SapAgentEventDeduplicator,
   type SapUiModelContext,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/agent-bridge";
+import { useSapStore } from "@sap-ade/ui/store";
 
 import { toastManager } from "../components/ui/toast";
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";

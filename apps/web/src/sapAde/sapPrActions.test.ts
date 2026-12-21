@@ -1,15 +1,9 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Isolates SAP PR action helpers, link interception, and Zero Human Proxying without booting host toast/router/connection subsystems.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import {
-  selectActiveJobForPr,
-  selectSapPrByNumber,
-  useSapStore,
-  type SapApiClient,
-  type SapBackgroundJob,
-  type SapConnectionConfig,
-  type SapPullRequest,
-} from "@sap-ade/ui";
+import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
+import type { SapBackgroundJob, SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { selectActiveJobForPr, selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useComposerDraftStore } from "../composerDraftStore";

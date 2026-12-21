@@ -36,6 +36,43 @@ const SAP_ADE_PACKAGES = [
   { name: "@sap-ade/ui", dir: "packages/sap-ade-ui" },
 ];
 
+const SERVER_SEAM_TESTS = [
+  "apps/server/src/sapAde.seam.test.ts",
+  "packages/shared/src/FeatureFlags.test.ts",
+  "apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts",
+  "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
+  "apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts",
+  "apps/server/src/sourceControl/sapSourceControlRegistration.test.ts",
+];
+
+const ISSUE_TRACKER_SAP_TESTS = [
+  "packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts",
+  "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
+];
+
+const SOURCE_CONTROL_SAP_TESTS = [
+  "packages/source-control-sap/src/server/SapPullRequestProvider.test.ts",
+  "apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts",
+  "apps/server/src/sourceControl/sapSourceControlRegistration.test.ts",
+];
+
+const DESKTOP_SAP_TESTS = ["apps/desktop/src/updates/DesktopUpdates.sapAde.test.ts"];
+
+const FULL_SEAM_TESTS = [
+  ...new Set([
+    ...SERVER_SEAM_TESTS,
+    ...ISSUE_TRACKER_SAP_TESTS,
+    ...SOURCE_CONTROL_SAP_TESTS,
+    ...DESKTOP_SAP_TESTS,
+  ]),
+];
+
+const WEB_UNIT_SAP_TARGETS = [
+  "src/sapAde",
+  "src/components/desktopUpdate.sapAde.test.ts",
+  "src/components/issue/sapTransportIssueUrl.test.ts",
+];
+
 const LINTABLE_EXT_RE = /\.(?:[cm]?[jt]sx?)$/;
 const KNIP_EXT_RE = /\.(?:tsx?|json)$/;
 const FLAT_UI_BORDER_RE = /\bborder-l-(?:[234]\b|\[[234](?:px)?\])/;
@@ -104,6 +141,8 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
       typecheckPackages: SAP_ADE_PACKAGES.map((pkg) => pkg.name),
       unitTestPackages: SAP_ADE_PACKAGES.map((pkg) => pkg.name),
       runSeamTests: true,
+      seamTestFiles: [...FULL_SEAM_TESTS],
+      runWebUnitTests: true,
       runBrowserTests: runUi,
       knipWorkspaces: SAP_ADE_PACKAGES.map((pkg) => pkg.dir),
     };
@@ -117,6 +156,8 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
       typecheckPackages: [],
       unitTestPackages: ["@sap-ade/ui"],
       runSeamTests: false,
+      seamTestFiles: [],
+      runWebUnitTests: false,
       runBrowserTests: true,
       knipWorkspaces: [],
     };
@@ -147,12 +188,31 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
     unitTestPackageSet.has(name),
   );
 
-  const runSeamTests = paths.some(
-    (p) =>
-      p.startsWith("apps/server/") ||
-      p.startsWith("packages/shared/") ||
-      p.startsWith("packages/sap-ade-core/") ||
-      p.startsWith("packages/sap-ade-t3-adapter/"),
+  const seamTestFileSet = new Set();
+  if (
+    paths.some(
+      (p) =>
+        p.startsWith("apps/server/") ||
+        p.startsWith("packages/shared/") ||
+        p.startsWith("packages/sap-ade-core/") ||
+        p.startsWith("packages/sap-ade-t3-adapter/"),
+    )
+  ) {
+    for (const file of SERVER_SEAM_TESTS) seamTestFileSet.add(file);
+  }
+  if (paths.some((p) => p.startsWith("packages/issue-tracker-sap-transport/"))) {
+    for (const file of ISSUE_TRACKER_SAP_TESTS) seamTestFileSet.add(file);
+  }
+  if (paths.some((p) => p.startsWith("packages/source-control-sap/"))) {
+    for (const file of SOURCE_CONTROL_SAP_TESTS) seamTestFileSet.add(file);
+  }
+  if (paths.some((p) => p.startsWith("apps/desktop/"))) {
+    for (const file of DESKTOP_SAP_TESTS) seamTestFileSet.add(file);
+  }
+  const seamTestFiles = FULL_SEAM_TESTS.filter((file) => seamTestFileSet.has(file));
+  const runSeamTests = seamTestFiles.length > 0;
+  const runWebUnitTests = paths.some(
+    (p) => p.startsWith("apps/web/") || p.startsWith("packages/sap-ade-ui/"),
   );
 
   const knipWorkspaces = SAP_ADE_PACKAGES.filter((pkg) =>
@@ -166,6 +226,8 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
     typecheckPackages,
     unitTestPackages,
     runSeamTests,
+    seamTestFiles,
+    runWebUnitTests,
     runBrowserTests: runUi,
     knipWorkspaces,
   };
@@ -650,16 +712,18 @@ function main() {
             ],
           });
         }
-        if (plan.runSeamTests) {
+        if (plan.seamTestFiles.length > 0) {
           commands.push({
             cwd: REPO_ROOT,
             cmd: "vp",
-            args: [
-              "test",
-              "run",
-              "apps/server/src/sapAde.seam.test.ts",
-              "packages/shared/src/FeatureFlags.test.ts",
-            ],
+            args: ["test", "run", ...plan.seamTestFiles],
+          });
+        }
+        if (plan.runWebUnitTests) {
+          commands.push({
+            cwd: NodePath.join(REPO_ROOT, "apps", "web"),
+            cmd: "vp",
+            args: ["test", "run", "--project", "unit", "--no-isolate", ...WEB_UNIT_SAP_TARGETS],
           });
         }
         if (plan.runBrowserTests) {

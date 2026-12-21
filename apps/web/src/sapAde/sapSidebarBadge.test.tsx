@@ -1,9 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import {
-  type SapBindingsSummaryMap,
-  type SapConnectionConfig,
-  type SapSidebarBindingSummary,
-} from "@sap-ade/ui";
+import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
+import type { SapBindingsSummaryMap, SapSidebarBindingSummary } from "@sap-ade/ui/types";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
