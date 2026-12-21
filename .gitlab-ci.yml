@@ -843,17 +843,8 @@ sap-ade:e2e:
       - stuck_or_timeout_failure
   parallel:
     matrix:
-      - E2E_SHARD: "pr-lifecycle"
-        E2E_SPECS: "scenarios/sap-ade-pr-lifecycle.e2e.ts"
-        E2E_WORKERS: "1"
-      - E2E_SHARD: "pr-stack-style"
-        E2E_SPECS: "scenarios/sap-ade-pr-stack-recovery.e2e.ts scenarios/sap-ade-pr-writing-style.e2e.ts"
-        E2E_WORKERS: "1"
-      - E2E_SHARD: "repository-diff"
-        E2E_SPECS: "scenarios/sap-ade-repository-diff.e2e.ts"
-        E2E_WORKERS: "1"
-      - E2E_SHARD: "views-workbench"
-        E2E_SPECS: "scenarios/sap-ade-views-hydration.e2e.ts scenarios/sap-ade-workbench.e2e.ts"
+      - E2E_SHARD: "smoke"
+        E2E_SPECS: "scenarios/sap-ade-smoke.e2e.ts scenarios/sap-ade-pr-smoke.e2e.ts"
         E2E_WORKERS: "1"
   rules:
     # Tag commits are already validated on main; primary E2E runs in GitHub Actions
@@ -977,17 +968,17 @@ sap-ade:e2e:
     - git config --global user.name "SAP ADE CI"
     - git config --global user.email "sap-ade-ci@example.invalid"
     - |
-      if [ "${E2E_SHARD}" = "pr-lifecycle" ]; then
+      if [ "${E2E_SHARD}" = "smoke" ]; then
         vp fmt --check scripts/scenarios/sap-ade-*.ts
       fi
     - pnpm run sap-ade:e2e -- --workers "${E2E_WORKERS}" --assertion-timeout 30000 --trace retain-on-failure ${E2E_SPECS}
     - |
-      if [ "${E2E_SHARD}" = "pr-lifecycle" ] && [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+      if [ "${E2E_SHARD}" = "smoke" ] && [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
           pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
       fi
     - |
-      if [ "${E2E_SHARD}" = "pr-lifecycle" ] \
+      if [ "${E2E_SHARD}" = "smoke" ] \
          && [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ] \
          && [ -n "${PLAYWRIGHT_VERSION:-}" ] \
          && find "${CI_PROJECT_DIR}/.ci-cache/ms-playwright/${PLAYWRIGHT_VERSION}" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit 2>/dev/null | grep -q .; then
