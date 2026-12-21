@@ -25,7 +25,7 @@ import {
   type SettingsProfile,
 } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
-import type { SapSettingsSnapshot } from "../core/sapRpcTypes";
+import type { SapSettingsSnapshot, SapSettingsTestRequest } from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
@@ -124,7 +124,68 @@ interface ContourDraft {
   readonly capabilities: SapEnvCapabilities;
 }
 
-function createContourDraft(
+export interface ContourTestState {
+  readonly busy: boolean;
+  readonly ok: boolean;
+  readonly error: string | null;
+}
+
+export function buildContourTestRequest(params: {
+  readonly profile: SettingsProfile;
+  readonly env: SapEnvironment;
+  readonly draft: ContourDraft;
+  readonly initial: ContourDraft;
+  readonly hasStoredSecret: boolean;
+}): SapSettingsTestRequest {
+  const { profile, env, draft, initial, hasStoredSecret } = params;
+  const sendCredentials =
+    shouldSendStoredCredentials(draft, initial, hasStoredSecret) && draft.password.length > 0;
+  return {
+    profileId: profile.id,
+    env,
+    environment: {
+      env,
+      system: draft.system.trim() || env,
+      client: draft.client.trim(),
+      baseUrl: draft.baseUrl.trim(),
+      ...(draft.credentialMode === "files"
+        ? {
+            userFile: draft.userFile.trim(),
+            passwordFile: draft.passwordFile.trim(),
+          }
+        : sendCredentials
+          ? {
+              credentials: {
+                user: draft.user.trim(),
+                password: draft.password,
+              },
+            }
+          : {}),
+    },
+  };
+}
+
+export async function runContourSettingsTest(
+  client: SapApiClient,
+  request: SapSettingsTestRequest,
+  baseUrl: string,
+): Promise<ContourTestState> {
+  try {
+    const result = await client.request("sap.settingsTest", request, { timeoutMs: 45_000 });
+    if (result.connected) {
+      return { busy: false, ok: true, error: null };
+    }
+    return { busy: false, ok: false, error: `Ошибка подключения к ${baseUrl}` };
+  } catch (failure) {
+    return {
+      busy: false,
+      ok: false,
+      error: messageOf(failure, `Таймаут подключения к ${baseUrl}`),
+    };
+  }
+}
+
+export function createContourDraft(
   profile: SettingsProfile,
   env: SapEnvironment,
   existing: PublicLandscapeEnvironment | null,
@@ -900,14 +961,7 @@ export function SapProfileDetailScreen({
   const [fieldErrorsByEnv, setFieldErrorsByEnv] = useState<
     Partial<Record<SapEnvironment, ContourFieldErrors>>
   >({});
-  const [testState, setTestState] = useState<
-    Partial<
-      Record<
-        SapEnvironment,
-        { readonly busy: boolean; readonly ok: boolean; readonly error: string | null }
-      >
-    >
-  >({});
+  const [testState, setTestState] = useState<Partial<Record<SapEnvironment, ContourTestState>>>({});
   const [savingContour, setSavingContour] = useState<SapEnvironment | null>(null);
 
   if (!profile) {
@@ -973,58 +1027,24 @@ export function SapProfileDetailScreen({
       setExpandedEnvs((current) => ({ ...current, [env]: true }));
       return;
     }
-    const sendCredentials =
-      shouldSendStoredCredentials(draft, initial, hasStoredSecret) && draft.password.length > 0;
+    const request = buildContourTestRequest({
+      profile,
+      env,
+      draft,
+      initial,
+      hasStoredSecret,
+    });
     setTestState((current) => ({
       ...current,
       [env]: { busy: true, ok: false, error: null },
     }));
-    const profilePayload: Record<string, unknown> = {
-      label: `${profile.label} ${formatEnvLabel(env)}`,
-      system: draft.system.trim() || env,
-      client: draft.client.trim(),
-      baseUrl: draft.baseUrl.trim(),
-      ...(draft.credentialMode === "files"
-        ? {
-            userFile: draft.userFile.trim(),
-            passwordFile: draft.passwordFile.trim(),
-          }
-        : sendCredentials
-          ? {
-              credentials: {
-                user: draft.user.trim(),
-                password: draft.password,
-              },
-            }
-          : {}),
-    };
-    try {
-      const result = await client.request(
-        "sap.settingsTest",
-        { profile: profilePayload },
-        { timeoutMs: 45_000 },
-      );
-      if (result.connected) {
-        setTestState((current) => ({
-          ...current,
-          [env]: { busy: false, ok: true, error: null },
-        }));
-        onFeedback(`Подключение ${formatEnvLabel(env)} подтверждено.`);
-      } else {
-        setTestState((current) => ({
-          ...current,
-          [env]: { busy: false, ok: false, error: `Ошибка подключения к ${draft.baseUrl}` },
-        }));
-      }
-    } catch (failure) {
-      setTestState((current) => ({
-        ...current,
-        [env]: {
-          busy: false,
-          ok: false,
-          error: messageOf(failure, `Таймаут подключения к ${draft.baseUrl}`),
-        },
-      }));
+    const outcome = await runContourSettingsTest(client, request, draft.baseUrl);
+    setTestState((current) => ({
+      ...current,
+      [env]: outcome,
+    }));
+    if (outcome.ok) {
+      onFeedback(`Подключение ${formatEnvLabel(env)} подтверждено.`);
     }
   };
 

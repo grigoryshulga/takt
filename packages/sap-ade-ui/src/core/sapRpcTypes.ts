@@ -453,6 +453,17 @@ export interface SapSettingsCatalogResult {
   readonly systems: readonly SettingsSystem[];
 }
 
+export interface SapSettingsTestEnvironmentInput extends SapSettingsEnvironmentInput {
+  readonly env?: SapEnvironment | undefined;
+}
+
+export interface SapSettingsTestRequest {
+  readonly profile?: Readonly<Record<string, unknown>> | undefined;
+  readonly profileId?: string | undefined;
+  readonly env?: SapEnvironment | undefined;
+  readonly environment?: SapSettingsTestEnvironmentInput | undefined;
+}
+
 export interface SapSettingsTestResult {
   readonly connected: boolean;
 }
@@ -2821,7 +2832,7 @@ export interface SapRpcMethodMap {
     readonly output: BranchCatalog;
   };
   readonly "sap.settingsTest": {
-    readonly input: { readonly profile: Readonly<Record<string, unknown>> };
+    readonly input: SapSettingsTestRequest;
     readonly output: SapSettingsTestResult;
   };
   readonly "sap.settingsSaveProfile": {
