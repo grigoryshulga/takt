@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { useSapStore, type SapBackgroundJob, type SapPullRequest } from "@sap-ade/ui";
 import { AsyncResult, Atom } from "effect/reactivity";
+import * as Exit from "effect/Exit";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -24,6 +25,7 @@ const harness = vi.hoisted(() => ({
   hydrateDetail: vi.fn(),
   hydrateWorkspace: vi.fn(),
   invalidateNative: vi.fn(),
+  submitReview: vi.fn(),
 }));
 
 vi.mock(import("./sapPrActions"), () => ({
@@ -72,7 +74,7 @@ vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => vi.fn().mockResolvedValue({ _tag: "Success", value: undefined })) as never,
+  useAtomCommand: (() => harness.submitReview) as never,
 }));
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
@@ -100,13 +102,21 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
   };
 });
 
+import { PullRequestComposer } from "~/components/pullRequest/PullRequestComposer";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestRow } from "~/components/pullRequest/PullRequestRow";
+import {
+  pullRequestReviewKey,
+  usePullRequestReviewStore,
+} from "~/components/pullRequest/pullRequestReviewStore";
+import { toastManager } from "~/components/ui/toast";
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import {
+  buildSapPrReviewToast,
   isSapPrStaleSource,
   renderSapThreadPrRow,
   resolveSapPrStaleBannerState,
+  revealDiscussions,
   SapPrStaleBanner,
 } from "./sapPrSlots";
 
@@ -254,7 +264,9 @@ function resetHarness(): void {
   harness.hydrateDetail.mockResolvedValue(null);
   harness.hydrateWorkspace.mockResolvedValue([]);
   harness.invalidateNative.mockResolvedValue(undefined);
+  harness.submitReview.mockResolvedValue({ _tag: "Success", value: undefined });
   useSapStore.setState({ sapPrByKey: {}, jobsById: {} });
+  usePullRequestReviewStore.setState({ drafts: {}, summaries: {} });
 }
 
 describe("sapPrSlots native UI seams", () => {
@@ -873,5 +885,372 @@ describe("sapPrSlots native UI seams", () => {
     await userEvent.click(resolveBtn);
     expect(onResolveInThread).toHaveBeenCalledTimes(1);
     expect(onSync).not.toHaveBeenCalled();
+  });
+
+  it("builds exact Russian review toast copy and plurals without middot or thread IDs (#166)", () => {
+    expect(
+      buildSapPrReviewToast({ verdict: "comment", hasOwnerThread: true, inlineCount: 1 }),
+    ).toEqual({
+      title: "Ревью отправлено",
+      description: "Создано 1 замечание, передано агенту в тред",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "comment", hasOwnerThread: true, inlineCount: 3 }),
+    ).toEqual({
+      title: "Ревью отправлено",
+      description: "Создано 3 замечания, переданы агенту в тред",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "comment", hasOwnerThread: true, inlineCount: 5 }),
+    ).toEqual({
+      title: "Ревью отправлено",
+      description: "Создано 5 замечаний, переданы агенту в тред",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "comment", hasOwnerThread: true, inlineCount: 0 }),
+    ).toEqual({
+      title: "Ревью отправлено",
+      description: "Комментарий передан агенту в тред",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "request-changes", hasOwnerThread: true, inlineCount: 2 }),
+    ).toEqual({
+      title: "Запрошены изменения",
+      description: "Создано 2 замечания, переданы агенту в тред",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "request-changes", hasOwnerThread: true, inlineCount: 0 }),
+    ).toEqual({
+      title: "Запрошены изменения",
+      description: "Комментарий передан агенту в тред",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "comment", hasOwnerThread: false, inlineCount: 3 }),
+    ).toEqual({
+      title: "Ревью сохранено в PR",
+      description: "Создано 3 замечания (связанный тред агента не найден)",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "request-changes", hasOwnerThread: false, inlineCount: 0 }),
+    ).toEqual({
+      title: "Запрошены изменения",
+      description: "Комментарий добавлен в PR",
+      showDiscussionsAction: true,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "approve", hasOwnerThread: true, inlineCount: 3 }),
+    ).toEqual({
+      title: "Ревью одобрено",
+      description: "Добавлено 3 замечания",
+      showDiscussionsAction: false,
+    });
+    expect(
+      buildSapPrReviewToast({ verdict: "approve", hasOwnerThread: true, inlineCount: 0 }),
+    ).toEqual({
+      title: "Ревью одобрено",
+      showDiscussionsAction: false,
+    });
+  });
+
+  it("shows passive SAP review hint without checkbox, emits outcome toast, preserves draft on failure, and keeps controls on one line at 390px (#166)", async () => {
+    resetHarness();
+    const toastSpy = vi.spyOn(toastManager, "add");
+    const toastCloseSpy = vi.spyOn(toastManager, "close");
+
+    const sapDetail = {
+      ...makeDetail({
+        capabilities: {
+          diff: true,
+          comment: true,
+          search: true,
+          actions: ["merge", "close"],
+          mergeMethods: ["merge"],
+          review: {
+            verdicts: ["comment", "approve", "request-changes"],
+            inlineComment: true,
+            reply: true,
+            resolve: true,
+          },
+          reviewers: { request: false, listCandidates: false },
+          edit: { changeRequest: true, comment: true },
+          stacks: false,
+          stackActions: false,
+          stackAutoMerge: false,
+        },
+        viewerPermissions: {
+          actions: ["merge", "close"],
+          comment: true,
+          resolve: true,
+          verdicts: ["comment", "approve", "request-changes"],
+          requestReviewers: false,
+        },
+      }),
+      comments: [],
+      commentCount: 0,
+      commentsTruncated: false,
+      reviewThreads: [],
+      commits: [],
+      reactions: [],
+    };
+    const reference: PullRequestRef = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 2,
+    };
+    const reviewKey = pullRequestReviewKey(reference);
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        ownerThreadId: "thr-secret-166",
+      }),
+    ]);
+    usePullRequestReviewStore.setState({
+      summaries: { [reviewKey]: "Проверить sy-subrc" },
+      drafts: {
+        [reviewKey]: [
+          {
+            id: "draft-1",
+            path: "src/zcl.clas.abap",
+            body: "Добавьте обработку пустой таблицы",
+            position: { kind: "added", newLine: 12 },
+          },
+        ],
+      },
+    });
+
+    const onRevealDiscussions = vi.fn();
+
+    try {
+      await using screen = await render(
+        <div className="relative h-[500px] w-[390px]">
+          <div className="absolute right-4 bottom-3">
+            <PullRequestComposer
+              actionPending={false}
+              detail={sapDetail}
+              environmentId={environmentId}
+              onCommentAction={vi.fn(async () => ({ commentPosted: true }))}
+              onCommented={vi.fn()}
+              onRevealDiscussions={onRevealDiscussions}
+              onReviewSubmitted={vi.fn()}
+              openReviewRequest={0}
+              reference={reference}
+              shownHeadSha="8f3a1c2"
+            />
+          </div>
+        </div>,
+      );
+
+      // Open the review popover
+      await userEvent.click(screen.getByRole("button", { name: /Review pull request/i }));
+
+      // Passive hint visible for comment when ownerThreadId exists, NO checkbox
+      await expect
+        .element(page.getByText("Замечания автоматически уйдут агенту в связанный тред."))
+        .toBeVisible();
+      expect(document.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(document.body.textContent).not.toContain("Отправить агенту на доработку");
+
+      // Verdict select and Submit button sit on a single horizontal line at 390px (Light & Dark)
+      const verdictBtn = page.getByRole("combobox", { name: /Review verdict|Вердикт/i });
+      const submitBtn = page.getByRole("button", { name: /Submit review|Отправить ревью/i });
+      await expect.element(verdictBtn).toBeVisible();
+      await expect.element(submitBtn).toBeVisible();
+      for (const dark of [false, true]) {
+        document.documentElement.classList.toggle("dark", dark);
+        const verdictRect = verdictBtn.element().getBoundingClientRect();
+        const submitRect = submitBtn.element().getBoundingClientRect();
+        expect(
+          Math.abs(
+            verdictRect.top + verdictRect.height / 2 - (submitRect.top + submitRect.height / 2),
+          ),
+        ).toBeLessThanOrEqual(4);
+      }
+      document.documentElement.classList.remove("dark");
+
+      // Switching to approve hides passive hint
+      await userEvent.click(verdictBtn);
+      await userEvent.click(page.getByRole("option", { name: /Approve|Одобрить/i }));
+      expect(document.querySelector('[data-slot="sap-pr-review-hint"]')).toBeNull();
+
+      // Switching to request-changes restores passive hint
+      await userEvent.click(verdictBtn);
+      await userEvent.click(
+        page.getByRole("option", { name: /Request changes|Запросить изменения/i }),
+      );
+      await expect
+        .element(page.getByText("Замечания автоматически уйдут агенту в связанный тред."))
+        .toBeVisible();
+
+      // Remove ownerThreadId -> passive hint updates accordingly
+      await act(async () => {
+        useSapStore.getState().hydratePrs([makeSapPr({ ownerThreadId: undefined })]);
+      });
+      await expect
+        .element(page.getByText("Ревью сохранится в PR. Связанного треда агента нет."))
+        .toBeVisible();
+
+      // Restore ownerThreadId and test failure preserves draft & inline comments
+      await act(async () => {
+        useSapStore.getState().hydratePrs([makeSapPr({ ownerThreadId: "thr-secret-166" })]);
+      });
+      harness.submitReview.mockResolvedValueOnce(
+        Exit.fail({ _tag: "PullRequestOperationError", message: "host refused" }),
+      );
+      await userEvent.click(submitBtn);
+      await vi.waitFor(() => {
+        expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+      });
+      expect(usePullRequestReviewStore.getState().summaries[reviewKey]).toBe("Проверить sy-subrc");
+      expect(usePullRequestReviewStore.getState().drafts[reviewKey]).toHaveLength(1);
+
+      // Success emits exact Russian toast with NO middot and NO thr-... thread id, plus action callback
+      toastSpy.mockClear();
+      await userEvent.click(submitBtn);
+      await vi.waitFor(() => {
+        expect(toastSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "success",
+            title: "Запрошены изменения",
+            description: "Создано 1 замечание, передано агенту в тред",
+            actionProps: expect.objectContaining({ children: "К обсуждениям" }),
+          }),
+        );
+      });
+      const callArg = toastSpy.mock.calls[0]?.[0] as {
+        title?: string;
+        description?: string;
+        actionProps?: { onClick?: () => void };
+      };
+      expect(`${callArg.title ?? ""} ${callArg.description ?? ""}`).not.toContain("·");
+      expect(`${callArg.title ?? ""} ${callArg.description ?? ""}`).not.toContain("thr-secret-166");
+      callArg.actionProps?.onClick?.();
+      expect(onRevealDiscussions).toHaveBeenCalledTimes(1);
+    } finally {
+      toastSpy.mockRestore();
+      toastCloseSpy.mockRestore();
+    }
+  });
+
+  it("hides SAP review hint for non-SAP Git PRs and scrolls to Comments section via revealDiscussions (#166)", async () => {
+    resetHarness();
+    const gitDetail = {
+      ...makeDetail({
+        provider: SourceControlProviderKind.make("github"),
+        repository: "owner/repo",
+        url: "https://github.com/owner/repo/pull/10",
+        number: 10,
+        capabilities: {
+          diff: true,
+          comment: true,
+          search: true,
+          actions: [],
+          mergeMethods: [],
+          review: {
+            verdicts: ["comment", "approve"],
+            inlineComment: true,
+            reply: true,
+            resolve: true,
+          },
+          reviewers: { request: false, listCandidates: false },
+          edit: { changeRequest: true, comment: true },
+          stacks: false,
+          stackActions: false,
+          stackAutoMerge: false,
+        },
+        viewerPermissions: {
+          actions: [],
+          comment: true,
+          resolve: true,
+          verdicts: ["comment", "approve"],
+          requestReviewers: false,
+        },
+      }),
+      comments: [],
+      commentCount: 0,
+      commentsTruncated: false,
+      reviewThreads: [],
+      commits: [],
+      reactions: [],
+    };
+    const reference: PullRequestRef = {
+      projectId,
+      host: "github.com",
+      repository: "owner/repo",
+      number: 10,
+    };
+
+    await using screen = await render(
+      <div className="relative h-[400px] w-[420px]">
+        <PullRequestComposer
+          actionPending={false}
+          detail={gitDetail}
+          environmentId={environmentId}
+          onCommentAction={vi.fn(async () => ({ commentPosted: true }))}
+          onCommented={vi.fn()}
+          onReviewSubmitted={vi.fn()}
+          openReviewRequest={0}
+          reference={reference}
+          shownHeadSha="abc1234"
+        />
+      </div>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /Comment on pull request/i }));
+    await userEvent.click(page.getByRole("button", { name: /^Review$/i }));
+    await expect
+      .element(page.getByRole("button", { name: /Submit review|Отправить ревью/i }))
+      .toBeVisible();
+    expect(document.querySelector('[data-slot="sap-pr-review-hint"]')).toBeNull();
+
+    // Verify revealDiscussions picks Comments (last unnamed section, even when description is in edit mode),
+    // expands a collapsed collapsible-trigger, and never clicks the Filter menu-trigger.
+    const scroller = document.createElement("div");
+    const descSection = document.createElement("section");
+    descSection.setAttribute("data-pull-request-summary-section", "");
+    const checksSection = document.createElement("section");
+    checksSection.setAttribute("data-pull-request-summary-section", "checks");
+    const commentsSection = document.createElement("section");
+    commentsSection.setAttribute("data-pull-request-summary-section", "");
+    const scrollIntoViewMock = vi.fn();
+    commentsSection.scrollIntoView = scrollIntoViewMock;
+    const expandTrigger = document.createElement("button");
+    expandTrigger.setAttribute("data-slot", "collapsible-trigger");
+    expandTrigger.setAttribute("aria-expanded", "false");
+    const filterMenuTrigger = document.createElement("button");
+    filterMenuTrigger.setAttribute("data-slot", "menu-trigger");
+    filterMenuTrigger.setAttribute("aria-expanded", "false");
+    const header = document.createElement("div");
+    header.append(expandTrigger, filterMenuTrigger);
+    commentsSection.append(header);
+    const clickSpy = vi.spyOn(expandTrigger, "click");
+    const filterClickSpy = vi.spyOn(filterMenuTrigger, "click");
+    scroller.append(descSection, checksSection, commentsSection);
+
+    const selectTab = vi.fn();
+    revealDiscussions(selectTab, () => scroller);
+    expect(selectTab).toHaveBeenCalledWith("summary");
+    await vi.waitFor(() => {
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(filterClickSpy).not.toHaveBeenCalled();
+
+    // When Comments is already expanded, Filter menu-trigger stays untouched.
+    expandTrigger.setAttribute("aria-expanded", "true");
+    clickSpy.mockClear();
+    scrollIntoViewMock.mockClear();
+    revealDiscussions(selectTab, () => scroller);
+    await vi.waitFor(() => {
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    });
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect(filterClickSpy).not.toHaveBeenCalled();
   });
 });

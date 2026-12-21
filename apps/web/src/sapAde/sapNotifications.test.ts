@@ -59,23 +59,35 @@ beforeAll(async () => {
     setNotificationBadge: setBadgeMock,
   }));
 
-  ({ useSapBugReportStore } = await import("@sap-ade/ui/bug-report-store"));
-  ({ useSapStore } = await import("@sap-ade/ui/store"));
-  ({ useComposerDraftStore } = await import("../composerDraftStore"));
-  ({ useRightPanelStore } = await import("../rightPanelStore"));
-  ({ notifySap } = await import("../sapAde"));
-  ({ environmentSummaries } = await import("../state/presentation"));
-  ({ environmentThreadShells } = await import("../state/threads"));
-  ({ resetSapBindingsStoreForTests, setSapBindingsStoreDepsForTests } =
-    await import("./sapBindingsStore"));
-  ({ resetSapAgentDeduplicator, dispatchSapActionToAgent } = await import("./sapChatBridge"));
-  ({
-    createSapNotificationPresenter,
-    SAP_HYDRATE_JOBS_LIST_LIMIT,
-    SAP_HYDRATE_PR_LIST_LIMIT,
-    startSapNotificationsWithAdapter,
-  } = await import("./sapNotifications"));
-});
+  [
+    { useSapBugReportStore },
+    { useSapStore },
+    { useComposerDraftStore },
+    { useRightPanelStore },
+    { notifySap },
+    { environmentSummaries },
+    { environmentThreadShells },
+    { resetSapBindingsStoreForTests, setSapBindingsStoreDepsForTests },
+    { resetSapAgentDeduplicator, dispatchSapActionToAgent },
+    {
+      createSapNotificationPresenter,
+      SAP_HYDRATE_JOBS_LIST_LIMIT,
+      SAP_HYDRATE_PR_LIST_LIMIT,
+      startSapNotificationsWithAdapter,
+    },
+  ] = await Promise.all([
+    import("@sap-ade/ui/bug-report-store"),
+    import("@sap-ade/ui/store"),
+    import("../composerDraftStore"),
+    import("../rightPanelStore"),
+    import("../sapAde"),
+    import("../state/presentation"),
+    import("../state/threads"),
+    import("./sapBindingsStore"),
+    import("./sapChatBridge"),
+    import("./sapNotifications"),
+  ]);
+}, 60_000);
 
 afterAll(() => {
   vi.doUnmock("../components/ui/toast");
@@ -1137,11 +1149,13 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
       expect(fetchPrs).toHaveBeenCalledTimes(2);
       expect(fetchJobs).toHaveBeenCalledTimes(2);
 
-      // Review submitted -> delivered via Zero Human Proxying once (duplicate deduped by lease)
+      // Review submitted -> ignored on client (server SapPrAgentWakeReactor owns wakes; form owns toast)
+      toastAddMock.mockClear();
       const reviewPayload = {
         prId: "pr-zhip-7",
         prNumber: 7,
         workspaceId: "ws-pr-1",
+        ownerThreadId: targetThreadId,
         review: {
           id: "rev-1",
           verdict: "request-changes",
@@ -1161,6 +1175,7 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
         timestamp: 4,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(toastAddMock).not.toHaveBeenCalled();
 
       // State transition open -> merged updates store without injecting chat turn from browser
       ws.emit({

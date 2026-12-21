@@ -2600,6 +2600,9 @@ export function PullRequestDetailPanel({
             onCommentAction={performCommentAction}
             onCommented={refreshDetail}
             onReviewSubmitted={refreshDetail}
+            onRevealDiscussions={() =>
+              sapPr.revealDiscussions(selectTab, () => scrollerByTab.current.summary)
+            }
             openReviewRequest={openReviewRequest}
           />
         </div>

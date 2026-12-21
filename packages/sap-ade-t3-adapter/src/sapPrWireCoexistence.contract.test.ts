@@ -317,4 +317,67 @@ describe("Golden wire snapshots & SAP PR coexistence contracts (#160, #146)", ()
       "sap.pr.mergeProgress",
     ]);
   });
+
+  it("forwards both current wire and extended sap.pr.reviewSubmitted payloads without losing ownerThreadId or inlineComments (#166)", () => {
+    const emitter: {
+      send: ((topic: SapAdePushTopic, payload: Record<string, unknown>) => void) | null;
+    } = { send: null };
+    const bridge = createSapPrBridge({
+      goHost: { rpcCall: vi.fn(async () => ({ ok: true, data: {} })) } as never,
+      subscribeTopic: (listener) => {
+        emitter.send = listener;
+        return () => {
+          emitter.send = null;
+        };
+      },
+    });
+
+    const received: SapPrBridgeEvent[] = [];
+    const unsubscribe = bridge.subscribePrEvents((event) => {
+      received.push(event);
+    });
+
+    // Current wire format: top-level decision/verdict/agentSignal without review object
+    emitter.send?.("sap.pr.reviewSubmitted", {
+      prId: "sap-pr-166",
+      prNumber: 166,
+      repository: "sap-pr/dev",
+      decision: "changes-requested",
+      verdict: "request-changes",
+      agentSignal: { threadId: "thr-owner-166", summary: "Fix sy-subrc check" },
+    });
+
+    // Extended format: ownerThreadId, review, inlineComments, threads
+    emitter.send?.("sap.pr.reviewSubmitted", {
+      prId: "sap-pr-166",
+      prNumber: 166,
+      repository: "sap-pr/dev",
+      ownerThreadId: "thr-owner-166",
+      review: { id: "rev-166", verdict: "comment", body: "Please check edge case" },
+      inlineComments: [{ path: "src/zcl.clas.abap", line: 24, body: "Missing guard" }],
+      threads: [{ path: "src/zcl.clas.abap", line: 30, comments: [{ body: "Extract method" }] }],
+    });
+    unsubscribe();
+
+    expect(received).toHaveLength(2);
+    expect(received[0]).toMatchObject({
+      topic: "sap.pr.reviewSubmitted",
+      payload: {
+        prId: "sap-pr-166",
+        decision: "changes-requested",
+        verdict: "request-changes",
+        agentSignal: { threadId: "thr-owner-166", summary: "Fix sy-subrc check" },
+      },
+    });
+    expect(received[1]).toMatchObject({
+      topic: "sap.pr.reviewSubmitted",
+      payload: {
+        prId: "sap-pr-166",
+        ownerThreadId: "thr-owner-166",
+        review: { id: "rev-166", verdict: "comment", body: "Please check edge case" },
+        inlineComments: [{ path: "src/zcl.clas.abap", line: 24, body: "Missing guard" }],
+        threads: [{ path: "src/zcl.clas.abap", line: 30, comments: [{ body: "Extract method" }] }],
+      },
+    });
+  });
 });

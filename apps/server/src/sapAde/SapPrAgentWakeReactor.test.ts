@@ -539,4 +539,308 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
       expect(dispatched).toHaveLength(6);
     }),
   );
+
+  it.effect(
+    "handles both sap.pr.reviewSubmitted wire formats, ownerThreadId, inlineComments, approve skip, and HWM dedup (#166)",
+    () =>
+      Effect.gen(function* () {
+        const ownerThreadId = ThreadId.make("thread-owner-166");
+        const fallbackThreadId = ThreadId.make("thread-fallback-166");
+        const archivedThreadId = ThreadId.make("thread-archived-166");
+        const projectId = ProjectId.make("proj-sap-166");
+        const listeners = new Set<(event: SapPrBridgeEvent) => void>();
+        const dispatched: Array<{
+          readonly commandId: string;
+          readonly messageId: string;
+          readonly threadId: string;
+          readonly text: string;
+          readonly creationSource?: string;
+        }> = [];
+
+        const emit = (event: SapPrBridgeEvent) => {
+          for (const listener of listeners) listener(event);
+        };
+
+        const reactor = createSapPrAgentWakeReactor({
+          prBridge: {
+            listPrs: vi.fn(async () => ({
+              prs: [
+                {
+                  id: "pr-166",
+                  number: 166,
+                  repository: "sap-pr/dev",
+                  workspaceId: "ws-166",
+                  worktreePath: "/worktrees/sap-166-fallback",
+                  profileId: "dev",
+                  baseEnv: "DEV" as const,
+                  title: "Review auto-delivery PR",
+                  state: "open" as const,
+                  ownerThreadId,
+                  comments: [
+                    {
+                      id: "rev-seeded",
+                      kind: "review",
+                      body: "Already existed before startup",
+                      createdAt: "2026-12-21T04:00:00.000Z",
+                    },
+                  ],
+                  commits: [{ oid: "c1", additions: 1, deletions: 0, changedFiles: 1 }],
+                  checks: [],
+                  createdAt: "2026-12-21T04:00:00.000Z",
+                  updatedAt: "2026-12-21T04:00:00.000Z",
+                },
+              ],
+            })),
+            subscribePrEvents: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+          },
+          orchestrator: {
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command as (typeof dispatched)[number]);
+                return {} as never;
+              }),
+          },
+          projections: {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [
+                  {
+                    id: ownerThreadId,
+                    projectId,
+                    branch: "feat/owner-166",
+                    worktreePath: "/worktrees/sap-166-owner",
+                    archivedAt: null,
+                    deletedAt: null,
+                    pullRequests: [],
+                  },
+                  {
+                    id: fallbackThreadId,
+                    projectId,
+                    branch: "feat/fallback-166",
+                    worktreePath: "/worktrees/sap-166-fallback",
+                    archivedAt: null,
+                    deletedAt: null,
+                    pullRequests: [
+                      {
+                        host: "sap-pr.local",
+                        repository: "sap-pr/dev",
+                        number: 166,
+                        url: "https://sap-pr.local/sap-pr/dev/pull/166",
+                      },
+                    ],
+                  },
+                  {
+                    id: archivedThreadId,
+                    projectId,
+                    branch: "feat/archived-166",
+                    worktreePath: null,
+                    archivedAt: "2026-12-20T00:00:00.000Z",
+                    deletedAt: null,
+                    pullRequests: [],
+                  },
+                ],
+              } as never),
+          },
+          canonicalizePath: (rawPath) => rawPath.replace(/\/+$/u, ""),
+        });
+
+        yield* reactor.start();
+
+        // Seeded review id must not replay
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            ownerThreadId,
+            review: { id: "rev-seeded", verdict: "comment", body: "Old seeded review" },
+          } as never,
+        });
+
+        // Approve verdict (extended and wire formats) must NOT wake the agent
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            ownerThreadId,
+            review: {
+              id: "rev-approve-1",
+              verdict: "approve",
+              body: "LGTM",
+              comments: [{ path: "src/zcl.clas.abap", line: 10, body: "Nice cleanup" }],
+            },
+          } as never,
+        });
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            decision: "approved",
+            agentSignal: { threadId: ownerThreadId },
+          } as never,
+        });
+
+        // Explicit archived or unknown ownerThreadId must fail closed (never hijack fallbackThreadId)
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            ownerThreadId: archivedThreadId,
+            review: { id: "rev-archived", verdict: "comment", body: "Should be dropped" },
+          } as never,
+        });
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            agentSignal: { threadId: "thread-missing-166" },
+            verdict: "request-changes",
+            body: "Should also be dropped",
+          } as never,
+        });
+        // sap.pr.changed with archived ownerThreadId must fail closed (never hijack fallbackThreadId)
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-166-archived",
+            prNumber: 166,
+            state: "open",
+            pr: {
+              id: "pr-166-archived",
+              number: 166,
+              ownerThreadId: archivedThreadId,
+              worktreePath: "/worktrees/sap-166-fallback",
+              state: "open",
+              updatedAt: "2026-12-21T04:00:30.000Z",
+            },
+          } as never,
+        });
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-166-archived",
+            prNumber: 166,
+            state: "closed",
+            pr: {
+              id: "pr-166-archived",
+              number: 166,
+              ownerThreadId: archivedThreadId,
+              worktreePath: "/worktrees/sap-166-fallback",
+              state: "closed",
+              updatedAt: "2026-12-21T04:01:00.000Z",
+            },
+          } as never,
+        });
+
+        yield* Effect.promise(() => reactor.drain());
+        expect(dispatched).toHaveLength(0);
+
+        // Extended format: request-changes with ownerThreadId, review, inlineComments (with 1 dup across review.comments & inlineComments)
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            ownerThreadId,
+            review: {
+              id: "rev-ext-1",
+              verdict: "request-changes",
+              body: "Поправьте обработку ошибок",
+              comments: [{ path: "src/zcl_order.clas.abap", line: 42, body: "Проверьте sy-subrc" }],
+            },
+            inlineComments: [
+              { path: "src/zcl_order.clas.abap", line: 42, body: "Проверьте sy-subrc" },
+              { path: "src/zcl_order.clas.abap", line: 78, body: "Уберите SELECT в цикле" },
+            ],
+          } as never,
+        });
+        // Duplicate replay of same review.id must produce 0 extra wakes
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            ownerThreadId,
+            review: {
+              id: "rev-ext-1",
+              verdict: "request-changes",
+              body: "Поправьте обработку ошибок",
+            },
+          } as never,
+        });
+
+        // Current wire format (no review object): decision + verdict + agentSignal.threadId + threads
+        emit({
+          topic: "sap.pr.reviewSubmitted",
+          payload: {
+            prId: "pr-166",
+            prNumber: 166,
+            decision: "review-required",
+            verdict: "comment",
+            agentSignal: {
+              threadId: ownerThreadId,
+              reviewId: "rev-wire-2",
+              summary: "Пара уточнений по стилю",
+            },
+            threads: [
+              {
+                path: "src/zcl_helper.clas.abap",
+                line: 15,
+                comments: [{ body: "Добавьте doc-комментарий" }],
+              },
+            ],
+          } as never,
+        });
+
+        // Without review.id, fallback HWM hash deduplicates identical payloads
+        const idlessPayload = {
+          prId: "pr-166",
+          prNumber: 166,
+          verdict: "comment",
+          body: "Без review id",
+          inlineComments: [{ path: "src/zcl_x.clas.abap", line: 3, body: "Переименуйте lv_a" }],
+        };
+        emit({ topic: "sap.pr.reviewSubmitted", payload: idlessPayload as never });
+        emit({ topic: "sap.pr.reviewSubmitted", payload: idlessPayload as never });
+
+        yield* Effect.promise(() => reactor.drain());
+
+        expect(dispatched).toHaveLength(3);
+        expect(dispatched.every((d) => d.threadId === ownerThreadId)).toBe(true);
+        expect(dispatched.every((d) => d.creationSource === "server")).toBe(true);
+
+        expect(dispatched[0]?.text).toContain("Ревью [PR#166](sap://pr/166): запрошены правки.");
+        expect(dispatched[0]?.text).toContain("Поправьте обработку ошибок");
+        expect(dispatched[0]?.text).toContain("- src/zcl_order.clas.abap:42: Проверьте sy-subrc");
+        expect(dispatched[0]?.text.match(/Проверьте sy-subrc/g)).toHaveLength(1);
+        expect(dispatched[0]?.text).toContain(
+          "- src/zcl_order.clas.abap:78: Уберите SELECT в цикле",
+        );
+
+        expect(dispatched[1]?.text).toContain(
+          "Ревью [PR#166](sap://pr/166): оставлен комментарий.",
+        );
+        expect(dispatched[1]?.text).toContain("Пара уточнений по стилю");
+        expect(dispatched[1]?.text).toContain(
+          "- src/zcl_helper.clas.abap:15: Добавьте doc-комментарий",
+        );
+
+        expect(dispatched[2]?.text).toContain(
+          "Ревью [PR#166](sap://pr/166): оставлен комментарий.",
+        );
+        expect(dispatched[2]?.text).toContain("Без review id");
+        expect(dispatched[2]?.text).toContain("- src/zcl_x.clas.abap:3: Переименуйте lv_a");
+
+        reactor.dispose();
+      }),
+  );
 });
