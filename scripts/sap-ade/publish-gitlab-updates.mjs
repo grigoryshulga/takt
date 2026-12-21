@@ -17,6 +17,7 @@ export const DEFAULT_GITLAB_PROJECT_ID = "3991";
 export const DEFAULT_PACKAGE_NAME = "t3code-sap-ade";
 export const DEFAULT_FEED_CHANNEL = "latest";
 export const DEFAULT_GITHUB_REPO = "grigoryshulga/takt";
+export const DEFAULT_UPLOAD_CONCURRENCY = 4;
 
 const FEED_MANIFEST_FILES = new Set([
   "latest.yml",
@@ -73,7 +74,7 @@ Options:
 
 Auth:
   GitLab: uses CI_JOB_TOKEN, GITLAB_TOKEN / PRIVATE_TOKEN, or falls back to \`glab api\`.
-  GitHub: uses GH_TOKEN / GITHUB_TOKEN via REST API, or falls back to \`gh release download\`.`;
+  GitHub: uses GH_TOKEN / GITHUB_TOKEN via REST API, or tokenless public REST API (\`browser_download_url\`).`;
 
 // Stable tags strip fork suffixes (e.g. sap-ade-v0.5.0-t3.0.1.14 -> 0.5.0) so electron-updater
 // does not reject them as prereleases when allowPrerelease is false.
@@ -601,58 +602,105 @@ function createGitLabClient({ apiUrl, projectId, auth }) {
   };
 }
 
-async function downloadGitHubReleaseAssets({ repo, tag, targetDir, env = NodeProcess.env }) {
+export async function runWithConcurrency(items, concurrency, worker) {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
+  let nextIndex = 0;
+  let firstError;
+
+  const runWorker = async () => {
+    while (firstError === undefined) {
+      const current = nextIndex;
+      if (current >= items.length) return;
+      nextIndex += 1;
+      try {
+        await worker(items[current], current);
+      } catch (error) {
+        if (firstError === undefined) firstError = error;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()));
+  if (firstError !== undefined) {
+    throw firstError;
+  }
+}
+
+export async function downloadGitHubReleaseAssets({
+  repo,
+  tag,
+  targetDir,
+  env = NodeProcess.env,
+  fetchFn = fetch,
+}) {
   const token = env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim();
-  if (token) {
-    const releaseUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
-    const releaseRes = await fetch(releaseUrl, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "t3code-sap-ade-publisher",
-      },
-    });
-    if (!releaseRes.ok) {
+  const baseHeaders = {
+    "User-Agent": "t3code-sap-ade-publisher",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const releaseUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
+  const releaseRes = await fetchFn(releaseUrl, {
+    headers: {
+      ...baseHeaders,
+      Accept: "application/vnd.github+json",
+    },
+    redirect: "follow",
+  });
+  if (!releaseRes.ok) {
+    const body = await releaseRes.text();
+    if (releaseRes.status === 403 && /rate limit/i.test(body)) {
       throw new Error(
-        `GitHub release lookup failed (${releaseRes.status}) for ${repo}@${tag}: ${await releaseRes.text()}`,
+        `GitHub API rate limit reached (403) for ${repo}@${tag}. Set GH_TOKEN or GITHUB_TOKEN to raise the quota.`,
       );
     }
-    const release = await releaseRes.json();
-    const assets = Array.isArray(release.assets) ? release.assets : [];
-    if (assets.length === 0) {
-      throw new Error(`GitHub release ${repo}@${tag} has no assets.`);
+    if (releaseRes.status === 404) {
+      throw new Error(
+        `GitHub release not found (404) for ${repo}@${tag}.${token ? "" : " If the repository is private, set GH_TOKEN or GITHUB_TOKEN."}`,
+      );
     }
-    for (const asset of assets) {
-      const assetRes = await fetch(asset.url, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/octet-stream",
-          "User-Agent": "t3code-sap-ade-publisher",
-        },
-      });
-      if (!assetRes.ok) {
-        throw new Error(
-          `GitHub asset download failed (${assetRes.status}) for ${asset.name}: ${await assetRes.text()}`,
-        );
-      }
-      const bytes = Buffer.from(await assetRes.arrayBuffer());
-      await NodeFS.promises.writeFile(NodePath.join(targetDir, asset.name), bytes);
-    }
-    return;
+    throw new Error(
+      `GitHub release lookup failed (${releaseRes.status}) for ${repo}@${tag}: ${body}`,
+    );
   }
 
-  const result = NodeChildProcess.spawnSync(
-    "gh",
-    ["release", "download", tag, "--repo", repo, "--dir", targetDir],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  );
-  if (result.error) {
-    throw new Error(`Failed to run gh: ${result.error.message}`, { cause: result.error });
+  const release = await releaseRes.json();
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  if (assets.length === 0) {
+    throw new Error(`GitHub release ${repo}@${tag} has no assets.`);
   }
-  if (result.status !== 0) {
-    throw new Error(
-      `gh release download failed (${result.status}): ${result.stderr || result.stdout}`,
-    );
+
+  for (const asset of assets) {
+    const downloadUrl = token ? asset.url : asset.browser_download_url || asset.url;
+    if (!downloadUrl) {
+      throw new Error(`GitHub asset ${asset.name ?? "(unknown)"} is missing a download URL.`);
+    }
+    const assetRes = await fetchFn(downloadUrl, {
+      headers: {
+        ...baseHeaders,
+        Accept: "application/octet-stream",
+      },
+      redirect: "follow",
+    });
+    if (!assetRes.ok) {
+      const body = await assetRes.text();
+      if (assetRes.status === 403 && /rate limit/i.test(body)) {
+        throw new Error(
+          `GitHub asset download rate limited (403) for ${asset.name}. Set GH_TOKEN or GITHUB_TOKEN to raise the quota.`,
+        );
+      }
+      if (assetRes.status === 404) {
+        throw new Error(
+          `GitHub asset not found (404) for ${asset.name} in ${repo}@${tag}.${token ? "" : " If the repository is private, set GH_TOKEN or GITHUB_TOKEN."}`,
+        );
+      }
+      throw new Error(
+        `GitHub asset download failed (${assetRes.status}) for ${asset.name}: ${body}`,
+      );
+    }
+    const bytes = Buffer.from(await assetRes.arrayBuffer());
+    await NodeFS.promises.writeFile(NodePath.join(targetDir, asset.name), bytes);
   }
 }
 
@@ -668,6 +716,7 @@ export async function publishArtifacts({
   createGitLabRelease = false,
   apiUrl = DEFAULT_GITLAB_API_URL,
   projectId = DEFAULT_GITLAB_PROJECT_ID,
+  concurrency = DEFAULT_UPLOAD_CONCURRENCY,
   dryRun = false,
   log = (message) => NodeProcess.stderr.write(`${message}\n`),
 }) {
@@ -711,30 +760,40 @@ export async function publishArtifacts({
       effectiveFiles.push(file);
     }
 
-    const { feedUploadOrder } = classifyFeedArtifacts(effectiveFiles);
+    const { manifests, binaries, archiveOnly, feedUploadOrder } =
+      classifyFeedArtifacts(effectiveFiles);
+    const sortedBinaries = binaries.toSorted((a, b) => a.name.localeCompare(b.name));
+    const sortedManifests = manifests.toSorted((a, b) => a.name.localeCompare(b.name));
+    const archivePhase1 = [
+      ...sortedBinaries,
+      ...archiveOnly.toSorted((a, b) => a.name.localeCompare(b.name)),
+    ];
     const uploadedArchive = [];
     const uploadedFeed = [];
     let prunedFeedFileIds = [];
     let gitlabReleaseAction = null;
 
-    for (const file of effectiveFiles) {
-      log(
-        `${dryRun ? "[dry-run] " : ""}Uploading ${file.name} -> ${packageName}/${archiveVersion}`,
-      );
-      if (!dryRun) {
-        await client.uploadGenericFile(packageName, archiveVersion, file.name, file.path);
+    const uploadPhase = async (targetVersion, phaseFiles, recorded) => {
+      await runWithConcurrency(phaseFiles, concurrency, async (file) => {
+        log(
+          `${dryRun ? "[dry-run] " : ""}Uploading ${file.name} -> ${packageName}/${targetVersion}`,
+        );
+        if (!dryRun) {
+          await client.uploadGenericFile(packageName, targetVersion, file.name, file.path);
+        }
+      });
+      for (const file of phaseFiles) {
+        recorded.push(file.name);
       }
-      uploadedArchive.push(file.name);
-    }
+    };
+
+    // Strict two-phase invariant: non-manifest assets finish before any feed manifest is uploaded.
+    await uploadPhase(archiveVersion, archivePhase1, uploadedArchive);
+    await uploadPhase(archiveVersion, sortedManifests, uploadedArchive);
 
     if (updateFeed && feedUploadOrder.length > 0) {
-      for (const file of feedUploadOrder) {
-        log(`${dryRun ? "[dry-run] " : ""}Uploading ${file.name} -> ${packageName}/${channel}`);
-        if (!dryRun) {
-          await client.uploadGenericFile(packageName, channel, file.name, file.path);
-        }
-        uploadedFeed.push(file.name);
-      }
+      await uploadPhase(channel, sortedBinaries, uploadedFeed);
+      await uploadPhase(channel, sortedManifests, uploadedFeed);
 
       if (!dryRun) {
         const packageId = await client.findPackageId(packageName, channel);
