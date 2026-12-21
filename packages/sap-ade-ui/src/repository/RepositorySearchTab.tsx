@@ -26,6 +26,7 @@ import type { SapLaneNavigation } from "../core/laneContracts";
 import {
   chipQuery,
   normalizeInspectorDocument,
+  normalizeSapWarnings,
   normalizeTableDocument,
   normalizeUnitObjectType,
   objectTypeCode,
@@ -1668,11 +1669,12 @@ export function RepositorySearchTab({
           tone={checkoutResult.outcome.status === "ready" ? "success" : "warning"}
         >
           {checkoutSummary(checkoutResult.outcome)}
-          {(checkoutResult.outcome.warnings ?? []).length > 0 ? (
-            <span className="mt-1 block">
-              {(checkoutResult.outcome.warnings ?? []).join(" · ")}
-            </span>
-          ) : null}
+          {(() => {
+            const warnings = normalizeSapWarnings(checkoutResult.outcome.warnings);
+            return warnings.length > 0 ? (
+              <span className="mt-1 block">{warnings.join(" · ")}</span>
+            ) : null;
+          })()}
         </SapAlert>
       ) : null}
 

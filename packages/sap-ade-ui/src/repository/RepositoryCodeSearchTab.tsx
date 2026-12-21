@@ -3,7 +3,7 @@ import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
 import { readSapWorkspaceSlice, useSapStore } from "../core/sapStore";
 import type { SapSourceSkippedItem } from "../core/sapRpcTypes";
-import { groupSourceMatches, objectTypeCode } from "../core/models";
+import { groupSourceMatches, normalizeSapWarnings, objectTypeCode } from "../core/models";
 import type { Checkout, SourceGroup } from "../core/models";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { useScopedBanner, useScopedRecord } from "../core/ui/useScopedBanner";
@@ -467,9 +467,12 @@ export function RepositoryCodeSearchTab({
           tone={checkout.outcome.status === "ready" ? "success" : "warning"}
         >
           {checkoutSummary(checkout.outcome)}
-          {(checkout.outcome.warnings ?? []).length > 0 ? (
-            <span className="mt-1 block">{(checkout.outcome.warnings ?? []).join(" · ")}</span>
-          ) : null}
+          {(() => {
+            const warnings = normalizeSapWarnings(checkout.outcome.warnings);
+            return warnings.length > 0 ? (
+              <span className="mt-1 block">{warnings.join(" · ")}</span>
+            ) : null;
+          })()}
         </SapAlert>
       ) : null}
 

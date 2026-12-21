@@ -4,10 +4,11 @@ import type {
   AvailableProfile,
   BranchCatalog,
   ExportPlan,
+  SapCheckoutWarning,
   SettingsProject,
   Workspace,
 } from "../core/models";
-import { defaultLocalBranch, targetTitle, targetTone } from "../core/models";
+import { defaultLocalBranch, normalizeSapWarnings, targetTitle, targetTone } from "../core/models";
 import { SapRpcError, type SapApiClient, type SapRequestOptions } from "../core/sapApiClient";
 import type { SapTransportOptionsResult, SapTransportsSearchResult } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -101,7 +102,7 @@ interface CreateTransportPayload {
 interface ExportStepPayload {
   readonly step?:
     | {
-        readonly warnings?: readonly string[] | undefined;
+        readonly warnings?: readonly SapCheckoutWarning[] | undefined;
         readonly message?: string | undefined;
       }
     | undefined;
@@ -307,9 +308,7 @@ export async function executeSapTransportThreadCreation(
             { workspaceId, planId: plan.id, index },
             { signal, caller: workspaceCaller },
           );
-          for (const warning of stepResult.step?.warnings ?? []) {
-            if (warning) warnings.push(warning);
-          }
+          warnings.push(...normalizeSapWarnings(stepResult.step?.warnings));
         } catch (cause) {
           if (signal?.aborted) throw cause;
           warnings.push(
