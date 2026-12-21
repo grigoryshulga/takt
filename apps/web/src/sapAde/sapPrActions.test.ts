@@ -3,60 +3,86 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
 import type { SapBackgroundJob, SapPullRequest } from "@sap-ade/ui/rpc-types";
-import { selectActiveJobForPr, selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { useComposerDraftStore } from "../composerDraftStore";
-import { useRightPanelStore } from "../rightPanelStore";
-
-const mocks = vi.hoisted(() => ({
+const mocks = {
   toastAdd: vi.fn(),
   dispatchSapLink: vi.fn(),
   readThreadShell: vi.fn(),
   readProjects: vi.fn(),
   registeredRouterNavigate: vi.fn(),
-}));
+};
 
-vi.mock(import("../components/ui/toast"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  toastManager: {
-    add: mocks.toastAdd,
-    close: vi.fn(),
-  } as never,
-}));
+let selectActiveJobForPr: typeof import("@sap-ade/ui/store").selectActiveJobForPr;
+let selectSapPrByNumber: typeof import("@sap-ade/ui/store").selectSapPrByNumber;
+let useSapStore: typeof import("@sap-ade/ui/store").useSapStore;
+let useComposerDraftStore: typeof import("../composerDraftStore").useComposerDraftStore;
+let useRightPanelStore: typeof import("../rightPanelStore").useRightPanelStore;
+let acceptSapPrState: typeof import("./sapPrActions").acceptSapPrState;
+let detachSapPrDependency: typeof import("./sapPrActions").detachSapPrDependency;
+let fixSapPrWithAgent: typeof import("./sapPrActions").fixSapPrWithAgent;
+let hydrateSapPrDetail: typeof import("./sapPrActions").hydrateSapPrDetail;
+let hydrateWorkspaceSapPrs: typeof import("./sapPrActions").hydrateWorkspaceSapPrs;
+let invalidateNativePullRequest: typeof import("./sapPrActions").invalidateNativePullRequest;
+let mergeSapPr: typeof import("./sapPrActions").mergeSapPr;
+let openSapPrTransport: typeof import("./sapPrActions").openSapPrTransport;
+let recheckSapPr: typeof import("./sapPrActions").recheckSapPr;
+let reconcileSapPr: typeof import("./sapPrActions").reconcileSapPr;
+let resetSapPrActionsCachesForTests: typeof import("./sapPrActions").resetSapPrActionsCachesForTests;
+let resumeSapPrMerge: typeof import("./sapPrActions").resumeSapPrMerge;
+let tryOpenSyntheticSapUrl: typeof import("./sapPrActions").tryOpenSyntheticSapUrl;
 
-vi.mock(import("./sapLinks"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  dispatchSapLink: mocks.dispatchSapLink,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../components/ui/toast", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    toastManager: {
+      add: mocks.toastAdd,
+      close: vi.fn(),
+    } as never,
+  }));
+  vi.doMock("./sapLinks", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    dispatchSapLink: mocks.dispatchSapLink,
+  }));
+  vi.doMock("../state/entities", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    readThreadShell: mocks.readThreadShell,
+    readProjects: mocks.readProjects,
+  }));
+  vi.doMock("../sapAde", async (importOriginal) => ({
+    ...((await importOriginal()) as Record<string, unknown>),
+    readRegisteredSapRouter: () => ({ navigate: mocks.registeredRouterNavigate }) as never,
+    readSapActiveWorkspaceId: () => "ws-1",
+  }));
 
-vi.mock(import("../state/entities"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readThreadShell: mocks.readThreadShell,
-  readProjects: mocks.readProjects,
-}));
+  ({ selectActiveJobForPr, selectSapPrByNumber, useSapStore } = await import("@sap-ade/ui/store"));
+  ({ useComposerDraftStore } = await import("../composerDraftStore"));
+  ({ useRightPanelStore } = await import("../rightPanelStore"));
+  ({
+    acceptSapPrState,
+    detachSapPrDependency,
+    fixSapPrWithAgent,
+    hydrateSapPrDetail,
+    hydrateWorkspaceSapPrs,
+    invalidateNativePullRequest,
+    mergeSapPr,
+    openSapPrTransport,
+    recheckSapPr,
+    reconcileSapPr,
+    resetSapPrActionsCachesForTests,
+    resumeSapPrMerge,
+    tryOpenSyntheticSapUrl,
+  } = await import("./sapPrActions"));
+});
 
-vi.mock(import("../sapAde"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readRegisteredSapRouter: () => ({ navigate: mocks.registeredRouterNavigate }) as never,
-  readSapActiveWorkspaceId: () => "ws-1",
-}));
-
-import {
-  acceptSapPrState,
-  detachSapPrDependency,
-  fixSapPrWithAgent,
-  hydrateSapPrDetail,
-  hydrateWorkspaceSapPrs,
-  invalidateNativePullRequest,
-  mergeSapPr,
-  openSapPrTransport,
-  recheckSapPr,
-  reconcileSapPr,
-  resetSapPrActionsCachesForTests,
-  resumeSapPrMerge,
-  tryOpenSyntheticSapUrl,
-} from "./sapPrActions";
+afterAll(() => {
+  vi.doUnmock("../components/ui/toast");
+  vi.doUnmock("./sapLinks");
+  vi.doUnmock("../state/entities");
+  vi.doUnmock("../sapAde");
+  vi.resetModules();
+});
 
 const envId = EnvironmentId.make("env-1");
 const projectId = ProjectId.make("proj-1");

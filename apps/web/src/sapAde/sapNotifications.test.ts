@@ -1,61 +1,88 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Isolates SAP notification presenter and WS Zero Human Proxying without booting host toast/settings/audio subsystems.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useSapBugReportStore } from "@sap-ade/ui/bug-report-store";
-import { useSapStore } from "@sap-ade/ui/store";
+import type { SapBindingsWsLike } from "./sapBindingsStore";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
-const { toastAddMock, toastCloseMock, playSoundMock, setBadgeMock, getSettingsMock } = vi.hoisted(
-  () => ({
-    toastAddMock: vi.fn((_options: unknown) => "toast-sap-1"),
-    toastCloseMock: vi.fn(),
-    playSoundMock: vi.fn(),
-    setBadgeMock: vi.fn(),
-    getSettingsMock: vi.fn(() => ({
-      notificationMode: "desktop-sound" as const,
-      inAppNotificationsEnabled: true,
-    })),
-  }),
-);
-
-vi.mock("../components/ui/toast", () => ({
-  toastManager: {
-    add: toastAddMock,
-    close: toastCloseMock,
-  },
-}));
-
-vi.mock("../hooks/useSettings", () => ({
-  getClientSettings: getSettingsMock,
-  subscribeClientSettings: vi.fn(() => () => {}),
-}));
-
-vi.mock("../threadNotifications", () => ({
-  hasDesktopNotifications: (mode: string) => mode.includes("desktop"),
-  hasNotificationSound: (mode: string) => mode.includes("sound"),
-  playNotificationSound: playSoundMock,
-  setNotificationBadge: setBadgeMock,
-}));
-
-import { useComposerDraftStore } from "../composerDraftStore";
-import { useRightPanelStore } from "../rightPanelStore";
-import { notifySap } from "../sapAde";
-import { environmentSummaries } from "../state/presentation";
-import { environmentThreadShells } from "../state/threads";
 import {
-  resetSapBindingsStoreForTests,
-  setSapBindingsStoreDepsForTests,
-  type SapBindingsWsLike,
-} from "./sapBindingsStore";
-import { resetSapAgentDeduplicator, dispatchSapActionToAgent } from "./sapChatBridge";
-import {
-  createSapNotificationPresenter,
-  SAP_HYDRATE_JOBS_LIST_LIMIT,
-  SAP_HYDRATE_PR_LIST_LIMIT,
-  startSapNotificationsWithAdapter,
-} from "./sapNotifications";
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+
+const toastAddMock = vi.fn((_options: unknown) => "toast-sap-1");
+const toastCloseMock = vi.fn();
+const playSoundMock = vi.fn();
+const setBadgeMock = vi.fn();
+const getSettingsMock = vi.fn(() => ({
+  notificationMode: "desktop-sound" as const,
+  inAppNotificationsEnabled: true,
+}));
+
+let useSapBugReportStore: typeof import("@sap-ade/ui/bug-report-store").useSapBugReportStore;
+let useSapStore: typeof import("@sap-ade/ui/store").useSapStore;
+let useComposerDraftStore: typeof import("../composerDraftStore").useComposerDraftStore;
+let useRightPanelStore: typeof import("../rightPanelStore").useRightPanelStore;
+let notifySap: typeof import("../sapAde").notifySap;
+let environmentSummaries: typeof import("../state/presentation").environmentSummaries;
+let environmentThreadShells: typeof import("../state/threads").environmentThreadShells;
+let resetSapBindingsStoreForTests: typeof import("./sapBindingsStore").resetSapBindingsStoreForTests;
+let setSapBindingsStoreDepsForTests: typeof import("./sapBindingsStore").setSapBindingsStoreDepsForTests;
+let resetSapAgentDeduplicator: typeof import("./sapChatBridge").resetSapAgentDeduplicator;
+let dispatchSapActionToAgent: typeof import("./sapChatBridge").dispatchSapActionToAgent;
+let createSapNotificationPresenter: typeof import("./sapNotifications").createSapNotificationPresenter;
+let SAP_HYDRATE_JOBS_LIST_LIMIT: typeof import("./sapNotifications").SAP_HYDRATE_JOBS_LIST_LIMIT;
+let SAP_HYDRATE_PR_LIST_LIMIT: typeof import("./sapNotifications").SAP_HYDRATE_PR_LIST_LIMIT;
+let startSapNotificationsWithAdapter: typeof import("./sapNotifications").startSapNotificationsWithAdapter;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../components/ui/toast", () => ({
+    toastManager: {
+      add: toastAddMock,
+      close: toastCloseMock,
+    },
+  }));
+  vi.doMock("../hooks/useSettings", () => ({
+    getClientSettings: getSettingsMock,
+    subscribeClientSettings: vi.fn(() => () => {}),
+  }));
+  vi.doMock("../threadNotifications", () => ({
+    hasDesktopNotifications: (mode: string) => mode.includes("desktop"),
+    hasNotificationSound: (mode: string) => mode.includes("sound"),
+    playNotificationSound: playSoundMock,
+    setNotificationBadge: setBadgeMock,
+  }));
+
+  ({ useSapBugReportStore } = await import("@sap-ade/ui/bug-report-store"));
+  ({ useSapStore } = await import("@sap-ade/ui/store"));
+  ({ useComposerDraftStore } = await import("../composerDraftStore"));
+  ({ useRightPanelStore } = await import("../rightPanelStore"));
+  ({ notifySap } = await import("../sapAde"));
+  ({ environmentSummaries } = await import("../state/presentation"));
+  ({ environmentThreadShells } = await import("../state/threads"));
+  ({ resetSapBindingsStoreForTests, setSapBindingsStoreDepsForTests } =
+    await import("./sapBindingsStore"));
+  ({ resetSapAgentDeduplicator, dispatchSapActionToAgent } = await import("./sapChatBridge"));
+  ({
+    createSapNotificationPresenter,
+    SAP_HYDRATE_JOBS_LIST_LIMIT,
+    SAP_HYDRATE_PR_LIST_LIMIT,
+    startSapNotificationsWithAdapter,
+  } = await import("./sapNotifications"));
+});
+
+afterAll(() => {
+  vi.doUnmock("../components/ui/toast");
+  vi.doUnmock("../hooks/useSettings");
+  vi.doUnmock("../threadNotifications");
+  vi.resetModules();
+});
 
 describe("createSapNotificationPresenter", () => {
   const envId = EnvironmentId.make("env-notif");
@@ -85,6 +112,10 @@ describe("createSapNotificationPresenter", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    getSettingsMock.mockReturnValue({
+      notificationMode: "desktop-sound" as const,
+      inAppNotificationsEnabled: true,
+    });
     activeParams = { environmentId: envId, threadId: otherThreadId };
     useSapStore.setState({ activeWorkspaceId: null, byWorkspaceId: {} });
     useRightPanelStore.setState({ byThreadKey: {} });
@@ -366,6 +397,7 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
   const siblingThreadId = ThreadId.make("thread-sibling");
   const fallbackThreadId = ThreadId.make("thread-fallback");
   const archivedThreadId = ThreadId.make("thread-archived");
+  const origDocument = globalThis.document;
   const origWindow = globalThis.window;
 
   class FakeBindingsWs implements SapBindingsWsLike {
@@ -403,6 +435,7 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
 
   afterEach(() => {
     resetSapBindingsStoreForTests();
+    Object.defineProperty(globalThis, "document", { value: origDocument, configurable: true });
     Object.defineProperty(globalThis, "window", { value: origWindow, configurable: true });
   });
 
