@@ -3,7 +3,7 @@
 export const TAKT_ABAP_CODING_SKILL_BUNDLE_SHA256 =
   "4ecd21681e7393b6a127cbc8217e7135c0f2b159a19caada9f8b0c56adf41697";
 
-export const TAKT_ABAP_CODING_SKILL_VERSION = "1.4.4";
+export const TAKT_ABAP_CODING_SKILL_VERSION = "1.4.5";
 
 export const TAKT_ABAP_CODING_SKILL_FILES: Readonly<Record<string, string>> = {
   "SKILL.md":

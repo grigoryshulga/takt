@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-21 (T3 Code 0.1.16)
+
+### Added
+
+- feat(sap-pr): add `sap.pr.diffFileContents` context and multi-commit merge plan completeness check in sidecar v1.4.5 (#163, #165)
+- feat(sap-pr): add `sap.pr.syncBaseline` fallback RPC, safe 3-way auto-sync, and hard block for foreign locks (#167)
+
+### Fixed
+
+- fix(sap-ade): auto-deliver SAP PR reviews via server-side wake reactor with expanded `sap.pr.reviewSubmitted` payload (#166)
+- fix(sap-ade): show `STALE_SOURCE` sync banner and classify `open-retry` errors (#167, #169)
+- fix(sap-ade): aggregate PR steps across all commits and explain PR diff context expansion errors (#163, #165)
+- fix(codex): preserve `runtimePolicy` and MCP servers after `thread/closed` and `toolInfo` (#168)
+- fix(transport-status): support alternate `DEV / TEST / PRD` tier identifiers, `lastImport`, and `exported`/`imported` flags (#170)
+- fix(sap-ade): preserve compact PR metadata on spill and parse spilled PR envelopes in `SapMcpAppFrame` (#171)
+- test(sap-ade): raise cold-import `beforeAll` hook timeout in `sapNotifications.test.ts` to 60s
+
+### Changed
+
+- chore(core): sync `takt-core v1.4.5`, `sidecar.lock.json`, contracts, and skills bundle `1.4.5`
+
 ## [1.4.2] - 2026-12-21 (T3 Code 0.1.16)
 
 ### Added
