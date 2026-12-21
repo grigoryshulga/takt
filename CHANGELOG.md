@@ -6,6 +6,32 @@
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-22 (T3 Code 0.1.16)
+
+### Added
+
+- feat(sap-ade): expose provider `mcpServers` in `orchestrator_capabilities`, add `FAILED_PRECONDITION 400` model failover retry CTA, and disambiguate duplicate profile labels by `system` (#182)
+- feat(sap-ade): format SAP PR diff headers in SAP object style and add `testclasses` visibility toggle (#164)
+- feat(sap,agentmcp): unify tool aliases, user filter, `=====CMxxx` resolve, and `CCAU` diagnostics in sidecar v1.4.6 (#180)
+- feat(skills): add DoR CTS lock check, optional incremental `abaplint`, and orchestrator rules in `skillsbundle` v1.4.6 (#177, #182)
+
+### Fixed
+
+- fix(sap-ade): deduplicate `needs_attention` wake-ups by `(prId, jobId, errorCode)` and ignore stale `STALE_SOURCE` events (#174)
+- fix(sap-ade): suppress broken `sap-pr-card` on `dryRun: true`/`pr: null`, add `.sap-ade` checkpoint diff baseline, settle stuck `running` `todo_list`, project `linkedPullRequest`, batch `transport-status` cards, and fix `t3_feedback`/`fork`/`generateBranchName`/`McpHttpServer`/`preview_act` (#181)
+- fix(sap-ade): normalize legacy SAP PR diff headers and paths for context expansion (#184)
+- fix(sap-ade-ui): align SAP PR header actions and localize progress badge (#185)
+- fix(sap-ade-ui): align thread SAP profile switcher row with native details and `SapLogoIcon` (#186)
+- fix(sap-ade-ui): normalize structured checkout/export warnings and single-env `sap.settingsTest` payload for stored keyring (#172, #177)
+- fix(sap): honest `TEST / PRD` verification, real `sap_table_data` errors, REST concurrency `<= 2`, and HTTP 503 retry in sidecar v1.4.6 (#175, #176)
+- fix(abap): default `sap_format` to `changedOnly` with ranged indent and `CLASS/ENDCLASS` balance fixes (#179)
+- fix(agentmcp,engine): check spill threshold by `sizeBytes` and compact `sap_check`/`sap_pr_commit` responses (#178)
+
+### Changed
+
+- chore(core): sync `takt-core v1.4.6`, `sidecar.lock.json`, contracts, and skills bundle `1.4.6`
+- chore(scripts): align `scripts/sap-ade/skillsBundle.mjs` forbidden token check with `takt-core` (`node_modules/.bin/abaplint` only)
+
 ## [1.4.3] - 2026-12-21 (T3 Code 0.1.16)
 
 ### Added
