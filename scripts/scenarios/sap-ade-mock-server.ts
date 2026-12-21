@@ -122,6 +122,7 @@ const field = (
 const MOCK_DDIC = {
   ZTAB_ORDERS: {
     kind: "table",
+    packageName: "ZPKG_ORDERS",
     description: "Таблица заказов",
     fields: [
       field("0001", "MANDT", "X", "CLNT", "3", "0", "MANDT", "MANDT", "Мандант"),
@@ -156,6 +157,7 @@ const MOCK_DDIC = {
   },
   ZSTR_ORDER_ITEM: {
     kind: "structure",
+    packageName: "ZPKG_ORDERS",
     description: "Структура позиции заказа",
     fields: [
       field("0001", "ITEM_NO", "", "NUMC", "6", "0", "POSNR", "POSNR", "Позиция документа"),
@@ -167,6 +169,7 @@ const MOCK_DDIC = {
   },
   SEOMETAREL: {
     kind: "table",
+    packageName: "SEOC",
     description: "Meta relationship",
     fields: [
       field("0001", "CLSNAME", "X", "CHAR", "30", "0", "SEOCLSNAME", "SEOCLSNAME", "Class Name"),
@@ -179,6 +182,7 @@ const MOCK_DDIC = {
   },
   E070: {
     kind: "table",
+    packageName: "SCTS_REQ",
     description: "Change & Transport System: Header of Requests/Tasks",
     fields: [
       field("0001", "TRKORR", "X", "CHAR", "20", "0", "TRKORR", "TRKORR", "Request/Task"),
@@ -194,6 +198,7 @@ const MOCK_DDIC = {
   },
   TDEVC: {
     kind: "table",
+    packageName: "S_PACK",
     description: "Packages",
     fields: [
       field("0001", "DEVCLASS", "X", "CHAR", "30", "0", "DEVCLASS", "DEVCLASS", "Package"),
@@ -204,6 +209,7 @@ const MOCK_DDIC = {
   },
   TADIR: {
     kind: "table",
+    packageName: "SCTS_CAT",
     description: "Directory of Repository Objects",
     fields: [
       field("0001", "PGMID", "X", "CHAR", "4", "0", "PGMID", "PGMID", "Program ID"),
@@ -330,10 +336,14 @@ function buildOrdersDataset(config: {
         objectType: "PROG",
         objectName: "ZREP_ORDER_LIST",
         include: "ZREP_ORDER_LIST",
-        kind: "CALL",
-        line: 8,
-        snippet:
-          "  gv_order_id = go_service->create_order( iv_customer = 'CUST-100' iv_amount = '1250.00' ).",
+        kind: "REF",
+        line: 3,
+        snippet: [
+          "REPORT zrep_order_list.",
+          "",
+          "DATA go_service TYPE REF TO zcl_order_service.",
+          "DATA gv_order_id TYPE char10.",
+        ].join("\n"),
       },
     ],
     atc: {

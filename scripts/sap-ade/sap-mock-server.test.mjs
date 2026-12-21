@@ -116,7 +116,21 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       const testPart = await (
         await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER/part/TESTCLASSES`)
       ).json();
+      NodeAssert.equal(testPart.part, "TESTCLASSES");
       NodeAssert.ok(testPart.lines.some((line) => line.includes("ltc_order")));
+
+      // Go sidecar requests class parts in lowercase and rejects responses whose `part` casing differs.
+      const lowerTestPart = await (
+        await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER/part/testclasses`)
+      ).json();
+      NodeAssert.equal(lowerTestPart.part, "testclasses");
+      NodeAssert.ok(lowerTestPart.lines.some((line) => line.includes("ltc_order")));
+
+      const localsDefPart = await (
+        await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER/part/locals_def`)
+      ).json();
+      NodeAssert.equal(localsDefPart.part, "locals_def");
+      NodeAssert.deepEqual(localsDefPart.lines, []);
 
       const method = await (
         await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER/method/CALC_TOTAL`)
@@ -172,10 +186,12 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
         await fetch(`${server.baseUrl}/api/ide/structures/ZSTR_DEMO_ORDER_ITEM`)
       ).json();
       NodeAssert.equal(struct.type, "STRUCTURE");
+      NodeAssert.equal(struct.packageName, "ZPKG_DEMO");
 
       const ddicTable = await (
         await fetch(`${server.baseUrl}/api/ide/ddic/TABL/ZDEMO_ORDERS`)
       ).json();
+      NodeAssert.equal(ddicTable.packageName, "ZPKG_DEMO");
       NodeAssert.equal(ddicTable.tables.DD02V[0].TABCLASS, "TRANSP");
 
       const e070Def = await (
@@ -218,7 +234,16 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       );
 
       const e070 = await (await fetch(`${server.baseUrl}/api/ide/tables/E070/data`)).json();
-      NodeAssert.ok(e070.rows.some((row) => row.TRKORR === "DEVK900101"));
+      const e070Header = e070.rows.find((row) => row.TRKORR === "DEVK900101");
+      NodeAssert.ok(e070Header);
+      const e070Task = e070.rows.find(
+        (row) =>
+          row.STRKORR === "DEVK900101" &&
+          row.TRFUNCTION === "S" &&
+          row.TRSTATUS === e070Header.TRSTATUS &&
+          row.AS4USER === e070Header.AS4USER,
+      );
+      NodeAssert.ok(e070Task, "missing modifiable E070 child task row for DEVK900101");
 
       const tadir = await (await fetch(`${server.baseUrl}/api/ide/tables/TADIR/data`)).json();
       NodeAssert.ok(tadir.rows.some((row) => row.OBJ_NAME === "ZCL_DEMO_ORDER"));
@@ -298,6 +323,43 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       NodeAssert.deepEqual(server.unhandledRequests, []);
     });
   });
+
+  NodeTest.it(
+    "defaults DDIC and structure packageName when a custom dataset omits it (#160)",
+    async () => {
+      const baseSap = loadRuSapFixtures().sap;
+      const customDdic = {
+        ZTAB_CUSTOM: {
+          ...baseSap.ddic.ZDEMO_ORDERS,
+          packageName: undefined,
+        },
+        ZSTR_CUSTOM: {
+          ...baseSap.ddic.ZSTR_DEMO_ORDER_ITEM,
+          packageName: undefined,
+        },
+      };
+      await withServer(
+        {
+          dataset: {
+            ...baseSap,
+            packages: [{ name: "ZPKG_CUSTOM", parent: "", description: "Custom" }],
+            ddic: customDdic,
+          },
+        },
+        async (server) => {
+          const ddicRes = await (
+            await fetch(`${server.baseUrl}/api/ide/ddic/TABL/ZTAB_CUSTOM`)
+          ).json();
+          NodeAssert.equal(ddicRes.packageName, "ZPKG_CUSTOM");
+
+          const structRes = await (
+            await fetch(`${server.baseUrl}/api/ide/structures/ZSTR_CUSTOM`)
+          ).json();
+          NodeAssert.equal(structRes.packageName, "ZPKG_CUSTOM");
+        },
+      );
+    },
+  );
 });
 
 NodeTest.describe("startRuSapMockServer write, activation, CTS, and SM12", () => {
@@ -471,8 +533,16 @@ NodeTest.describe("startRuSapMockServer write, activation, CTS, and SM12", () =>
           await fetch(`${server.baseUrl}/api/ide/locks/CLAS/ZCL_DEMO_ORDER`)
         ).json();
         NodeAssert.equal(lockStatus.locked, true);
+        NodeAssert.equal(lockStatus.type, "CLAS");
         NodeAssert.equal(lockStatus.owner, "I.LASTOCHKIN");
         NodeAssert.equal(lockStatus.code, "SM12_OBJECT_LOCKED");
+
+        // Go sidecar rejects lock responses whose `type` differs from the requested path segment (e.g. CLASS vs CLAS).
+        const aliasLockStatus = await (
+          await fetch(`${server.baseUrl}/api/ide/locks/CLASS/ZCL_DEMO_ORDER`)
+        ).json();
+        NodeAssert.equal(aliasLockStatus.locked, true);
+        NodeAssert.equal(aliasLockStatus.type, "CLASS");
 
         const lockedPut = await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
           method: "PUT",
