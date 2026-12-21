@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-21 (T3 Code 0.1.16)
+
+### Added
+
+- feat(sap-ade): add `release.mjs ship` subcommand and parallel token-free LAN sync (#157)
+- feat(sap-ade): add `FakeSAPBackend` with 20 anonymized Golden Wire snapshots and Real-Agent Smoke harness in sidecar v1.4.4 (#160, #162)
+
+### Fixed
+
+- fix(sap-pr): resolve cross-object deps, two-phase `INTERFACE` creation, and schema-aware `pr_reconcile` in sidecar v1.4.4 (#150, #153, #154)
+- fix(sap-ade): centralize SAP PR notification wakeups in server-side `SapPrAgentWakeReactor` (#155)
+- fix(providers): select latest OpenCode Desktop CLI and diagnose `agy update` failures (#152)
+- fix(sap-ade-ui): fix clipping in «Режим отправки» segmented control on narrow screens (#140)
+- fix(skills): add anti-sabotage rule and explicit MCP URI for `takt-workflow` in sidecar v1.4.4 (#156, #161)
+
+### Changed
+
+- chore(ci): speed up MR pipeline, move E2E to GitHub Actions, wire 9 SAP tests, and auto-sync skills in `sync-core.mjs` (#96, #157, #158, #159)
+- chore(release): bump `sidecar.lock.json` and skills bundle to `takt-core v1.4.4`
+
 ## [1.4.1] - 2026-12-21 (T3 Code 0.1.16)
 
 ### Fixed
