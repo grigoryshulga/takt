@@ -5,6 +5,7 @@ export {
   SapPrHeaderProgressBadge,
   SapPrRowProgressPill,
   type SapPrHeaderProgressBadgeProps,
+  type SapPrProgressLabels,
   type SapPrProgressLookupProps,
 } from "./SapPrProgressPills";
 export { SapPrListFilters, type SapPrListFiltersProps } from "./SapPrListFilters";

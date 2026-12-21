@@ -25,8 +25,10 @@ import {
   useAsyncAction,
   useSapStore,
   type SapBackgroundJob,
+  type SapPrProgressLabels,
   type SapPullRequest,
 } from "@sap-ade/ui";
+import { useGT } from "gt-react";
 import { AlertTriangleIcon, CheckIcon, LayersIcon, LoaderCircleIcon, LockIcon } from "lucide-react";
 import {
   useEffect,
@@ -602,6 +604,7 @@ function SapPrHeaderBadgeContent({
   readonly detail: PullRequestDetail;
   readonly thread?: ScopedThreadRef | null | undefined;
 }) {
+  const gt = useGT();
   const pr = useSapStore((state) =>
     selectSapPrByNumber(state, detail.number, { repository: detail.repository }),
   );
@@ -628,10 +631,29 @@ function SapPrHeaderBadgeContent({
     number: detail.number,
   };
   const fatalUnsupported = hasFatalUnsupportedPrError(pr, activeJob);
+  const labels: SapPrProgressLabels = {
+    publishing: (counter) => gt`Publishing ${{ counter }}`,
+    publishingFallback: gt`Publishing…`,
+    reconciling: gt`Reconciling with SAP`,
+    reconcilingCompact: gt`Reconciling…`,
+    merged: gt`Published`,
+    attention: (counter) => gt`Attention ${{ counter }}`,
+    attentionFallback: gt`Attention`,
+    closed: gt({ context: "pull request state" })`Closed`,
+    checksRunning: (counter) => gt`Checks ${{ counter }}`,
+    checksRunningFallback: gt`Checks…`,
+    checksFailed: (passed, total, failed) =>
+      gt`Checks ${{ passed }}/${{ total }} (${{ failed }} failed)`,
+    checksFailedCompact: (passed, total) => gt`Checks ${{ passed }}/${{ total }}`,
+    open: gt({ context: "pull request state" })`Open`,
+    resume: (remaining) => gt`Resume (${{ remaining }})`,
+    resuming: gt`Resuming…`,
+    openAction: gt({ context: "verb, opens a file" })`Open`,
+  };
   return (
     <SapPrHeaderProgressBadge
-      className="[&_[data-slot=sap-pr-stack-layer]]:hidden"
       job={activeJob}
+      labels={labels}
       onActionClick={
         pr.state === "needs_attention" && !fatalUnsupported
           ? async (target, action) => {
@@ -648,6 +670,7 @@ function SapPrHeaderBadgeContent({
           : undefined
       }
       pr={pr}
+      variant="header"
     />
   );
 }

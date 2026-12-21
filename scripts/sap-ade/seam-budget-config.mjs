@@ -4,8 +4,8 @@
 // Baseline 62-line SAP ADE seam (-1 index.css, +6 Takt copy, +3/+3/+4 Claude, +38 SAP PR, -4 slack,
 // +17 releaseTag, +4 sap://pr, -2 slack, +97 OpenCode MCP Apps, +1 dev:fake-sap, +1 skip sap-pr.local
 // wake, +146 provider updates, +43 PR diff expand, +125 Codex MCP reload, +32 SAP PR review toast/hint,
-// +62 SAP PR diff object headers and testclasses toggle).
-export const UPSTREAM_LINE_BUDGET = 637;
+// +62 SAP PR diff object headers and testclasses toggle, +2 PR header action gap-1.5).
+export const UPSTREAM_LINE_BUDGET = 639;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

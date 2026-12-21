@@ -7,12 +7,34 @@ import {
   useSapStore,
 } from "../core/sapStore";
 import { cn } from "../core/ui/cn";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   formatStackLayerBadge,
   hasFatalUnsupportedPrError,
   summarizePrChecks,
 } from "./sapPrFormatting";
+
+export interface SapPrProgressLabels {
+  readonly publishing?: ((counter: string) => string) | undefined;
+  readonly publishingFallback?: string | undefined;
+  readonly reconciling?: string | undefined;
+  readonly reconcilingCompact?: string | undefined;
+  readonly merged?: string | undefined;
+  readonly attention?: ((counter: string) => string) | undefined;
+  readonly attentionFallback?: string | undefined;
+  readonly closed?: string | undefined;
+  readonly checksRunning?: ((counter: string) => string) | undefined;
+  readonly checksRunningFallback?: string | undefined;
+  readonly checksFailed?: ((passed: number, total: number, failed: number) => string) | undefined;
+  readonly checksFailedCompact?:
+    | ((passed: number, total: number, failed: number) => string)
+    | undefined;
+  readonly open?: string | undefined;
+  readonly resume?: ((remaining: number) => string) | undefined;
+  readonly resuming?: string | undefined;
+  readonly openAction?: string | undefined;
+}
 
 export interface SapPrProgressLookupProps {
   readonly pr?: SapPullRequest | null | undefined;
@@ -22,6 +44,7 @@ export interface SapPrProgressLookupProps {
   readonly profileId?: string | undefined;
   readonly prNumber?: number | undefined;
   readonly className?: string | undefined;
+  readonly labels?: SapPrProgressLabels | undefined;
 }
 
 function useResolvedPrAndJob(props: SapPrProgressLookupProps): {
@@ -68,41 +91,97 @@ interface PillDescriptor {
     | "closed";
   readonly text: string;
   readonly compactText: string;
+  readonly headerText: string;
+  readonly tooltipText: string;
+  readonly counter?: string | undefined;
   readonly toneClass: string;
+  readonly badgeClass: string;
   readonly spinner?: boolean | undefined;
   readonly check?: boolean | undefined;
   readonly warning?: boolean | undefined;
 }
 
-function describePrProgress(pr: SapPullRequest, job: SapBackgroundJob | null): PillDescriptor {
+const DEFAULT_PROGRESS_LABELS = {
+  publishing: (counter: string) => `Публикация ${counter}`,
+  publishingFallback: "Публикация…",
+  reconciling: "Сверка с SAP",
+  reconcilingCompact: "Сверка…",
+  merged: "Опубликовано",
+  attention: (counter: string) => `Внимание ${counter}`,
+  attentionFallback: "Внимание",
+  closed: "Закрыт",
+  checksRunning: (counter: string) => `Проверки ${counter}`,
+  checksRunningFallback: "Проверки…",
+  checksFailed: (_passed: number, _total: number, failed: number) => `Ошибки проверок (${failed})`,
+  checksFailedCompact: (passed: number, total: number, _failed: number) =>
+    `Проверки ${passed}/${total}`,
+  open: "Открыт",
+  resume: (remaining: number) => `Долить (${remaining})`,
+  resuming: "Доливаем…",
+  openAction: "Открыть",
+} satisfies { [K in keyof SapPrProgressLabels]-?: NonNullable<SapPrProgressLabels[K]> };
+
+function describePrProgress(
+  pr: SapPullRequest,
+  job: SapBackgroundJob | null,
+  labels?: SapPrProgressLabels,
+): PillDescriptor {
+  const l = {
+    publishing: labels?.publishing ?? DEFAULT_PROGRESS_LABELS.publishing,
+    publishingFallback: labels?.publishingFallback ?? DEFAULT_PROGRESS_LABELS.publishingFallback,
+    reconciling: labels?.reconciling ?? DEFAULT_PROGRESS_LABELS.reconciling,
+    reconcilingCompact: labels?.reconcilingCompact ?? DEFAULT_PROGRESS_LABELS.reconcilingCompact,
+    merged: labels?.merged ?? DEFAULT_PROGRESS_LABELS.merged,
+    attention: labels?.attention ?? DEFAULT_PROGRESS_LABELS.attention,
+    attentionFallback: labels?.attentionFallback ?? DEFAULT_PROGRESS_LABELS.attentionFallback,
+    closed: labels?.closed ?? DEFAULT_PROGRESS_LABELS.closed,
+    checksRunning: labels?.checksRunning ?? DEFAULT_PROGRESS_LABELS.checksRunning,
+    checksRunningFallback:
+      labels?.checksRunningFallback ?? DEFAULT_PROGRESS_LABELS.checksRunningFallback,
+    checksFailed: labels?.checksFailed ?? DEFAULT_PROGRESS_LABELS.checksFailed,
+    checksFailedCompact: labels?.checksFailedCompact ?? DEFAULT_PROGRESS_LABELS.checksFailedCompact,
+    open: labels?.open ?? DEFAULT_PROGRESS_LABELS.open,
+  };
+
   const completed = job?.completedSteps ?? pr.mergeJob?.completedSteps ?? 0;
   const total = job?.totalSteps ?? pr.mergeJob?.totalSteps ?? 0;
   const stepCounter = total > 0 ? `${completed}/${total}` : "";
 
   if (pr.state === "merging") {
+    const text = stepCounter ? l.publishing(stepCounter) : l.publishingFallback;
     return {
       kind: "merging",
-      text: stepCounter ? `Публикация ${stepCounter}` : "Публикация…",
-      compactText: stepCounter || "Публикация",
+      text,
+      compactText: stepCounter || text,
+      headerText: text,
+      tooltipText: text,
+      counter: stepCounter || undefined,
       toneClass: "text-info-foreground",
+      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
       spinner: true,
     };
   }
   if (pr.state === "reconciling") {
     return {
       kind: "reconciling",
-      text: "Сверка с SAP",
-      compactText: "Сверка…",
+      text: l.reconciling,
+      compactText: l.reconcilingCompact,
+      headerText: l.reconcilingCompact,
+      tooltipText: l.reconciling,
       toneClass: "text-info-foreground",
+      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
       spinner: true,
     };
   }
   if (pr.state === "merged") {
     return {
       kind: "merged",
-      text: "Опубликовано",
-      compactText: "Опубликовано",
+      text: l.merged,
+      compactText: l.merged,
+      headerText: l.merged,
+      tooltipText: l.merged,
       toneClass: "text-success-foreground",
+      badgeClass: "border-success/30 bg-success/8 text-success-foreground",
       check: true,
     };
   }
@@ -114,21 +193,29 @@ function describePrProgress(pr: SapPullRequest, job: SapBackgroundJob | null): P
     const remaining =
       pr.reconcileReport?.remainingSteps?.length ?? pr.lastReconcile?.remainingSteps?.length ?? 0;
     const totalCount = recorded + remaining > 0 ? recorded + remaining : total;
-    const suffix = totalCount > 0 ? ` ${recorded}/${totalCount}` : "";
+    const counter = totalCount > 0 ? `${recorded}/${totalCount}` : "";
+    const text = counter ? l.attention(counter) : l.attentionFallback;
     return {
       kind: "needs_attention",
-      text: `Внимание${suffix}`,
-      compactText: suffix ? `Внимание${suffix}` : "Внимание",
+      text,
+      compactText: text,
+      headerText: text,
+      tooltipText: text,
+      counter: counter || undefined,
       toneClass: "text-warning-foreground",
+      badgeClass: "border-warning/30 bg-warning-surface/50 text-warning-foreground",
       warning: true,
     };
   }
   if (pr.state === "closed") {
     return {
       kind: "closed",
-      text: "Закрыт",
-      compactText: "Закрыт",
+      text: l.closed,
+      compactText: l.closed,
+      headerText: l.closed,
+      tooltipText: l.closed,
       toneClass: "text-muted-foreground",
+      badgeClass: "border-border/60 bg-muted/50 text-muted-foreground",
     };
   }
 
@@ -136,28 +223,45 @@ function describePrProgress(pr: SapPullRequest, job: SapBackgroundJob | null): P
   const checksJobActive =
     job?.kind === "pr_checks" && (job.state === "queued" || job.state === "running");
   if (checks.hasActive || checksJobActive) {
+    const counter = checks.total > 0 ? `${checks.completed}/${checks.total}` : "";
+    const text = counter ? l.checksRunning(counter) : l.checksRunningFallback;
     return {
       kind: "checks",
-      text: checks.total > 0 ? `Проверки ${checks.completed}/${checks.total}` : "Проверки…",
-      compactText: checks.total > 0 ? `${checks.completed}/${checks.total}` : "Проверки",
+      text,
+      compactText: counter || text,
+      headerText: text,
+      tooltipText: text,
+      counter: counter || undefined,
       toneClass: "text-info-foreground",
+      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
       spinner: true,
     };
   }
   if (checks.failed.length > 0) {
+    const passed = Math.max(0, checks.completed - checks.failed.length);
+    const counter = checks.total > 0 ? `${passed}/${checks.total}` : "";
+    const headerText = l.checksFailedCompact(passed, checks.total, checks.failed.length);
+    const tooltipText = l.checksFailed(passed, checks.total, checks.failed.length);
     return {
       kind: "checks",
-      text: `Ошибки проверок (${checks.failed.length})`,
-      compactText: `Проверки ${checks.completed - checks.failed.length}/${checks.total}`,
+      text: tooltipText,
+      compactText: headerText,
+      headerText,
+      tooltipText,
+      counter: counter || undefined,
       toneClass: "text-error-foreground",
+      badgeClass: "border-error/30 bg-error-surface/50 text-error-foreground",
       warning: true,
     };
   }
   return {
     kind: "open",
-    text: "Открыт",
-    compactText: "Открыт",
+    text: l.open,
+    compactText: l.open,
+    headerText: l.open,
+    tooltipText: l.open,
     toneClass: "text-muted-foreground",
+    badgeClass: "border-border/60 bg-muted/50 text-muted-foreground",
   };
 }
 
@@ -169,7 +273,7 @@ export function SapPrRowProgressPill(props: SapPrProgressLookupProps) {
   const { pr, job } = useResolvedPrAndJob(props);
   if (!pr) return null;
 
-  const descriptor = describePrProgress(pr, job);
+  const descriptor = describePrProgress(pr, job, props.labels);
   const stackBadge = formatStackLayerBadge(pr);
 
   return (
@@ -205,18 +309,22 @@ export function SapPrRowProgressPill(props: SapPrProgressLookupProps) {
 }
 
 export interface SapPrHeaderProgressBadgeProps extends SapPrProgressLookupProps {
+  readonly variant?: "header" | "inline" | undefined;
   readonly onActionClick?:
     | ((pr: SapPullRequest, action: "open" | "resume") => Promise<void> | void)
     | undefined;
 }
 
 /**
- * Compact borderless live progress indicator (Scale A) for `ThreadDetailsPrRow`.
- * Supports optional inline action trigger (`Открыть` / `Долить (N)`) with double-click lock.
+ * Live progress indicator for `ThreadDetailsPrRow` (`variant="inline"`) and the PR detail
+ * header actions row (`variant="header"`, flat 1px control badge matching `Button size="xs"`).
+ * Supports optional inline action trigger with double-click lock.
  * Never renders ABAP object names or client numbers.
  */
 export function SapPrHeaderProgressBadge({
   onActionClick,
+  variant = "inline",
+  labels,
   ...lookup
 }: SapPrHeaderProgressBadgeProps) {
   const { pr, job } = useResolvedPrAndJob(lookup);
@@ -225,11 +333,91 @@ export function SapPrHeaderProgressBadge({
   });
   if (!pr) return null;
 
-  const descriptor = describePrProgress(pr, job);
+  const descriptor = describePrProgress(pr, job, labels);
   const stackBadge = formatStackLayerBadge(pr);
   const fatalUnsupported = hasFatalUnsupportedPrError(pr, job);
   const remainingSteps =
     pr.reconcileReport?.remainingSteps?.length ?? pr.lastReconcile?.remainingSteps?.length ?? 0;
+  const resumeLabel = labels?.resume ?? DEFAULT_PROGRESS_LABELS.resume;
+  const resumingLabel = labels?.resuming ?? DEFAULT_PROGRESS_LABELS.resuming;
+  const openActionLabel = labels?.openAction ?? DEFAULT_PROGRESS_LABELS.openAction;
+
+  const icon = descriptor.spinner ? (
+    <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 sap-spinner" />
+  ) : descriptor.check ? (
+    <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+  ) : descriptor.warning ? (
+    <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0" />
+  ) : null;
+
+  const inlineAction = onActionClick ? (
+    pr.state === "needs_attention" && remainingSteps > 0 && !fatalUnsupported ? (
+      <button
+        aria-busy={resumeAction.pending || undefined}
+        className="inline-flex cursor-pointer items-center gap-1 font-medium text-warning-foreground text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
+        data-slot="sap-pr-header-inline-action"
+        disabled={resumeAction.pending}
+        onClick={() => void resumeAction.run(pr)}
+        type="button"
+      >
+        {resumeAction.pending ? (
+          <>
+            <LoaderCircleIcon aria-hidden className="size-3 shrink-0 sap-spinner" />
+            <span>{resumingLabel}</span>
+          </>
+        ) : (
+          <span>{resumeLabel(remainingSteps)}</span>
+        )}
+      </button>
+    ) : pr.state === "open" ? (
+      <button
+        className="cursor-pointer font-medium text-primary text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        data-slot="sap-pr-header-inline-action"
+        onClick={() => void onActionClick(pr, "open")}
+        type="button"
+      >
+        {openActionLabel}
+      </button>
+    ) : null
+  ) : null;
+
+  if (variant === "header") {
+    return (
+      <span
+        className={cn(
+          "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--control-radius)] border px-2 font-medium text-xs leading-none tabular-nums sm:h-6",
+          descriptor.badgeClass,
+          lookup.className,
+        )}
+        data-pr-state={pr.state}
+        data-slot="sap-pr-header-progress-badge"
+        data-variant="header"
+      >
+        <SapTooltip label={descriptor.tooltipText}>
+          <span aria-label={descriptor.tooltipText} className="inline-flex items-center gap-1.5">
+            {icon}
+            {descriptor.counter ? (
+              <>
+                <span className="@max-[30rem]/pr-header:hidden">{descriptor.headerText}</span>
+                <span className="hidden tabular-nums @max-[30rem]/pr-header:inline">
+                  {descriptor.counter}
+                </span>
+              </>
+            ) : (
+              <span className={icon ? "@max-[30rem]/pr-header:hidden" : undefined}>
+                {descriptor.headerText}
+              </span>
+            )}
+          </span>
+        </SapTooltip>
+        {inlineAction ? (
+          <span className="inline-flex items-center @max-[30rem]/pr-header:hidden">
+            {inlineAction}
+          </span>
+        ) : null}
+      </span>
+    );
+  }
 
   return (
     <span
@@ -239,6 +427,7 @@ export function SapPrHeaderProgressBadge({
       )}
       data-pr-state={pr.state}
       data-slot="sap-pr-header-progress-badge"
+      data-variant="inline"
     >
       {stackBadge ? (
         <span
@@ -251,46 +440,11 @@ export function SapPrHeaderProgressBadge({
       ) : null}
 
       <span className={cn("inline-flex items-center gap-1", descriptor.toneClass)}>
-        {descriptor.spinner ? (
-          <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 sap-spinner" />
-        ) : descriptor.check ? (
-          <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-        ) : descriptor.warning ? (
-          <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0" />
-        ) : null}
+        {icon}
         <span>{descriptor.compactText}</span>
       </span>
 
-      {onActionClick ? (
-        pr.state === "needs_attention" && remainingSteps > 0 && !fatalUnsupported ? (
-          <button
-            aria-busy={resumeAction.pending || undefined}
-            className="inline-flex cursor-pointer items-center gap-1 font-medium text-warning-foreground text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
-            data-slot="sap-pr-header-inline-action"
-            disabled={resumeAction.pending}
-            onClick={() => void resumeAction.run(pr)}
-            type="button"
-          >
-            {resumeAction.pending ? (
-              <>
-                <LoaderCircleIcon aria-hidden className="size-3 shrink-0 sap-spinner" />
-                <span>Доливаем…</span>
-              </>
-            ) : (
-              <span>{`Долить (${remainingSteps})`}</span>
-            )}
-          </button>
-        ) : pr.state === "open" ? (
-          <button
-            className="cursor-pointer font-medium text-primary text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-            data-slot="sap-pr-header-inline-action"
-            onClick={() => void onActionClick(pr, "open")}
-            type="button"
-          >
-            Открыть
-          </button>
-        ) : null
-      ) : null}
+      {inlineAction}
     </span>
   );
 }
