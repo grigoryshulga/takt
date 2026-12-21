@@ -94,7 +94,7 @@ export type SapAtcGateThreshold = "off" | "p1" | "p2" | "p3";
 
 export type SapAtcGateAction = "warn" | "block";
 
-export type SapAtcErrorCode = "ATC_GATE_BLOCKED" | "ATC_ACTION_REQUIRED" | "SAP_ATC_UNAVAILABLE";
+export type SapAtcErrorCode = "ATC_GATE_BLOCKED" | "SAP_ATC_UNAVAILABLE";
 
 export interface SapAtcVariant {
   readonly name: string;
@@ -1785,6 +1785,9 @@ export interface SapSettingsSetBugReportingParams {
   readonly endpointUrl?: string;
 }
 
+/** Effective submission transport selected for bug reports. */
+export type BugReportTransportKind = "glab" | "proxy" | "";
+
 /** Structured error codes for bug report submission and glab diagnostics. */
 export type BugReportErrorCode =
   | "not_configured"
@@ -1908,6 +1911,12 @@ export interface SapBugReportResult {
   readonly errorCode?: BugReportErrorCode;
   readonly hint?: string;
   readonly message?: string;
+  readonly transportConfigured?: boolean;
+  readonly transportKind?: BugReportTransportKind;
+  readonly transportErrorCode?: BugReportErrorCode;
+  readonly transportHint?: string;
+  readonly effectiveGitlabHost?: string;
+  readonly effectiveGitlabProject?: string;
 }
 
 /** Input parameters for `sap.bugReports.confirm` (with optional user edits before re-sanitization and submission). */
@@ -1970,6 +1979,12 @@ export interface SapBugReportListResult {
   readonly reports: readonly BugReportRecord[];
   readonly pendingCount: number;
   readonly config: BugReportingConfig;
+  readonly transportConfigured?: boolean;
+  readonly transportKind?: BugReportTransportKind;
+  readonly transportErrorCode?: BugReportErrorCode;
+  readonly transportHint?: string;
+  readonly effectiveGitlabHost?: string;
+  readonly effectiveGitlabProject?: string;
 }
 
 /** UI event payload emitted on `sap.bugReport.pending`, `sap.bugReport.updated`, and `sap.bugReport.submitted`. */
@@ -1998,6 +2013,12 @@ export interface SapBugReportEvent {
   readonly updatedAt?: string;
   readonly workspaceId?: string;
   readonly threadId?: string;
+  readonly transportConfigured?: boolean;
+  readonly transportKind?: BugReportTransportKind;
+  readonly transportErrorCode?: BugReportErrorCode;
+  readonly transportHint?: string;
+  readonly effectiveGitlabHost?: string;
+  readonly effectiveGitlabProject?: string;
 }
 
 /** Structured error codes returned by the SAP Data Engine (fetch, query, compose, benchmark, UI ops). */
@@ -2426,6 +2447,47 @@ export interface SapSettingsSetPrWritingStyleParams {
   readonly customInstructions?: string;
 }
 
+/** Compact summary of a parsed `sap-architecture.json` document. */
+export interface SapArchitectureConfigSummary {
+  readonly schemaVersion: number;
+  readonly rules?: number;
+}
+
+/** Input parameters for `sap.settingsArchitectureGet`. */
+export interface SapSettingsArchitectureGetParams {
+  readonly profileId: string;
+  readonly path?: string;
+}
+
+/** Response contract for `sap.settingsArchitectureGet`. */
+export interface SapSettingsArchitectureGetResult {
+  readonly profileId: string;
+  readonly path: string;
+  readonly configuredPath?: string;
+  readonly exists: boolean;
+  readonly content: string;
+  readonly template: string;
+  readonly parseError?: string;
+  readonly digest?: string;
+  readonly summary?: SapArchitectureConfigSummary;
+}
+
+/** Input parameters for `sap.settingsArchitectureSave`. */
+export interface SapSettingsArchitectureSaveParams {
+  readonly profileId: string;
+  readonly path?: string;
+  readonly content: string;
+  readonly expectedDigest?: string;
+}
+
+/** Response contract for `sap.settingsArchitectureSave`. */
+export interface SapSettingsArchitectureSaveResult {
+  readonly path: string;
+  readonly exists: boolean;
+  readonly content: string;
+  readonly digest: string;
+}
+
 /** Host source-control writing style mode inherited when SAP mode is `"inherit"`. */
 export type SapInheritedWritingStyleMode = "repo_conventions" | "conventional_commits" | "custom";
 
@@ -2548,6 +2610,106 @@ export interface SapPrCheck {
 
 /** Alias aligned with `takt-core` `SapPrCheckRecord`. */
 export type SapPrCheckRecord = SapPrCheck;
+
+/** Status of a post-publish ATC run attached to a SAP PR or legacy publication. */
+export type SapPrPostAtcStatus =
+  | "pending"
+  | "running"
+  | "passed"
+  | "warning"
+  | "action_required"
+  | "error"
+  | "skipped";
+
+/** Trigger origin of a post-publish ATC run. */
+export type SapPrPostAtcTrigger = "auto" | "manual";
+
+/** Post-publish ATC finding mirrored from `sap.ATCFinding`. */
+export interface SapPrPostAtcFinding {
+  readonly priority: SapAtcPriority;
+  readonly checkTitle: string;
+  readonly message: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly include?: string;
+  readonly line: number;
+  readonly column: number;
+  readonly sapUri: string;
+  readonly pragma?: string;
+  readonly pseudoComment?: string;
+  readonly suppressible: boolean;
+}
+
+/** Post-publish ATC target descriptor. */
+export interface SapPrPostAtcTarget {
+  readonly kind: SapAtcScopeKind | (string & {});
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly package?: string;
+  readonly trkorr?: string;
+}
+
+/** Structured post-publish ATC result stored on a SAP PR or publication history entry. */
+export interface SapPrPostAtcResult {
+  readonly status: SapPrPostAtcStatus;
+  readonly trigger: SapPrPostAtcTrigger;
+  readonly threshold?: SapAtcGateThreshold;
+  readonly action?: SapAtcGateAction;
+  readonly summary: SapAtcSummary;
+  readonly violatingSummary: SapAtcSummary;
+  readonly violatingCount: number;
+  readonly variant?: string;
+  readonly scope: SapPrPostAtcTarget;
+  readonly targetLabel?: string;
+  readonly env?: SapEnvironment;
+  readonly system?: string;
+  readonly client?: string;
+  readonly findings: readonly SapPrPostAtcFinding[];
+  readonly targets?: readonly SapPrPostAtcTarget[];
+  readonly checkedAt?: string;
+  readonly updatedAt?: string;
+  readonly error?: string;
+  readonly errorCode?: string;
+  readonly commitOid?: string;
+  readonly publicationId?: string;
+}
+
+/** Wire blocker set on a PR when a related action_required post-ATC result blocks publication. */
+export interface SapPrPostAtcBlocker {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly entryId?: string;
+  readonly title?: string;
+  readonly summary: SapAtcSummary;
+  readonly violatingSummary: SapAtcSummary;
+  readonly status: "action_required";
+}
+
+/** Input parameters for `sap.pr.postAtcRerun`. */
+export interface SapPrPostAtcRerunParams extends SapPrGetParams {
+  readonly variant?: string;
+  readonly checkVariant?: string;
+}
+
+/** Response contract for `sap.pr.postAtcRerun`. */
+export interface SapPrPostAtcRerunResult {
+  readonly pr: SapPullRequest;
+  readonly pullRequest?: SapPullRequest;
+}
+
+/** Input parameters for `sap.publications.postAtcRerun`. */
+export interface SapPublicationsPostAtcRerunParams {
+  readonly workspaceId?: string;
+  readonly workspaceRoot?: string;
+  readonly entryId: string;
+  readonly variant?: string;
+  readonly checkVariant?: string;
+}
+
+/** Response contract for `sap.publications.postAtcRerun`. */
+export interface SapPublicationsPostAtcRerunResult {
+  readonly postAtc: SapPrPostAtcResult;
+}
 
 /** Per-step execution status inside an SAP PR merge/prepare job. */
 export type SapPrStepState =
@@ -2797,6 +2959,8 @@ export interface SapPullRequest {
   readonly mergeJob?: SapPrMergeJob;
   readonly lastReconcile?: SapPrReconcileReport;
   readonly reconcileReport?: SapPrReconcileReport;
+  readonly postAtc?: SapPrPostAtcResult;
+  readonly blockedByPostAtc?: SapPrPostAtcBlocker;
   readonly stack?: SapPrStackInfo;
   readonly author?: SapPrActor | null;
   readonly mergedBy?: SapPrActor | null;
@@ -2910,7 +3074,9 @@ export interface SapPrListParams {
 /** Response contract for `sap.pr.list`. */
 export interface SapPrListResult {
   readonly prs: readonly SapPullRequest[];
+  /** @deprecated No longer emitted by `sap.pr.list`; use `prs`. */
   readonly items?: readonly SapPullRequest[];
+  /** @deprecated No longer emitted by `sap.pr.list`; use `prs`. */
   readonly pullRequests?: readonly SapPullRequest[];
   readonly total?: number;
   readonly viewer?: string | null;
@@ -2930,6 +3096,7 @@ export interface SapPrGetParams {
 /** Response contract for `sap.pr.get`. */
 export interface SapPrGetResult {
   readonly pr: SapPullRequest;
+  /** @deprecated No longer emitted by `sap.pr.get`; use `pr`. */
   readonly pullRequest?: SapPullRequest;
 }
 
@@ -3360,6 +3527,7 @@ export interface PublicationHistoryEntry {
   readonly supersededAt?: string;
   readonly dismissedPartial?: boolean;
   readonly updateNote?: string;
+  readonly postAtc?: SapPrPostAtcResult;
 }
 
 /** One state node in an object's snapshot/publication chain (`baseline -> rev:N -> current`). */
