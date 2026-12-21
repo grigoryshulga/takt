@@ -15,6 +15,7 @@ import {
   formatReleaseTag,
   formatShipCommitMessage,
   insertChangelogEntry,
+  listCommitsIfBaseExists,
   parseArgs,
   parseConventionalCommits,
   renderChangelogEntry,
@@ -387,5 +388,34 @@ NodeTest.test(
     } finally {
       await NodeFS.promises.rm(tempDir, { recursive: true, force: true });
     }
+  },
+);
+
+NodeTest.test(
+  "listCommitsIfBaseExists handles missing baseRef in shallow clones without failing",
+  () => {
+    const calls = [];
+    const missing = listCommitsIfBaseExists("v0.1.16", (args) => {
+      calls.push(args);
+      return { status: 1, stdout: "", stderr: "" };
+    });
+    NodeAssert.deepEqual(missing, { baseRefAvailable: false, commits: [] });
+    NodeAssert.deepEqual(calls, [["rev-parse", "--verify", "--quiet", "v0.1.16^{commit}"]]);
+
+    const presentCalls = [];
+    const present = listCommitsIfBaseExists("v0.1.16", (args) => {
+      presentCalls.push(args);
+      if (args[0] === "rev-parse") return { status: 0, stdout: "abc123\n", stderr: "" };
+      return { status: 0, stdout: "abc1234\tfeat(sap-ade): fast ship\n", stderr: "" };
+    });
+    NodeAssert.equal(present.baseRefAvailable, true);
+    NodeAssert.equal(present.commits.length, 1);
+    NodeAssert.equal(present.commits[0].type, "feat");
+    NodeAssert.deepEqual(presentCalls[1], [
+      "log",
+      "--no-merges",
+      "--format=%h%x09%s",
+      "v0.1.16..HEAD",
+    ]);
   },
 );

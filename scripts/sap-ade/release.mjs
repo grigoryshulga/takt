@@ -331,6 +331,22 @@ function latestSapAdeTag() {
     .find(Boolean);
 }
 
+function commitRefExists(ref, git = runGit) {
+  if (!ref) return false;
+  return (
+    git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { allowFailure: true }).status ===
+    0
+  );
+}
+
+export function listCommitsIfBaseExists(baseRef, git = runGit) {
+  if (!commitRefExists(baseRef, git)) {
+    return { baseRefAvailable: false, commits: [] };
+  }
+  const res = git(["log", "--no-merges", "--format=%h%x09%s", `${baseRef}..HEAD`]);
+  return { baseRefAvailable: true, commits: parseConventionalCommits(res.stdout.split("\n")) };
+}
+
 function listCommitsSince(baseRef) {
   const range = baseRef ? `${baseRef}..HEAD` : "HEAD";
   const res = runGit(["log", "--no-merges", "--format=%h%x09%s", range]);
@@ -838,7 +854,13 @@ async function runShip(config) {
     : undefined;
 
   const baseRef = lastTag ?? `v${upstream}`;
-  const commits = listCommitsSince(baseRef);
+  let cachedCommitRange;
+  const loadCommitRange = () => {
+    if (cachedCommitRange === undefined) {
+      cachedCommitRange = listCommitsIfBaseExists(baseRef);
+    }
+    return cachedCommitRange;
+  };
 
   let releaseNotes;
   let notesSource;
@@ -855,8 +877,16 @@ async function runShip(config) {
     releaseNotes = existingTargetNotes;
     notesSource = `existing (${targetNotesRel})`;
   } else {
+    const { baseRefAvailable, commits } = loadCommitRange();
+    if (!baseRefAvailable && !config.dryRun && config.yes) {
+      throw new UsageError(
+        `Cannot resolve base ref "${baseRef}" (shallow clone?). Fetch tags or pass --notes <path>.`,
+      );
+    }
     releaseNotes = renderDesktopReleaseNotes({ version, upstreamVersion: upstream, commits });
-    notesSource = `generated from ${commits.length} commit(s) since ${baseRef}`;
+    notesSource = baseRefAvailable
+      ? `generated from ${commits.length} commit(s) since ${baseRef}`
+      : `generated draft (base ref ${baseRef} unavailable)`;
     notesNeedWrite = true;
   }
 
@@ -877,7 +907,12 @@ async function runShip(config) {
   const nextChangelog = changelogNeedsUpdate
     ? insertChangelogEntry(
         existingChangelog,
-        renderChangelogEntry({ version, upstreamVersion: upstream, date, commits }),
+        renderChangelogEntry({
+          version,
+          upstreamVersion: upstream,
+          date,
+          commits: loadCommitRange().commits,
+        }),
         version,
       )
     : existingChangelog;
