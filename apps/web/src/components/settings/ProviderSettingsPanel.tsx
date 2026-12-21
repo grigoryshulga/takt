@@ -1425,6 +1425,43 @@ function ProviderInstanceRow({
             instanceId={instanceId}
             provider={liveProvider}
           />
+        ) : mode === "editor" &&
+          driver === "opencode" &&
+          (liveProvider?.activeBinaryPath || liveProvider?.alternateBinary) ? (
+          <SettingsRow
+            title={gt`Detected binary`}
+            description={
+              <span className="font-mono text-2xs [overflow-wrap:anywhere]">
+                {liveProvider.activeBinaryPath ?? configuredBinaryPath(instance.config)}
+              </span>
+            }
+            control={
+              !readOnly && canWriteSettings && liveProvider.alternateBinary ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    const alternate = liveProvider.alternateBinary;
+                    if (!alternate) return;
+                    const previousConfig =
+                      instance.config !== null && typeof instance.config === "object"
+                        ? instance.config
+                        : {};
+                    void actions.updateInstance(instanceId, instance, {
+                      ...instance,
+                      config: {
+                        ...previousConfig,
+                        binaryPath: alternate.path,
+                      },
+                    });
+                  }}
+                >
+                  {gt`Use v${{ version: liveProvider.alternateBinary.version }}`}
+                </Button>
+              ) : undefined
+            }
+          />
         ) : undefined
       }
       canWriteSettings={canWriteSettings}
