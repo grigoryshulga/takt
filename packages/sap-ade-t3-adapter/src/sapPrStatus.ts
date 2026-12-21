@@ -223,34 +223,80 @@ const computeRevertedPaths = (
     }
   }
   const headFiles = new Map<string, string>();
+  const touchedPaths = new Set<string>();
+  const seenDeleted = new Set<string>();
   for (const commit of commits) {
-    if (isRecord(commit.beforeFiles)) {
-      for (const [path, content] of Object.entries(commit.beforeFiles)) {
-        if (typeof content === "string" && !baseFiles.has(path) && !headFiles.has(path)) {
+    const before = isRecord(commit.beforeFiles) ? commit.beforeFiles : null;
+    const after = isRecord(commit.afterFiles) ? commit.afterFiles : null;
+    if (before) {
+      for (const [path, content] of Object.entries(before)) {
+        if (
+          typeof content === "string" &&
+          !baseFiles.has(path) &&
+          !headFiles.has(path) &&
+          !seenDeleted.has(path)
+        ) {
           baseFiles.set(path, content);
         }
       }
     }
-    if (isRecord(commit.afterFiles)) {
-      for (const [path, content] of Object.entries(commit.afterFiles)) {
-        if (typeof content === "string") headFiles.set(path, content);
+    if (after) {
+      for (const [path, content] of Object.entries(after)) {
+        touchedPaths.add(path);
+        if (typeof content === "string") {
+          headFiles.set(path, content);
+          seenDeleted.delete(path);
+        } else if (content === null) {
+          headFiles.delete(path);
+          seenDeleted.add(path);
+        }
+      }
+      if (before) {
+        for (const path of Object.keys(before)) {
+          if (!Object.hasOwn(after, path)) {
+            touchedPaths.add(path);
+            headFiles.delete(path);
+            seenDeleted.add(path);
+          }
+        }
       }
     }
   }
   const reverted = new Set<string>();
-  for (const [path, headContent] of headFiles) {
-    if (baseFiles.has(path) && baseFiles.get(path) === headContent) {
+  for (const path of touchedPaths) {
+    if (headFiles.has(path)) {
+      if (baseFiles.has(path) && baseFiles.get(path) === headFiles.get(path)) {
+        reverted.add(path);
+      }
+    } else if (!baseFiles.has(path)) {
       reverted.add(path);
     }
   }
   return reverted;
 };
 
+const getStepPayload = (step: Record<string, unknown>): Record<string, unknown> | null =>
+  isRecord(step.params)
+    ? step.params
+    : isRecord(step.args)
+      ? step.args
+      : isRecord(step.arguments)
+        ? step.arguments
+        : null;
+
+const canonicalObjectType = (raw: string): string => {
+  const upper = raw.toUpperCase();
+  if (upper === "CLASS") return "CLAS";
+  if (upper === "REPORT" || upper === "PROGRAM") return "PROG";
+  if (upper === "INTERFACE") return "INTF";
+  return upper;
+};
+
 const extractStepPath = (step: unknown): string | null => {
   if (!isRecord(step)) return null;
   const direct = asNonEmptyString(step.path);
   if (direct !== null) return direct;
-  const nested = isRecord(step.params) ? step.params : isRecord(step.args) ? step.args : null;
+  const nested = getStepPayload(step);
   return nested ? asNonEmptyString(nested.path) : null;
 };
 
@@ -258,13 +304,17 @@ const stepKeyOf = (step: unknown, fallbackKey: string): string => {
   if (!isRecord(step)) return fallbackKey;
   const path = extractStepPath(step);
   if (path !== null) return `path:${path}`;
-  const nested = isRecord(step.params) ? step.params : isRecord(step.args) ? step.args : null;
+  const nested = getStepPayload(step);
   const objectType =
-    asNonEmptyString(step.objectType) ?? (nested ? asNonEmptyString(nested.objectType) : null);
+    asNonEmptyString(step.objectType) ??
+    (nested ? (asNonEmptyString(nested.objectType) ?? asNonEmptyString(nested.type)) : null);
   const objectName =
-    asNonEmptyString(step.objectName) ?? (nested ? asNonEmptyString(nested.objectName) : null);
+    asNonEmptyString(step.objectName) ??
+    (nested ? (asNonEmptyString(nested.objectName) ?? asNonEmptyString(nested.name)) : null);
   if (objectType !== null && objectName !== null) {
-    return `obj:${objectType.toUpperCase()}:${objectName.toUpperCase()}`;
+    const part = asNonEmptyString(step.part) ?? (nested ? asNonEmptyString(nested.part) : null);
+    const baseKey = `obj:${canonicalObjectType(objectType)}:${objectName.toUpperCase()}`;
+    return part !== null ? `${baseKey}:part:${part.toUpperCase()}` : baseKey;
   }
   const id =
     asNonEmptyString(step.id) ?? asNonEmptyString(step.stepId) ?? asNonEmptyString(step.key);
