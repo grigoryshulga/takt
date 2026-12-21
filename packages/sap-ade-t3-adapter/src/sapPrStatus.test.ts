@@ -127,7 +127,7 @@ describe("SAP PR status", () => {
     expect(status.next[0]).not.toContain("legacy");
   });
 
-  it("reports TEST_READ_ONLY / PRD_READ_ONLY with LANDSCAPE_WRITE_FORBIDDEN and head-only steps", () => {
+  it("reports TEST_READ_ONLY / PRD_READ_ONLY with LANDSCAPE_WRITE_FORBIDDEN and aggregated steps", () => {
     const pr = {
       ...basePr,
       headCommitOid: "c2",
@@ -156,7 +156,7 @@ describe("SAP PR status", () => {
       [],
     );
 
-    expect(status.content.steps).toEqual([{ name: "step_head" }]);
+    expect(status.content.steps).toEqual([{ name: "step_old" }, { name: "step_head" }]);
     expect(status.content.objects).toHaveLength(1);
     expect(status.errors).toContainEqual(
       expect.objectContaining({
@@ -164,6 +164,490 @@ describe("SAP PR status", () => {
         sourceCode: "LANDSCAPE_WRITE_FORBIDDEN",
       }),
     );
+  });
+
+  it("aggregates steps across multi-commit PRs (A+B -> A -> A) keeping latest step per object", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c3",
+      commits: [
+        {
+          oid: "c1",
+          title: "Initial A and B",
+          touchedObjects: [
+            { objectType: "CLAS", objectName: "ZCL_A" },
+            { objectType: "CLAS", objectName: "ZCL_B" },
+          ],
+          steps: [
+            { objectType: "CLAS", objectName: "ZCL_A", path: "src/zcl_a.clas.abap", rev: "A1" },
+            { objectType: "CLAS", objectName: "ZCL_B", path: "src/zcl_b.clas.abap", rev: "B1" },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Update A",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_A" }],
+          steps: [
+            { objectType: "CLAS", objectName: "ZCL_A", path: "src/zcl_a.clas.abap", rev: "A2" },
+          ],
+        } as never,
+        {
+          oid: "c3",
+          parentOid: "c2",
+          title: "Final A",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_A" }],
+          steps: [
+            { objectType: "CLAS", objectName: "ZCL_A", path: "src/zcl_a.clas.abap", rev: "A3" },
+          ],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.objects).toEqual([
+      { objectType: "CLAS", objectName: "ZCL_A" },
+      { objectType: "CLAS", objectName: "ZCL_B" },
+    ]);
+    expect(status.content.steps).toEqual([
+      { objectType: "CLAS", objectName: "ZCL_A", path: "src/zcl_a.clas.abap", rev: "A3" },
+      { objectType: "CLAS", objectName: "ZCL_B", path: "src/zcl_b.clas.abap", rev: "B1" },
+    ]);
+  });
+
+  it("aggregates steps across A+B -> B' -> A using the latest override for each path", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c3",
+      commits: [
+        {
+          oid: "c1",
+          title: "Initial A and B",
+          touchedObjects: [
+            { objectType: "CLAS", objectName: "ZCL_A" },
+            { objectType: "CLAS", objectName: "ZCL_B" },
+          ],
+          steps: [
+            { operation: "sap_write_source", path: "src/zcl_a.clas.abap", rev: "A1" },
+            { operation: "sap_write_source", path: "src/zcl_b.clas.abap", rev: "B1" },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Update B",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_B" }],
+          steps: [{ operation: "sap_write_source", path: "src/zcl_b.clas.abap", rev: "B2" }],
+        } as never,
+        {
+          oid: "c3",
+          parentOid: "c2",
+          title: "Update A",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_A" }],
+          steps: [{ operation: "sap_write_source", path: "src/zcl_a.clas.abap", rev: "A2" }],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.steps).toEqual([
+      { operation: "sap_write_source", path: "src/zcl_a.clas.abap", rev: "A2" },
+      { operation: "sap_write_source", path: "src/zcl_b.clas.abap", rev: "B2" },
+    ]);
+  });
+
+  it("drops steps for files reverted to base snapshot (A+B -> B reverted to base)", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c2",
+      baseBaseline: {
+        "src/zcl_a.clas.abap": "BASE_A",
+        "src/zcl_b.clas.abap": "BASE_B",
+      },
+      commits: [
+        {
+          oid: "c1",
+          title: "Change A and B",
+          beforeFiles: {
+            "src/zcl_a.clas.abap": "BASE_A",
+            "src/zcl_b.clas.abap": "BASE_B",
+          },
+          afterFiles: {
+            "src/zcl_a.clas.abap": "MOD_A",
+            "src/zcl_b.clas.abap": "MOD_B",
+          },
+          touchedObjects: [
+            { objectType: "CLAS", objectName: "ZCL_A" },
+            { objectType: "CLAS", objectName: "ZCL_B" },
+          ],
+          steps: [
+            { operation: "sap_write_source", path: "src/zcl_a.clas.abap", rev: "A1" },
+            { operation: "sap_write_source", path: "src/zcl_b.clas.abap", rev: "B1" },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Revert B to base",
+          beforeFiles: {
+            "src/zcl_b.clas.abap": "MOD_B",
+          },
+          afterFiles: {
+            "src/zcl_b.clas.abap": "BASE_B",
+          },
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_B" }],
+          steps: [],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.steps).toEqual([
+      { operation: "sap_write_source", path: "src/zcl_a.clas.abap", rev: "A1" },
+    ]);
+  });
+
+  it("keeps newly created files when a later commit reverts them to the first commit snapshot", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c3",
+      commits: [
+        {
+          oid: "c1",
+          title: "Create new file",
+          afterFiles: { "src/zcl_new.clas.abap": "V1" },
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_NEW" }],
+          steps: [{ operation: "sap_write_source", path: "src/zcl_new.clas.abap", rev: "V1" }],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Edit new file",
+          beforeFiles: { "src/zcl_new.clas.abap": "V1" },
+          afterFiles: { "src/zcl_new.clas.abap": "V2" },
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_NEW" }],
+          steps: [{ operation: "sap_write_source", path: "src/zcl_new.clas.abap", rev: "V2" }],
+        } as never,
+        {
+          oid: "c3",
+          parentOid: "c2",
+          title: "Restore V1",
+          beforeFiles: { "src/zcl_new.clas.abap": "V2" },
+          afterFiles: { "src/zcl_new.clas.abap": "V1" },
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_NEW" }],
+          steps: [{ operation: "sap_write_source", path: "src/zcl_new.clas.abap", rev: "V1_R" }],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.steps).toEqual([
+      { operation: "sap_write_source", path: "src/zcl_new.clas.abap", rev: "V1_R" },
+    ]);
+  });
+
+  it("keeps sibling include steps for multi-file SAP objects and multiple steps per key in one commit", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c2",
+      commits: [
+        {
+          oid: "c1",
+          title: "Edit main and testclasses",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_A" }],
+          steps: [
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_A",
+              path: "src/zcl_a.clas.abap",
+              op: "write",
+            },
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_A",
+              path: "src/zcl_a.clas.abap",
+              op: "activate",
+            },
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_A",
+              path: "src/zcl_a.clas.testclasses.abap",
+              op: "write",
+            },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Update testclasses only",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_A" }],
+          steps: [
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_A",
+              path: "src/zcl_a.clas.testclasses.abap",
+              op: "write_v2",
+            },
+          ],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.steps).toEqual([
+      { objectType: "CLAS", objectName: "ZCL_A", path: "src/zcl_a.clas.abap", op: "write" },
+      { objectType: "CLAS", objectName: "ZCL_A", path: "src/zcl_a.clas.abap", op: "activate" },
+      {
+        objectType: "CLAS",
+        objectName: "ZCL_A",
+        path: "src/zcl_a.clas.testclasses.abap",
+        op: "write_v2",
+      },
+    ]);
+  });
+
+  it("deduplicates takt-core inline steps ({tool, args/arguments: {type, name}}) with canonical types and class parts", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c3",
+      commits: [
+        {
+          oid: "c1",
+          title: "Initial A+B+I",
+          touchedObjects: [
+            { objectType: "CLAS", objectName: "ZCL_A" },
+            { objectType: "PROG", objectName: "ZREP_B" },
+            { objectType: "INTF", objectName: "ZIF_C" },
+          ],
+          steps: [
+            { tool: "sap_write_source", args: { type: "CLASS", name: "ZCL_A" }, rev: "A1" },
+            { tool: "sap_write_source", args: { type: "REPORT", name: "ZREP_B" }, rev: "B1" },
+            { tool: "sap_write_source", args: { type: "INTERFACE", name: "ZIF_C" }, rev: "C1" },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Update A and B via arguments/PROGRAM",
+          touchedObjects: [
+            { objectType: "CLAS", objectName: "ZCL_A" },
+            { objectType: "PROG", objectName: "ZREP_B" },
+          ],
+          steps: [
+            { tool: "sap_write_source", arguments: { type: "CLAS", name: "ZCL_A" }, rev: "A2" },
+            { tool: "sap_write_source", arguments: { type: "PROGRAM", name: "ZREP_B" }, rev: "B2" },
+          ],
+        } as never,
+        {
+          oid: "c3",
+          parentOid: "c2",
+          title: "Final A and C",
+          touchedObjects: [
+            { objectType: "CLAS", objectName: "ZCL_A" },
+            { objectType: "INTF", objectName: "ZIF_C" },
+          ],
+          steps: [
+            { tool: "sap_write_source", args: { type: "CLAS", name: "ZCL_A" }, rev: "A3" },
+            { tool: "sap_write_source", args: { type: "INTF", name: "ZIF_C" }, rev: "C2" },
+          ],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.steps).toEqual([
+      { tool: "sap_write_source", args: { type: "CLAS", name: "ZCL_A" }, rev: "A3" },
+      { tool: "sap_write_source", arguments: { type: "PROGRAM", name: "ZREP_B" }, rev: "B2" },
+      { tool: "sap_write_source", args: { type: "INTF", name: "ZIF_C" }, rev: "C2" },
+    ]);
+
+    const classPartsPr = {
+      ...basePr,
+      headCommitOid: "c2",
+      commits: [
+        {
+          oid: "c1",
+          title: "Write class main and testclasses without path",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_P" }],
+          steps: [
+            {
+              tool: "sap_write_class_part",
+              args: { type: "CLASS", name: "ZCL_P", part: "main" },
+              rev: "M1",
+            },
+            {
+              tool: "sap_write_class_part",
+              args: { type: "CLASS", name: "ZCL_P", part: "testclasses" },
+              rev: "T1",
+            },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Update only testclasses part",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_P" }],
+          steps: [
+            {
+              tool: "sap_write_class_part",
+              arguments: { type: "CLAS", name: "ZCL_P", part: "testclasses" },
+              rev: "T2",
+            },
+          ],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const classPartsStatus = summarizeSapPrStatus(
+      classPartsPr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(classPartsStatus.content.steps).toEqual([
+      {
+        tool: "sap_write_class_part",
+        args: { type: "CLASS", name: "ZCL_P", part: "main" },
+        rev: "M1",
+      },
+      {
+        tool: "sap_write_class_part",
+        arguments: { type: "CLAS", name: "ZCL_P", part: "testclasses" },
+        rev: "T2",
+      },
+    ]);
+  });
+
+  it("drops steps for a file created in c1 and deleted in c2", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c2",
+      commits: [
+        {
+          oid: "c1",
+          title: "Create A and B",
+          afterFiles: {
+            "src/zcl_a.clas.abap": "MOD_A",
+            "src/zcl_b.clas.abap": "TEMP_B",
+          },
+          touchedObjects: [
+            { objectType: "CLAS", objectName: "ZCL_A" },
+            { objectType: "CLAS", objectName: "ZCL_B" },
+          ],
+          steps: [
+            { tool: "sap_write_source", args: { path: "src/zcl_a.clas.abap" }, rev: "A1" },
+            { tool: "sap_write_source", args: { path: "src/zcl_b.clas.abap" }, rev: "B1" },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Delete B",
+          beforeFiles: {
+            "src/zcl_b.clas.abap": "TEMP_B",
+          },
+          afterFiles: {},
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_B" }],
+          steps: [],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.steps).toEqual([
+      { tool: "sap_write_source", args: { path: "src/zcl_a.clas.abap" }, rev: "A1" },
+    ]);
+
+    const nullDeletePr = {
+      ...basePr,
+      headCommitOid: "c2",
+      commits: [
+        {
+          oid: "c1",
+          title: "Create A and B",
+          afterFiles: {
+            "src/zcl_a.clas.abap": "MOD_A",
+            "src/zcl_b.clas.abap": "TEMP_B",
+          },
+          steps: [
+            { tool: "sap_write_source", arguments: { path: "src/zcl_a.clas.abap" }, rev: "A1" },
+            { tool: "sap_write_source", arguments: { path: "src/zcl_b.clas.abap" }, rev: "B1" },
+          ],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Delete B with null snapshot",
+          afterFiles: {
+            "src/zcl_b.clas.abap": null,
+          },
+          steps: [],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const nullDeleteStatus = summarizeSapPrStatus(
+      nullDeletePr,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(nullDeleteStatus.content.steps).toEqual([
+      { tool: "sap_write_source", arguments: { path: "src/zcl_a.clas.abap" }, rev: "A1" },
+    ]);
   });
 
   it("preserves PR summary and reports hasRecordedWrites=false when jobs are absent", () => {
