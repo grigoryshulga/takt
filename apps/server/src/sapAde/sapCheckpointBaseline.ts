@@ -3,7 +3,13 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { TurnDiffFileSummary } from "../checkpointing/Diffs.ts";
+import type { OrchestrationV2Checkpoint } from "@t3tools/contracts";
+
+import {
+  isGitImport,
+  parseTurnDiffFilesFromNumstat,
+  type TurnDiffFileSummary,
+} from "../checkpointing/Diffs.ts";
 
 const SAP_ADE_DIR = ".sap-ade";
 const SAP_CHECKOUT_COMMIT_PREFIX = "Выгружено из SAP: ";
@@ -244,6 +250,67 @@ function diffPathsAgainstBaseline(
     }
   }
   return deltas;
+}
+
+export interface SapCheckpointComparison extends ApplySapCheckpointBaselinesOptions {
+  readonly cwd: string;
+}
+
+function normalizeCheckpointFiles(
+  comparison: SapCheckpointComparison,
+  files: ReadonlyArray<TurnDiffFileSummary>,
+  authoredPaths: ReadonlySet<string> | null,
+): ReadonlyArray<TurnDiffFileSummary> {
+  if (files.length === 0) return files;
+  return applySapCheckpointBaselines(
+    comparison.cwd,
+    files.filter((file) => !isGitImport(file, authoredPaths)),
+    comparison,
+  );
+}
+
+/**
+ * Filters git imports and applies SAP checkout baselines for online diff queries.
+ * Returns null when every file and its line counts match the original numstat list.
+ */
+export function resolveRetainedFiles(
+  comparison: SapCheckpointComparison,
+  files: ReadonlyArray<TurnDiffFileSummary>,
+  authoredPaths: ReadonlySet<string> | null,
+): ReadonlyArray<TurnDiffFileSummary> | null {
+  if (files.length === 0) return null;
+  const retainedFiles = normalizeCheckpointFiles(comparison, files, authoredPaths);
+  return retainedFiles.length === files.length &&
+    retainedFiles.every(
+      (file, index) =>
+        file.path === files[index]?.path &&
+        file.previousPath === files[index]?.previousPath &&
+        file.additions === files[index]?.additions &&
+        file.deletions === files[index]?.deletions,
+    )
+    ? null
+    : retainedFiles;
+}
+
+/**
+ * Parses numstat output and normalizes it with the same import filter and SAP checkout
+ * baselines used by online queries so persisted checkpoint summaries stay in parity.
+ */
+export function summarizeDiff(
+  comparison: SapCheckpointComparison,
+  numstat: string,
+  authoredPaths: ReadonlySet<string> | null,
+): OrchestrationV2Checkpoint["files"] {
+  return normalizeCheckpointFiles(
+    comparison,
+    parseTurnDiffFilesFromNumstat(numstat),
+    authoredPaths,
+  ).map((file) => ({
+    path: file.path,
+    kind: "modified",
+    additions: file.additions,
+    deletions: file.deletions,
+  }));
 }
 
 /**
