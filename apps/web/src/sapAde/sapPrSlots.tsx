@@ -491,11 +491,6 @@ function SapPrDetailBannerSlot({
           const { fixSapPrWithAgent } = await loadSapPrActions();
           await fixSapPrWithAgent({ environmentId, pr: target, threadRef });
         }}
-        onMerge={async (target) => {
-          const { mergeSapPr } = await loadSapPrActions();
-          await mergeSapPr({ environmentId, pr: target, reference, threadRef });
-          onRefresh?.();
-        }}
         onFixPostAtcWithAgent={async (target, findings, postAtc) => {
           const { fixSapPrWithAgent } = await loadSapPrActions();
           await fixSapPrWithAgent({ environmentId, pr: target, threadRef, postAtc, findings });

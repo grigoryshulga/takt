@@ -199,7 +199,6 @@ describe("SAP PR flat UI components", () => {
     );
     const zeroMutationHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           mergeJob: {
@@ -281,7 +280,7 @@ describe("SAP PR flat UI components", () => {
     expect(resumingHtml).toContain("Продолжаем публикацию (3/5 · попытка 2/3)");
     expect(reconcilingHtml).toContain("Сверка с SAP и CTS…");
     expect(zeroMutationHtml).toContain("SAP недоступен (попытки 3/3)");
-    expect(zeroMutationHtml).toContain("Опубликовать в SAP");
+    expect(zeroMutationHtml).not.toContain("Опубликовать в SAP");
     expect(attentionHtml).toContain("Записано: 3 · Осталось: 2");
     expect(attentionHtml).toContain("Долить оставшиеся (2)");
     expect(attentionHtml).toContain("Исправить с агентом");
@@ -617,7 +616,6 @@ describe("SAP PR flat UI components", () => {
   it("classifies zero-mutation open-retry errors accurately and hides outdated attempts (#169)", () => {
     const networkHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           mergeJob: {
@@ -638,7 +636,6 @@ describe("SAP PR flat UI components", () => {
 
     const gateway503Html = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           mergeJob: {
@@ -655,7 +652,6 @@ describe("SAP PR flat UI components", () => {
 
     const preflightHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           mergeJob: {
@@ -672,11 +668,10 @@ describe("SAP PR flat UI components", () => {
     expect(preflightHtml).not.toContain("SAP недоступен");
     expect(preflightHtml).toContain("Публикация не выполнена");
     expect(preflightHtml).toContain("Объект не прошёл предварительную проверку");
-    expect(preflightHtml).toContain("Опубликовать в SAP");
+    expect(preflightHtml).not.toContain("Опубликовать в SAP");
 
     const syntaxWithZeroMutationsHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           mergeJob: {
@@ -701,7 +696,6 @@ describe("SAP PR flat UI components", () => {
 
     const staleSourceHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           lastMergeJob: {
@@ -720,7 +714,6 @@ describe("SAP PR flat UI components", () => {
 
     const outdatedByCommitOidHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           headCommitOid: "newhead000000000000000000000000000000000",
@@ -740,7 +733,6 @@ describe("SAP PR flat UI components", () => {
 
     const outdatedByTimestampHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           commits: [
@@ -771,7 +763,6 @@ describe("SAP PR flat UI components", () => {
 
     const foreignLockJobHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           lastMergeJob: {
@@ -790,7 +781,6 @@ describe("SAP PR flat UI components", () => {
 
     const foreignLockSlugHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           mergeJob: {
@@ -808,7 +798,6 @@ describe("SAP PR flat UI components", () => {
 
     const foreignLockReasonHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           reasons: { foreignLock: true },
@@ -827,7 +816,6 @@ describe("SAP PR flat UI components", () => {
 
     const lockedByOtherTransportReasonHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           reasons: { lockedByOtherTransport: true },
@@ -846,7 +834,6 @@ describe("SAP PR flat UI components", () => {
 
     const preflightEtagWireForeignLockHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={() => {}}
         pr={makePr({
           state: "open",
           checks: [
@@ -869,5 +856,107 @@ describe("SAP PR flat UI components", () => {
     );
     expect(preflightEtagWireForeignLockHtml).not.toContain('data-banner-kind="open-retry"');
     expect(preflightEtagWireForeignLockHtml).not.toContain("Опубликовать в SAP");
+  });
+
+  it("never masks domain merge errors as 'SAP недоступен' and omits duplicate publish CTA (#187, #188)", () => {
+    const threadRequiredHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-thread-req",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 2,
+            errorCode: "MERGE_FAILED",
+            errorMessage: "THREAD_REQUIRED: Для этого треда не задан SAP-профиль.",
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:25:00.000Z",
+            recordedSteps: [],
+            outcome: "zero_mutations",
+            summary: "В SAP ничего не записано.",
+          },
+        })}
+      />,
+    );
+    expect(threadRequiredHtml).toContain('data-banner-kind="open-retry"');
+    expect(threadRequiredHtml).not.toContain("SAP недоступен");
+    expect(threadRequiredHtml).not.toContain("В SAP ничего не записано");
+    expect(threadRequiredHtml).toContain("Публикация не выполнена");
+    expect(threadRequiredHtml).toContain("THREAD_REQUIRED: Для этого треда не задан SAP-профиль.");
+    expect(threadRequiredHtml).not.toContain("Опубликовать в SAP");
+
+    const profileNotFoundUnavailableWordHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-profile-missing",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 2,
+            errorCode: "PROFILE_NOT_FOUND",
+            errorMessage: "SAP profile unavailable",
+          },
+        })}
+      />,
+    );
+    expect(profileNotFoundUnavailableWordHtml).not.toContain("SAP недоступен");
+    expect(profileNotFoundUnavailableWordHtml).toContain("Публикация не выполнена");
+    expect(profileNotFoundUnavailableWordHtml).toContain("SAP profile unavailable");
+    expect(profileNotFoundUnavailableWordHtml).not.toContain("Опубликовать в SAP");
+
+    const activeJobDomainErrorHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        activeJob={makeJob({
+          state: "failed",
+          completedSteps: 0,
+          totalSteps: 2,
+          errorCode: "MERGE_FAILED",
+          errorMessage: "THREAD_REQUIRED: Для этого треда не задан SAP-профиль.",
+        })}
+        pr={makePr({
+          state: "open",
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:25:00.000Z",
+            recordedSteps: [],
+            outcome: "zero_mutations",
+          },
+        })}
+      />,
+    );
+    expect(activeJobDomainErrorHtml).not.toContain("SAP недоступен");
+    expect(activeJobDomainErrorHtml).toContain("Публикация не выполнена");
+    expect(activeJobDomainErrorHtml).toContain(
+      "THREAD_REQUIRED: Для этого треда не задан SAP-профиль.",
+    );
+    expect(activeJobDomainErrorHtml).not.toContain("Опубликовать в SAP");
+
+    const codeOnlyDomainErrorHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j-code-only",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 2,
+            errorCode: "THREAD_REQUIRED",
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:25:00.000Z",
+            recordedSteps: [],
+            outcome: "zero_mutations",
+            summary: "В SAP ничего не записано.",
+          },
+        })}
+      />,
+    );
+    expect(codeOnlyDomainErrorHtml).not.toContain("SAP недоступен");
+    expect(codeOnlyDomainErrorHtml).not.toContain("В SAP ничего не записано");
+    expect(codeOnlyDomainErrorHtml).toContain("Публикация не выполнена");
+    expect(codeOnlyDomainErrorHtml).toContain("THREAD_REQUIRED");
+    expect(codeOnlyDomainErrorHtml).not.toContain("Опубликовать в SAP");
   });
 });
