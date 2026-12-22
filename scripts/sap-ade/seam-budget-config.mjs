@@ -1,5 +1,7 @@
 // Shared seam-budget rules for the Takt (SAP ADE) fork. Kept in one module so the
-// budget gate and the upstream sync script cannot drift apart.
+// budget gate, verification orchestrator, drift guard, and upstream sync script cannot drift apart.
+
+export const DEFAULT_UPSTREAM_BASE_TAG = "v0.1.17";
 
 // Upstream line budget for the Takt (SAP ADE) seam: core/UI/PR/provider/MCP seams,
 // diff headers & testclasses toggle, PR header gap, checkpoint/todo/PR/feedback/preview fixes,

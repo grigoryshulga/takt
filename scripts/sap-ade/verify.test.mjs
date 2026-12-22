@@ -1,10 +1,15 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
+import { DEFAULT_UPSTREAM_BASE_TAG } from "./seam-budget-config.mjs";
 import {
   classifyChangedPaths,
   formatVerifySummary,
   parseVerifyArgs,
+  readSeamBaseTag,
   scanAddedDiffHygiene,
 } from "./verify.mjs";
 
@@ -270,5 +275,21 @@ NodeTest.describe("formatVerifySummary", () => {
     NodeAssert.equal(lines.length <= 10, true);
     NodeAssert.match(lines[0], /FAIL/);
     NodeAssert.match(text, /\[FAIL\] lint \(1\.50s\) — unused disable/);
+  });
+});
+
+NodeTest.describe("readSeamBaseTag", () => {
+  NodeTest.it("reads SAP_ADE_BASE_TAG from .gitlab-ci.yml and falls back to config default", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-verify-base-"));
+    try {
+      NodeAssert.equal(readSeamBaseTag(dir), DEFAULT_UPSTREAM_BASE_TAG);
+      NodeFS.writeFileSync(
+        NodePath.join(dir, ".gitlab-ci.yml"),
+        'variables:\n  SAP_ADE_BASE_TAG: "v0.1.99"\n',
+      );
+      NodeAssert.equal(readSeamBaseTag(dir), "v0.1.99");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

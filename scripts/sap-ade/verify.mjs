@@ -6,13 +6,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
+import { DEFAULT_UPSTREAM_BASE_TAG } from "./seam-budget-config.mjs";
 
 const REPO_ROOT = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "../..",
 );
 const DEFAULT_BASE_REF = "origin/main";
-const DEFAULT_SEAM_BASE_TAG = "v0.1.16";
 const TEST_TMPDIR = "/var/tmp/sap-testtmp";
 
 const FULL_FMT_PATHS = [
@@ -400,7 +400,7 @@ export function formatVerifySummary(steps, { ok, totalMs, mode }) {
   return `${lines.join("\n")}\n`;
 }
 
-function readSeamBaseTag(repoRoot) {
+export function readSeamBaseTag(repoRoot) {
   const ciPath = NodePath.join(repoRoot, ".gitlab-ci.yml");
   try {
     const content = NodeFS.readFileSync(ciPath, "utf8");
@@ -411,7 +411,7 @@ function readSeamBaseTag(repoRoot) {
   } catch {
     // Fall back to default base tag if .gitlab-ci.yml is unavailable.
   }
-  return DEFAULT_SEAM_BASE_TAG;
+  return DEFAULT_UPSTREAM_BASE_TAG;
 }
 
 function buildChildEnv(repoRoot) {
@@ -555,7 +555,8 @@ function main() {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     NodeProcess.stderr.write(`${message}\n`);
-    NodeProcess.exit(2);
+    NodeProcess.default.exitCode = 2;
+    return;
   }
 
   const startedAt = Date.now();
@@ -573,7 +574,8 @@ function main() {
     } else {
       NodeProcess.stderr.write(`${message}\n`);
     }
-    NodeProcess.exit(2);
+    NodeProcess.default.exitCode = 2;
+    return;
   }
   const plan = classifyChangedPaths(gitChanges.changedPaths, {
     mode: options.mode,
@@ -794,7 +796,7 @@ function main() {
     NodeProcess.stdout.write(formatVerifySummary(results, { ok, totalMs, mode: options.mode }));
   }
 
-  NodeProcess.exit(ok ? 0 : 1);
+  NodeProcess.default.exitCode = ok ? 0 : 1;
 }
 
 const isEntrypoint =
