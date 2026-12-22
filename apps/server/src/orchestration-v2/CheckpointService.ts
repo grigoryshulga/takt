@@ -30,8 +30,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
-import { applySapCheckpointBaselines } from "../sapAde/sapCheckpointBaseline.ts";
+import * as SapCheckpointBaseline from "../sapAde/sapCheckpointBaseline.ts";
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -881,18 +880,7 @@ export const layer: Layer.Layer<
                   ),
                 ]).pipe(
                   Effect.map(([diff, authoredPaths]) =>
-                    applySapCheckpointBaselines(
-                      input.scope.cwd,
-                      parseTurnDiffFilesFromNumstat(diff).filter(
-                        (file) => !isGitImport(file, authoredPaths),
-                      ),
-                      refs,
-                    ).map((file) => ({
-                      path: file.path,
-                      kind: "modified",
-                      additions: file.additions,
-                      deletions: file.deletions,
-                    })),
+                    SapCheckpointBaseline.summarizeDiff(refs, diff, authoredPaths),
                   ),
                   Effect.catch((cause) =>
                     Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
