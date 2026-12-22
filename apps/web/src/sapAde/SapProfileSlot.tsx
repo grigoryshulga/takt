@@ -22,6 +22,7 @@ import { toastManager } from "../components/ui/toast";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useEnvironmentScope } from "../state/session";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
 import { readSapBoundWorkspaceId } from "./sapViewRightPanelBridge";
 
 export interface SapProfileContext {
@@ -162,30 +163,67 @@ export function SapProfileSlot({
   };
 
   return (
-    <SapProfileErrorBoundary>
-      <Suspense fallback={null}>
-        <div className="flex min-w-0 flex-col px-1 py-0.5" data-slot="sap-profile-slot">
-          <SapProfileSwitcher
-            caller={{
-              surface: "panel",
-              contributionId: "sap",
-              threadId,
-              ...(workspaceId ? { workspaceId } : {}),
-            }}
-            canCreateThread={canOperate}
-            canOperate={canOperate}
-            client={client}
-            environmentId={environmentId}
-            onBlockAction={onBlockAction}
-            onNewThread={onNewThread}
-            onNotify={onNotify}
-            onOpenSettings={onOpenSettings}
-            portalContainer={portalContainer}
-            threadId={threadId}
-            workspaceId={workspaceId}
-          />
-        </div>
-      </Suspense>
-    </SapProfileErrorBoundary>
+    <T3SapHostProvider
+      availability="enabled"
+      environment={{
+        createClient: getStableSapClient,
+        hasOperateScope: () => canOperate,
+        portalContainer: portalContainer ?? null,
+      }}
+      environmentId={environmentId}
+      navigation={{
+        notify: (notification) => {
+          toastManager.add({
+            title: notification.title,
+            ...(notification.body === undefined ? {} : { description: notification.body }),
+            type: notification.tone ?? "info",
+          });
+        },
+        openPullRequests: () => {
+          void navigate({
+            to: "/pull-requests",
+            search: {
+              involvement: "all",
+              state: "open",
+              host: "sap-pr.local",
+            },
+          });
+        },
+        openSettings: onOpenSettings,
+        openThread: (targetThreadId) => {
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId, threadId: targetThreadId },
+          });
+        },
+      }}
+      threadRef={threadRef}
+    >
+      <SapProfileErrorBoundary>
+        <Suspense fallback={null}>
+          <div className="flex min-w-0 flex-col px-1 py-0.5" data-slot="sap-profile-slot">
+            <SapProfileSwitcher
+              caller={{
+                surface: "panel",
+                contributionId: "sap",
+                threadId,
+                ...(workspaceId ? { workspaceId } : {}),
+              }}
+              canCreateThread={canOperate}
+              canOperate={canOperate}
+              client={client}
+              environmentId={environmentId}
+              onBlockAction={onBlockAction}
+              onNewThread={onNewThread}
+              onNotify={onNotify}
+              onOpenSettings={onOpenSettings}
+              portalContainer={portalContainer}
+              threadId={threadId}
+              workspaceId={workspaceId}
+            />
+          </div>
+        </Suspense>
+      </SapProfileErrorBoundary>
+    </T3SapHostProvider>
   );
 }

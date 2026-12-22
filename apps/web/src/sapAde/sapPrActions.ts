@@ -54,7 +54,7 @@ import {
   readRegisteredSapRouter,
   readSapActiveWorkspaceId,
   readSapAdeConnection,
-} from "../sapAde";
+} from "./sapRuntime";
 import { readProjects, readThreadShell } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { findSapBindingByWorkspaceId, normalizeWorktreePath } from "./sapBindingsStore";

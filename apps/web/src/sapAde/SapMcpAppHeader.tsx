@@ -18,6 +18,7 @@ import {
 
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
+import { T3SapHostProvider } from "~/sapAde/host/T3SapHostProvider";
 import type { SapMcpAppKind } from "./sapMcpApps";
 import type {
   SapMcpAppEnv,
@@ -227,69 +228,71 @@ export function SapMcpAppHeader({
         : "border-b border-border/70";
 
   return (
-    <div
-      className={cn(
-        "relative flex h-9 items-center gap-1 px-2.5 transition-colors select-none",
-        headerBgClass,
-        expanded && expandedDividerClass,
-      )}
-      data-sap-mcp-app-header=""
-      data-sap-mcp-app-tone={summary.tone}
-    >
-      <button
-        aria-expanded={expanded}
-        className="flex h-full min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        data-slot="sap-mcp-app-toggle"
-        onClick={onToggle}
-        type="button"
+    <T3SapHostProvider reuseIfPresent>
+      <div
+        className={cn(
+          "relative flex h-9 items-center gap-1 px-2.5 transition-colors select-none",
+          headerBgClass,
+          expanded && expandedDividerClass,
+        )}
+        data-sap-mcp-app-header=""
+        data-sap-mcp-app-tone={summary.tone}
       >
-        <span className="flex min-w-0 items-center gap-1.5">
-          {expanded ? (
-            <ChevronDown aria-hidden className={cn("size-3.5 shrink-0", iconToneClass)} />
-          ) : (
-            <ChevronRight aria-hidden className={cn("size-3.5 shrink-0", iconToneClass)} />
-          )}
-          <KindIcon className={cn("size-3.5 shrink-0", iconToneClass)} kind={kind} />
-          <span className="truncate font-medium text-xs text-foreground">{summary.title}</span>
-          {summary.subtitle ? (
-            <span className="shrink-0 truncate text-xs text-muted-foreground tabular-nums">
-              {summary.subtitle}
-            </span>
-          ) : null}
-          {summary.showEnvBadge && summary.env ? <EnvPill env={summary.env} /> : null}
-        </span>
-
-        <span className="flex shrink-0 items-center gap-1.5">
-          <StatusIndicator status={summary.status} />
-        </span>
-      </button>
-
-      {canFullscreen && !isLoading ? (
-        <Button
-          aria-label="На весь экран"
-          data-slot="sap-mcp-app-fullscreen"
-          onClick={(event) => {
-            event.stopPropagation();
-            onFullscreen();
-          }}
-          size="icon-xs"
+        <button
+          aria-expanded={expanded}
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          data-slot="sap-mcp-app-toggle"
+          onClick={onToggle}
           type="button"
-          variant="ghost-muted"
         >
-          <Maximize2 aria-hidden className="size-3.5" />
-        </Button>
-      ) : null}
+          <span className="flex min-w-0 items-center gap-1.5">
+            {expanded ? (
+              <ChevronDown aria-hidden className={cn("size-3.5 shrink-0", iconToneClass)} />
+            ) : (
+              <ChevronRight aria-hidden className={cn("size-3.5 shrink-0", iconToneClass)} />
+            )}
+            <KindIcon className={cn("size-3.5 shrink-0", iconToneClass)} kind={kind} />
+            <span className="truncate font-medium text-xs text-foreground">{summary.title}</span>
+            {summary.subtitle ? (
+              <span className="shrink-0 truncate text-xs text-muted-foreground tabular-nums">
+                {summary.subtitle}
+              </span>
+            ) : null}
+            {summary.showEnvBadge && summary.env ? <EnvPill env={summary.env} /> : null}
+          </span>
 
-      {isLoading ? (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-border/60"
-          data-slot="sap-mcp-app-loading-bar"
-        >
-          {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css with prefers-reduced-motion support */}
-          <span className="sap-card-progress-indeterminate block h-full bg-info" />
-        </span>
-      ) : null}
-    </div>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <StatusIndicator status={summary.status} />
+          </span>
+        </button>
+
+        {canFullscreen && !isLoading ? (
+          <Button
+            aria-label="На весь экран"
+            data-slot="sap-mcp-app-fullscreen"
+            onClick={(event) => {
+              event.stopPropagation();
+              onFullscreen();
+            }}
+            size="icon-xs"
+            type="button"
+            variant="ghost-muted"
+          >
+            <Maximize2 aria-hidden className="size-3.5" />
+          </Button>
+        ) : null}
+
+        {isLoading ? (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-border/60"
+            data-slot="sap-mcp-app-loading-bar"
+          >
+            {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css with prefers-reduced-motion support */}
+            <span className="sap-card-progress-indeterminate block h-full bg-info" />
+          </span>
+        ) : null}
+      </div>
+    </T3SapHostProvider>
   );
 }

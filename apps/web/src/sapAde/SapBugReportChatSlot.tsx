@@ -18,6 +18,7 @@ import { useSapActiveWorkspaceId, useSapAdeConnection } from "../sapAde";
 import { readThreadShell } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
 import { dispatchSapActionToAgent } from "./sapChatBridge";
 
 export interface SapBugReportChatSlotContentProps {
@@ -224,18 +225,25 @@ export function SapBugReportChatSlot({
     : undefined;
 
   return (
-    <SapBugReportChatSlotContent
-      busyReportId={busyReportId}
+    <T3SapHostProvider
       environmentId={environmentId}
-      gitlabHost={effectiveGitlabHost}
-      gitlabProject={effectiveGitlabProject}
-      onConfirm={handleConfirm}
-      onOpenSettings={handleOpenSettings}
-      onReject={handleReject}
-      reports={reports}
+      navigation={{ openSettings: handleOpenSettings }}
+      reuseIfPresent
       threadRef={threadRef}
-      transportConfigured={transportConfigured}
-      transportHint={slice?.transportHint}
-    />
+    >
+      <SapBugReportChatSlotContent
+        busyReportId={busyReportId}
+        environmentId={environmentId}
+        gitlabHost={effectiveGitlabHost}
+        gitlabProject={effectiveGitlabProject}
+        onConfirm={handleConfirm}
+        onOpenSettings={handleOpenSettings}
+        onReject={handleReject}
+        reports={reports}
+        threadRef={threadRef}
+        transportConfigured={transportConfigured}
+        transportHint={slice?.transportHint}
+      />
+    </T3SapHostProvider>
   );
 }

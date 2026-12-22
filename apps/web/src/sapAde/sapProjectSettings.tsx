@@ -37,6 +37,7 @@ import { useSapAdeAvailability, useSapAdeConnection } from "../sapAde";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
 import { useEnvironments } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
 
 const SETTINGS_CALLER = {
   surface: "settings",
@@ -372,7 +373,20 @@ export function AvailableSapProjectSettings({
   readonly connection: SapConnectionConfig | null;
 }) {
   if (availability !== "enabled" || connection === null) return null;
-  return <SapProjectSettingsCard {...props} connection={connection} />;
+  return (
+    <T3SapHostProvider
+      availability={availability}
+      environment={{ hasOperateScope: () => props.canOperate }}
+      environmentId={props.member.environmentId}
+      isConnected={props.isConnected}
+      navigation={{
+        openSettings: () => props.onNavigateSapSettings(props.member.environmentId),
+      }}
+      reuseIfPresent
+    >
+      <SapProjectSettingsCard {...props} connection={connection} />
+    </T3SapHostProvider>
+  );
 }
 
 /** SAP ADE project-level configuration rendered inside ProjectSettingsPanel. */

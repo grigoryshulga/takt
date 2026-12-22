@@ -71,6 +71,7 @@ import {
   useSapAdeConnection,
   useSapAdeConnections,
 } from "./sapAde";
+import { T3SapHostProvider } from "./sapAde/host/T3SapHostProvider";
 import {
   refreshSapBindingsSummary,
   subscribeSapEnvironmentEvents,
@@ -89,11 +90,13 @@ import { useOrchestrationCommand } from "./state/use-orchestration-command";
 
 export function SapBadgeSlot(props: { readonly workspaceId: string }) {
   return (
-    <SapBadgeIndicator
-      className="pointer-events-none absolute -top-0.5 -right-1 size-[5px] ring-1 ring-background"
-      size="dot"
-      workspaceId={props.workspaceId}
-    />
+    <T3SapHostProvider reuseIfPresent>
+      <SapBadgeIndicator
+        className="pointer-events-none absolute -top-0.5 -right-1 size-[5px] ring-1 ring-background"
+        size="dot"
+        workspaceId={props.workspaceId}
+      />
+    </T3SapHostProvider>
   );
 }
 
@@ -437,82 +440,109 @@ export function SapRightPanelHost(props: {
   );
   const workspaceRoot = props.workspaceRoot;
 
+  const openLocalFile = (relativePath: string, line?: number | undefined) => {
+    props.onOpenFile(relativePath, line);
+    if (line !== undefined) {
+      useRightPanelStore.getState().openFile(props.threadRef, relativePath, line);
+    }
+  };
+  const openSettings = () => void navigate({ to: "/settings/sap/landscape" });
+  const openThread = (targetThreadId: string) => {
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: props.environmentId, threadId: targetThreadId },
+    });
+  };
+  const openPullRequests = (filter?: string | undefined) => {
+    void navigate({
+      to: "/pull-requests",
+      search: {
+        involvement: "all",
+        state: "open",
+        host: "sap-pr.local",
+        ...(filter ? { q: filter } : {}),
+      },
+    });
+  };
+  const setRightPanelMaximized = (maximized: boolean) => {
+    useRightPanelStore.getState().setMaximized(props.threadRef, maximized);
+  };
+  const insertComposerText = (text: string) => {
+    appendSapTextToComposer(props.threadRef, text);
+  };
+
   if (connection === null || workspaceRoot === undefined) return null;
   return (
-    <SapCodeThemeProvider value={codeThemes}>
-      <SapUiContextSyncer
-        connection={connection}
-        threadRef={props.threadRef}
-        visible={props.visible}
-        workspaceId={workspaceId}
-      />
-      <SapRightPanel
-        workspaceId={workspaceId}
-        workspaceRoot={workspaceRoot}
-        projectId={props.projectId ?? null}
-        threadId={props.threadRef.threadId}
-        connection={connection}
-        hostHandlesViews
-        visible={props.visible}
-        onOpenLocalFile={(relativePath, line) => {
-          props.onOpenFile(relativePath, line);
-          if (line !== undefined) {
-            useRightPanelStore.getState().openFile(props.threadRef, relativePath, line);
+    <T3SapHostProvider
+      agent={{
+        dispatchAction: dispatchAgentAction,
+        insertComposerText,
+        sendChatMessage,
+      }}
+      availability="enabled"
+      environmentId={props.environmentId}
+      navigation={{
+        notify: notifySap,
+        openLocalFile,
+        openPullRequests,
+        openSettings,
+        openThread,
+        setRightPanelMaximized,
+      }}
+      threadRef={props.threadRef}
+    >
+      <SapCodeThemeProvider value={codeThemes}>
+        <SapUiContextSyncer
+          connection={connection}
+          threadRef={props.threadRef}
+          visible={props.visible}
+          workspaceId={workspaceId}
+        />
+        <SapRightPanel
+          workspaceId={workspaceId}
+          workspaceRoot={workspaceRoot}
+          projectId={props.projectId ?? null}
+          threadId={props.threadRef.threadId}
+          connection={connection}
+          hostHandlesViews
+          visible={props.visible}
+          onOpenLocalFile={openLocalFile}
+          onNavigateSettings={openSettings}
+          onInsertChatText={insertComposerText}
+          onSendChatMessage={sendChatMessage}
+          onDispatchAgentAction={dispatchAgentAction}
+          resolveCollisionThread={(collision) =>
+            resolveCollisionThreadFromShells(
+              collision,
+              props.environmentId,
+              props.threadRef.threadId,
+              threadShells,
+            )
           }
-        }}
-        onNavigateSettings={() => void navigate({ to: "/settings/sap/landscape" })}
-        onInsertChatText={(text) => {
-          appendSapTextToComposer(props.threadRef, text);
-        }}
-        onSendChatMessage={sendChatMessage}
-        onDispatchAgentAction={dispatchAgentAction}
-        resolveCollisionThread={(collision) =>
-          resolveCollisionThreadFromShells(
-            collision,
-            props.environmentId,
-            props.threadRef.threadId,
-            threadShells,
-          )
-        }
-        onOpenThread={(targetThreadId) => {
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: { environmentId: props.environmentId, threadId: targetThreadId },
-          });
-        }}
-        onOpenSapPr={(pr, opts) => {
-          useSapStore.getState().hydratePrs([pr]);
-          preloadPullRequestDetailPanel();
-          const resolvedProjectId = props.projectId ?? readThreadShell(props.threadRef)?.projectId;
-          if (!resolvedProjectId) return;
-          const repository = pr.repository || `sap-pr/${pr.profileId}`;
-          useRightPanelStore.getState().openPullRequest(props.threadRef, {
-            environmentId: props.environmentId,
-            projectId: resolvedProjectId,
-            host: "sap-pr.local",
-            repository,
-            number: pr.number,
-            url: `https://sap-pr.local/${repository}/pull/${pr.number}`,
-            ...(opts?.tab ? { detailTab: opts.tab } : {}),
-          });
-        }}
-        onOpenPullRequests={(filter) => {
-          void navigate({
-            to: "/pull-requests",
-            search: {
-              involvement: "all",
-              state: "open",
+          onOpenThread={openThread}
+          onOpenSapPr={(pr, opts) => {
+            useSapStore.getState().hydratePrs([pr]);
+            preloadPullRequestDetailPanel();
+            const resolvedProjectId =
+              props.projectId ?? readThreadShell(props.threadRef)?.projectId;
+            if (!resolvedProjectId) return;
+            const repository = pr.repository || `sap-pr/${pr.profileId}`;
+            useRightPanelStore.getState().openPullRequest(props.threadRef, {
+              environmentId: props.environmentId,
+              projectId: resolvedProjectId,
               host: "sap-pr.local",
-              ...(filter ? { q: filter } : {}),
-            },
-          });
-        }}
-        onRequestMaximize={(maximized) => {
-          useRightPanelStore.getState().setMaximized(props.threadRef, maximized);
-        }}
-        onNotify={notifySap}
-      />
-    </SapCodeThemeProvider>
+              repository,
+              number: pr.number,
+              url: `https://sap-pr.local/${repository}/pull/${pr.number}`,
+              ...(opts?.tab ? { detailTab: opts.tab } : {}),
+            });
+          }}
+          onOpenPullRequests={openPullRequests}
+          onRequestMaximize={setRightPanelMaximized}
+          onNotify={notifySap}
+        />
+      </SapCodeThemeProvider>
+    </T3SapHostProvider>
   );
 }
 
@@ -983,14 +1013,31 @@ function SapViewPanelBody(props: {
   };
 
   return (
-    <SapViewSurfacePane
-      client={sapClient}
-      nav={nav}
-      onInvalidViewKey={() => props.onCloseSurface()}
-      viewKey={props.descriptor.viewKey}
-      visible={props.visible}
-      workspaceId={workspaceId}
-    />
+    <T3SapHostProvider
+      agent={{
+        dispatchAction: dispatchAgentAction,
+        insertComposerText: nav.insertChatReference,
+        sendChatMessage,
+      }}
+      availability="enabled"
+      environmentId={threadRef.environmentId}
+      navigation={{
+        notify: notifySap,
+        openLocalFile: nav.openLocalFile,
+        openSettings: nav.openSettings,
+        setRightPanelMaximized: nav.requestMaximize,
+      }}
+      threadRef={threadRef}
+    >
+      <SapViewSurfacePane
+        client={sapClient}
+        nav={nav}
+        onInvalidViewKey={() => props.onCloseSurface()}
+        viewKey={props.descriptor.viewKey}
+        visible={props.visible}
+        workspaceId={workspaceId}
+      />
+    </T3SapHostProvider>
   );
 }
 
@@ -1105,20 +1152,29 @@ export function SapSettingsRoutePage(props?: {
   };
 
   return (
-    <SapSettingsPage
-      key={environmentId ?? undefined}
-      activeWorkspaceId={activeWorkspaceId}
-      connection={connection}
-      onNavigateSection={handleNavigateSection}
-      onNotify={notifySap}
-      onSelectScope={handleSelectScope}
-      profileId={props?.profileId}
-      scopeEnvironments={scopeEnvironments}
-      scopeProjects={scopeProjects}
-      section={props?.section}
-      selectedEnvironmentId={selectedEnvironmentId}
-      selectedProjectId={selectedProjectId}
-    />
+    <T3SapHostProvider
+      availability={availability}
+      environmentId={environmentId}
+      navigation={{
+        notify: notifySap,
+        openSettings: (opts) => handleNavigateSection(opts?.section ?? "landscape", opts),
+      }}
+    >
+      <SapSettingsPage
+        key={environmentId ?? undefined}
+        activeWorkspaceId={activeWorkspaceId}
+        connection={connection}
+        onNavigateSection={handleNavigateSection}
+        onNotify={notifySap}
+        onSelectScope={handleSelectScope}
+        profileId={props?.profileId}
+        scopeEnvironments={scopeEnvironments}
+        scopeProjects={scopeProjects}
+        section={props?.section}
+        selectedEnvironmentId={selectedEnvironmentId}
+        selectedProjectId={selectedProjectId}
+      />
+    </T3SapHostProvider>
   );
 }
 
@@ -1199,18 +1255,28 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
   }
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8">
-        <SapTransportThreadDialog
-          connection={connection}
-          defaultProjectId={search?.projectId ?? null}
-          linkedIssue={linkedIssue}
-          initialTrkorr={search?.trkorr}
-          onCreated={handleCreated}
-          onCancel={handleCancel}
-          onNavigateSettings={() => void navigate({ to: "/settings/sap/landscape" })}
-        />
-      </div>
-    </SidebarInset>
+    <T3SapHostProvider
+      availability={availability}
+      environmentId={environmentId}
+      navigation={{
+        navigateBack: handleCancel,
+        notify: notifySap,
+        openSettings: () => void navigate({ to: "/settings/sap/landscape" }),
+      }}
+    >
+      <SidebarInset className="h-dvh min-h-0 overflow-y-auto scrollbar-gutter-both">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8">
+          <SapTransportThreadDialog
+            connection={connection}
+            defaultProjectId={search?.projectId ?? null}
+            linkedIssue={linkedIssue}
+            initialTrkorr={search?.trkorr}
+            onCreated={handleCreated}
+            onCancel={handleCancel}
+            onNavigateSettings={() => void navigate({ to: "/settings/sap/landscape" })}
+          />
+        </div>
+      </SidebarInset>
+    </T3SapHostProvider>
   );
 }
