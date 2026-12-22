@@ -46,9 +46,9 @@ flowchart LR
 
 | Роль                         | URL                                                                | Remote                    | Ветка / теги                                                          |
 | ---------------------------- | ------------------------------------------------------------------ | ------------------------- | --------------------------------------------------------------------- |
-| Основной форк T3 Code (Takt) | `ssh://git@gl.sdvor.com:1251/agents/sap-ade/takt.git`             | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.15`    |
+| Основной форк T3 Code (Takt) | `ssh://git@gl.sdvor.com:1251/agents/sap-ade/takt.git`              | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.15`    |
 | Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                          | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                  |
-| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/agents/sap-ade/takt-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `scripts/build-sidecar.mjs`)   |
+| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/agents/sap-ade/takt-core.git`         | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `scripts/build-sidecar.mjs`)   |
 | Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-orca-plugin.git` | отдельный checkout        | `master`, адаптер для Orca                                            |
 | Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-skills.git`      | отдельный checkout        | `main`, теги `v*` (MCP-скиллы, `abap_formatter`, `abaplint` v702)     |
 | Приватное зеркало GitHub     | `git@github.com:grigoryshulga/takt.git` (PRIVATE)                  | `github`                  | `sap-ade/main`, `v0.1.15` (только ради Linux/macOS/Windows CI-сборок) |

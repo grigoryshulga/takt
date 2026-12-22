@@ -31,7 +31,7 @@ flowchart LR
 
 | Параметр               | Значение                                                                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GitLab-проект          | `gl.sdvor.com/agents/sap-ade/takt` (`project_id = 3991`)                                                                                               |
+| GitLab-проект          | `gl.sdvor.com/agents/sap-ade/takt` (`project_id = 3991`)                                                                                                |
 | Видимость проекта      | `visibility: internal`, `package_registry_access_level: public` (только чтение GPR в VPN)                                                               |
 | Rolling URL фида       | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest` (имя пакета сохранено для совместимости автообновления `<= v0.12.1`) |
 | Архив релизов в GPR    | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/<release-tag>/`                                                              |
