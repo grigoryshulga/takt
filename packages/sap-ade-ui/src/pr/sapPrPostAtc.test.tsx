@@ -344,10 +344,9 @@ describe("post-publish ATC in PR detail and chat card", () => {
 });
 
 describe("post-ATC blockers in child PR, pending PR, pending batch, and history", () => {
-  it("renders stack-blocked banner and disables publish for child PR blocked by post-ATC", () => {
+  it("renders stack-blocked banner without duplicate publish CTA for child PR blocked by post-ATC", () => {
     const html = renderToStaticMarkup(
       <SapPrMergeStatusBanner
-        onMerge={noop}
         onOpenParentPr={noop}
         pr={makePr({
           state: "open",
@@ -381,12 +380,8 @@ describe("post-ATC blockers in child PR, pending PR, pending batch, and history"
     expect(html).toContain("Публикация заблокирована ATC");
     expect(html).not.toContain("SAP недоступен");
     expect(html).not.toContain("Сначала исправьте");
-    expect(html).toContain('aria-disabled="true"');
-    expect(html).toContain('aria-describedby="sap-post-atc-blocked-pr-2"');
     expect(html).toContain('id="sap-post-atc-blocked-pr-2"');
-    expect(html).toContain('title="Заблокировано ATC из PR #1"');
-    expect(html).toContain("Опубликовать в SAP");
-    expect(html).not.toMatch(/data-slot="sap-button"[^>]*disabled=""/);
+    expect(html).not.toContain("Опубликовать в SAP");
   });
 
   it("renders blocked notice/badge in PrPendingCard", () => {

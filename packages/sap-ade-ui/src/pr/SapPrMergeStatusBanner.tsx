@@ -46,7 +46,6 @@ export interface SapPrMergeStatusBannerProps {
   readonly pr: SapPullRequest;
   readonly activeJob?: SapBackgroundJob | null | undefined;
   readonly childPrNumbers?: readonly number[] | undefined;
-  readonly onMerge?: ((pr: SapPullRequest) => Promise<void> | void) | undefined;
   readonly onResumeMerge?: ((pr: SapPullRequest) => Promise<void> | void) | undefined;
   readonly onAcceptSapState?: ((pr: SapPullRequest) => Promise<void> | void) | undefined;
   readonly onReconcile?: ((pr: SapPullRequest) => Promise<void> | void) | undefined;
@@ -78,6 +77,9 @@ export interface SapPrMergeStatusBannerProps {
 
 const SAP_UNAVAILABLE_PATTERN =
   /\b(timeout|timed out|connection refused|econnrefused|etimedout|enotfound|econnreset|http\s*50[234]|unavailable|sap_unavailable|bridge_unavailable|network_error|offline|failed to fetch)\b|обрыв связи/i;
+
+const DOMAIN_NON_NETWORK_ERROR_CODE =
+  /\b(THREAD_REQUIRED|PROFILE_NOT_FOUND|PREFLIGHT_FAILED|SYNTAX_CHECK_FAILED|VALIDATION_FAILED|ACTIVATION_FAILED|OPERATION_UNSUPPORTED|LANDSCAPE_WRITE_FORBIDDEN|FORBIDDEN|UNAUTHORIZED)\b/i;
 
 function isOpenRetrySuppressedFailure(
   errorCode: string | undefined,
@@ -166,7 +168,6 @@ export function SapPrMergeStatusBanner({
   pr,
   activeJob,
   childPrNumbers,
-  onMerge,
   onResumeMerge,
   onAcceptSapState,
   onReconcile,
@@ -183,9 +184,6 @@ export function SapPrMergeStatusBanner({
 }: SapPrMergeStatusBannerProps) {
   const [stepsExpanded, setStepsExpanded] = useState(false);
 
-  const mergeAction = useAsyncAction(async () => {
-    await onMerge?.(pr);
-  });
   const resumeAction = useAsyncAction(async () => {
     await onResumeMerge?.(pr);
   });
@@ -263,9 +261,25 @@ export function SapPrMergeStatusBanner({
     (activeJob?.kind === "pr_merge" &&
       (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage)));
 
+  const effectiveFailedActiveJob =
+    activeJob?.kind === "pr_merge" &&
+    activeJob.state === "failed" &&
+    !isAttemptOutdatedForHead(
+      activeJob.commitOid,
+      activeJob.finishedAt ?? activeJob.updatedAt ?? activeJob.startedAt,
+      currentHeadOid,
+      latestCommitTimestamp,
+    )
+      ? activeJob
+      : undefined;
+
   const isSuppressedOpenRetry =
     isForeignLockOpenRetry ||
     isOpenRetrySuppressedFailure(effectiveMergeJob?.errorCode, effectiveMergeJob?.errorMessage) ||
+    isOpenRetrySuppressedFailure(
+      effectiveFailedActiveJob?.errorCode,
+      effectiveFailedActiveJob?.errorMessage,
+    ) ||
     isOpenRetrySuppressedFailure(
       effectiveReconcileReport?.conflictReason,
       effectiveReconcileReport?.summary,
@@ -281,27 +295,33 @@ export function SapPrMergeStatusBanner({
         effectiveReconcileReport.summary ||
         effectiveReconcileReport.outcome === "zero_mutations",
       )) ||
-      (effectiveMergeJob?.state === "failed" && (effectiveMergeJob.completedSteps ?? 0) === 0));
+      (effectiveMergeJob?.state === "failed" && (effectiveMergeJob.completedSteps ?? 0) === 0) ||
+      (effectiveFailedActiveJob !== undefined && effectiveFailedActiveJob.completedSteps === 0));
 
   const combinedRetryErrorText = [
     effectiveMergeJob?.errorCode,
     effectiveMergeJob?.errorMessage,
+    effectiveFailedActiveJob?.errorCode,
+    effectiveFailedActiveJob?.errorMessage,
     effectiveReconcileReport?.conflictReason,
     effectiveReconcileReport?.summary,
   ]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .join(" ");
+  const hasDomainNonNetworkError = DOMAIN_NON_NETWORK_ERROR_CODE.test(combinedRetryErrorText);
   const hasExplicitNonNetworkError =
     combinedRetryErrorText.length > 0 && !SAP_UNAVAILABLE_PATTERN.test(combinedRetryErrorText);
   const isSapUnavailableOpenRetry =
-    SAP_UNAVAILABLE_PATTERN.test(combinedRetryErrorText) ||
-    (effectiveReconcileReport?.outcome === "zero_mutations" && !hasExplicitNonNetworkError);
+    !hasDomainNonNetworkError &&
+    (SAP_UNAVAILABLE_PATTERN.test(combinedRetryErrorText) ||
+      (effectiveReconcileReport?.outcome === "zero_mutations" && !hasExplicitNonNetworkError));
   const openRetryFailureDetail =
-    effectiveReconcileReport?.summary ||
     effectiveMergeJob?.errorMessage ||
+    effectiveFailedActiveJob?.errorMessage ||
     effectiveReconcileReport?.conflictReason ||
     effectiveMergeJob?.errorCode ||
-    activeJob?.errorMessage ||
+    effectiveFailedActiveJob?.errorCode ||
+    effectiveReconcileReport?.summary ||
     "обнаружено расхождение при публикации";
 
   const stackMembership = pr.stack?.membership;
@@ -480,26 +500,6 @@ export function SapPrMergeStatusBanner({
             </div>
           ) : null}
         </div>
-        {onMerge ? (
-          <SapButton
-            actionStatus={mergeAction.status}
-            aria-describedby={blockedReasonId}
-            aria-disabled={postAtcBlocker ? "true" : undefined}
-            onClick={() => {
-              if (postAtcBlocker) return;
-              void mergeAction.run();
-            }}
-            pending={mergeAction.pending}
-            pendingLabel="Публикуем…"
-            size="compact"
-            title={
-              postAtcBlocker ? `Заблокировано ATC из PR #${postAtcBlocker.prNumber}` : undefined
-            }
-            variant="default"
-          >
-            Опубликовать в SAP
-          </SapButton>
-        ) : null}
       </div>,
     );
   } else if (pr.state === "needs_attention") {
