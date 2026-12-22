@@ -4,7 +4,7 @@
 // Upstream line budget for the Takt (SAP ADE) seam: core/UI/PR/provider/MCP seams,
 // diff headers & testclasses toggle, PR header gap, checkpoint/todo/PR/feedback/preview fixes,
 // orchestrator MCP capabilities, and failover retry CTA.
-export const UPSTREAM_LINE_BUDGET = 1122;
+export const UPSTREAM_LINE_BUDGET = 1132;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

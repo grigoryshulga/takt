@@ -4965,7 +4965,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   ? new Mcp.LocalConfig({
                       type: "local",
                       command: [server.transport.command, ...server.transport.args],
-                      environment: mcpServerVariableRecord(server.transport.env),
+                      environment: {
+                        ...mcpServerVariableRecord(server.transport.env),
+                        T3CODE_THREAD_ID: threadId,
+                      },
                     })
                   : new Mcp.RemoteConfig({
                       type: "remote",

@@ -1263,7 +1263,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     ? {
                         type: "local",
                         command: [server.transport.command, ...server.transport.args],
-                        environment: mcpServerVariableRecord(server.transport.env),
+                        environment: {
+                          ...mcpServerVariableRecord(server.transport.env),
+                          T3CODE_THREAD_ID: input.threadId,
+                        },
                       }
                     : {
                         type: "remote",
