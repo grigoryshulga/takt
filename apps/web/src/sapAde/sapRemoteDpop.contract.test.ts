@@ -1,10 +1,11 @@
 import { it } from "@effect/vitest";
-import { createSapApiClient } from "@sap-ade/ui";
+import { createSapApiClient, SapRpcError } from "@sap-ade/ui";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { describe, expect, vi } from "vite-plus/test";
 
+import { pullRequestSurfaceId } from "../rightPanelStore";
 import { resolveSapAuthRequest } from "../sapAde.tsx";
 
 const ENV_ID = EnvironmentId.make("env-remote-dpop-160");
@@ -170,4 +171,142 @@ describe("Remote SAP DPoP refresh & relay URL rebase contract", () => {
         expect(proofInputs.at(-1)?.url).toContain("https://relay-new.example.test/env/remote-1/");
       }),
   );
+
+  it("[D2-13] keeps remote SAP PR client requests and tab keys isolated across two environments with identical PR numbers", async () => {
+    const envA = EnvironmentId.make("env-remote-a");
+    const envB = EnvironmentId.make("env-remote-b");
+    const seenUrls: string[] = [];
+
+    const makeRemoteClient = (environmentId: EnvironmentId, httpBaseUrl: string) =>
+      createSapApiClient(
+        {
+          environmentId,
+          httpBaseUrl,
+          getAuthHeaders: async () => ({
+            Authorization: `Bearer token-${environmentId}`,
+          }),
+        },
+        {
+          fetch: async (input) => {
+            const url = String(input);
+            seenUrls.push(url);
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                data: {
+                  pr: {
+                    id: environmentId === envA ? "pr-a-42" : "pr-b-42",
+                    number: 42,
+                    repository: "sap-pr/dev-main",
+                    workspaceId: "ws-shared",
+                    profileId: "dev-main",
+                    baseEnv: "DEV",
+                    title: environmentId === envA ? "Alpha PR 42" : "Beta PR 42",
+                    state: "open",
+                    commits: [],
+                    createdAt: "2026-12-20T10:00:00.000Z",
+                    updatedAt: "2026-12-20T10:00:00.000Z",
+                  },
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          },
+        },
+      );
+
+    const clientA = makeRemoteClient(envA, "https://env-a.example.test");
+    const clientB = makeRemoteClient(envB, "https://env-b.example.test");
+
+    const [resA, resB] = await Promise.all([
+      clientA.request("sap.pr.get", { prNumber: 42, workspaceId: "ws-shared" }),
+      clientB.request("sap.pr.get", { prNumber: 42, workspaceId: "ws-shared" }),
+    ]);
+
+    expect(resA.pr?.id).toBe("pr-a-42");
+    expect(resB.pr?.id).toBe("pr-b-42");
+    expect(seenUrls).toEqual([
+      "https://env-a.example.test/api/sap-ade/rpc/sap.pr.get",
+      "https://env-b.example.test/api/sap-ade/rpc/sap.pr.get",
+    ]);
+
+    const sharedRef = {
+      projectId: "proj-shared",
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 42,
+    };
+    expect(pullRequestSurfaceId({ ...sharedRef, environmentId: envA })).not.toBe(
+      pullRequestSurfaceId({ ...sharedRef, environmentId: envB }),
+    );
+  });
+
+  it("[D2-16] fails sap.pr.merge immediately as non-deterministic network_error on disconnect without silent retry and recovers via reconcile", async () => {
+    let online = false;
+    const calls: string[] = [];
+
+    const client = createSapApiClient(
+      {
+        environmentId: ENV_ID,
+        httpBaseUrl: "https://relay-disconnect.example.test/env/remote-1",
+      },
+      {
+        fetch: async (input) => {
+          calls.push(String(input));
+          if (!online) {
+            throw new TypeError("Failed to fetch");
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                pr: {
+                  id: "pr-disconnect-1",
+                  number: 42,
+                  repository: "sap-pr/dev-main",
+                  workspaceId: "ws-1",
+                  profileId: "dev-main",
+                  baseEnv: "DEV",
+                  title: "Disconnect PR",
+                  state: "needs_attention",
+                  commits: [],
+                  createdAt: "2026-12-20T10:00:00.000Z",
+                  updatedAt: "2026-12-20T10:05:00.000Z",
+                },
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+    );
+
+    let caught: unknown;
+    try {
+      await client.prMerge?.({
+        prId: "pr-disconnect-1",
+        prNumber: 42,
+        workspaceId: "ws-1",
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(SapRpcError);
+    expect(caught).toMatchObject({
+      code: "network_error",
+      httpStatus: 0,
+      deterministicRejection: false,
+    });
+    expect(calls).toHaveLength(1);
+
+    online = true;
+    const recovered = await client.prReconcile?.({
+      prId: "pr-disconnect-1",
+      prNumber: 42,
+      workspaceId: "ws-1",
+    });
+    expect(recovered?.pr?.state).toBe("needs_attention");
+    expect(calls).toHaveLength(2);
+  });
 });

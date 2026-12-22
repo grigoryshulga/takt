@@ -25,9 +25,12 @@ import {
   bindTransportAndCheckoutOrderObjects,
   drainBrowserDiagnostics,
   installBrowserErrorTrap,
+  installPrPerfTracker,
   prRowNamePattern,
+  readPrPerfSnapshot,
   readPrRowSnapshot,
   triggerHumanMergeInDetailPanel,
+  uninstallPrPerfTracker,
   verifyGoSidecarHealth,
   waitForBarrier,
   type SapJobsListOutput,
@@ -202,78 +205,145 @@ test(
       expect(pr1RowSnap.text).not.toMatch(/\b100\b/);
       expect(pr1RowSnap.text).not.toMatch(ABAP_OBJECT_LEAK_PATTERN);
 
-      await pr1Row.tap();
+      await installPrPerfTracker(browser);
+      let prOpenMs = 0;
+      let diffOpenMs = 0;
+      let prOpenPerf = {
+        httpRequests: 0,
+        sapApiHttpRequests: 0,
+        otherHttpRequests: 0,
+        wsSentFrames: 0,
+        wsReceivedFrames: 0,
+      };
+      let prOpenSapMockRequests = 0;
+      let diffOpenSapMockRequests = 0;
+      let diffOpenPerf = {
+        httpRequests: 0,
+        sapApiHttpRequests: 0,
+        otherHttpRequests: 0,
+        wsSentFrames: 0,
+        wsReceivedFrames: 0,
+      };
       const prTabsNav = browser.locator('nav[aria-label="Pull request tabs"]');
-      await expect(prTabsNav).toBeVisible({ timeout: 30_000 });
+      try {
+        const sapMockBeforePrOpen = sapMock.requests.length;
+        const prOpenStartMs = performance.now();
+        await pr1Row.tap();
+        await expect(prTabsNav).toBeVisible({ timeout: 30_000 });
+        prOpenMs = Math.round(performance.now() - prOpenStartMs);
+        prOpenSapMockRequests = sapMock.requests.length - sapMockBeforePrOpen;
+        prOpenPerf = await readPrPerfSnapshot(browser);
 
-      // Real UI Approve button must stay visible, confirmable, and record approval for SAP PRs.
-      const approveBtn = browser.locator('button[aria-label="Approve"]').first();
-      await expect(approveBtn).toBeVisible({ timeout: 20_000 });
-      await approveBtn.tap();
-      const confirmApproveBtn = browser.locator('button[aria-label="Confirm approve?"]').first();
-      await expect(confirmApproveBtn).toBeVisible({ timeout: 10_000 });
-      await confirmApproveBtn.tap();
-      await expect(browser.locator('[role="img"][aria-label="You approved"]').first()).toBeVisible({
-        timeout: 20_000,
-      });
+        // Real UI Approve button must stay visible, confirmable, and record approval for SAP PRs.
+        const approveBtn = browser.locator('button[aria-label="Approve"]').first();
+        await expect(approveBtn).toBeVisible({ timeout: 20_000 });
+        await approveBtn.tap();
+        const confirmApproveBtn = browser.locator('button[aria-label="Confirm approve?"]').first();
+        await expect(confirmApproveBtn).toBeVisible({ timeout: 10_000 });
+        await confirmApproveBtn.tap();
+        await expect(
+          browser.locator('[role="img"][aria-label="You approved"]').first(),
+        ).toBeVisible({
+          timeout: 20_000,
+        });
 
-      const commitsTab = prTabsNav.getByRole("button", /^Commits\b/);
-      await expect(commitsTab).toBeVisible({ timeout: 30_000 });
-      await commitsTab.tap();
+        const commitsTab = prTabsNav.getByRole("button", /^Commits\b/);
+        await expect(commitsTab).toBeVisible({ timeout: 30_000 });
+        await commitsTab.tap();
 
-      const commitsList = browser.locator('[data-slot="sap-pr-commits-tab"]');
-      await expect(commitsList).toBeVisible();
-      const commitRows = browser.locator(
-        '[data-slot="sap-pr-commits-tab"] [data-slot="sap-pr-commit-row"]',
-      );
-      await expect(commitRows).toHaveCount(2);
-      await expect(commitsList).toContainText(pr1Commit1.commit.oid.slice(0, 7));
-      await expect(commitsList).toContainText(pr1Commit2.commit.oid.slice(0, 7));
-      await expect(commitsList).toContainText("Итерация 1: обновить номер заказа");
-      await expect(commitsList).toContainText("Итерация 2: уточнить формат номера заказа");
+        const commitsList = browser.locator('[data-slot="sap-pr-commits-tab"]');
+        await expect(commitsList).toBeVisible();
+        const commitRows = browser.locator(
+          '[data-slot="sap-pr-commits-tab"] [data-slot="sap-pr-commit-row"]',
+        );
+        await expect(commitRows).toHaveCount(2);
+        await expect(commitsList).toContainText(pr1Commit1.commit.oid.slice(0, 7));
+        await expect(commitsList).toContainText(pr1Commit2.commit.oid.slice(0, 7));
+        await expect(commitsList).toContainText("Итерация 1: обновить номер заказа");
+        await expect(commitsList).toContainText("Итерация 2: уточнить формат номера заказа");
 
-      await browser
-        .locator(
-          `[data-slot="sap-pr-commits-tab"] [data-commit-oid="${pr1Commit1.commit.oid}"] [data-slot="sap-pr-commit-diff-button"]`,
-        )
-        .tap();
-      const codeTab = prTabsNav.getByRole("button", /^Code\b/);
-      await expect(codeTab).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
-      await expect(
-        screen.getByRole("button", /Diff scope: Итерация 1: обновить номер заказа/),
-      ).toBeVisible({ timeout: 20_000 });
-      const diffHeader = browser
-        .locator('[data-slot="sap-pr-diff-object-title"][data-sap-diff-object-type="CLAS"]')
-        .first();
-      await expect(diffHeader).toBeVisible({ timeout: 20_000 });
-      await expect(diffHeader).toContainText("ZCL_ORDER_SERVICE");
-      await expect(diffHeader).toHaveAttribute(
-        "data-sap-diff-tooltip",
-        /zcl_order_service\.clas\.abap/,
-      );
-      const expandAllBtn = screen.getByRole("button", "Expand all files");
-      if ((await expandAllBtn.count()) > 0) {
-        await expandAllBtn.first().tap();
+        const beforeDiffPerf = await readPrPerfSnapshot(browser);
+        const sapMockBeforeDiff = sapMock.requests.length;
+        const diffStartMs = performance.now();
+        await browser
+          .locator(
+            `[data-slot="sap-pr-commits-tab"] [data-commit-oid="${pr1Commit1.commit.oid}"] [data-slot="sap-pr-commit-diff-button"]`,
+          )
+          .tap();
+        const codeTab = prTabsNav.getByRole("button", /^Code\b/);
+        await expect(codeTab).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+        await expect(
+          screen.getByRole("button", /Diff scope: Итерация 1: обновить номер заказа/),
+        ).toBeVisible({ timeout: 20_000 });
+        const diffHeader = browser
+          .locator('[data-slot="sap-pr-diff-object-title"][data-sap-diff-object-type="CLAS"]')
+          .first();
+        await expect(diffHeader).toBeVisible({ timeout: 20_000 });
+        await expect(diffHeader).toContainText("ZCL_ORDER_SERVICE");
+        await expect(diffHeader).toHaveAttribute(
+          "data-sap-diff-tooltip",
+          /zcl_order_service\.clas\.abap/,
+        );
+        const expandAllBtn = screen.getByRole("button", "Expand all files");
+        if ((await expandAllBtn.count()) > 0) {
+          await expandAllBtn.first().tap();
+        }
+        let commit1DiffText = "";
+        await expect
+          .poll(
+            async () => {
+              commit1DiffText = (await browser.evaluate(() => {
+                const hosts = Array.from(document.querySelectorAll("diffs-container"));
+                return hosts
+                  .map((host) => host.shadowRoot?.textContent ?? host.textContent ?? "")
+                  .join("\n");
+              })) as string;
+              return commit1DiffText;
+            },
+            { timeout: 20_000 },
+          )
+          .toContain("ORD-0101");
+        diffOpenMs = Math.round(performance.now() - diffStartMs);
+        diffOpenSapMockRequests = sapMock.requests.length - sapMockBeforeDiff;
+        const afterDiffPerf = await readPrPerfSnapshot(browser);
+        diffOpenPerf = {
+          httpRequests: afterDiffPerf.httpRequests - beforeDiffPerf.httpRequests,
+          sapApiHttpRequests: afterDiffPerf.sapApiHttpRequests - beforeDiffPerf.sapApiHttpRequests,
+          otherHttpRequests: afterDiffPerf.otherHttpRequests - beforeDiffPerf.otherHttpRequests,
+          wsSentFrames: afterDiffPerf.wsSentFrames - beforeDiffPerf.wsSentFrames,
+          wsReceivedFrames: afterDiffPerf.wsReceivedFrames - beforeDiffPerf.wsReceivedFrames,
+        };
+        expect(commit1DiffText).toContain("ORD-0004");
+        expect(commit1DiffText).toContain("ORD-0101");
+        expect(commit1DiffText).not.toContain("ORD-0102");
+        expect(commit1DiffText).not.toContain("Вторая итерация PR #1");
+      } finally {
+        await uninstallPrPerfTracker(browser).catch(() => {});
       }
-      let commit1DiffText = "";
-      await expect
-        .poll(
-          async () => {
-            commit1DiffText = (await browser.evaluate(() => {
-              const hosts = Array.from(document.querySelectorAll("diffs-container"));
-              return hosts
-                .map((host) => host.shadowRoot?.textContent ?? host.textContent ?? "")
-                .join("\n");
-            })) as string;
-            return commit1DiffText;
-          },
-          { timeout: 20_000 },
-        )
-        .toContain("ORD-0101");
-      expect(commit1DiffText).toContain("ORD-0004");
-      expect(commit1DiffText).toContain("ORD-0101");
-      expect(commit1DiffText).not.toContain("ORD-0102");
-      expect(commit1DiffText).not.toContain("Вторая итерация PR #1");
+
+      const perfBaseline = {
+        prOpenMs,
+        diffOpenMs,
+        prOpenSapMockRequests,
+        prOpenHttpRequests: prOpenPerf.httpRequests,
+        prOpenSapApiHttpRequests: prOpenPerf.sapApiHttpRequests,
+        prOpenOtherHttpRequests: prOpenPerf.otherHttpRequests,
+        prOpenWsSentFrames: prOpenPerf.wsSentFrames,
+        prOpenWsReceivedFrames: prOpenPerf.wsReceivedFrames,
+        diffOpenSapMockRequests,
+        diffOpenHttpRequests: diffOpenPerf.httpRequests,
+        diffOpenSapApiHttpRequests: diffOpenPerf.sapApiHttpRequests,
+        diffOpenOtherHttpRequests: diffOpenPerf.otherHttpRequests,
+        diffOpenWsSentFrames: diffOpenPerf.wsSentFrames,
+        diffOpenWsReceivedFrames: diffOpenPerf.wsReceivedFrames,
+      };
+      expect(Number.isFinite(perfBaseline.prOpenMs) && perfBaseline.prOpenMs > 0).toBe(true);
+      expect(Number.isFinite(perfBaseline.diffOpenMs) && perfBaseline.diffOpenMs > 0).toBe(true);
+      for (const value of Object.values(perfBaseline)) {
+        expect(Number.isFinite(value) && value >= 0).toBe(true);
+      }
+      // oxlint-disable-next-line effecttsgo/global-console -- Emits structured D2 perf baseline JSON line to E2E stdout.
+      console.log(`[D2-PERF-BASELINE] ${JSON.stringify(perfBaseline)}`);
 
       const originBeforeLink = (await browser.evaluate(() => globalThis.location.origin)) as string;
       const openOnHostBtn = screen

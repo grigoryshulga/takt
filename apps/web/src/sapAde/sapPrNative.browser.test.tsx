@@ -9,6 +9,11 @@ import {
   type SapPrListItemView,
 } from "@sap-ade/ui";
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  resolvePullRequestReviewAnchor,
+} from "@t3tools/shared/pullRequestAnchor";
 import { Plug2Icon } from "lucide-react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -20,7 +25,13 @@ import {
   pullRequestHostLabel,
   type PullRequestFilterOption,
 } from "../components/pullRequest/PullRequestListFilters";
+import {
+  migratePersistedRightPanelState,
+  pullRequestSurface,
+  pullRequestSurfaceId,
+} from "../rightPanelStore";
 import { getSourceControlPresentationForKind } from "../sourceControlPresentation";
+import { applyThemePalette } from "../themePalette";
 import { render } from "../../test/render";
 
 const sampleItems: readonly SapPrListItemView[] = [
@@ -297,5 +308,222 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
     await expect.element(sapItem).toBeVisible();
     await userEvent.click(sapItem);
     expect(onChange).toHaveBeenCalledWith("sap-pr.local");
+  });
+
+  it("[D2-04] restores a persisted SAP PR right-panel tab after reload and drops transient revealUrl", () => {
+    const threadKey = "env-d2:thread-d2-04";
+    const surface = pullRequestSurface({
+      environmentId: "env-d2",
+      projectId: "proj-d2",
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 42,
+      url: "https://sap-pr.local/sap-pr/dev-main/pull/42",
+      detailTab: "commits",
+    });
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [threadKey]: {
+          isOpen: true,
+          activeSurfaceId: surface.id,
+          surfaces: [
+            {
+              ...surface,
+              revealUrl: "https://sap-pr.local/sap-pr/dev-main/pull/42#issuecomment-77",
+            },
+          ],
+        },
+      },
+    });
+
+    const restored = migrated.byThreadKey[threadKey];
+    expect(restored?.isOpen).toBe(true);
+    expect(restored?.activeSurfaceId).toBe(pullRequestSurfaceId(surface));
+    expect(restored?.surfaces).toHaveLength(1);
+    const restoredTab = restored?.surfaces[0];
+    expect(restoredTab).toMatchObject({
+      kind: "pull-request",
+      environmentId: "env-d2",
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 42,
+      detailTab: "commits",
+    });
+    expect(restoredTab && "revealUrl" in restoredTab ? restoredTab.revealUrl : undefined).toBe(
+      undefined,
+    );
+  });
+
+  it("[D2-05] resolves sap-pr.local comment anchors and targets specific comment nodes in SapPrActivityComments", async () => {
+    const commentUrl = "https://sap-pr.local/sap-pr/dev-main/pull/42#issuecomment-123";
+    expect(parsePullRequestAnchor(commentUrl)).toEqual({
+      kind: "timeline",
+      anchor: "issuecomment-123",
+    });
+    expect(pullRequestAnchorMatchesUrl("issuecomment-123", commentUrl)).toBe(true);
+    expect(
+      pullRequestAnchorMatchesUrl(
+        "issuecomment-456",
+        "https://sap-pr.local/sap-pr/dev-main/pull/42#issuecomment-123",
+      ),
+    ).toBe(false);
+    expect(
+      resolvePullRequestReviewAnchor(
+        "pullrequestreview-10",
+        [],
+        [
+          {
+            comments: [
+              {
+                url: "https://sap-pr.local/sap-pr/dev-main/pull/42#discussion_r55",
+                createdAt: "2026-12-20T12:00:00.000Z",
+                reviewUrl: "https://sap-pr.local/sap-pr/dev-main/pull/42#pullrequestreview-10",
+              },
+              {
+                url: "https://sap-pr.local/sap-pr/dev-main/pull/42#discussion_r56",
+                createdAt: "2026-12-20T12:01:00.000Z",
+                reviewUrl: "https://sap-pr.local/sap-pr/dev-main/pull/42#pullrequestreview-10",
+              },
+            ],
+          },
+        ],
+      ),
+    ).toBe("discussion_r55");
+
+    await using screen = await render(
+      <div className="p-3" style={{ width: 420 }}>
+        <SapPrActivityComments
+          comments={[
+            {
+              id: "c1",
+              kind: "issue-comment",
+              author: { kind: "user", name: "Анна К." },
+              body: "Первый комментарий",
+              createdAt: "2026-12-20T12:30:00.000Z",
+              replyToCommentId: null,
+            },
+            {
+              id: "c2",
+              kind: "issue-comment",
+              author: { kind: "user", name: "Дмитрий В." },
+              body: "Целевой ответ по скидке",
+              createdAt: "2026-12-20T12:35:00.000Z",
+              replyToCommentId: "c1",
+            },
+          ]}
+        />
+      </div>,
+    );
+
+    const target = screen.container.querySelector('[data-comment-id="c2"]') as HTMLElement | null;
+    expect(target).not.toBeNull();
+    expect(target?.getAttribute("data-reply-to")).toBe("c1");
+    expect(target?.textContent).toContain("Целевой ответ по скидке");
+  });
+
+  it("[D2-15] keeps SAP PR UI readable without overflow across Takt Classic and T3 Code Light/Dark themes", async () => {
+    const parseColorToRgb = (cssColor: string): readonly [number, number, number] => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("2D canvas context unavailable");
+      ctx.fillStyle = "#000000";
+      ctx.fillStyle = cssColor;
+      ctx.fillRect(0, 0, 1, 1);
+      const data = ctx.getImageData(0, 0, 1, 1).data;
+      return [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0];
+    };
+    const relativeLuminance = ([r, g, b]: readonly [number, number, number]): number => {
+      const channel = (value: number) => {
+        const s = value / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    };
+    const contrastRatio = (
+      a: readonly [number, number, number],
+      b: readonly [number, number, number],
+    ): number => {
+      const l1 = relativeLuminance(a);
+      const l2 = relativeLuminance(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    try {
+      await using screen = await render(
+        <div
+          className="flex flex-col gap-3 bg-background p-3 text-foreground"
+          data-testid="d2-theme-root"
+          style={{ width: 420 }}
+        >
+          <ListHarness layoutMode="narrow" />
+          <SapPrRecoveryCard
+            environment="DEV"
+            onAcceptSapState={() => {}}
+            onReconcile={() => {}}
+            onResume={() => {}}
+            sourceSystem="ERP-DEV"
+            steps={[
+              { id: "1", label: "Сохранение исходного кода", status: "recorded" },
+              { id: "2", label: "Активация в DEVK900118", status: "remaining" },
+            ]}
+          />
+          <SapPrActivityComments
+            comments={[
+              {
+                id: "t1",
+                kind: "issue-comment",
+                author: { kind: "user", name: "Анна К." },
+                body: "Проверка контраста темы",
+                createdAt: "2026-12-20T12:35:00.000Z",
+                replyToCommentId: null,
+              },
+            ]}
+          />
+        </div>,
+      );
+
+      const root = screen.getByTestId("d2-theme-root").element() as HTMLElement;
+      const listPanel = root.querySelector('[data-slot="sap-pr-list-panel"]') as HTMLElement;
+      const sampleText = root.querySelector(
+        '[data-slot="sap-pr-activity-comments"] p',
+      ) as HTMLElement;
+
+      const modes = [
+        { theme: "takt-classic", appearance: "light", expectThemeId: "takt-classic" },
+        { theme: "takt-classic", appearance: "dark", expectThemeId: "takt-classic" },
+        { theme: "system", appearance: "light", expectThemeId: undefined },
+        { theme: "system", appearance: "dark", expectThemeId: undefined },
+      ] as const;
+
+      for (const mode of modes) {
+        document.documentElement.classList.toggle("dark", mode.appearance === "dark");
+        applyThemePalette(mode.theme, mode.appearance);
+        expect(document.documentElement.dataset.themeId).toBe(mode.expectThemeId);
+        expect(document.documentElement.classList.contains("dark")).toBe(
+          mode.appearance === "dark",
+        );
+
+        await expect.element(screen.getByText("Расчёт скидок по контракту")).toBeVisible();
+        await expect.element(screen.getByText("Проверка контраста темы")).toBeVisible();
+        expect(listPanel.scrollWidth).toBeLessThanOrEqual(listPanel.clientWidth + 1);
+        expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth + 1);
+
+        const bg = parseColorToRgb(getComputedStyle(root).backgroundColor);
+        const fg = parseColorToRgb(getComputedStyle(sampleText).color);
+        const bgLum = relativeLuminance(bg);
+        if (mode.appearance === "light") {
+          expect(bgLum).toBeGreaterThan(0.5);
+        } else {
+          expect(bgLum).toBeLessThan(0.25);
+        }
+        expect(contrastRatio(bg, fg)).toBeGreaterThanOrEqual(4.5);
+      }
+    } finally {
+      document.documentElement.classList.remove("dark");
+      applyThemePalette("system", "light");
+    }
   });
 });

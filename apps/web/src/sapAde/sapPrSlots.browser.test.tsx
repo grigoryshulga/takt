@@ -507,6 +507,10 @@ describe("sapPrSlots native UI seams", () => {
 
     await expect.element(screen.getByText("2/2")).toBeVisible();
     await expect.element(screen.getByText("DEV")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "SAP PR #3: Активация отчёта инвентаризации" }),
+    );
+    expect(onOpen).toHaveBeenCalledTimes(1);
     const resumeBtn = screen.getByRole("button", { name: "Долить (2)" });
     await expect.element(resumeBtn).toBeVisible();
 
