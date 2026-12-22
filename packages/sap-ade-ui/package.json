@@ -70,6 +70,10 @@
       "types": "./src/core/readProfileModel.ts",
       "import": "./src/core/readProfileModel.ts"
     },
+    "./host": {
+      "types": "./src/host/index.ts",
+      "import": "./src/host/index.ts"
+    },
     "./styles.css": "./src/styles/sap-ade.css"
   },
   "scripts": {

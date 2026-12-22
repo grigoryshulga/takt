@@ -15,6 +15,7 @@ import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
 import {
   formatSapTableCsv,
   type SapAbapUnitPayload,
@@ -137,117 +138,119 @@ export function McpAppFrameMinimal({
   );
 
   return (
-    <div
-      className={cn(
-        "@container overflow-hidden rounded-lg border bg-card",
-        isError ? "border-error/60" : "border-border/70",
-        className,
-      )}
-      data-sap-mcp-app-expanded={expanded ? "true" : "false"}
-      data-sap-mcp-app-frame="minimal"
-      data-sap-mcp-app-kind={kind}
-      data-sap-mcp-app-state={state}
-    >
+    <T3SapHostProvider reuseIfPresent>
       <div
         className={cn(
-          "relative flex h-9 min-w-0 items-center justify-between gap-2 px-2.5",
-          (expanded || isError || isLoading || state === "empty") &&
-            (isError ? "border-b border-error/30 bg-error-surface" : "border-b border-border/60"),
+          "@container overflow-hidden rounded-lg border bg-card",
+          isError ? "border-error/60" : "border-border/70",
+          className,
         )}
-        data-sap-mcp-app-header=""
+        data-sap-mcp-app-expanded={expanded ? "true" : "false"}
+        data-sap-mcp-app-frame="minimal"
+        data-sap-mcp-app-kind={kind}
+        data-sap-mcp-app-state={state}
       >
-        {collapsible && onToggle ? (
-          <button
-            aria-expanded={expanded}
-            className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            data-slot="sap-mcp-app-toggle"
-            onClick={onToggle}
-            type="button"
-          >
-            {titleNode}
-          </button>
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">{titleNode}</div>
-        )}
+        <div
+          className={cn(
+            "relative flex h-9 min-w-0 items-center justify-between gap-2 px-2.5",
+            (expanded || isError || isLoading || state === "empty") &&
+              (isError ? "border-b border-error/30 bg-error-surface" : "border-b border-border/60"),
+          )}
+          data-sap-mcp-app-header=""
+        >
+          {collapsible && onToggle ? (
+            <button
+              aria-expanded={expanded}
+              className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              data-slot="sap-mcp-app-toggle"
+              onClick={onToggle}
+              type="button"
+            >
+              {titleNode}
+            </button>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">{titleNode}</div>
+          )}
 
-        <div className="flex shrink-0 items-center gap-1">
-          {onOpenInPanel ? (
-            <Button
-              data-slot="sap-mcp-app-open-panel"
-              onClick={onOpenInPanel}
-              size="xs"
-              type="button"
-              variant="ghost-muted"
+          <div className="flex shrink-0 items-center gap-1">
+            {onOpenInPanel ? (
+              <Button
+                data-slot="sap-mcp-app-open-panel"
+                onClick={onOpenInPanel}
+                size="xs"
+                type="button"
+                variant="ghost-muted"
+              >
+                <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                <span className="hidden @[440px]:inline">{openInPanelLabel}</span>
+              </Button>
+            ) : null}
+            {onFullscreen && !isLoading ? (
+              <Button
+                aria-label="На весь экран"
+                data-slot="sap-mcp-app-fullscreen"
+                onClick={onFullscreen}
+                size="icon-xs"
+                type="button"
+                variant="ghost-muted"
+              >
+                <Maximize2 aria-hidden className="size-3.5" />
+              </Button>
+            ) : null}
+          </div>
+
+          {isLoading ? (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-border/60"
+              data-slot="sap-mcp-app-loading-bar"
             >
-              <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-              <span className="hidden @[440px]:inline">{openInPanelLabel}</span>
-            </Button>
-          ) : null}
-          {onFullscreen && !isLoading ? (
-            <Button
-              aria-label="На весь экран"
-              data-slot="sap-mcp-app-fullscreen"
-              onClick={onFullscreen}
-              size="icon-xs"
-              type="button"
-              variant="ghost-muted"
-            >
-              <Maximize2 aria-hidden className="size-3.5" />
-            </Button>
+              {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css with prefers-reduced-motion support */}
+              <span className="sap-card-progress-indeterminate block h-full bg-info" />
+            </span>
           ) : null}
         </div>
 
         {isLoading ? (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-border/60"
-            data-slot="sap-mcp-app-loading-bar"
+          <div
+            className="flex flex-col gap-2 px-3 py-3"
+            data-slot="sap-mcp-app-skeleton"
+            role="status"
+            aria-label="Загрузка"
           >
-            {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css with prefers-reduced-motion support */}
-            <span className="sap-card-progress-indeterminate block h-full bg-info" />
-          </span>
+            <div className="h-2.5 w-3/4 rounded-sm bg-muted/70" />
+            <div className="h-2.5 w-1/2 rounded-sm bg-muted/50" />
+            <div className="h-2.5 w-2/3 rounded-sm bg-muted/40" />
+          </div>
+        ) : isError ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+            data-slot="sap-mcp-app-error"
+            role="alert"
+          >
+            <span className="min-w-0 flex-1 text-error-foreground text-xs">{errorMessage}</span>
+            {onRetry ? (
+              <Button
+                className="shrink-0"
+                data-slot="sap-mcp-app-retry"
+                onClick={onRetry}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                Повторить
+              </Button>
+            ) : null}
+          </div>
+        ) : state === "empty" ? (
+          <div className="px-3 py-3 text-muted-foreground text-xs" data-slot="sap-mcp-app-empty">
+            {emptyMessage}
+          </div>
+        ) : expanded ? (
+          children
         ) : null}
       </div>
-
-      {isLoading ? (
-        <div
-          className="flex flex-col gap-2 px-3 py-3"
-          data-slot="sap-mcp-app-skeleton"
-          role="status"
-          aria-label="Загрузка"
-        >
-          <div className="h-2.5 w-3/4 rounded-sm bg-muted/70" />
-          <div className="h-2.5 w-1/2 rounded-sm bg-muted/50" />
-          <div className="h-2.5 w-2/3 rounded-sm bg-muted/40" />
-        </div>
-      ) : isError ? (
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
-          data-slot="sap-mcp-app-error"
-          role="alert"
-        >
-          <span className="min-w-0 flex-1 text-error-foreground text-xs">{errorMessage}</span>
-          {onRetry ? (
-            <Button
-              className="shrink-0"
-              data-slot="sap-mcp-app-retry"
-              onClick={onRetry}
-              size="xs"
-              type="button"
-              variant="outline"
-            >
-              Повторить
-            </Button>
-          ) : null}
-        </div>
-      ) : state === "empty" ? (
-        <div className="px-3 py-3 text-muted-foreground text-xs" data-slot="sap-mcp-app-empty">
-          {emptyMessage}
-        </div>
-      ) : expanded ? (
-        children
-      ) : null}
-    </div>
+    </T3SapHostProvider>
   );
 }
 

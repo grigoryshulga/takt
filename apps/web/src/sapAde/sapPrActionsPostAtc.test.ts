@@ -32,7 +32,7 @@ beforeAll(async () => {
     readThreadShell: mocks.readThreadShell,
     readProjects: mocks.readProjects,
   }));
-  vi.doMock("../sapAde", async (importOriginal) => ({
+  vi.doMock("./sapRuntime", async (importOriginal) => ({
     ...((await importOriginal()) as Record<string, unknown>),
     readRegisteredSapRouter: () => null,
     readSapActiveWorkspaceId: () => "ws-1",
@@ -49,7 +49,7 @@ beforeAll(async () => {
 afterAll(() => {
   vi.doUnmock("../components/ui/toast");
   vi.doUnmock("../state/entities");
-  vi.doUnmock("../sapAde");
+  vi.doUnmock("./sapRuntime");
   vi.doUnmock("./sapLinks");
   vi.resetModules();
 });

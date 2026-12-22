@@ -1,0 +1,749 @@
+/* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
+  SapHostProvider,
+  createSapApiClient,
+  extractSapHostActionDeps,
+  useOptionalSapHost,
+  type SapHostAdapter,
+  type SapHostAgentBridge,
+  type SapHostAvailability,
+  type SapHostBadgeProps,
+  type SapHostButtonProps,
+  type SapHostCheckboxProps,
+  type SapHostConfirmDialogProps,
+  type SapHostControls,
+  type SapHostDialogProps,
+  type SapHostDropdownMenuProps,
+  type SapHostEnvironment,
+  type SapHostI18n,
+  type SapHostInputProps,
+  type SapHostNavigation,
+  type SapHostSelectProps,
+  type SapHostSwitchProps,
+  type SapHostTextareaProps,
+  type SapHostToast,
+  type SapHostToggleGroupProps,
+  type SapHostTooltipProps,
+} from "@sap-ade/ui";
+import { useLocale, useMessages } from "gt-react";
+import { Fragment, type ReactNode } from "react";
+
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "~/components/ui/menu";
+import { usePortalContainer } from "~/components/ui/portal-container";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
+import { toastManager } from "~/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  notifySap,
+  readRegisteredSapRouter,
+  readSapActiveWorkspaceId,
+  readSapAdeConnection,
+  readSapWorkspaceId,
+} from "~/sapAde/sapRuntime";
+import { appendSapTextToComposer } from "~/sapAde/sapChatBridge";
+import type { SapPrActionDeps } from "~/sapAde/sapPrActions";
+import { readEnvironmentScope } from "~/state/session";
+
+function toEnvironmentId(raw: string): EnvironmentId | null {
+  return raw.length > 0 ? EnvironmentId.make(raw) : null;
+}
+
+function T3Button({ variant, size, type, children, ...rest }: SapHostButtonProps) {
+  return (
+    <Button
+      {...(variant === undefined ? {} : { variant })}
+      {...(size === undefined ? {} : { size })}
+      {...(type === undefined ? {} : { type })}
+      {...rest}
+    >
+      {children}
+    </Button>
+  );
+}
+
+function T3Badge({ variant, size, children, ...rest }: SapHostBadgeProps) {
+  return (
+    <Badge
+      {...(variant === undefined ? {} : { variant })}
+      {...(size === undefined ? {} : { size })}
+      {...rest}
+    >
+      {children}
+    </Badge>
+  );
+}
+
+function T3Input({ invalid, size, type, ...rest }: SapHostInputProps) {
+  return (
+    <Input
+      aria-invalid={invalid || undefined}
+      {...(size === undefined ? {} : { size })}
+      {...(type === undefined ? {} : { type })}
+      {...rest}
+    />
+  );
+}
+
+function T3Textarea({ invalid, size, ...rest }: SapHostTextareaProps) {
+  return (
+    <Textarea
+      aria-invalid={invalid || undefined}
+      {...(size === undefined ? {} : { size })}
+      {...rest}
+    />
+  );
+}
+
+function T3Checkbox(props: SapHostCheckboxProps) {
+  return <Checkbox {...props} />;
+}
+
+function T3Switch({ mixed, size, ...rest }: SapHostSwitchProps) {
+  return (
+    <Switch
+      {...(mixed === undefined ? {} : { mixed })}
+      {...(size === undefined ? {} : { size })}
+      {...rest}
+    />
+  );
+}
+
+function T3Select({
+  value,
+  defaultValue,
+  options,
+  placeholder,
+  disabled,
+  required,
+  id,
+  name,
+  size = "default",
+  className,
+  "aria-label": ariaLabel,
+  "data-slot": dataSlot,
+  "data-testid": dataTestId,
+  onValueChange,
+}: SapHostSelectProps) {
+  const selectedOption =
+    value !== undefined ? options.find((option) => option.value === value) : undefined;
+  return (
+    <Select
+      {...(value !== undefined ? { value } : defaultValue !== undefined ? { defaultValue } : {})}
+      disabled={disabled}
+      id={id}
+      name={name}
+      onValueChange={(next) => {
+        if (typeof next === "string") {
+          onValueChange(next);
+        }
+      }}
+      required={required}
+    >
+      <SelectTrigger
+        aria-label={ariaLabel}
+        className={className}
+        data-slot={dataSlot}
+        data-testid={dataTestId}
+        size={size}
+      >
+        <SelectValue placeholder={placeholder}>
+          {selectedOption ? selectedOption.label : undefined}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="start" alignItemWithTrigger={false}>
+        {options.map((option) => (
+          <SelectItem disabled={option.disabled} key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
+
+function T3Tooltip({ label, children, side, align, delay, className }: SapHostTooltipProps) {
+  if (!label) return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger delay={delay} render={children} />
+      <TooltipPopup align={align} className={className} side={side}>
+        {label}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function T3DropdownMenu({
+  trigger,
+  items,
+  align = "end",
+  side = "bottom",
+  sideOffset,
+  className,
+  "data-slot": dataSlot,
+}: SapHostDropdownMenuProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={trigger} />
+      <DropdownMenuContent
+        align={align}
+        className={className}
+        data-slot={dataSlot}
+        side={side}
+        sideOffset={sideOffset}
+      >
+        {items.map((item) => (
+          <Fragment key={item.id}>
+            {item.separatorBefore ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuItem
+              disabled={item.disabled}
+              onClick={item.onSelect}
+              variant={item.tone === "destructive" ? "destructive" : "default"}
+            >
+              {item.icon}
+              {item.label}
+            </DropdownMenuItem>
+          </Fragment>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function T3ToggleGroup({
+  value,
+  onValueChange,
+  items,
+  variant = "segmented",
+  size = "segmented",
+  orientation = "horizontal",
+  disabled = false,
+  className,
+  "aria-label": ariaLabel,
+  "data-slot": dataSlot,
+  "data-testid": dataTestId,
+}: SapHostToggleGroupProps) {
+  return (
+    <ToggleGroup
+      aria-label={ariaLabel}
+      className={className}
+      data-slot={dataSlot}
+      data-testid={dataTestId}
+      disabled={disabled}
+      onValueChange={(next) => {
+        const selected = next[0];
+        if (typeof selected === "string") {
+          onValueChange(selected);
+        }
+      }}
+      orientation={orientation}
+      size={size}
+      value={[value]}
+      variant={variant}
+    >
+      {items.map((item) => (
+        <ToggleGroupItem
+          aria-label={item["aria-label"]}
+          data-testid={item["data-testid"]}
+          disabled={item.disabled}
+          key={item.value}
+          value={item.value}
+        >
+          {item.label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}
+
+function interpolateMessage(
+  text: string,
+  values?: Readonly<Record<string, string | number>>,
+): string {
+  if (!values) return text;
+  return text.replace(/\{(\w+)\}/g, (match, key: string) =>
+    Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match,
+  );
+}
+
+function T3Dialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  footer,
+  className,
+  closeDisabled = false,
+  children,
+}: SapHostDialogProps) {
+  return (
+    <Dialog
+      disablePointerDismissal={closeDisabled}
+      onOpenChange={(next) => {
+        if (!next && closeDisabled) return;
+        onOpenChange(next);
+      }}
+      open={open}
+    >
+      <DialogPopup className={className} showCloseButton={!closeDisabled}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          {description !== undefined ? <DialogDescription>{description}</DialogDescription> : null}
+        </DialogHeader>
+        <DialogPanel>{children}</DialogPanel>
+        {footer !== undefined ? <DialogFooter>{footer}</DialogFooter> : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function T3ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = "Отмена",
+  tone = "primary",
+  busy = false,
+  className,
+  onConfirm,
+}: SapHostConfirmDialogProps) {
+  return (
+    <AlertDialog
+      onOpenChange={(next) => {
+        if (!next && busy) return;
+        onOpenChange(next);
+      }}
+      open={open}
+    >
+      <AlertDialogPopup className={className}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button disabled={busy} variant="outline" />}>
+            {cancelLabel}
+          </AlertDialogClose>
+          <Button
+            disabled={busy}
+            onClick={onConfirm}
+            variant={tone === "danger" ? "destructive" : "default"}
+          >
+            {confirmLabel}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+}
+
+export const T3_SAP_HOST_CONTROLS: SapHostControls = {
+  Button: T3Button,
+  Badge: T3Badge,
+  Input: T3Input,
+  Textarea: T3Textarea,
+  Checkbox: T3Checkbox,
+  Switch: T3Switch,
+  Select: T3Select,
+  Tooltip: T3Tooltip,
+  DropdownMenu: T3DropdownMenu,
+  ToggleGroup: T3ToggleGroup,
+  Dialog: T3Dialog,
+  ConfirmDialog: T3ConfirmDialog,
+};
+
+export function createT3SapHostToast(overrides?: Partial<SapHostToast>): SapHostToast {
+  return {
+    add: (options) =>
+      toastManager.add({
+        type: options.type,
+        title: options.title,
+        ...(options.description === undefined ? {} : { description: options.description }),
+        ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
+        ...(options.action === undefined
+          ? {}
+          : {
+              actionProps: {
+                children: options.action.label,
+                onClick: options.action.onClick,
+              },
+            }),
+      }),
+    close: (id) => {
+      toastManager.close(id);
+    },
+    ...overrides,
+  };
+}
+
+function settingsTargetPath(
+  section: string | undefined,
+):
+  | "/settings/sap/landscape"
+  | "/settings/sap/checks"
+  | "/settings/sap/automation"
+  | "/settings/sap/reporting"
+  | "/settings/sap/advanced" {
+  switch (section) {
+    case "checks":
+      return "/settings/sap/checks";
+    case "automation":
+      return "/settings/sap/automation";
+    case "reporting":
+      return "/settings/sap/reporting";
+    case "advanced":
+      return "/settings/sap/advanced";
+    default:
+      return "/settings/sap/landscape";
+  }
+}
+
+export function createT3SapHostEnvironment(input?: {
+  readonly environmentId?: string | null | undefined;
+  readonly availability?: SapHostAvailability | undefined;
+  readonly isConnected?: boolean | undefined;
+  readonly portalContainer?: HTMLElement | null | undefined;
+  readonly overrides?: Partial<SapHostEnvironment> | undefined;
+}): SapHostEnvironment {
+  return {
+    environmentId: input?.environmentId ?? null,
+    availability: input?.availability,
+    isConnected: input?.isConnected,
+    portalContainer: input?.portalContainer ?? null,
+    readConnection: (envId) => {
+      const branded = toEnvironmentId(envId);
+      return branded === null ? null : readSapAdeConnection(branded);
+    },
+    createClient: createSapApiClient,
+    hasOperateScope: (envId) => {
+      const branded = toEnvironmentId(envId);
+      return branded === null
+        ? false
+        : readEnvironmentScope(branded, AuthOrchestrationOperateScope);
+    },
+    readActiveWorkspaceId: (envId) => {
+      const branded = toEnvironmentId(envId);
+      return branded === null ? null : readSapActiveWorkspaceId(branded);
+    },
+    readWorkspaceId: readSapWorkspaceId,
+    ...input?.overrides,
+  };
+}
+
+export function createT3SapHostNavigation(input?: {
+  readonly environmentId?: string | null | undefined;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
+  readonly overrides?: Partial<SapHostNavigation> | undefined;
+}): SapHostNavigation {
+  const threadRef = input?.threadRef ?? null;
+  const environmentId = input?.environmentId ?? threadRef?.environmentId ?? null;
+  return {
+    openSettings: (opts) => {
+      const router = readRegisteredSapRouter();
+      if (!router) return;
+      if (opts?.profileId) {
+        void router.navigate({
+          to: "/settings/sap/landscape/profiles/$profileId",
+          params: { profileId: opts.profileId },
+        });
+        return;
+      }
+      const targetEnvId = opts?.environmentId ?? environmentId;
+      void router.navigate({
+        to: settingsTargetPath(opts?.section),
+        ...(targetEnvId
+          ? { search: { machine: targetEnvId, project: undefined, checkout: undefined } }
+          : {}),
+      });
+    },
+    openPullRequests: (filter) => {
+      const router = readRegisteredSapRouter();
+      if (!router) return;
+      void router.navigate({
+        to: "/pull-requests",
+        search: {
+          involvement: "all",
+          state: "open",
+          host: "sap-pr.local",
+          ...(filter ? { q: filter } : {}),
+        },
+      });
+    },
+    openThread: (threadId, targetEnvId) => {
+      const router = readRegisteredSapRouter();
+      const resolvedEnvId = targetEnvId ?? environmentId;
+      const brandedEnvId = resolvedEnvId ? toEnvironmentId(resolvedEnvId) : null;
+      if (!router || !brandedEnvId) return;
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: brandedEnvId, threadId },
+      });
+    },
+    openLocalFile: (relativePath, line) => {
+      if (!threadRef) return;
+      useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+    },
+    navigateBack: () => {
+      readRegisteredSapRouter()?.history.back();
+    },
+    notify: notifySap,
+    setRightPanelMaximized: (maximized) => {
+      if (!threadRef) return;
+      useRightPanelStore.getState().setMaximized(threadRef, maximized);
+    },
+    ...input?.overrides,
+  };
+}
+
+export function createT3SapHostAgentBridge(input?: {
+  readonly threadRef?: ScopedThreadRef | null | undefined;
+  readonly overrides?: Partial<SapHostAgentBridge> | undefined;
+}): SapHostAgentBridge {
+  const threadRef = input?.threadRef ?? null;
+  return {
+    sendTurn: async ({ environmentId, input: turnInput }) => {
+      const branded = toEnvironmentId(environmentId);
+      if (branded === null) return { _tag: "Failure" };
+      const { threadEnvironment } = await import("~/state/threads");
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.startTurn,
+        {
+          environmentId: branded,
+          input: turnInput as StartThreadTurnInput,
+        },
+        { reportFailure: false },
+      );
+      return result._tag === "Success" ? { _tag: "Success" } : { _tag: "Failure" };
+    },
+    ...(threadRef
+      ? {
+          insertComposerText: (text: string) => {
+            appendSapTextToComposer(threadRef, text);
+          },
+        }
+      : {}),
+    ...input?.overrides,
+  };
+}
+
+export function toSapPrActionDeps(host: SapHostAdapter): SapPrActionDeps {
+  const deps = extractSapHostActionDeps(host);
+  return {
+    readConnection: deps.readConnection,
+    createClient: deps.createClient,
+    sendTurn: deps.sendTurn,
+    hasOperateScope: deps.hasOperateScope,
+  };
+}
+
+export interface T3SapHostProviderProps {
+  readonly environmentId?: EnvironmentId | string | null | undefined;
+  readonly availability?: SapHostAvailability | undefined;
+  readonly isConnected?: boolean | undefined;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
+  readonly navigation?: Partial<SapHostNavigation> | undefined;
+  readonly environment?: Partial<SapHostEnvironment> | undefined;
+  readonly agent?: Partial<SapHostAgentBridge> | undefined;
+  readonly toast?: Partial<SapHostToast> | undefined;
+  readonly i18n?: Partial<SapHostI18n> | undefined;
+  readonly reuseIfPresent?: boolean | undefined;
+  readonly children: ReactNode;
+}
+
+function mergeSapHostAdapter(
+  outer: SapHostAdapter,
+  overrides: {
+    readonly availability?: SapHostAvailability | undefined;
+    readonly isConnected?: boolean | undefined;
+    readonly navigation?: Partial<SapHostNavigation> | undefined;
+    readonly environment?: Partial<SapHostEnvironment> | undefined;
+    readonly agent?: Partial<SapHostAgentBridge> | undefined;
+    readonly toast?: Partial<SapHostToast> | undefined;
+    readonly i18n?: Partial<SapHostI18n> | undefined;
+  },
+): SapHostAdapter {
+  const hasEnvOverride =
+    overrides.environment !== undefined ||
+    overrides.availability !== undefined ||
+    overrides.isConnected !== undefined;
+  return {
+    controls: outer.controls,
+    navigation: overrides.navigation
+      ? { ...outer.navigation, ...overrides.navigation }
+      : outer.navigation,
+    environment: hasEnvOverride
+      ? {
+          ...outer.environment,
+          ...(overrides.availability === undefined ? {} : { availability: overrides.availability }),
+          ...(overrides.isConnected === undefined ? {} : { isConnected: overrides.isConnected }),
+          ...overrides.environment,
+        }
+      : outer.environment,
+    agent: overrides.agent ? { ...outer.agent, ...overrides.agent } : outer.agent,
+    toast: overrides.toast ? { ...outer.toast, ...overrides.toast } : outer.toast,
+    i18n: overrides.i18n ? { ...outer.i18n, ...overrides.i18n } : outer.i18n,
+  };
+}
+
+function T3SapHostProviderInner({
+  resolvedEnvironmentId,
+  availability,
+  isConnected,
+  threadRef,
+  navigation,
+  environment,
+  agent,
+  toast,
+  i18n,
+  children,
+}: Omit<T3SapHostProviderProps, "environmentId" | "reuseIfPresent"> & {
+  readonly resolvedEnvironmentId: string | null;
+}) {
+  const portalContainer = usePortalContainer() ?? null;
+  const locale = useLocale();
+  const resolveMessage = useMessages();
+
+  const value: SapHostAdapter = {
+    controls: T3_SAP_HOST_CONTROLS,
+    navigation: createT3SapHostNavigation({
+      environmentId: resolvedEnvironmentId,
+      threadRef: threadRef ?? null,
+      overrides: navigation,
+    }),
+    environment: createT3SapHostEnvironment({
+      environmentId: resolvedEnvironmentId,
+      availability,
+      isConnected,
+      portalContainer,
+      overrides: environment,
+    }),
+    agent: createT3SapHostAgentBridge({
+      threadRef: threadRef ?? null,
+      overrides: agent,
+    }),
+    toast: createT3SapHostToast(toast),
+    i18n: {
+      locale,
+      translate: (text, values) => interpolateMessage(resolveMessage(text), values),
+      ...i18n,
+    },
+  };
+
+  return <SapHostProvider value={value}>{children}</SapHostProvider>;
+}
+
+export function T3SapHostProvider({
+  environmentId,
+  availability,
+  isConnected,
+  threadRef = null,
+  navigation,
+  environment,
+  agent,
+  toast,
+  i18n,
+  reuseIfPresent = false,
+  children,
+}: T3SapHostProviderProps) {
+  const outerHost = useOptionalSapHost();
+  const resolvedEnvironmentId = environmentId ?? threadRef?.environmentId ?? null;
+  const canReuseOuter =
+    reuseIfPresent &&
+    outerHost !== null &&
+    (resolvedEnvironmentId === null ||
+      outerHost.environment.environmentId === resolvedEnvironmentId);
+
+  if (canReuseOuter) {
+    const hasOverrides =
+      availability !== undefined ||
+      isConnected !== undefined ||
+      navigation !== undefined ||
+      environment !== undefined ||
+      agent !== undefined ||
+      toast !== undefined ||
+      i18n !== undefined;
+    if (!hasOverrides) {
+      return children;
+    }
+    return (
+      <SapHostProvider
+        value={mergeSapHostAdapter(outerHost, {
+          availability,
+          isConnected,
+          navigation,
+          environment,
+          agent,
+          toast,
+          i18n,
+        })}
+      >
+        {children}
+      </SapHostProvider>
+    );
+  }
+
+  return (
+    <T3SapHostProviderInner
+      agent={agent}
+      availability={availability}
+      environment={environment}
+      i18n={i18n}
+      isConnected={isConnected}
+      navigation={navigation}
+      resolvedEnvironmentId={resolvedEnvironmentId}
+      threadRef={threadRef}
+      toast={toast}
+    >
+      {children}
+    </T3SapHostProviderInner>
+  );
+}
