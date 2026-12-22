@@ -598,7 +598,9 @@ sap-ade:test:
       fi
       if [ "$run_core" -eq 1 ]; then
         # shellcheck disable=SC2086
-        (cd packages/sap-ade-core && vp test run --passWithNoTests --config ../../vite.config.ts --dir . $changed_arg)
+        core_pass_arg="--passWithNoTests"
+        [ -n "$changed_arg" ] && core_pass_arg=""
+        (cd packages/sap-ade-core && vp test run $core_pass_arg --config ../../vite.config.ts --dir . $changed_arg)
       fi
       for pid in $pids; do
         wait "$pid"
