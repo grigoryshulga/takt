@@ -1,4 +1,4 @@
-# SAP ADE / Takt pipeline for the corporate GitLab (gl.sdvor.com/sap-agent-tools/takt).
+# SAP ADE / Takt pipeline for the corporate GitLab (gl.sdvor.com/agents/sap-ade/takt).
 # Isolated from the upstream GitHub workflows: it only runs for SAP ADE
 # branches, merge requests, and tags, and it needs no static credentials.
 workflow:

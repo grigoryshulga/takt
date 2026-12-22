@@ -115,7 +115,7 @@ const makeSidecarLock = () => ({
   version: "1.3.4",
   sourceHash: "d".repeat(64),
   packageName: "takt-core-sidecar",
-  gitlabProjectPath: "sap-agent-tools/takt-core",
+  gitlabProjectPath: "agents/sap-ade/takt-core",
   githubReleaseTag: "takt-core-sidecar-v1.3.4",
   targets: {
     "darwin-arm64": {
@@ -254,7 +254,7 @@ NodeTest.test("checkReleaseNotesHygiene allows clean notes and catches sensitive
   NodeAssert.deepEqual(checkReleaseNotesHygiene(clean), []);
 
   const dirty = [
-    "https://gl.example.sdvor.com/sap-agent-tools/takt",
+    "https://gl.example.sdvor.com/agents/sap-ade/takt",
     "Check on QAS system or SAP_SID=EQ1",
     "glpat-1234567890abcdefghij",
     "ghp_1234567890abcdefghijklmnop",

@@ -26,7 +26,7 @@ const makeLock = (overrides = {}) => ({
   version: "1.3.4",
   sourceHash: "c".repeat(64),
   packageName: "takt-core-sidecar",
-  gitlabProjectPath: "sap-agent-tools/takt-core",
+  gitlabProjectPath: "agents/sap-ade/takt-core",
   githubReleaseTag: "takt-core-sidecar-v1.3.4",
   targets: {
     "darwin-arm64": {
