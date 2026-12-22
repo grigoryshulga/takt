@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { resolveLinkedPullRequest } from "@t3tools/shared/threadPullRequests";
+import { type LinkedPullRequestThread, resolveLinkedPullRequest } from "./linkedPullRequest.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { threadNotFound } from "./threadAccess.ts";
@@ -90,14 +90,9 @@ function resultFromThread(input: {
   readonly sequence: number;
   readonly thread: Pick<
     OrchestrationV2AppThread,
-    | "id"
-    | "projectId"
-    | "title"
-    | "titleRegeneration"
-    | "linkedPullRequest"
-    | "pullRequests"
-    | "updatedAt"
-  >;
+    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
+  > &
+    LinkedPullRequestThread;
 }): ThreadMetadataMcpUpdateResult {
   return {
     threadId: input.thread.id,
@@ -112,11 +107,7 @@ function resultFromThread(input: {
             requestId: input.thread.titleRegeneration.requestId,
             startedAt: DateTime.formatIso(input.thread.titleRegeneration.startedAt),
           },
-    linkedPullRequest: resolveLinkedPullRequest(
-      input.thread.projectId,
-      input.thread.linkedPullRequest,
-      input.thread.pullRequests,
-    ),
+    linkedPullRequest: resolveLinkedPullRequest(input.thread),
     updatedAt: DateTime.formatIso(input.thread.updatedAt),
   };
 }

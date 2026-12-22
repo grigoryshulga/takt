@@ -82,10 +82,7 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import {
-  resolveLinkedPullRequest,
-  threadPullRequestUpdatedAtMs,
-} from "@t3tools/shared/threadPullRequests";
+import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
 import {
   normalizeThreadPullRequestKey,
@@ -169,6 +166,7 @@ import {
   threadNotFound,
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
+import { resolveLinkedPullRequest } from "./linkedPullRequest.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1139,11 +1137,7 @@ function listItemFromShell(
     model: shell.modelSelection.model,
     runtimeMode: shell.runtimeMode,
     interactionMode: shell.interactionMode,
-    linkedPullRequest: resolveLinkedPullRequest(
-      shell.projectId,
-      shell.linkedPullRequest,
-      shell.pullRequests,
-    ),
+    linkedPullRequest: resolveLinkedPullRequest(shell),
     ...threadPullRequests(shell.pullRequests),
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
@@ -1216,11 +1210,7 @@ function threadDetail(
     model: projection.thread.modelSelection.model,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
-    linkedPullRequest: resolveLinkedPullRequest(
-      projection.thread.projectId,
-      projection.thread.linkedPullRequest,
-      projection.thread.pullRequests,
-    ),
+    linkedPullRequest: resolveLinkedPullRequest(projection.thread),
     ...threadDetailPullRequests(projection.thread.pullRequests, firstPage),
     titleRegeneration:
       projection.thread.titleRegeneration === undefined ||
