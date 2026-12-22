@@ -31,7 +31,7 @@ flowchart LR
 
 | Параметр               | Значение                                                                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GitLab-проект          | `gl.sdvor.com/sap-agent-tools/takt` (`project_id = 3991`)                                                                                               |
+| GitLab-проект          | `gl.sdvor.com/agents/sap-ade/takt` (`project_id = 3991`)                                                                                                |
 | Видимость проекта      | `visibility: internal`, `package_registry_access_level: public` (только чтение GPR в VPN)                                                               |
 | Rolling URL фида       | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest` (имя пакета сохранено для совместимости автообновления `<= v0.12.1`) |
 | Архив релизов в GPR    | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/<release-tag>/`                                                              |
@@ -173,7 +173,7 @@ node scripts/sap-ade/release.mjs sync --tag sap-ade-v0.5.0-t3.0.1.14 --wait
 Запустите экшен **`SAP ADE: Release Status`** (`node scripts/sap-ade/release.mjs status`) и убедитесь, что:
 
 - `latest-linux.yml` и `latest.yml` отдают нужную версию `v0.5.0` и `releaseNotes=yes`;
-- на странице `https://gl.sdvor.com/sap-agent-tools/takt/-/releases` отображается новый релиз с патчнотами и ссылками.
+- на странице `https://gl.sdvor.com/agents/sap-ade/takt/-/releases` отображается новый релиз с патчнотами и ссылками.
 
 ## 6. Откат проблемного релиза
 

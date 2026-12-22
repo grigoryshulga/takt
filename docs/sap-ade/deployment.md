@@ -20,7 +20,7 @@ flowchart LR
     T3["github.com/pingdotgg/t3code<br/>upstream (fetch-only)"]
   end
 
-  subgraph Corporate["Корпоративный GitLab gl.sdvor.com/sap-agent-tools"]
+  subgraph Corporate["Корпоративный GitLab gl.sdvor.com/agents/sap-ade"]
     Core["takt-core<br/>@sap-ade/core + 3-target Go sidecar + sidecar.lock.json"]
     Fork["takt<br/>origin / sap-ade/main"]
     Plugin["takt-orca-plugin<br/>Orca host adapter"]
@@ -46,16 +46,16 @@ flowchart LR
 
 | Роль                         | URL                                                                | Remote                    | Ветка / теги                                                          |
 | ---------------------------- | ------------------------------------------------------------------ | ------------------------- | --------------------------------------------------------------------- |
-| Основной форк T3 Code (Takt) | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt.git`             | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.15`    |
+| Основной форк T3 Code (Takt) | `ssh://git@gl.sdvor.com:1251/agents/sap-ade/takt.git`              | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.15`    |
 | Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                          | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                  |
-| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `scripts/build-sidecar.mjs`)   |
+| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/agents/sap-ade/takt-core.git`         | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `scripts/build-sidecar.mjs`)   |
 | Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-orca-plugin.git` | отдельный checkout        | `master`, адаптер для Orca                                            |
 | Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-skills.git`      | отдельный checkout        | `main`, теги `v*` (MCP-скиллы, `abap_formatter`, `abaplint` v702)     |
 | Приватное зеркало GitHub     | `git@github.com:grigoryshulga/takt.git` (PRIVATE)                  | `github`                  | `sap-ade/main`, `v0.1.15` (только ради Linux/macOS/Windows CI-сборок) |
 
 Ключевые факты:
 
-- `origin` указывает на `gl.sdvor.com/sap-agent-tools/takt`, `github` — на приватное зеркало `github.com/grigoryshulga/takt`, а push в `upstream` отключён (`git remote set-url --push upstream DISABLED`).
+- `origin` указывает на `gl.sdvor.com/agents/sap-ade/takt`, `github` — на приватное зеркало `github.com/grigoryshulga/takt`, а push в `upstream` отключён (`git remote set-url --push upstream DISABLED`).
 - Базовый upstream-тег для seam-budget — `v0.1.14` (он же `SAP_ADE_BASE_TAG`).
   CI обязан иметь этот тег в истории, иначе `check-seam-budget.mjs` падает.
 - Схема релизных тегов: `sap-ade-v<sap>-t3-<upstream>`, например
@@ -100,7 +100,7 @@ node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
   - собственные иконка (`T3 + SAP`) и имена лаунчеров — не официальный брендинг
     T3 Code;
   - при любой публикации — полный ребрендинг и заметная пометка «unofficial».
-- `repository.url` в `packages/sap-ade-{core,t3-adapter,ui}/package.json` указывает на `https://gl.sdvor.com/sap-agent-tools/takt`.
+- `repository.url` в `packages/sap-ade-{core,t3-adapter,ui}/package.json` указывает на `https://gl.sdvor.com/agents/sap-ade/takt`.
 
 ## 3. Сборка Go-sidecar в `takt-core` и синхронизация ядра
 
@@ -139,8 +139,8 @@ ssh -T -p 1251 git@gl.sdvor.com
 ### Шаг 1. Создать репозиторий и настроить remotes
 
 ```sh
-# создать проект sap-agent-tools/takt в gl.sdvor.com (UI или glab)
-git remote add origin ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt.git
+# создать проект agents/sap-ade/takt в gl.sdvor.com (UI или glab)
+git remote add origin ssh://git@gl.sdvor.com:1251/agents/sap-ade/takt.git
 git remote set-url --push upstream DISABLED
 
 git push -u origin sap-ade/main

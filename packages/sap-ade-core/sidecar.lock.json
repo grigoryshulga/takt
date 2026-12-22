@@ -3,7 +3,7 @@
   "version": "1.4.7",
   "sourceHash": "93aa30a6faeecc7ac673392493a915ab5bf5032b7bc5e09fe2e3ffa789e5830a",
   "packageName": "takt-core-sidecar",
-  "gitlabProjectPath": "sap-agent-tools/takt-core",
+  "gitlabProjectPath": "agents/sap-ade/takt-core",
   "githubReleaseTag": "takt-core-sidecar-v1.4.7",
   "targets": {
     "darwin-arm64": {

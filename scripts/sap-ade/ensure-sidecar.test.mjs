@@ -40,7 +40,7 @@ const makeFixture = ({ version = "1.3.4", binaries = {} } = {}) => {
     version,
     sourceHash: "b".repeat(64),
     packageName: "takt-core-sidecar",
-    gitlabProjectPath: "sap-agent-tools/takt-core",
+    gitlabProjectPath: "agents/sap-ade/takt-core",
     githubReleaseTag: `takt-core-sidecar-v${version}`,
     targets,
   };
@@ -283,7 +283,7 @@ NodeTest.test(
         NodeAssert.equal(requests[0].headers["private-token"], "local-token");
         NodeAssert.match(
           decodeURIComponent(requests[0].url),
-          /projects\/sap-agent-tools\/takt-core\/packages\/generic\/takt-core-sidecar\/1\.3\.4\/sap-ade-sidecar-linux-x64$/,
+          /projects\/agents\/sap-ade\/takt-core\/packages\/generic\/takt-core-sidecar\/1\.3\.4\/sap-ade-sidecar-linux-x64$/,
         );
         const dest = NodePath.join(outDir, "linux-x64", "sap-ade-sidecar");
         NodeAssert.equal(NodeFS.readFileSync(dest).equals(fixture.contents["linux-x64"]), true);

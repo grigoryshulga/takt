@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 export const SIDECAR_TARGETS = ["darwin-arm64", "linux-x64", "win32-x64"];
 export const SIDECAR_PACKAGE_NAME = "takt-core-sidecar";
-export const SIDECAR_GITLAB_PROJECT_PATH = "sap-agent-tools/takt-core";
+export const SIDECAR_GITLAB_PROJECT_PATH = "agents/sap-ade/takt-core";
 export const SIDECAR_GITHUB_REPO = "grigoryshulga/takt";
 export const SIDECAR_LOCK_RELATIVE_PATH = "packages/sap-ade-core/sidecar.lock.json";
 export const DEFAULT_GITLAB_API_URL = "https://gl.sdvor.com/api/v4";

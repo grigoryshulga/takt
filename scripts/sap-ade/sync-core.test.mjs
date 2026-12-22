@@ -279,7 +279,7 @@ NodeTest.test(
       NodeAssert.equal(lock.version, "1.3.4");
       NodeAssert.equal(lock.sourceHash, "a".repeat(64));
       NodeAssert.equal(lock.packageName, "takt-core-sidecar");
-      NodeAssert.equal(lock.gitlabProjectPath, "sap-agent-tools/takt-core");
+      NodeAssert.equal(lock.gitlabProjectPath, "agents/sap-ade/takt-core");
       NodeAssert.equal(lock.githubReleaseTag, "takt-core-sidecar-v1.3.4");
       NodeAssert.deepEqual(Object.keys(lock.targets).sort(), [
         "darwin-arm64",
@@ -558,7 +558,7 @@ NodeTest.test("sync-core.mjs --core-version fetches manifest.json from GitLab GP
     NodeAssert.equal(requests.length, 1);
     NodeAssert.match(
       decodeURIComponent(requests[0].url),
-      /projects\/sap-agent-tools\/takt-core\/packages\/generic\/takt-core-sidecar\/1\.3\.5\/manifest\.json$/,
+      /projects\/agents\/sap-ade\/takt-core\/packages\/generic\/takt-core-sidecar\/1\.3\.5\/manifest\.json$/,
     );
     NodeAssert.equal(requests[0].headers["private-token"], "test-gitlab-token");
     const lock = JSON.parse(NodeFS.readFileSync(NodePath.join(dest, "sidecar.lock.json"), "utf8"));

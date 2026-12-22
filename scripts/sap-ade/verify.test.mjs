@@ -240,7 +240,7 @@ NodeTest.describe("scanAddedDiffHygiene", () => {
         "diff --git a/packages/sap-ade-core/package.json b/packages/sap-ade-core/package.json",
         "+++ b/packages/sap-ade-core/package.json",
         "@@ -1,0 +1,1 @@",
-        '+"url": "https://gl.sdvor.com/sap-agent-tools/takt"',
+        '+"url": "https://gl.sdvor.com/agents/sap-ade/takt"',
         "diff --git a/docs/sap-ade/guide.md b/docs/sap-ade/guide.md",
         "+++ b/docs/sap-ade/guide.md",
         "@@ -1,0 +1,1 @@",
