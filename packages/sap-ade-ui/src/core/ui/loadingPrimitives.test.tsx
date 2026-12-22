@@ -125,10 +125,10 @@ describe("loading primitives (Takt v1.3.0)", () => {
 
     expect(detailHtml).toContain('data-variant="detail"');
     expect(detailHtml).toContain("Продолжаем публикацию…");
-    expect(detailHtml).toContain("Preflight");
+    expect(detailHtml).toContain("Подготовка");
     expect(detailHtml).toContain("Запись");
     expect(detailHtml).toContain("Активация");
-    expect(detailHtml).toContain("Сверка CTS");
+    expect(detailHtml).toContain("Валидация");
     expect(detailHtml).toContain('data-step-id="preflight" data-step-state="succeeded"');
     expect(detailHtml).toContain('data-step-id="activating" data-step-state="running"');
     expect(detailHtml).toContain('data-step-id="reconciling" data-step-state="pending"');

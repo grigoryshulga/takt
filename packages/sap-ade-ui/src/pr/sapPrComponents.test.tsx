@@ -276,7 +276,7 @@ describe("SAP PR flat UI components", () => {
       />,
     );
 
-    expect(mergingHtml).toContain("Можно безопасно переключать треды и закрывать вкладку");
+    expect(mergingHtml).not.toContain("Можно безопасно переключать треды и закрывать вкладку");
     expect(resumingHtml).toContain("Продолжаем публикацию (3/5 · попытка 2/3)");
     expect(reconcilingHtml).toContain("Сверка с SAP и CTS…");
     expect(zeroMutationHtml).toContain("SAP недоступен (попытки 3/3)");

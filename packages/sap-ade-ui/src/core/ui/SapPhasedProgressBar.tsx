@@ -35,10 +35,10 @@ export interface SapPhasedProgressBarProps {
 }
 
 const MERGE_PHASE_STEPS: ReadonlyArray<{ readonly id: string; readonly label: string }> = [
-  { id: "preflight", label: "Preflight" },
+  { id: "preflight", label: "Подготовка" },
   { id: "executing", label: "Запись" },
   { id: "activating", label: "Активация" },
-  { id: "reconciling", label: "Сверка CTS" },
+  { id: "reconciling", label: "Валидация" },
 ];
 
 function clampPct(value: number | undefined, completed: number, total: number): number {
@@ -61,13 +61,13 @@ function defaultPhaseLabel(
   const stepSuffix = total > 0 ? ` (${completed}/${total})` : "";
   switch (phase) {
     case "preflight":
-      return `Preflight${stepSuffix}`;
+      return `Подготовка${stepSuffix}`;
     case "executing":
       return `Запись в SAP${stepSuffix}`;
     case "activating":
       return `Активация${stepSuffix}`;
     case "reconciling":
-      return "Автосверка с CTS";
+      return "Валидация";
     case "resuming": {
       const attempt =
         resumeAttempt && maxResumeAttempts ? `попытка ${resumeAttempt}/${maxResumeAttempts}` : "";

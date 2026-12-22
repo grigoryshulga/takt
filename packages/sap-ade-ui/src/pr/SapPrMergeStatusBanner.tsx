@@ -445,7 +445,6 @@ export function SapPrMergeStatusBanner({
             }
             pct={activeJob?.pct ?? mergeJob?.pct}
             phase={activeJob?.phase ?? mergeJob?.phase ?? "executing"}
-            rightLabel="Можно безопасно переключать треды и закрывать вкладку"
             state="running"
             totalSteps={totalSteps}
             variant="detail"

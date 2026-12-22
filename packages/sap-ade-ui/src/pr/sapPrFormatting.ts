@@ -124,7 +124,7 @@ export function formatCheckDisplayName(check: SapPrCheck): string {
   const key = (check.kind ?? check.name ?? "").trim().toLowerCase();
   switch (key) {
     case "preflight":
-      return "Preflight и ETag";
+      return "Подготовка";
     case "syntax":
       return "Синтаксис";
     case "atc":
