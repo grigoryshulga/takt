@@ -50,12 +50,12 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
-  buildFallbackBranchNameFromMessage,
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
 } from "@t3tools/shared/git";
+import { catchWithBranchNameFallback } from "../sapAde/sapBranchNameFallback.ts";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -769,23 +769,7 @@ const make = Effect.gen(function* () {
                 branch: result.branch,
                 exactName: settings.branchNamingMode === "custom",
               })),
-              Effect.catch((error) => {
-                const fallback = buildFallbackBranchNameFromMessage(message.text, {
-                  mode: settings.branchNamingMode,
-                  prefix: settings.branchNamePrefix,
-                  instructions: settings.branchNameInstructions,
-                });
-                if (fallback === null) return Effect.fail(error);
-                return Effect.logWarning(
-                  "Branch name generation failed; using deterministic message slug fallback",
-                  { threadId, fallback, error: error.message },
-                ).pipe(
-                  Effect.as({
-                    branch: fallback,
-                    exactName: false,
-                  }),
-                );
-              }),
+              catchWithBranchNameFallback(message.text, settings, threadId),
             );
         },
       );
