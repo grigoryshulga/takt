@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [1.4.5] - 2026-12-22 (T3 Code 0.1.16)
+
+### Fixed
+
+- fix(sap-pr): support publishing legacy PRs without `ownerThreadId` in sidecar v1.4.7 (#188)
+- fix(sap-ade-ui): surface publish errors and remove duplicate CTA in `SapPrMergeStatusBanner` (#187, #188)
+- fix(i18n): translate "Sent by Takt" notification label in `ru.json` (#189)
+
+### Changed
+
+- chore(core): sync `takt-core v1.4.7`, `sidecar.lock.json`, and skills bundle `1.4.7` (0 upstream seam growth)
+
 ## [1.4.4] - 2026-12-22 (T3 Code 0.1.16)
 
 ### Added
