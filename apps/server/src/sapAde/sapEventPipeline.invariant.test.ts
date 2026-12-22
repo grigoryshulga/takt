@@ -7,7 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import { it } from "@effect/vitest";
 import type { SapPrBridgeEvent } from "@sap-ade/t3-adapter";
 import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
-import { resolveLinkedPullRequest } from "@t3tools/shared/threadPullRequests";
+import { resolveLinkedPullRequest } from "../mcp/linkedPullRequest.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { describe, expect, vi } from "vite-plus/test";
@@ -421,37 +421,43 @@ describe("SAP event pipeline invariants (#160, #155, #148)", () => {
 
   it("projects linkedPullRequest with priority and executes todo_list settle SQL and projection (#181)", () => {
     const projectId = ProjectId.make("proj-181");
-    expect(resolveLinkedPullRequest(projectId, null, [])).toBeNull();
     expect(
-      resolveLinkedPullRequest(projectId, null, [
-        {
-          host: "sap-pr.local",
-          repository: "sap-pr/dev",
-          number: 5,
-          url: "https://sap-pr.local/sap-pr/dev/pull/5",
-          source: "stack-dismissed",
-          linkedAt: "2026-12-21T03:00:00.000Z",
-          snapshot: null,
-        } as never,
-        {
-          host: "sap-pr.local",
-          repository: "sap-pr/dev",
-          number: 6,
-          url: "https://sap-pr.local/sap-pr/dev/pull/6",
-          source: "created",
-          linkedAt: "2026-12-21T02:00:00.000Z",
-          snapshot: { state: "merged", updatedAt: "2026-12-21T04:00:00.000Z" },
-        } as never,
-        {
-          host: "sap-pr.local",
-          repository: "sap-pr/dev",
-          number: 7,
-          url: "https://sap-pr.local/sap-pr/dev/pull/7",
-          source: "created",
-          linkedAt: "2026-12-21T01:00:00.000Z",
-          snapshot: { state: "open", updatedAt: "2026-12-21T01:00:00.000Z" },
-        } as never,
-      ]),
+      resolveLinkedPullRequest({ projectId, linkedPullRequest: null, pullRequests: [] }),
+    ).toBeNull();
+    expect(
+      resolveLinkedPullRequest({
+        projectId,
+        linkedPullRequest: null,
+        pullRequests: [
+          {
+            host: "sap-pr.local",
+            repository: "sap-pr/dev",
+            number: 5,
+            url: "https://sap-pr.local/sap-pr/dev/pull/5",
+            source: "stack-dismissed",
+            linkedAt: "2026-12-21T03:00:00.000Z",
+            snapshot: null,
+          } as never,
+          {
+            host: "sap-pr.local",
+            repository: "sap-pr/dev",
+            number: 6,
+            url: "https://sap-pr.local/sap-pr/dev/pull/6",
+            source: "created",
+            linkedAt: "2026-12-21T02:00:00.000Z",
+            snapshot: { state: "merged", updatedAt: "2026-12-21T04:00:00.000Z" },
+          } as never,
+          {
+            host: "sap-pr.local",
+            repository: "sap-pr/dev",
+            number: 7,
+            url: "https://sap-pr.local/sap-pr/dev/pull/7",
+            source: "created",
+            linkedAt: "2026-12-21T01:00:00.000Z",
+            snapshot: { state: "open", updatedAt: "2026-12-21T01:00:00.000Z" },
+          } as never,
+        ],
+      }),
     ).toEqual({
       projectId,
       repository: "sap-pr/dev",

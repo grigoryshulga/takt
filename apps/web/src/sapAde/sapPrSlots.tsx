@@ -47,6 +47,7 @@ import { toastManager } from "../components/ui/toast";
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { cn } from "../lib/utils";
 import type { PullRequestDetailTab } from "../rightPanelStore";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
 
 const loadSapPrActions = () => import("./sapPrActions");
 
@@ -234,23 +235,25 @@ export function SapPrStaleBanner({
 
   if (state === "foreign-lock") {
     return (
-      <div
-        className="flex flex-col items-start gap-2 rounded-lg border border-error/30 bg-error/5 px-3 py-2.5"
-        data-slot="sap-pr-stale-banner"
-        data-state="foreign-lock"
-        role="alert"
-      >
-        <div className="flex w-full min-w-0 flex-col gap-1">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <LockIcon aria-hidden className="size-3.5 shrink-0 text-error" />
-            <span>Объект заблокирован другим запросом</span>
+      <T3SapHostProvider reuseIfPresent>
+        <div
+          className="flex flex-col items-start gap-2 rounded-lg border border-error/30 bg-error/5 px-3 py-2.5"
+          data-slot="sap-pr-stale-banner"
+          data-state="foreign-lock"
+          role="alert"
+        >
+          <div className="flex w-full min-w-0 flex-col gap-1">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <LockIcon aria-hidden className="size-3.5 shrink-0 text-error" />
+              <span>Объект заблокирован другим запросом</span>
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Изменения в SAP удерживаются другим запросом. Публикация PR заблокирована до
+              освобождения блокировки.
+            </p>
           </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Изменения в SAP удерживаются другим запросом. Публикация PR заблокирована до
-            освобождения блокировки.
-          </p>
         </div>
-      </div>
+      </T3SapHostProvider>
     );
   }
 
@@ -284,75 +287,77 @@ export function SapPrStaleBanner({
   };
 
   return (
-    <div
-      className="flex flex-col items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5"
-      data-slot="sap-pr-stale-banner"
-      data-state="sync-conflict"
-      role="alert"
-    >
-      <div className="flex w-full min-w-0 flex-col gap-1">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-          <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
-          <span>Объект изменён в SAP</span>
+    <T3SapHostProvider reuseIfPresent>
+      <div
+        className="flex flex-col items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5"
+        data-slot="sap-pr-stale-banner"
+        data-state="sync-conflict"
+        role="alert"
+      >
+        <div className="flex w-full min-w-0 flex-col gap-1">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+            <span>Объект изменён в SAP</span>
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Автоматическая синхронизация не смогла объединить правки PR с изменениями в SAP.
+            Разберите конфликт в треде или выполните ручную синхронизацию базы с SAP. При следующем
+            слиянии правки из PR перезапишут внешние изменения.
+          </p>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Автоматическая синхронизация не смогла объединить правки PR с изменениями в SAP. Разберите
-          конфликт в треде или выполните ручную синхронизацию базы с SAP. При следующем слиянии
-          правки из PR перезапишут внешние изменения.
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {syncing ? (
-          <Button disabled size="xs" variant="outline">
-            <LoaderCircleIcon
-              aria-hidden
-              className="size-3 visible-animate-spin motion-reduce:animate-none"
-            />
-            <span>Синхронизация…</span>
-          </Button>
-        ) : confirming ? (
-          <>
-            <Button onClick={() => void handleConfirm()} size="xs" variant="destructive">
-              Подтвердить синхронизацию?
+        <div className="flex flex-wrap items-center gap-1.5">
+          {syncing ? (
+            <Button disabled size="xs" variant="outline">
+              <LoaderCircleIcon
+                aria-hidden
+                className="size-3 visible-animate-spin motion-reduce:animate-none"
+              />
+              <span>Синхронизация…</span>
             </Button>
-            <Button onClick={() => setConfirming(false)} size="xs" variant="ghost">
-              Отмена
-            </Button>
-          </>
-        ) : (
-          <>
-            {onResolveInThread ? (
+          ) : confirming ? (
+            <>
+              <Button onClick={() => void handleConfirm()} size="xs" variant="destructive">
+                Подтвердить синхронизацию?
+              </Button>
+              <Button onClick={() => setConfirming(false)} size="xs" variant="ghost">
+                Отмена
+              </Button>
+            </>
+          ) : (
+            <>
+              {onResolveInThread ? (
+                <Button
+                  disabled={resolving}
+                  onClick={() => void handleResolveInThread()}
+                  size="xs"
+                  variant="outline"
+                >
+                  {resolving ? (
+                    <>
+                      <LoaderCircleIcon
+                        aria-hidden
+                        className="size-3 visible-animate-spin motion-reduce:animate-none"
+                      />
+                      <span>Открываем тред…</span>
+                    </>
+                  ) : (
+                    <span>Разобрать в треде</span>
+                  )}
+                </Button>
+              ) : null}
               <Button
                 disabled={resolving}
-                onClick={() => void handleResolveInThread()}
+                onClick={() => setConfirming(true)}
                 size="xs"
                 variant="outline"
               >
-                {resolving ? (
-                  <>
-                    <LoaderCircleIcon
-                      aria-hidden
-                      className="size-3 visible-animate-spin motion-reduce:animate-none"
-                    />
-                    <span>Открываем тред…</span>
-                  </>
-                ) : (
-                  <span>Разобрать в треде</span>
-                )}
+                Синхронизировать с SAP
               </Button>
-            ) : null}
-            <Button
-              disabled={resolving}
-              onClick={() => setConfirming(true)}
-              size="xs"
-              variant="outline"
-            >
-              Синхронизировать с SAP
-            </Button>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </T3SapHostProvider>
   );
 }
 
@@ -574,13 +579,20 @@ export function banner(
 ): ReactNode {
   if (!isSapPrProvider(detail?.provider)) return null;
   return (
-    <SapPrDetailBannerSlot
-      detail={detail}
+    <T3SapHostProvider
+      availability="enabled"
       environmentId={environmentId}
-      onRefresh={onRefresh}
-      onSelectPullRequest={onSelectPullRequest}
+      reuseIfPresent
       threadRef={threadRef}
-    />
+    >
+      <SapPrDetailBannerSlot
+        detail={detail}
+        environmentId={environmentId}
+        onRefresh={onRefresh}
+        onSelectPullRequest={onSelectPullRequest}
+        threadRef={threadRef}
+      />
+    </T3SapHostProvider>
   );
 }
 
@@ -672,7 +684,11 @@ function SapPrHeaderBadgeContent({
 
 export function HeaderBadge({ env, detail, thread = null }: SapPrHeaderBadgeSlotProps) {
   if (!isSapPrProvider(detail?.provider) || !detail) return null;
-  return <SapPrHeaderBadgeContent detail={detail} env={env} thread={thread} />;
+  return (
+    <T3SapHostProvider availability="enabled" environmentId={env} reuseIfPresent threadRef={thread}>
+      <SapPrHeaderBadgeContent detail={detail} env={env} thread={thread} />
+    </T3SapHostProvider>
+  );
 }
 
 interface SapPrDetailCommitsSlotProps {
@@ -750,13 +766,15 @@ export function commits(
 ): ReactNode {
   if (!isSapPrProvider(detail?.provider)) return null;
   return (
-    <SapPrDetailCommitsSlot
-      active={tab === "commits"}
-      detail={detail}
-      environmentId={environmentId}
-      onOpenCommit={onOpenCommit}
-      selectedCommitOid={selectedCommitOid}
-    />
+    <T3SapHostProvider availability="enabled" environmentId={environmentId} reuseIfPresent>
+      <SapPrDetailCommitsSlot
+        active={tab === "commits"}
+        detail={detail}
+        environmentId={environmentId}
+        onOpenCommit={onOpenCommit}
+        selectedCommitOid={selectedCommitOid}
+      />
+    </T3SapHostProvider>
   );
 }
 
@@ -764,11 +782,13 @@ export function RowStatus({ entry }: { readonly entry: EnvironmentPullRequestEnt
   const isSap = isSapPrProvider(entry.provider) || isSapPrHost(entry.host);
   if (!isSap) return null;
   return (
-    <SapPrRowProgressPill
-      className={entry.stack ? "[&_[data-slot=sap-pr-stack-layer]]:hidden" : undefined}
-      prNumber={entry.number}
-      repository={entry.repository}
-    />
+    <T3SapHostProvider availability="enabled" environmentId={entry.environmentId} reuseIfPresent>
+      <SapPrRowProgressPill
+        className={entry.stack ? "[&_[data-slot=sap-pr-stack-layer]]:hidden" : undefined}
+        prNumber={entry.number}
+        repository={entry.repository}
+      />
+    </T3SapHostProvider>
   );
 }
 
@@ -803,7 +823,11 @@ function SapPrRowMetaContent({ entry }: { readonly entry: EnvironmentPullRequest
 
 export function RowMeta({ entry }: { readonly entry: EnvironmentPullRequestEntry }) {
   if (!isSapPrProvider(entry.provider) && !isSapPrHost(entry.host)) return null;
-  return <SapPrRowMetaContent entry={entry} />;
+  return (
+    <T3SapHostProvider availability="enabled" environmentId={entry.environmentId} reuseIfPresent>
+      <SapPrRowMetaContent entry={entry} />
+    </T3SapHostProvider>
+  );
 }
 
 export interface SapThreadPrRowInput {
@@ -1012,7 +1036,11 @@ export function renderSapThreadPrRow(input: SapThreadPrRowInput): ReactNode {
     isSapPrUrl(input.detail?.url) ||
     isSapPrUrl(input.pr?.url);
   if (!isSap) return null;
-  return <SapThreadPrRowContent {...input} />;
+  return (
+    <T3SapHostProvider availability="enabled" environmentId={input.environmentId} reuseIfPresent>
+      <SapThreadPrRowContent {...input} />
+    </T3SapHostProvider>
+  );
 }
 
 export function threadRow(

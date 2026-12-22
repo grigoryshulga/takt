@@ -51,6 +51,7 @@ import {
   type SapPullRequest,
 } from "@sap-ade/ui";
 import { createSapLinkDispatchContext } from "~/sapAde";
+import { T3SapHostProvider } from "~/sapAde/host/T3SapHostProvider";
 import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "~/sapAde/sapLinks";
 import {
   buildSapMcpAppStyleVariables,
@@ -587,16 +588,34 @@ function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
 }
 
 export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
-  if (isSapPrCardMcpApp(props.app)) {
-    return <SapPrCardNativeFrame {...props} />;
-  }
-  if (isSapAbapUnitMcpApp(props.app)) {
-    return <SapAbapUnitNativeFrame {...props} />;
-  }
-  if (isSapSt22DumpMcpApp(props.app)) {
-    return <SapSt22DumpNativeFrame {...props} />;
-  }
-  return <SapMcpAppIframeFrame {...props} />;
+  const threadRef =
+    props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
+  const openLink = dispatchSapHrefForProps(props);
+  const sendChatMessage = props.onSendMessage
+    ? async (text: string) => {
+        await props.onSendMessage?.(text);
+        return true;
+      }
+    : undefined;
+
+  return (
+    <T3SapHostProvider
+      agent={sendChatMessage ? { sendChatMessage } : undefined}
+      environmentId={props.environmentId}
+      navigation={{ openLink }}
+      threadRef={threadRef}
+    >
+      {isSapPrCardMcpApp(props.app) ? (
+        <SapPrCardNativeFrame {...props} />
+      ) : isSapAbapUnitMcpApp(props.app) ? (
+        <SapAbapUnitNativeFrame {...props} />
+      ) : isSapSt22DumpMcpApp(props.app) ? (
+        <SapSt22DumpNativeFrame {...props} />
+      ) : (
+        <SapMcpAppIframeFrame {...props} />
+      )}
+    </T3SapHostProvider>
+  );
 }
 
 function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {

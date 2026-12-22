@@ -3,9 +3,44 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/contracts";
+import { it } from "@effect/vitest";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { describe, expect } from "vite-plus/test";
 
-import { applySapCheckpointBaselines } from "./sapCheckpointBaseline.ts";
+import {
+  checkpointCapturedEvent,
+  checkpointScopeCreatedEvent,
+  checkpointStoreTestLayer,
+  makeCheckpoint,
+  makeCheckpointScope,
+} from "../../testkit/CheckpointFixtures.ts";
+import {
+  makeRun,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
+import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import {
+  applySapCheckpointBaselines,
+  hasSapAdeDir,
+  resolveRetainedFiles,
+  summarizeDiff,
+} from "./sapCheckpointBaseline.ts";
 
 function runGit(cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv): string {
   const result = NodeChildProcess.spawnSync("git", args, {
@@ -208,4 +243,261 @@ describe("sapCheckpointBaseline", () => {
       NodeFS.rmSync(repo, { recursive: true, force: true });
     }
   });
+
+  it("keeps online query retained files and persisted summaries in parity", () => {
+    const repo = initTempRepo();
+    try {
+      const h0 = runGit(repo, ["rev-parse", "HEAD"]);
+      const largeLines = Array.from({ length: 1_000 }, (_, i) => `DATA lv_${i} TYPE i VALUE ${i}.`);
+      const untouchedLines = Array.from({ length: 500 }, (_, i) => `CONSTANTS c_${i} VALUE ${i}.`);
+      writeFile(repo, "src/zcl_demo.clas.abap", `${largeLines.join("\n")}\n`);
+      writeFile(repo, "src/zcl_untouched.clas.abap", `${untouchedLines.join("\n")}\n`);
+      runGit(repo, ["add", "src/zcl_demo.clas.abap", "src/zcl_untouched.clas.abap"]);
+      runGit(repo, ["commit", "-m", "Выгружено из SAP: ZCL_DEMO"]);
+
+      const editedLines = [...largeLines];
+      editedLines[10] = "DATA lv_10 TYPE i VALUE 99999.";
+      editedLines[400] = "DATA lv_400 TYPE i VALUE 88888.";
+      writeFile(repo, "src/zcl_demo.clas.abap", `${editedLines.join("\n")}\n`);
+      writeFile(repo, "src/zcl_new.clas.abap", "CLASS zcl_new DEFINITION.\nENDCLASS.\n");
+      runGit(repo, ["add", "src/zcl_demo.clas.abap", "src/zcl_new.clas.abap"]);
+      runGit(repo, ["commit", "-m", "agent edits"]);
+      const h2 = runGit(repo, ["rev-parse", "HEAD"]);
+
+      const files = [
+        { path: ".sap-ade/context/spilled.json", additions: 500, deletions: 0 },
+        { path: "src/zcl_demo.clas.abap", additions: 1_000, deletions: 0 },
+        { path: "src/zcl_new.clas.abap", additions: 2, deletions: 0 },
+        { path: "src/zcl_untouched.clas.abap", additions: 500, deletions: 0 },
+        { path: "upstream.ts", additions: 10, deletions: 0 },
+      ];
+      const numstat = files
+        .map((file) => `${file.additions}\t${file.deletions}\t${file.path}\0`)
+        .join("");
+      const authoredPaths = new Set([
+        ".sap-ade/context/spilled.json",
+        "src/zcl_demo.clas.abap",
+        "src/zcl_new.clas.abap",
+        "src/zcl_untouched.clas.abap",
+      ]);
+      const comparison = { cwd: repo, fromCheckpointRef: h0, toCheckpointRef: h2 };
+
+      const retained = resolveRetainedFiles(comparison, files, authoredPaths);
+      const summary = summarizeDiff(comparison, numstat, authoredPaths);
+      expect(retained).toEqual([
+        { path: "src/zcl_demo.clas.abap", additions: 2, deletions: 2 },
+        { path: "src/zcl_new.clas.abap", additions: 2, deletions: 0 },
+      ]);
+      expect(summary).toEqual(
+        (retained ?? []).map((file) => ({
+          path: file.path,
+          kind: "modified",
+          additions: file.additions,
+          deletions: file.deletions,
+        })),
+      );
+
+      // Equal-length re-baseline must return adjusted counts instead of null.
+      const singleFile = [{ path: "src/zcl_demo.clas.abap", additions: 1_000, deletions: 0 }];
+      const singleNumstat = "1000\t0\tsrc/zcl_demo.clas.abap\0";
+      expect(
+        resolveRetainedFiles(comparison, singleFile, new Set(["src/zcl_demo.clas.abap"])),
+      ).toEqual([{ path: "src/zcl_demo.clas.abap", additions: 2, deletions: 2 }]);
+      expect(summarizeDiff(comparison, singleNumstat, new Set(["src/zcl_demo.clas.abap"]))).toEqual(
+        [{ path: "src/zcl_demo.clas.abap", kind: "modified", additions: 2, deletions: 2 }],
+      );
+
+      // Invalid ref / missing baseline fails open with parity.
+      const invalidComparison = { cwd: repo, fromCheckpointRef: "--all", toCheckpointRef: h2 };
+      expect(resolveRetainedFiles(invalidComparison, singleFile, null)).toBeNull();
+      expect(summarizeDiff(invalidComparison, singleNumstat, null)).toEqual([
+        { path: "src/zcl_demo.clas.abap", kind: "modified", additions: 1_000, deletions: 0 },
+      ]);
+
+      // Without SAP checkout commits: no imports -> null vs unchanged summary; with import -> filtered parity.
+      writeFile(repo, "src/plain.abap", "REPORT zplain.\n");
+      runGit(repo, ["add", "src/plain.abap"]);
+      runGit(repo, ["commit", "-m", "plain commit"]);
+      const hPlain = runGit(repo, ["rev-parse", "HEAD"]);
+      const plainComparison = { cwd: repo, fromCheckpointRef: h2, toCheckpointRef: hPlain };
+      const plainFiles = [{ path: "src/plain.abap", additions: 1, deletions: 0 }];
+      const plainNumstat = "1\t0\tsrc/plain.abap\0";
+      expect(
+        resolveRetainedFiles(plainComparison, plainFiles, new Set(["src/plain.abap"])),
+      ).toBeNull();
+      expect(summarizeDiff(plainComparison, plainNumstat, new Set(["src/plain.abap"]))).toEqual([
+        { path: "src/plain.abap", kind: "modified", additions: 1, deletions: 0 },
+      ]);
+
+      const withImport = [...plainFiles, { path: "upstream.ts", additions: 3, deletions: 0 }];
+      const withImportNumstat = withImport
+        .map((file) => `${file.additions}\t${file.deletions}\t${file.path}\0`)
+        .join("");
+      expect(
+        resolveRetainedFiles(plainComparison, withImport, new Set(["src/plain.abap"])),
+      ).toEqual(plainFiles);
+      expect(
+        summarizeDiff(plainComparison, withImportNumstat, new Set(["src/plain.abap"])),
+      ).toEqual([{ path: "src/plain.abap", kind: "modified", additions: 1, deletions: 0 }]);
+    } finally {
+      NodeFS.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it.live(
+    "makes zero extra git queries for non-SAP projects and still strips .sap-ade for SAP workspaces",
+    () => {
+      const nonSapDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-non-sap-"));
+      const sapDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-sap-ws-"));
+      const fakeBin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-fake-git-"));
+      const gitLogPath = NodePath.join(fakeBin, "git-calls.log");
+      NodeFS.mkdirSync(NodePath.join(sapDir, ".sap-ade"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(fakeBin, "git"),
+        `#!/bin/sh\necho "$*" >> "${gitLogPath}"\nexit 1\n`,
+        { mode: 0o755 },
+      );
+      const originalPath = process.env.PATH ?? "";
+      const prependFakeGitToPath = () => {
+        process.env.PATH = `${fakeBin}${NodePath.delimiter}${originalPath}`;
+      };
+      const restorePath = () => {
+        process.env.PATH = originalPath;
+      };
+
+      const readGitCalls = () =>
+        NodeFS.existsSync(gitLogPath)
+          ? NodeFS.readFileSync(gitLogPath, "utf8").split("\n").filter(Boolean)
+          : [];
+
+      const runQueryForCwd = (cwd: string, numstatOutput: string, interceptGit = false) =>
+        Effect.gen(function* () {
+          const now = DateTime.makeUnsafe("2026-09-08T12:00:00.000Z");
+          const threadId = ThreadId.make("thread:sap-baseline-query");
+          const runId = RunId.make("run:sap-baseline-query:1");
+          const scopeId = CheckpointScopeId.make("scope:sap-baseline-query:1");
+          const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
+
+          const databaseLayer = SqlitePersistence.layerMemory;
+          const runtimeLayer = ProviderReplayHarness.layerWithRegistry(
+            { name: "sap-baseline-query" },
+            ProviderAdapterRegistry.layerFromAdapters([]),
+            { databaseLayer, runEffectWorker: false },
+          );
+          const baseLayer = Layer.mergeAll(
+            databaseLayer,
+            runtimeLayer,
+            IdAllocator.layer,
+            ThreadManagement.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  runtimeLayer,
+                  CommandReceiptStore.layer,
+                  ServerSettings.layerTest({}),
+                ),
+              ),
+              Layer.provide(databaseLayer),
+            ),
+          ).pipe(Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)));
+          const layer = Layer.merge(
+            baseLayer,
+            CheckpointDiffQuery.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  baseLayer,
+                  checkpointStoreTestLayer({
+                    listAuthoredPaths: () => Effect.succeed(null),
+                    diffCheckpoints: (input) =>
+                      Effect.sync(() => {
+                        calls.push(input);
+                        return input.format === "numstat" ? numstatOutput : "patch";
+                      }),
+                  }),
+                ),
+              ),
+            ),
+          );
+
+          yield* Effect.gen(function* () {
+            const projections = yield* ProjectionStore.ProjectionStoreV2;
+            yield* projections.apply(threadCreatedEvent("seed:thread", makeThread(threadId, now)));
+            yield* projections.apply(
+              runEvent("seed:run", "run.updated", makeRun(threadId, runId, now, { ordinal: 1 })),
+            );
+            yield* projections.apply(
+              checkpointScopeCreatedEvent(
+                "seed:scope",
+                makeCheckpointScope(threadId, scopeId, now, { runId, cwd }),
+              ),
+            );
+            yield* projections.apply(
+              checkpointCapturedEvent(
+                "seed:checkpoint",
+                makeCheckpoint(threadId, scopeId, 1, now, {
+                  runId,
+                  appRunOrdinal: 1,
+                  ref: CheckpointRef.make("refs/t3/test/to"),
+                }),
+              ),
+            );
+
+            const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+            if (interceptGit) {
+              prependFakeGitToPath();
+            }
+            yield* query
+              .getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 1 })
+              .pipe(Effect.ensuring(Effect.sync(restorePath)));
+          }).pipe(Effect.provide(layer));
+
+          return calls;
+        });
+
+      return Effect.gen(function* () {
+        expect(hasSapAdeDir(nonSapDir)).toBe(false);
+        expect(hasSapAdeDir(sapDir)).toBe(true);
+
+        prependFakeGitToPath();
+        // Confirm the fake git binary intercepts baseline lookups so 0 calls below is not vacuous.
+        resolveRetainedFiles(
+          { cwd: sapDir, fromCheckpointRef: "refs/a", toCheckpointRef: "refs/b" },
+          [{ path: "src/zcl_demo.clas.abap", additions: 1, deletions: 0 }],
+          null,
+        );
+        expect(readGitCalls().length).toBeGreaterThan(0);
+        NodeFS.rmSync(gitLogPath, { force: true });
+
+        expect(
+          resolveRetainedFiles(
+            { cwd: nonSapDir, fromCheckpointRef: "refs/a", toCheckpointRef: "refs/b" },
+            [],
+            null,
+          ),
+        ).toBeNull();
+        restorePath();
+        const nonSapCalls = yield* runQueryForCwd(nonSapDir, "5\t0\tsrc/app.ts\0", true);
+        expect(nonSapCalls.filter((call) => call.format === "numstat")).toHaveLength(0);
+        expect(nonSapCalls).toHaveLength(1);
+        expect(nonSapCalls[0]?.filePaths).toBeUndefined();
+        expect(readGitCalls()).toHaveLength(0);
+
+        const sapCalls = yield* runQueryForCwd(
+          sapDir,
+          ["500\t0\t.sap-ade/context/spilled.json", "2\t0\tsrc/zcl_demo.clas.abap", ""].join("\0"),
+        );
+        expect(sapCalls.filter((call) => call.format === "numstat")).toHaveLength(1);
+        const patchCall = sapCalls.find((call) => call.format !== "numstat");
+        expect(patchCall?.filePaths).toEqual(["src/zcl_demo.clas.abap"]);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            restorePath();
+            NodeFS.rmSync(nonSapDir, { recursive: true, force: true });
+            NodeFS.rmSync(sapDir, { recursive: true, force: true });
+            NodeFS.rmSync(fakeBin, { recursive: true, force: true });
+          }),
+        ),
+      );
+    },
+  );
 });

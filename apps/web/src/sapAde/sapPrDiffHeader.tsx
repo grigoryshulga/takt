@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { TooltipPath } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
 
 const SAP_PR_PROVIDER = "sap-ade";
 
@@ -63,63 +64,67 @@ export function SapPrDiffObjectTitle({
 
   if (parsed.kind === "sap-object") {
     return (
+      <T3SapHostProvider reuseIfPresent>
+        <SharedTooltipTrigger
+          render={
+            <span
+              className={cn("flex min-w-0 items-center gap-1.5", className)}
+              data-sap-diff-object-type={parsed.objectType}
+              data-sap-diff-part={parsed.part ?? undefined}
+              data-sap-diff-tooltip={parsed.tooltip}
+              data-slot="sap-pr-diff-object-title"
+            />
+          }
+          label={<TooltipPath>{parsed.tooltip}</TooltipPath>}
+          side="bottom"
+        >
+          <span
+            className="inline-flex h-4.5 shrink-0 items-center rounded-sm bg-muted px-1 font-mono text-3xs font-medium tracking-tight text-muted-foreground"
+            data-slot="sap-pr-diff-type-badge"
+          >
+            {parsed.objectType}
+          </span>
+          <span
+            className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
+            data-slot="sap-pr-diff-object-name"
+          >
+            {parsed.isRename && parsed.previousName && parsed.previousName !== parsed.name
+              ? `${parsed.previousName} → ${parsed.name}`
+              : parsed.name}
+          </span>
+          {parsed.part ? (
+            <span
+              className="inline-flex h-4.5 shrink-0 items-center rounded-sm border border-border/60 bg-background/60 px-1 font-mono text-3xs text-muted-foreground"
+              data-slot="sap-pr-diff-part-badge"
+            >
+              {parsed.part}
+            </span>
+          ) : null}
+        </SharedTooltipTrigger>
+      </T3SapHostProvider>
+    );
+  }
+
+  return (
+    <T3SapHostProvider reuseIfPresent>
       <SharedTooltipTrigger
         render={
           <span
             className={cn("flex min-w-0 items-center gap-1.5", className)}
-            data-sap-diff-object-type={parsed.objectType}
-            data-sap-diff-part={parsed.part ?? undefined}
             data-sap-diff-tooltip={parsed.tooltip}
-            data-slot="sap-pr-diff-object-title"
+            data-slot="sap-pr-diff-file-title"
           />
         }
         label={<TooltipPath>{parsed.tooltip}</TooltipPath>}
         side="bottom"
       >
-        <span
-          className="inline-flex h-4.5 shrink-0 items-center rounded-sm bg-muted px-1 font-mono text-3xs font-medium tracking-tight text-muted-foreground"
-          data-slot="sap-pr-diff-type-badge"
-        >
-          {parsed.objectType}
+        <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground">
+          {parsed.isRename && parsed.previousPath
+            ? `${parsed.previousPath} → ${parsed.path}`
+            : parsed.path}
         </span>
-        <span
-          className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
-          data-slot="sap-pr-diff-object-name"
-        >
-          {parsed.isRename && parsed.previousName && parsed.previousName !== parsed.name
-            ? `${parsed.previousName} → ${parsed.name}`
-            : parsed.name}
-        </span>
-        {parsed.part ? (
-          <span
-            className="inline-flex h-4.5 shrink-0 items-center rounded-sm border border-border/60 bg-background/60 px-1 font-mono text-3xs text-muted-foreground"
-            data-slot="sap-pr-diff-part-badge"
-          >
-            {parsed.part}
-          </span>
-        ) : null}
       </SharedTooltipTrigger>
-    );
-  }
-
-  return (
-    <SharedTooltipTrigger
-      render={
-        <span
-          className={cn("flex min-w-0 items-center gap-1.5", className)}
-          data-sap-diff-tooltip={parsed.tooltip}
-          data-slot="sap-pr-diff-file-title"
-        />
-      }
-      label={<TooltipPath>{parsed.tooltip}</TooltipPath>}
-      side="bottom"
-    >
-      <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground">
-        {parsed.isRename && parsed.previousPath
-          ? `${parsed.previousPath} → ${parsed.path}`
-          : parsed.path}
-      </span>
-    </SharedTooltipTrigger>
+    </T3SapHostProvider>
   );
 }
 
@@ -133,10 +138,12 @@ export function SapPrDiffHeaderPrefix({
   readonly previousPath?: string | null | undefined;
 }) {
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      {children}
-      <SapPrDiffObjectTitle path={path} previousPath={previousPath} />
-    </div>
+    <T3SapHostProvider reuseIfPresent>
+      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+        {children}
+        <SapPrDiffObjectTitle path={path} previousPath={previousPath} />
+      </div>
+    </T3SapHostProvider>
   );
 }
 
@@ -148,14 +155,16 @@ export function SapPrHiddenTestsEmptyState({
   readonly onShow: () => void;
 }) {
   return (
-    <div
-      className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs text-muted-foreground"
-      data-slot="sap-pr-hidden-tests-empty"
-    >
-      <span className="tabular-nums">{sapPrHiddenTestsEmptyLabel(count)}</span>
-      <Button size="xs" type="button" variant="ghost" onClick={onShow}>
-        Показать
-      </Button>
-    </div>
+    <T3SapHostProvider reuseIfPresent>
+      <div
+        className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs text-muted-foreground"
+        data-slot="sap-pr-hidden-tests-empty"
+      >
+        <span className="tabular-nums">{sapPrHiddenTestsEmptyLabel(count)}</span>
+        <Button size="xs" type="button" variant="ghost" onClick={onShow}>
+          Показать
+        </Button>
+      </div>
+    </T3SapHostProvider>
   );
 }
