@@ -1036,7 +1036,7 @@ export function batchStepStatus(step: BatchStep, steps: readonly BatchStep[]): s
   if (step.state === "confirmed") return "Подтверждено";
   if (step.state === "failed_preflight") return "Ошибка проверки";
   if (step.state === "unattempted") return "Не выполнялся";
-  if (step.state === "submitted" || step.state === "unknown") return "Сверка CTS";
+  if (step.state === "submitted" || step.state === "unknown") return "Валидация";
   if (step.syntaxMode === "deferred_upstream") {
     return batchStepAfter(step, steps) ?? "Готов";
   }

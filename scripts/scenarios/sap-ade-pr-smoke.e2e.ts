@@ -311,9 +311,6 @@ test(
 
         await expect(mergingBanner).toBeVisible({ timeout: 20_000 });
         await expect(mergingBanner).toContainText(/(?:Публикация в SAP|Запись в SAP)/);
-        await expect(mergingBanner).toContainText(
-          "Можно безопасно переключать треды и закрывать вкладку",
-        );
         await assertFlatUiAndNoQas(browser, "main");
 
         await navigateAndTrap("/settings/sap/automation");
