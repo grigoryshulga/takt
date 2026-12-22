@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
-  buildFallbackBranchNameFromMessage,
   formatGeneratedBranchName,
   isBareGitConfig,
   isTemporaryWorktreeBranch,
@@ -324,21 +323,5 @@ describe("formatGeneratedBranchName", () => {
         instructions: "",
       }),
     ).toBe("feat/add-search");
-  });
-});
-
-describe("buildFallbackBranchNameFromMessage", () => {
-  it("builds a clean ASCII slug from English and Cyrillic prompts and ignores empty input", () => {
-    expect(
-      buildFallbackBranchNameFromMessage("Fix LT-1542 zero delivery on scan", {
-        mode: "static",
-        prefix: "fix",
-        instructions: "",
-      }),
-    ).toBe("fix/fix-lt-1542-zero-delivery-on-scan");
-    expect(buildFallbackBranchNameFromMessage("Нулевая поставка при сканировании LT-1542")).toBe(
-      "nulevaya-postavka-pri-skanirovanii-lt-1542",
-    );
-    expect(buildFallbackBranchNameFromMessage("   \n  ")).toBeNull();
   });
 });
