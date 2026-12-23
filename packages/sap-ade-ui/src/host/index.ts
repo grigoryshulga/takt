@@ -29,6 +29,7 @@ export type {
   SapHostDialogProps,
   SapHostDropdownMenuItem,
   SapHostDropdownMenuProps,
+  SapHostPopoverProps,
   SapHostEnvironment,
   SapHostI18n,
   SapHostInputProps,

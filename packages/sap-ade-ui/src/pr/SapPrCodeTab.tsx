@@ -13,6 +13,7 @@ import {
   FlaskConicalOffIcon,
   LoaderCircleIcon,
   MessageSquarePlusIcon,
+  PanelLeftIcon,
   PencilIcon,
   RefreshCwIcon,
   Rows3Icon,
@@ -23,13 +24,16 @@ import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import type {
   SapAtcCheckResult,
   SapPrComment,
+  SapPrCommit,
   SapPrThread,
   SapUnitRunResult,
 } from "../core/sapRpcTypes";
+import { useSapHost } from "../host/SapHostContext";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapDiffSkeleton } from "../core/ui/SapSkeleton";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
@@ -55,7 +59,7 @@ import {
 import { SapAtcDockedPanel } from "../diff/SapAtcDockedPanel";
 import { formatCleanRunBannerText, normalizeAbapUnitResult } from "../inspector/abapUnitModel";
 import { isSapTestClassPath, parseSapDiffObjectLabel } from "./sapDiffObjectLabel";
-import { formatSapPrTime } from "./sapPrFormatting";
+import { formatSapPrTime, resolveCommitTitle } from "./sapPrFormatting";
 
 export interface SapPrCodeJumpTarget {
   readonly path?: string | undefined;
@@ -69,6 +73,8 @@ export interface SapPrCodeTabProps {
   readonly loading?: boolean | undefined;
   readonly error?: string | null | undefined;
   readonly commitOid?: string | null | undefined;
+  readonly commits?: readonly SapPrCommit[] | undefined;
+  readonly onSelectCommitOid?: ((oid: string | null) => void) | undefined;
   readonly onClearCommitFilter?: (() => void) | undefined;
   readonly onRetryDiff?: (() => Promise<void> | void) | undefined;
   readonly reviewThreads: readonly SapPrThread[];
@@ -227,6 +233,8 @@ export function SapPrCodeTab({
   loading = false,
   error,
   commitOid,
+  commits,
+  onSelectCommitOid,
   onClearCommitFilter,
   onRetryDiff,
   reviewThreads,
@@ -252,6 +260,7 @@ export function SapPrCodeTab({
   onHideTestFilesChange,
   className,
 }: SapPrCodeTabProps) {
+  const host = useSapHost();
   const diffThemes = useSapCodeThemes();
   const themeType = useSyncExternalStore<"dark" | "light">(
     subscribeTheme,
@@ -269,6 +278,8 @@ export function SapPrCodeTab({
     onHideTestFilesChange?.(resolved);
   };
   const [layout, setLayout] = useState<"unified" | "split">("unified");
+  const [objectListOpen, setObjectListOpen] = useState(true);
+  const [activeFileIndex, setActiveFileIndex] = useState<number | null>(null);
   const [activeAtcIndex, setActiveAtcIndex] = useState<number | null>(null);
   const [draftAnchor, setDraftAnchor] = useState<{
     readonly path: string;
@@ -445,6 +456,30 @@ export function SapPrCodeTab({
     props: FileDiffProps<PrInlineCommentAnnotation, undefined>,
   ) => ReturnType<typeof FileDiff>;
 
+  const commitSelectOptions = useMemo(
+    () =>
+      commits && commits.length > 0
+        ? [
+            { value: "__all__", label: "Весь PR" },
+            ...commits.map((commit) => ({
+              value: commit.oid,
+              label: `${commit.oid.slice(0, 7)} ${resolveCommitTitle(commit)}`,
+            })),
+          ]
+        : [],
+    [commits],
+  );
+
+  const hasCommitSelect = commitSelectOptions.length > 0 && onSelectCommitOid !== undefined;
+
+  const scrollToDiffFile = (fileIndex: number) => {
+    setActiveFileIndex(fileIndex);
+    const section = containerRef.current?.querySelector(`#sap-pr-diff-file-${fileIndex}`);
+    if (section && typeof section.scrollIntoView === "function") {
+      section.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   return (
     <div
       className={cn(
@@ -454,23 +489,37 @@ export function SapPrCodeTab({
       data-slot="sap-pr-code-tab"
     >
       <div
-        className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5"
+        className="flex h-9 min-w-0 flex-nowrap items-center justify-between gap-1.5 overflow-hidden border-b border-border/60 px-2.5"
         data-slot="sap-pr-code-toolbar"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden">
+          {visibleFiles.length > 0 ? (
+            <SapIconButton
+              aria-label={objectListOpen ? "Скрыть список объектов" : "Показать список объектов"}
+              aria-pressed={objectListOpen}
+              className="hidden shrink-0 @[64rem]:inline-flex"
+              data-slot="sap-pr-object-list-toggle"
+              icon={PanelLeftIcon}
+              label={objectListOpen ? "Скрыть список объектов" : "Показать список объектов"}
+              onClick={() => setObjectListOpen((prev) => !prev)}
+              size="icon-sm"
+              variant={objectListOpen ? "secondary" : "ghost"}
+            />
+          ) : null}
+
           {atcLoading ? (
             <span
-              className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 text-2xs text-muted-foreground"
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 text-2xs text-muted-foreground"
               data-slot="sap-pr-atc-loading"
             >
               <LoaderCircleIcon aria-hidden className="size-3 sap-spinner" />
               <span>ATC…</span>
             </span>
           ) : (
-            <div className="inline-flex items-center gap-1" data-slot="sap-pr-atc-summary">
+            <div className="inline-flex shrink-0 items-center gap-1" data-slot="sap-pr-atc-summary">
               <button
                 className={cn(
-                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-2xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border px-2 font-mono text-2xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   atcMap.summary.p1 > 0
                     ? "border-error/32 bg-error-surface text-error-foreground"
                     : atcMap.summary.p2 > 0
@@ -492,7 +541,7 @@ export function SapPrCodeTab({
 
               {totalAtc > 0 ? (
                 <div
-                  className="inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-background px-0.5"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border/60 bg-background px-0.5"
                   data-slot="sap-pr-atc-stepper"
                 >
                   <SapIconButton
@@ -505,7 +554,7 @@ export function SapPrCodeTab({
                     size="icon-sm"
                   />
                   <span
-                    className="min-w-7 text-center font-mono text-2xs text-muted-foreground tabular-nums"
+                    className="min-w-6 text-center font-mono text-2xs text-muted-foreground tabular-nums"
                     data-slot="sap-pr-atc-counter"
                   >
                     {`${clampedAtcIndex + 1}/${totalAtc}`}
@@ -524,13 +573,32 @@ export function SapPrCodeTab({
             </div>
           )}
 
-          {commitOid ? (
-            <div className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
-              <span>{`Коммит ${commitOid.slice(0, 7)}`}</span>
+          {hasCommitSelect ? (
+            <div className="min-w-0 max-w-[100px] shrink @[440px]:max-w-[180px]">
+              <host.controls.Select
+                aria-label="Фильтр по коммиту"
+                className="w-full"
+                data-slot="sap-pr-commit-select"
+                onValueChange={(next) => {
+                  if (next === "__all__") {
+                    onClearCommitFilter?.();
+                    onSelectCommitOid(null);
+                  } else {
+                    onSelectCommitOid(next);
+                  }
+                }}
+                options={commitSelectOptions}
+                size="compact"
+                value={commitOid ?? "__all__"}
+              />
+            </div>
+          ) : commitOid ? (
+            <div className="inline-flex min-w-0 shrink items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
+              <span className="truncate">{commitOid.slice(0, 7)}</span>
               {onClearCommitFilter ? (
                 <button
                   aria-label="Показать весь дифф PR"
-                  className="cursor-pointer text-foreground hover:underline"
+                  className="shrink-0 cursor-pointer whitespace-nowrap text-foreground hover:underline"
                   onClick={onClearCommitFilter}
                   type="button"
                 >
@@ -541,25 +609,34 @@ export function SapPrCodeTab({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1">
           {testFileCount > 0 ? (
-            <SapButton
-              aria-pressed={effectiveHideTestFiles}
-              data-slot="sap-pr-test-classes-toggle"
-              onClick={() => setHideTestFiles((prev) => !prev)}
-              size="xs"
-              variant={effectiveHideTestFiles ? "secondary" : "ghost"}
+            <SapTooltip
+              label={formatSapPrTestClassesToggleLabel(effectiveHideTestFiles, testFileCount)}
             >
-              <FlaskConicalOffIcon aria-hidden className="size-3" />
-              <span>
-                {formatSapPrTestClassesToggleLabel(effectiveHideTestFiles, testFileCount)}
-              </span>
-            </SapButton>
+              <SapButton
+                aria-label={formatSapPrTestClassesToggleLabel(
+                  effectiveHideTestFiles,
+                  testFileCount,
+                )}
+                aria-pressed={effectiveHideTestFiles}
+                data-slot="sap-pr-test-classes-toggle"
+                onClick={() => setHideTestFiles((prev) => !prev)}
+                size="xs"
+                variant={effectiveHideTestFiles ? "secondary" : "ghost"}
+              >
+                <FlaskConicalOffIcon aria-hidden className="size-3 shrink-0" />
+                <span className="hidden @[440px]:inline">
+                  {formatSapPrTestClassesToggleLabel(effectiveHideTestFiles, testFileCount)}
+                </span>
+                <span className="tabular-nums @[440px]:hidden">{testFileCount}</span>
+              </SapButton>
+            </SapTooltip>
           ) : null}
 
           <SapIconButton
             aria-label={layout === "unified" ? "Показать рядом" : "Показать единым потоком"}
-            className="hidden @[560px]:inline-flex"
+            className="hidden shrink-0 @[560px]:inline-flex"
             icon={layout === "unified" ? Columns2Icon : Rows3Icon}
             label={layout === "unified" ? "Показать рядом" : "Показать единым потоком"}
             onClick={() => setLayout((prev) => (prev === "unified" ? "split" : "unified"))}
@@ -608,227 +685,309 @@ export function SapPrCodeTab({
         </div>
       ) : null}
 
-      <div
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2"
-        data-slot="sap-pr-code-scroll"
-        ref={containerRef}
-      >
-        {showSkeleton && files.length === 0 ? <SapDiffSkeleton /> : null}
-
-        {error ? (
-          <SapAlert
-            action={
-              onRetryDiff ? (
-                <SapButton onClick={() => void onRetryDiff()} size="xs" variant="outline">
-                  <RefreshCwIcon aria-hidden className="size-3" />
-                  <span>Повторить</span>
-                </SapButton>
-              ) : undefined
-            }
-            size="compact"
-            title="Не удалось загрузить дифф"
-            tone="danger"
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {objectListOpen && visibleFiles.length > 0 ? (
+          <aside
+            aria-label="Список ABAP-объектов"
+            className="hidden w-[240px] shrink-0 flex-col overflow-y-auto border-border/60 border-r bg-background @[64rem]:flex"
+            data-slot="sap-pr-object-list-panel"
           >
-            <span className="break-words">{error}</span>
-          </SapAlert>
+            <div className="flex h-8 shrink-0 items-center justify-between border-border/60 border-b px-2.5 text-2xs font-medium text-muted-foreground">
+              <span>Объекты</span>
+              <span className="font-mono tabular-nums">{visibleFiles.length}</span>
+            </div>
+            <ul className="flex min-w-0 flex-col divide-y divide-border/50" role="list">
+              {visibleFiles.map(({ file, fileIndex, path }) => {
+                const parsed = parseSapDiffObjectLabel(path, file.prevName);
+                const counts = fileLineCounts(file);
+                const fileFindings = atcMap.orderedFindings.filter(
+                  (finding) => finding.fileIndex === fileIndex,
+                );
+                const hasP1 = fileFindings.some((finding) => finding.finding.priority === "P1");
+                const isActive = activeFileIndex === fileIndex;
+                return (
+                  <li key={`nav:${path}:${fileIndex}`}>
+                    <button
+                      aria-current={isActive ? "true" : undefined}
+                      className={cn(
+                        "flex w-full min-w-0 cursor-pointer items-center justify-between gap-1.5 px-2.5 py-2 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        isActive && "bg-accent text-accent-foreground",
+                      )}
+                      data-slot="sap-pr-object-list-item"
+                      onClick={() => scrollToDiffFile(fileIndex)}
+                      type="button"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div className="flex min-w-0 items-center gap-1">
+                          {parsed.kind === "sap-object" ? (
+                            <span className="inline-flex h-4 shrink-0 items-center rounded-sm bg-muted px-1 font-mono text-3xs font-medium text-muted-foreground">
+                              {parsed.objectType}
+                            </span>
+                          ) : null}
+                          <span className="min-w-0 truncate font-mono text-2xs font-medium text-foreground">
+                            {parsed.kind === "sap-object" ? parsed.name : path}
+                          </span>
+                        </div>
+                        {parsed.kind === "sap-object" && parsed.part ? (
+                          <span className="truncate font-mono text-3xs text-muted-foreground">
+                            {parsed.part}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1 font-mono text-3xs tabular-nums">
+                        {fileFindings.length > 0 ? (
+                          <span
+                            className={cn(
+                              "inline-flex h-4 min-w-4 items-center justify-center rounded-sm px-1 font-semibold leading-none",
+                              hasP1
+                                ? "bg-error-surface text-error-foreground"
+                                : "bg-warning-surface text-warning-foreground",
+                            )}
+                          >
+                            {fileFindings.length}
+                          </span>
+                        ) : null}
+                        {counts.additions > 0 ? (
+                          <span className="text-[var(--color-diff-addition-foreground)]">
+                            {`+${counts.additions}`}
+                          </span>
+                        ) : null}
+                        {counts.deletions > 0 ? (
+                          <span className="text-[var(--color-diff-deletion-foreground)]">
+                            {`-${counts.deletions}`}
+                          </span>
+                        ) : null}
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
         ) : null}
 
-        {!loading && !error && files.length === 0 ? (
-          <SapEmptyState
-            description="Изменения кода появятся здесь после первого коммита."
-            title="Изменений пока нет"
-          />
-        ) : null}
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2"
+          data-slot="sap-pr-code-scroll"
+          ref={containerRef}
+        >
+          {showSkeleton && files.length === 0 ? <SapDiffSkeleton /> : null}
 
-        {!loading &&
-        !error &&
-        files.length > 0 &&
-        visibleFiles.length === 0 &&
-        testFileCount > 0 ? (
-          <div
-            className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-card px-4 py-3 text-xs text-muted-foreground"
-            data-slot="sap-pr-hidden-tests-empty"
-          >
-            <span className="tabular-nums">{`Скрыто тест-классов: ${testFileCount}`}</span>
-            <SapButton onClick={() => setHideTestFiles(false)} size="xs" variant="ghost">
-              Показать
-            </SapButton>
-          </div>
-        ) : null}
-
-        {visibleFiles.map(({ file, fileIndex, path }) => {
-          const parsed = parseSapDiffObjectLabel(path, file.prevName);
-          const counts = fileLineCounts(file);
-          const fileThreads = reviewThreads.filter(
-            (thread) => thread.path.toLowerCase() === path.toLowerCase(),
-          );
-          const fileAtcMarkers: ReadonlyMap<number, LineAtcMarker> | undefined =
-            atcMap.markersByFileIndex.get(fileIndex);
-          const fileMethodBadges: ReadonlyMap<number, MethodUnitBadgeSummary> | undefined =
-            methodBadgesByFileIndex.get(fileIndex);
-          const fileDraft =
-            draftAnchor && draftAnchor.path.toLowerCase() === path.toLowerCase()
-              ? draftAnchor
-              : null;
-
-          const lineAnnotations = buildPrInlineAnnotations({
-            threads: fileThreads,
-            draft: fileDraft,
-          });
-
-          const fileOptions: FileDiffOptions<PrInlineCommentAnnotation, undefined> = {
-            ...baseOptions,
-            ...(onCreateInlineComment
-              ? {
-                  onGutterUtilityClick: (range: SelectedLineRange | null) => {
-                    if (!range) return;
-                    setDraftAnchor({
-                      path,
-                      line: range.end || range.start,
-                      side: range.side === "deletions" ? "LEFT" : "RIGHT",
-                    });
-                  },
-                }
-              : {}),
-            onPostRender: (node, _instance, phase) => {
-              if (phase === "unmount") return;
-              const section = (node as HTMLElement | null)?.closest?.(
-                `#sap-pr-diff-file-${fileIndex}`,
-              );
-              if (!section) return;
-              const isJumpFile = Boolean(jumpTarget && jumpFileIndex === fileIndex);
-              const shouldScroll =
-                isJumpFile &&
-                jumpTarget != null &&
-                lastScrolledJumpNonceRef.current !== jumpTarget.nonce;
-              const didScroll = applyDiffDiagnosticsOverlay({
-                section,
-                atcMarkers: fileAtcMarkers,
-                activeAtcFindingKey: activeAtcFinding?.key ?? null,
-                methodBadges: fileMethodBadges,
-                highlightLine: isJumpFile ? jumpTarget?.line : null,
-                scrollToHighlight: shouldScroll,
-                onSelectAtcFinding: handleSelectAtcFinding,
-                onSelectUnitMethod,
-              });
-              if (didScroll && jumpTarget) {
-                lastScrolledJumpNonceRef.current = jumpTarget.nonce;
+          {error ? (
+            <SapAlert
+              action={
+                onRetryDiff ? (
+                  <SapButton onClick={() => void onRetryDiff()} size="xs" variant="outline">
+                    <RefreshCwIcon aria-hidden className="size-3" />
+                    <span>Повторить</span>
+                  </SapButton>
+                ) : undefined
               }
-            },
-          };
-
-          return (
-            <section
-              className="min-w-0 shrink-0 overflow-hidden rounded-lg border border-border/60 bg-code"
-              data-file-path={path}
-              data-slot="sap-pr-diff-file"
-              id={`sap-pr-diff-file-${fileIndex}`}
-              key={`${path}:${fileIndex}`}
+              size="compact"
+              title="Не удалось загрузить дифф"
+              tone="danger"
             >
-              <div className="flex min-w-0 items-center justify-between gap-2 border-b border-border/60 bg-card/60 px-2.5 py-1.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  {parsed.kind === "sap-object" ? (
-                    <>
-                      <span className="inline-flex h-4.5 shrink-0 items-center rounded-sm bg-muted px-1 font-mono text-3xs font-medium text-muted-foreground">
-                        {parsed.objectType}
-                      </span>
+              <span className="break-words">{error}</span>
+            </SapAlert>
+          ) : null}
+
+          {!loading && !error && files.length === 0 ? (
+            <SapEmptyState
+              description="Изменения кода появятся здесь после первого коммита."
+              title="Изменений пока нет"
+            />
+          ) : null}
+
+          {!loading &&
+          !error &&
+          files.length > 0 &&
+          visibleFiles.length === 0 &&
+          testFileCount > 0 ? (
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-card px-4 py-3 text-xs text-muted-foreground"
+              data-slot="sap-pr-hidden-tests-empty"
+            >
+              <span className="tabular-nums">{`Скрыто тест-классов: ${testFileCount}`}</span>
+              <SapButton onClick={() => setHideTestFiles(false)} size="xs" variant="ghost">
+                Показать
+              </SapButton>
+            </div>
+          ) : null}
+
+          {visibleFiles.map(({ file, fileIndex, path }) => {
+            const parsed = parseSapDiffObjectLabel(path, file.prevName);
+            const counts = fileLineCounts(file);
+            const fileThreads = reviewThreads.filter(
+              (thread) => thread.path.toLowerCase() === path.toLowerCase(),
+            );
+            const fileAtcMarkers: ReadonlyMap<number, LineAtcMarker> | undefined =
+              atcMap.markersByFileIndex.get(fileIndex);
+            const fileMethodBadges: ReadonlyMap<number, MethodUnitBadgeSummary> | undefined =
+              methodBadgesByFileIndex.get(fileIndex);
+            const fileDraft =
+              draftAnchor && draftAnchor.path.toLowerCase() === path.toLowerCase()
+                ? draftAnchor
+                : null;
+
+            const lineAnnotations = buildPrInlineAnnotations({
+              threads: fileThreads,
+              draft: fileDraft,
+            });
+
+            const fileOptions: FileDiffOptions<PrInlineCommentAnnotation, undefined> = {
+              ...baseOptions,
+              ...(onCreateInlineComment
+                ? {
+                    onGutterUtilityClick: (range: SelectedLineRange | null) => {
+                      if (!range) return;
+                      setDraftAnchor({
+                        path,
+                        line: range.end || range.start,
+                        side: range.side === "deletions" ? "LEFT" : "RIGHT",
+                      });
+                    },
+                  }
+                : {}),
+              onPostRender: (node, _instance, phase) => {
+                if (phase === "unmount") return;
+                const section = (node as HTMLElement | null)?.closest?.(
+                  `#sap-pr-diff-file-${fileIndex}`,
+                );
+                if (!section) return;
+                const isJumpFile = Boolean(jumpTarget && jumpFileIndex === fileIndex);
+                const shouldScroll =
+                  isJumpFile &&
+                  jumpTarget != null &&
+                  lastScrolledJumpNonceRef.current !== jumpTarget.nonce;
+                const didScroll = applyDiffDiagnosticsOverlay({
+                  section,
+                  atcMarkers: fileAtcMarkers,
+                  activeAtcFindingKey: activeAtcFinding?.key ?? null,
+                  methodBadges: fileMethodBadges,
+                  highlightLine: isJumpFile ? jumpTarget?.line : null,
+                  scrollToHighlight: shouldScroll,
+                  onSelectAtcFinding: handleSelectAtcFinding,
+                  onSelectUnitMethod,
+                });
+                if (didScroll && jumpTarget) {
+                  lastScrolledJumpNonceRef.current = jumpTarget.nonce;
+                }
+              },
+            };
+
+            return (
+              <section
+                className="min-w-0 shrink-0 overflow-hidden rounded-lg border border-border/60 bg-code"
+                data-file-path={path}
+                data-slot="sap-pr-diff-file"
+                id={`sap-pr-diff-file-${fileIndex}`}
+                key={`${path}:${fileIndex}`}
+              >
+                <div className="flex min-w-0 items-center justify-between gap-2 border-b border-border/60 bg-card/60 px-2.5 py-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {parsed.kind === "sap-object" ? (
+                      <>
+                        <span className="inline-flex h-4.5 shrink-0 items-center rounded-sm bg-muted px-1 font-mono text-3xs font-medium text-muted-foreground">
+                          {parsed.objectType}
+                        </span>
+                        <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground">
+                          {parsed.isRename &&
+                          parsed.previousName &&
+                          parsed.previousName !== parsed.name
+                            ? `${parsed.previousName} → ${parsed.name}`
+                            : parsed.name}
+                        </span>
+                        {parsed.part ? (
+                          <span className="inline-flex h-4.5 shrink-0 items-center rounded-sm border border-border/60 bg-background/60 px-1 font-mono text-3xs text-muted-foreground">
+                            {parsed.part}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
                       <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground">
-                        {parsed.isRename &&
-                        parsed.previousName &&
-                        parsed.previousName !== parsed.name
-                          ? `${parsed.previousName} → ${parsed.name}`
-                          : parsed.name}
+                        {path}
                       </span>
-                      {parsed.part ? (
-                        <span className="inline-flex h-4.5 shrink-0 items-center rounded-sm border border-border/60 bg-background/60 px-1 font-mono text-3xs text-muted-foreground">
-                          {parsed.part}
-                        </span>
-                      ) : null}
-                    </>
-                  ) : (
-                    <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground">
-                      {path}
-                    </span>
-                  )}
-                </div>
+                    )}
+                  </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  {counts.additions > 0 || counts.deletions > 0 ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
-                      {counts.deletions > 0 ? (
-                        <span className="text-[var(--color-diff-deletion-foreground)]">
-                          {`-${counts.deletions}`}
-                        </span>
-                      ) : null}
-                      {counts.additions > 0 ? (
-                        <span className="text-[var(--color-diff-addition-foreground)]">
-                          {`+${counts.additions}`}
-                        </span>
-                      ) : null}
-                    </span>
-                  ) : null}
-                  {onCreateInlineComment ? (
-                    <SapIconButton
-                      aria-label={`Добавить комментарий к ${path}`}
-                      icon={MessageSquarePlusIcon}
-                      label="Добавить комментарий к строке"
-                      onClick={() =>
-                        setDraftAnchor({
-                          path,
-                          line: file.hunks[0]?.additionStart ?? 1,
-                          side: "RIGHT",
-                        })
-                      }
-                      size="icon-sm"
-                    />
-                  ) : null}
-                </div>
-              </div>
-
-              <TypedFileDiff
-                fileDiff={file}
-                lineAnnotations={lineAnnotations}
-                options={fileOptions}
-                renderAnnotation={(annotation) => (
-                  <div
-                    className="flex min-w-0 flex-col gap-1.5 px-2 py-1.5 font-sans"
-                    data-slot="sap-pr-inline-annotation"
-                    onClick={(event) => event.stopPropagation()}
-                    onMouseDown={(event) => event.stopPropagation()}
-                    onPointerDown={(event) => event.stopPropagation()}
-                  >
-                    {annotation.metadata.threads.map((thread) => (
-                      <PrInlineThreadCard
-                        key={thread.id}
-                        lineNumber={thread.line ?? annotation.metadata.lineNumber}
-                        onDeleteComment={onDeleteInlineComment}
-                        onReply={onReplyThread}
-                        onResolve={onResolveThread}
-                        onUpdateComment={onUpdateInlineComment}
-                        thread={thread}
-                      />
-                    ))}
-                    {annotation.metadata.hasDraft && fileDraft && onCreateInlineComment ? (
-                      <PrInlineCommentComposer
-                        lineNumber={fileDraft.line}
-                        onCancel={() => setDraftAnchor(null)}
-                        onSubmit={async (body) => {
-                          await onCreateInlineComment({
-                            path: fileDraft.path,
-                            line: fileDraft.line,
-                            side: fileDraft.side,
-                            body,
-                          });
-                          setDraftAnchor(null);
-                        }}
+                  <div className="flex shrink-0 items-center gap-2">
+                    {counts.additions > 0 || counts.deletions > 0 ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
+                        {counts.deletions > 0 ? (
+                          <span className="text-[var(--color-diff-deletion-foreground)]">
+                            {`-${counts.deletions}`}
+                          </span>
+                        ) : null}
+                        {counts.additions > 0 ? (
+                          <span className="text-[var(--color-diff-addition-foreground)]">
+                            {`+${counts.additions}`}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                    {onCreateInlineComment ? (
+                      <SapIconButton
+                        aria-label={`Добавить комментарий к ${path}`}
+                        icon={MessageSquarePlusIcon}
+                        label="Добавить комментарий к строке"
+                        onClick={() =>
+                          setDraftAnchor({
+                            path,
+                            line: file.hunks[0]?.additionStart ?? 1,
+                            side: "RIGHT",
+                          })
+                        }
+                        size="icon-sm"
                       />
                     ) : null}
                   </div>
-                )}
-              />
-            </section>
-          );
-        })}
+                </div>
+
+                <TypedFileDiff
+                  fileDiff={file}
+                  lineAnnotations={lineAnnotations}
+                  options={fileOptions}
+                  renderAnnotation={(annotation) => (
+                    <div
+                      className="flex min-w-0 flex-col gap-1.5 px-2 py-1.5 font-sans"
+                      data-slot="sap-pr-inline-annotation"
+                      onClick={(event) => event.stopPropagation()}
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onPointerDown={(event) => event.stopPropagation()}
+                    >
+                      {annotation.metadata.threads.map((thread) => (
+                        <PrInlineThreadCard
+                          key={thread.id}
+                          lineNumber={thread.line ?? annotation.metadata.lineNumber}
+                          onDeleteComment={onDeleteInlineComment}
+                          onReply={onReplyThread}
+                          onResolve={onResolveThread}
+                          onUpdateComment={onUpdateInlineComment}
+                          thread={thread}
+                        />
+                      ))}
+                      {annotation.metadata.hasDraft && fileDraft && onCreateInlineComment ? (
+                        <PrInlineCommentComposer
+                          lineNumber={fileDraft.line}
+                          onCancel={() => setDraftAnchor(null)}
+                          onSubmit={async (body) => {
+                            await onCreateInlineComment({
+                              path: fileDraft.path,
+                              line: fileDraft.line,
+                              side: fileDraft.side,
+                              body,
+                            });
+                            setDraftAnchor(null);
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                  )}
+                />
+              </section>
+            );
+          })}
+        </div>
       </div>
 
       {activeAtcFinding ? (

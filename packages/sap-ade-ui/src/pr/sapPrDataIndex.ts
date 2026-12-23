@@ -9,6 +9,7 @@ export {
   selectSapPrRecord,
   selectSapPrViewState,
   type SapPrChecksState,
+  type SapPrForeignLockDetail,
   type SapPrLookup,
   type SapPrMetadataState,
   type SapPrPublishStepsState,

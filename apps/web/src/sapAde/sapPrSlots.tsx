@@ -11,6 +11,7 @@ import {
   SapPrHeaderProgressBadge,
   SapPrMergeStatusBanner,
   SapPrRowProgressPill,
+  SapPrStaleBanner as SharedSapPrStaleBanner,
   SapTargetBadge,
   deriveRecoveryPresentation,
   isSapPrStaleSource,
@@ -23,12 +24,13 @@ import {
   useOptionalSapHost,
   useSapStore,
   type SapBackgroundJob,
+  type SapPrForeignLockDetail,
   type SapPrProgressLabels,
   type SapPrStaleBannerState,
   type SapPullRequest,
 } from "@sap-ade/ui";
 import { useGT } from "gt-react";
-import { AlertTriangleIcon, CheckIcon, LayersIcon, LoaderCircleIcon, LockIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -37,7 +39,6 @@ import {
   type ReactNode,
 } from "react";
 
-import { Button } from "../components/ui/button";
 import type { ThreadPr } from "../components/ThreadStatusIndicators";
 import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "../components/chat/rightPanelSurfacePreload";
@@ -119,144 +120,15 @@ export { isSapPrStaleSource, resolveSapPrStaleBannerState, type SapPrStaleBanner
 
 export interface SapPrStaleBannerProps {
   readonly state?: Exclude<SapPrStaleBannerState, "none"> | undefined;
+  readonly foreignLockDetails?: readonly SapPrForeignLockDetail[] | undefined;
   readonly onSync: () => Promise<void>;
   readonly onResolveInThread?: (() => Promise<void> | void) | undefined;
 }
 
-export function SapPrStaleBanner({
-  state = "sync-conflict",
-  onSync,
-  onResolveInThread,
-}: SapPrStaleBannerProps) {
-  const [confirming, setConfirming] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [resolving, setResolving] = useState(false);
-  const inFlightRef = useRef(false);
-
-  if (state === "foreign-lock") {
-    return (
-      <T3SapHostProvider reuseIfPresent>
-        <div
-          className="flex flex-col items-start gap-2 rounded-lg border border-error/30 bg-error/5 px-3 py-2.5"
-          data-slot="sap-pr-stale-banner"
-          data-state="foreign-lock"
-          role="alert"
-        >
-          <div className="flex w-full min-w-0 flex-col gap-1">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <LockIcon aria-hidden className="size-3.5 shrink-0 text-error" />
-              <span>Объект заблокирован другим запросом</span>
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Изменения в SAP удерживаются другим запросом. Публикация PR заблокирована до
-              освобождения блокировки.
-            </p>
-          </div>
-        </div>
-      </T3SapHostProvider>
-    );
-  }
-
-  const handleConfirm = async () => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setSyncing(true);
-    try {
-      await onSync();
-    } catch {
-      // Error toast is handled by syncSapPrBaseline; keep banner visible for retry.
-    } finally {
-      inFlightRef.current = false;
-      setSyncing(false);
-      setConfirming(false);
-    }
-  };
-
-  const handleResolveInThread = async () => {
-    if (!onResolveInThread || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setResolving(true);
-    try {
-      await onResolveInThread();
-    } catch {
-      // Error toast is handled by fixSapPrWithAgent; keep banner visible for retry.
-    } finally {
-      inFlightRef.current = false;
-      setResolving(false);
-    }
-  };
-
+export function SapPrStaleBanner(props: SapPrStaleBannerProps) {
   return (
     <T3SapHostProvider reuseIfPresent>
-      <div
-        className="flex flex-col items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5"
-        data-slot="sap-pr-stale-banner"
-        data-state="sync-conflict"
-        role="alert"
-      >
-        <div className="flex w-full min-w-0 flex-col gap-1">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
-            <span>Объект изменён в SAP</span>
-          </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Автоматическая синхронизация не смогла объединить правки PR с изменениями в SAP.
-            Разберите конфликт в треде или выполните ручную синхронизацию базы с SAP. При следующем
-            слиянии правки из PR перезапишут внешние изменения.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {syncing ? (
-            <Button disabled size="xs" variant="outline">
-              <LoaderCircleIcon
-                aria-hidden
-                className="size-3 visible-animate-spin motion-reduce:animate-none"
-              />
-              <span>Синхронизация…</span>
-            </Button>
-          ) : confirming ? (
-            <>
-              <Button onClick={() => void handleConfirm()} size="xs" variant="destructive">
-                Подтвердить синхронизацию?
-              </Button>
-              <Button onClick={() => setConfirming(false)} size="xs" variant="ghost">
-                Отмена
-              </Button>
-            </>
-          ) : (
-            <>
-              {onResolveInThread ? (
-                <Button
-                  disabled={resolving}
-                  onClick={() => void handleResolveInThread()}
-                  size="xs"
-                  variant="outline"
-                >
-                  {resolving ? (
-                    <>
-                      <LoaderCircleIcon
-                        aria-hidden
-                        className="size-3 visible-animate-spin motion-reduce:animate-none"
-                      />
-                      <span>Открываем тред…</span>
-                    </>
-                  ) : (
-                    <span>Разобрать в треде</span>
-                  )}
-                </Button>
-              ) : null}
-              <Button
-                disabled={resolving}
-                onClick={() => setConfirming(true)}
-                size="xs"
-                variant="outline"
-              >
-                Синхронизировать с SAP
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
+      <SharedSapPrStaleBanner {...props} />
     </T3SapHostProvider>
   );
 }
