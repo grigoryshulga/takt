@@ -71,6 +71,7 @@ export {
   type SapCardProps,
   type SapCardTone,
 } from "./core/ui/SapCard";
+export { SapCheckbox, type SapCheckboxProps } from "./core/ui/SapCheckbox";
 export { SapEmptyState, type SapEmptyStateProps } from "./core/ui/SapEmptyState";
 export {
   SapField,

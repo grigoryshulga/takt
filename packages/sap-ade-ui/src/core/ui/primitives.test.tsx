@@ -3,7 +3,6 @@ import { renderToStaticMarkup as renderRaw } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { TestSapHostProvider } from "../../host/testHost";
 import type { SapHostTooltipProps } from "../../host/types";
-
 import { targetLabel, targetTitle } from "../models";
 import { copyToClipboard, downloadJsonFile, downloadTextFile } from "./fileActions";
 import {
@@ -35,40 +34,42 @@ const renderToStaticMarkup: typeof renderRaw = (node, options) =>
 describe("foundation primitives", () => {
   it("server-renders the shell primitives without a DOM", () => {
     const html = renderToStaticMarkup(
-      <SapCard padding="sm">
-        <SapAlert title="Проверка" tone="warning">
-          Маршрут доступен.
-        </SapAlert>
-        <SapButton variant="outline">Проверить</SapButton>
-        <SapIconButton icon={SettingsIcon} label="Настройки" />
-        <SapTabs
-          ariaLabel="Вкладки"
-          items={[{ id: "one", label: "Первая" }]}
-          onValueChange={() => {}}
-          value="one"
-        />
-        <SapField hint="Подсказка" label="Поле">
-          <SapInput aria-label="Поле" onChange={() => {}} value="" />
-        </SapField>
-        <SapSearchInput aria-label="Поиск" onChange={() => {}} value="" />
-        <SapTextarea aria-label="Текст" onChange={() => {}} value="" />
-        <SapSelect
-          ariaLabel="Выбор"
-          onValueChange={() => {}}
-          options={[{ label: "Первый", value: "one" }]}
-          value="one"
-        />
-        <SapCheckbox checked label="Флаг" onCheckedChange={() => {}} />
-        <SapSwitch checked label="Переключатель" onCheckedChange={() => {}} />
-        <SapCollapsible title="Детали">
-          <div>Тело</div>
-        </SapCollapsible>
-        <SapKeyValue items={[{ label: "Маршрут", mono: true, value: "DEV/100" }]} />
-        <SapPagination onPageChange={() => {}} page={0} pageCount={3} total={30} />
-        <SapSkeleton label="Загрузка" />
-        <SapObjectIcon label="Класс" type="CLAS" />
-        <SapEmptyState icon={TableIcon} title="Пусто" />
-      </SapCard>,
+      <TestSapHostProvider>
+        <SapCard padding="sm">
+          <SapAlert title="Проверка" tone="warning">
+            Маршрут доступен.
+          </SapAlert>
+          <SapButton variant="outline">Проверить</SapButton>
+          <SapIconButton icon={SettingsIcon} label="Настройки" />
+          <SapTabs
+            ariaLabel="Вкладки"
+            items={[{ id: "one", label: "Первая" }]}
+            onValueChange={() => {}}
+            value="one"
+          />
+          <SapField hint="Подсказка" label="Поле">
+            <SapInput aria-label="Поле" onChange={() => {}} value="" />
+          </SapField>
+          <SapSearchInput aria-label="Поиск" onChange={() => {}} value="" />
+          <SapTextarea aria-label="Текст" onChange={() => {}} value="" />
+          <SapSelect
+            ariaLabel="Выбор"
+            onValueChange={() => {}}
+            options={[{ label: "Первый", value: "one" }]}
+            value="one"
+          />
+          <SapCheckbox checked label="Флаг" onCheckedChange={() => {}} />
+          <SapSwitch checked label="Переключатель" onCheckedChange={() => {}} />
+          <SapCollapsible title="Детали">
+            <div>Тело</div>
+          </SapCollapsible>
+          <SapKeyValue items={[{ label: "Маршрут", mono: true, value: "DEV/100" }]} />
+          <SapPagination onPageChange={() => {}} page={0} pageCount={3} total={30} />
+          <SapSkeleton label="Загрузка" />
+          <SapObjectIcon label="Класс" type="CLAS" />
+          <SapEmptyState icon={TableIcon} title="Пусто" />
+        </SapCard>
+      </TestSapHostProvider>,
     );
 
     expect(html).toContain("sap-card");
@@ -224,26 +225,25 @@ describe("foundation primitives", () => {
     expect(emptyTooltipHtml).toBe("<span>Без подсказки</span>");
 
     const inputHtml = renderToStaticMarkup(
-      <SapInput aria-label="Поле" onChange={() => {}} value="" />,
+      <TestSapHostProvider>
+        <SapInput aria-label="Поле" onChange={() => {}} value="" />
+      </TestSapHostProvider>,
     );
-    expect(inputHtml).toContain("focus-visible:ring-2 focus-visible:ring-inset");
-    expect(inputHtml).not.toContain("ring-[3px]");
-    expect(inputHtml).not.toContain("ring-ring/24");
+    expect(inputHtml).toContain('data-slot="sap-input"');
 
     const selectChildrenHtml = renderToStaticMarkup(
-      <SapSelect aria-label="Выбор через children" defaultValue="b" onChange={() => {}}>
-        <option value="a">Альфа</option>
-        <option value="b">Бета</option>
-      </SapSelect>,
+      <TestSapHostProvider>
+        <SapSelect aria-label="Выбор через children" defaultValue="b" onChange={() => {}}>
+          <option value="a">Альфа</option>
+          <option value="b">Бета</option>
+        </SapSelect>
+      </TestSapHostProvider>,
     );
-    expect(selectChildrenHtml).toContain('role="combobox"');
     expect(selectChildrenHtml).toContain('data-slot="sap-select"');
     expect(selectChildrenHtml).toContain(
       '<select aria-hidden="true" aria-label="Выбор через children"',
     );
     expect(selectChildrenHtml).toContain("Бета");
-    expect(selectChildrenHtml).toContain("focus-visible:ring-2 focus-visible:ring-inset");
-    expect(selectChildrenHtml).not.toContain("ring-[3px]");
 
     const compactAlertHtml = renderToStaticMarkup(
       <SapAlert size="compact" title="Компактно" tone="warning">
@@ -368,5 +368,155 @@ describe("foundation primitives", () => {
         autoDismissMs: 0,
       }),
     ).toBe(false);
+  });
+
+  it("delegates SapInput, SapSelect, and SapCheckbox through SapHostProvider controls", () => {
+    const html = renderRaw(
+      <TestSapHostProvider
+        controls={{
+          Input: (props) => (
+            <input
+              aria-invalid={props.invalid || undefined}
+              autoComplete={props.autoComplete}
+              data-host="custom-input"
+              data-size={props.size}
+              data-slot={props["data-slot"]}
+              disabled={props.disabled}
+              maxLength={props.maxLength}
+              readOnly={props.readOnly}
+              type={props.type}
+              value={props.value}
+            />
+          ),
+          Select: (props) => (
+            <div
+              aria-label={props["aria-label"]}
+              data-class={props.className}
+              data-host="custom-select"
+              data-placeholder={props.placeholder}
+              data-size={props.size}
+              data-slot={props["data-slot"]}
+              data-value={props.value}
+            >
+              {props.options.map((o) => o.label).join(",")}
+            </div>
+          ),
+          Checkbox: (props) => (
+            <span
+              aria-checked={props.checked}
+              aria-disabled={props.disabled || undefined}
+              data-host="custom-checkbox"
+              id={props.id}
+              role="checkbox"
+            />
+          ),
+        }}
+      >
+        <SapInput
+          aria-invalid
+          autoComplete="new-password"
+          maxLength={64}
+          onChange={() => {}}
+          size="compact"
+          type="password"
+          value="secret"
+        />
+        <SapInput onChange={() => {}} type="date" value="2026-12-23" />
+        <SapSearchInput aria-label="Поиск" onChange={() => {}} value="" />
+        <SapSelect
+          ariaLabel="Профиль"
+          onValueChange={() => {}}
+          options={[
+            { label: "По умолчанию", value: "" },
+            { label: "ERP DEV", value: "erp" },
+          ]}
+          placeholder="Выберите профиль"
+          size="sm"
+          triggerClassName="h-8 font-mono"
+          value=""
+        />
+        <SapCheckbox
+          checked
+          description="Описание"
+          disabled
+          id="cap-check"
+          label="Флаг"
+          onCheckedChange={() => {}}
+        />
+      </TestSapHostProvider>,
+    );
+
+    expect(html).toContain('data-host="custom-input"');
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('autoComplete="new-password"');
+    expect(html).toContain('maxLength="64"');
+    expect(html).toContain('type="password"');
+    expect(html).toContain('type="date"');
+    expect(html).toContain('data-size="compact"');
+    expect(html).toContain('data-host="custom-select"');
+    expect(html).toContain('data-class="min-w-0 h-8 font-mono"');
+    expect(html).toContain('data-value=""');
+    expect(html).toContain("По умолчанию,ERP DEV");
+    expect(html).toContain('data-host="custom-checkbox"');
+    expect(html).toContain('id="cap-check"');
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain("opacity-64");
+    expect(html).toContain("z-10");
+  });
+
+  it("throws when SapInput, SapSelect, or SapCheckbox are rendered without SapHostProvider", () => {
+    expect(() => renderRaw(<SapInput aria-label="Поле" onChange={() => {}} value="" />)).toThrow(
+      /useSapHost must be used within a SapHostProvider/,
+    );
+    expect(() =>
+      renderRaw(
+        <SapSelect
+          ariaLabel="Выбор"
+          onValueChange={() => {}}
+          options={[{ label: "A", value: "a" }]}
+          value="a"
+        />,
+      ),
+    ).toThrow(/useSapHost must be used within a SapHostProvider/);
+    expect(() => renderRaw(<SapCheckbox checked onCheckedChange={() => {}} />)).toThrow(
+      /useSapHost must be used within a SapHostProvider/,
+    );
+  });
+
+  it("does not emit duplicate empty option values in TestSapHostProvider select and preserves placeholder for unknown values", () => {
+    const html = renderToStaticMarkup(
+      <TestSapHostProvider>
+        <SapSelect
+          ariaLabel="Git-проект"
+          onValueChange={() => {}}
+          options={[
+            { label: "По умолчанию", value: "" },
+            { label: "Takt", value: "takt" },
+          ]}
+          placeholder="Выберите проект"
+          value=""
+        />
+      </TestSapHostProvider>,
+    );
+    expect(html).toContain("По умолчанию");
+    expect(html).not.toContain('disabled="" value="">Выберите проект');
+
+    const staleHtml = renderToStaticMarkup(
+      <TestSapHostProvider>
+        <SapSelect
+          ariaLabel="Git-проект"
+          onValueChange={() => {}}
+          options={[
+            { label: "По умолчанию", value: "" },
+            { label: "Takt", value: "takt" },
+          ]}
+          placeholder="Выберите проект"
+          value="stale-id"
+        />
+      </TestSapHostProvider>,
+    );
+    expect(staleHtml).toContain(
+      '<option disabled="" value="__sap_select_placeholder__" selected="">Выберите проект</option>',
+    );
   });
 });

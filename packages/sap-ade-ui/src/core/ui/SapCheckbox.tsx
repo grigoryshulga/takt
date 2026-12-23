@@ -1,5 +1,6 @@
 import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 import type { ReactNode } from "react";
+import { useSapHost } from "../../host/SapHostContext";
 import { cn } from "./cn";
 
 export interface SapCheckboxProps {
@@ -21,47 +22,28 @@ export function SapCheckbox({
   id,
   className,
 }: SapCheckboxProps) {
+  const { controls } = useSapHost();
   const hasDescription = Boolean(description);
   return (
     <label
       className={cn(
         "flex min-w-0 cursor-pointer gap-2 text-sm",
         hasDescription ? "items-start" : "items-center",
-        disabled && "cursor-not-allowed opacity-64",
+        disabled && "cursor-not-allowed",
         className,
       )}
       data-slot="sap-checkbox"
       htmlFor={id}
     >
-      <span
-        className={cn(
-          "relative inline-flex size-4 shrink-0 items-center justify-center",
-          hasDescription && "mt-0.5",
-        )}
-      >
-        <input
-          checked={checked}
-          className="peer absolute inset-0 m-0 size-full cursor-pointer appearance-none rounded-[.25rem] border border-input bg-background not-dark:bg-clip-padding shadow-xs/5 outline-none transition-[box-shadow,background-color,border-color] checked:border-primary checked:bg-primary checked:shadow-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed dark:bg-input/32 dark:checked:border-primary dark:checked:bg-primary"
-          disabled={disabled}
-          id={id}
-          onChange={(event) => onCheckedChange(event.currentTarget.checked)}
-          type="checkbox"
-        />
-        <svg
-          aria-hidden
-          className="pointer-events-none relative size-3 text-primary-foreground opacity-0 transition-opacity peer-checked:opacity-100"
-          fill="none"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="3"
-          viewBox="0 0 24 24"
-        >
-          <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
-        </svg>
-      </span>
+      <controls.Checkbox
+        checked={checked}
+        className={hasDescription ? "mt-0.5" : undefined}
+        disabled={disabled}
+        id={id}
+        onCheckedChange={onCheckedChange}
+      />
       {label || description ? (
-        <span className="min-w-0">
+        <span className={cn("min-w-0", disabled && "opacity-64")}>
           {label ? <span className="block font-medium text-foreground">{label}</span> : null}
           {description ? (
             <span className="mt-0.5 block text-muted-foreground text-xs">{description}</span>

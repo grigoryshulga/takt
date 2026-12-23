@@ -136,17 +136,24 @@ function TestSelect({
   "data-slot": dataSlot = "host-select",
   ...props
 }: SapHostSelectProps) {
+  const isControlled = value !== undefined;
+  const hasEmptyOption = options.some((option) => option.value === "");
+  const knownOption = isControlled ? options.find((option) => option.value === value) : undefined;
+  const needsPlaceholderOption =
+    placeholder !== undefined && (!hasEmptyOption || (isControlled && !knownOption));
+  const placeholderOptionValue = hasEmptyOption ? "__sap_select_placeholder__" : "";
+  const resolvedValue = isControlled ? (knownOption ? value : placeholderOptionValue) : undefined;
   return (
     <select
       data-size={size}
       data-slot={dataSlot}
-      defaultValue={value === undefined ? (defaultValue ?? "") : undefined}
+      defaultValue={isControlled ? undefined : (defaultValue ?? "")}
       onChange={(event) => onValueChange(event.currentTarget.value)}
-      value={value}
+      value={resolvedValue}
       {...props}
     >
-      {placeholder !== undefined ? (
-        <option disabled value="">
+      {needsPlaceholderOption ? (
+        <option disabled value={placeholderOptionValue}>
           {placeholder}
         </option>
       ) : null}

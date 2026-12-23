@@ -3,7 +3,12 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   SapBadge,
   SapButton,
+  SapCheckbox,
+  SapField,
   SapIconButton,
+  SapInput,
+  SapSearchInput,
+  SapSelect,
   SapTargetBadge,
   TestSapHostProvider,
   createTestSapHost,
@@ -621,6 +626,328 @@ describe("T3SapHostProvider", () => {
       }
       root.classList.toggle("dark", prevDark);
       root.style.colorScheme = prevColorScheme;
+    }
+  });
+});
+
+function FormControlsMatrixProbe() {
+  const [query, setQuery] = useState("ZCL_DEMO");
+  const [where, setWhere] = useState("AUART = 'OR'");
+  const [env, setEnv] = useState("");
+  const [project, setProject] = useState("");
+  const [checkedWithId, setCheckedWithId] = useState(false);
+  const [checkedNoId, setCheckedNoId] = useState(true);
+
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-3 bg-background p-3 text-foreground">
+      <SapField error="Неверный URL" label="URL системы">
+        <SapInput
+          aria-label="URL системы"
+          data-testid="fc-input-invalid"
+          invalid
+          onChange={() => {}}
+          value="http://"
+        />
+      </SapField>
+      <SapInput
+        aria-label="Пароль"
+        autoComplete="new-password"
+        data-testid="fc-input-password"
+        maxLength={32}
+        onChange={() => {}}
+        type="password"
+        value="secret"
+      />
+      <SapInput
+        aria-label="Дата"
+        className="h-7 rounded-md font-mono text-xs sm:h-7"
+        data-testid="fc-input-date"
+        onChange={() => {}}
+        type="date"
+        value="2026-12-23"
+      />
+      <SapInput
+        aria-label="Неактивно"
+        data-testid="fc-input-disabled"
+        disabled
+        onChange={() => {}}
+        value="readonly"
+      />
+      <SapSearchInput
+        aria-label="Поиск объектов"
+        className="h-6 rounded-md text-xs"
+        data-testid="fc-search-input"
+        onChange={(event) => setQuery(event.currentTarget.value)}
+        placeholder="Поиск..."
+        size="compact"
+        value={query}
+      />
+      <div
+        className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring"
+        data-testid="fc-where-wrapper"
+      >
+        <span className="shrink-0 font-mono text-3xs">WHERE</span>
+        <SapInput
+          aria-label="WHERE условие"
+          className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 font-mono text-2xs shadow-none focus-visible:ring-0 sm:h-full dark:bg-transparent"
+          data-testid="fc-where-input"
+          onChange={(event) => setWhere(event.currentTarget.value)}
+          size="compact"
+          value={where}
+        />
+      </div>
+      <div className="flex min-w-0 items-center gap-2">
+        <SapSelect
+          ariaLabel="Среда без выбора"
+          className="min-w-0 flex-1"
+          onValueChange={setEnv}
+          options={[
+            { value: "DEV", label: "DEV" },
+            { value: "TEST", label: "TEST" },
+          ]}
+          placeholder="Выберите профиль SAP"
+          value={env}
+        />
+        <SapSelect
+          ariaLabel="Лимит"
+          className="w-24 shrink-0"
+          onValueChange={() => {}}
+          options={[
+            { value: "100", label: "100" },
+            { value: "500", label: "500" },
+          ]}
+          size="compact"
+          value="100"
+        />
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <label className="font-medium text-xs" htmlFor="fc-project-select">
+          Git-проект
+        </label>
+        <SapSelect
+          ariaLabel="Git-проект"
+          id="fc-project-select"
+          onValueChange={setProject}
+          options={[
+            { value: "", label: "По умолчанию" },
+            { value: "takt", label: "Takt" },
+          ]}
+          placeholder="Выберите проект"
+          value={project}
+        />
+      </div>
+      <SapSelect
+        ariaLabel="Неизвестное значение"
+        onValueChange={() => {}}
+        options={[
+          { value: "", label: "По умолчанию" },
+          { value: "takt", label: "Takt" },
+        ]}
+        placeholder="Выберите проект"
+        value="stale-id"
+      />
+      <SapInput
+        aria-label="Префиксный класс"
+        className="focus:border-0 sm:h-7"
+        data-testid="fc-input-prefixed"
+        onChange={() => {}}
+        value="ok"
+      />
+      <SapSelect
+        ariaLabel="Отключенный список"
+        disabled
+        onValueChange={() => {}}
+        options={[{ value: "DEV", label: "DEV" }]}
+        value="DEV"
+      />
+      <SapCheckbox
+        checked={checkedWithId}
+        description="Сохранит текущие версии в worktree"
+        id="fc-check-id"
+        label="С идентификатором"
+        onCheckedChange={setCheckedWithId}
+      />
+      <SapCheckbox
+        checked={checkedNoId}
+        label="Без идентификатора"
+        onCheckedChange={setCheckedNoId}
+      />
+      <SapCheckbox
+        checked
+        disabled
+        id="fc-check-disabled"
+        label="Отключённый флаг"
+        onCheckedChange={() => {}}
+      />
+    </div>
+  );
+}
+
+describe("SapInput, SapSelect, SapCheckbox via T3SapHostProvider", () => {
+  it("preserves form semantics, keyboard navigation, placeholder vs empty-value option, and single disabled opacity", async () => {
+    await using screen = await render(
+      <T3SapHostProvider>
+        <FormControlsMatrixProbe />
+      </T3SapHostProvider>,
+    );
+
+    const invalidInput = screen.getByTestId("fc-input-invalid");
+    await expect.element(invalidInput).toHaveAttribute("aria-invalid", "true");
+
+    const pwdInput = screen.getByTestId("fc-input-password");
+    await expect.element(pwdInput).toHaveAttribute("autocomplete", "new-password");
+    await expect.element(pwdInput).toHaveAttribute("maxlength", "32");
+    await expect.element(pwdInput).toHaveAttribute("type", "password");
+
+    const disabledInput = screen.getByTestId("fc-input-disabled");
+    await expect.element(disabledInput).toBeDisabled();
+
+    // Inner input must fit inside explicit h-7 / h-6 wrappers without vertical overflow.
+    for (const testId of ["fc-input-date", "fc-search-input"]) {
+      const inputEl = screen.container.querySelector<HTMLInputElement>(
+        `[data-testid="${testId}"]`,
+      )!;
+      const wrapperEl = inputEl.closest<HTMLElement>('[data-slot="input-control"]')!;
+      expect(inputEl.getBoundingClientRect().height).toBeLessThanOrEqual(
+        wrapperEl.getBoundingClientRect().height + 1,
+      );
+    }
+
+    // Inline WHERE input stays unstyled (no duplicate border inside parent wrapper).
+    const whereInputEl = screen.container.querySelector<HTMLInputElement>(
+      '[data-testid="fc-where-input"]',
+    )!;
+    const whereControlEl = whereInputEl.closest<HTMLElement>('[data-slot="input-control"]')!;
+    expect(getComputedStyle(whereControlEl).borderTopWidth).toBe("0px");
+
+    // SearchIcon stays visible above Input's relative bg-background wrapper.
+    const searchEl = screen.container.querySelector<HTMLInputElement>(
+      '[data-testid="fc-search-input"]',
+    )!;
+    const searchIcon = searchEl
+      .closest('[data-slot="input-control"]')!
+      .parentElement!.querySelector("svg")!;
+    expect(Number(getComputedStyle(searchIcon).zIndex)).toBeGreaterThanOrEqual(1);
+
+    // SapSelect: unmatched value="" renders placeholder; explicit { value: "" } option renders its label.
+    const envTrigger = screen.getByRole("combobox", { name: "Среда без выбора" });
+    await expect.element(envTrigger).toHaveTextContent("Выберите профиль SAP");
+
+    const projectTrigger = screen.getByRole("combobox", { name: "Git-проект" });
+    await expect.element(projectTrigger).toHaveTextContent("По умолчанию");
+    await expect.element(projectTrigger).toHaveAttribute("id", "fc-project-select");
+    const envValueEl = envTrigger
+      .element()
+      .querySelector<HTMLElement>('[data-slot="select-value"]')!;
+    const projectValueEl = projectTrigger
+      .element()
+      .querySelector<HTMLElement>('[data-slot="select-value"]')!;
+    expect(getComputedStyle(projectValueEl).color).not.toBe(getComputedStyle(envValueEl).color);
+
+    // Keyboard navigation on SapSelect: ArrowDown opens/selects, Enter commits, Escape closes.
+    const envTriggerEl = envTrigger.element() as HTMLButtonElement;
+    envTriggerEl.focus();
+    await expect.element(envTrigger).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("option", { name: "DEV" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("option", { name: "DEV" })).not.toBeInTheDocument();
+
+    await userEvent.click(envTrigger);
+    await userEvent.click(page.getByRole("option", { name: "TEST" }));
+    await expect.element(envTrigger).toHaveTextContent("TEST");
+
+    // Narrow w-24 SapSelect overrides upstream min-w-36 cleanly.
+    const limitTrigger = screen.getByRole("combobox", { name: "Лимит" }).element();
+    expect(limitTrigger.getBoundingClientRect().width).toBeLessThanOrEqual(100);
+
+    // Unmatched non-empty value shows placeholder instead of aliasing onto { value: "" }.
+    await expect
+      .element(screen.getByRole("combobox", { name: "Неизвестное значение" }))
+      .toHaveTextContent("Выберите проект");
+
+    // Variant-prefixed classes (focus:border-0, sm:h-7) do not trigger base unstyled/h-full overrides.
+    const prefixedInputEl = screen.container.querySelector<HTMLInputElement>(
+      '[data-testid="fc-input-prefixed"]',
+    )!;
+    const prefixedControlEl = prefixedInputEl.closest<HTMLElement>('[data-slot="input-control"]')!;
+    expect(getComputedStyle(prefixedControlEl).borderTopWidth).not.toBe("0px");
+    expect(prefixedControlEl.className).not.toContain("[&>input]:h-full");
+
+    // Disabled SapSelect.
+    await expect
+      .element(screen.getByRole("combobox", { name: "Отключенный список" }))
+      .toBeDisabled();
+
+    // SapCheckbox: label click toggles both with id and without id; Space toggles via keyboard.
+    const checkWithId = screen.getByRole("checkbox", { name: /С идентификатором/ });
+    await expect.element(checkWithId).not.toBeChecked();
+    await userEvent.click(screen.getByText("С идентификатором"));
+    await expect.element(checkWithId).toBeChecked();
+    await userEvent.keyboard(" ");
+    await expect.element(checkWithId).not.toBeChecked();
+
+    const checkNoId = screen.getByRole("checkbox", { name: "Без идентификатора" });
+    await expect.element(checkNoId).toBeChecked();
+    await userEvent.click(screen.getByText("Без идентификатора"));
+    await expect.element(checkNoId).not.toBeChecked();
+
+    // Disabled SapCheckbox applies opacity once (~0.64), not double-multiplied (~0.41).
+    const disabledLabel = screen.getByText("Отключённый флаг").element().closest("label")!;
+    const disabledCheckbox = disabledLabel.querySelector<HTMLElement>('[data-slot="checkbox"]')!;
+    expect(Number(getComputedStyle(disabledLabel).opacity)).toBe(1);
+    expect(Number(getComputedStyle(disabledCheckbox).opacity)).toBeGreaterThan(0.55);
+  });
+
+  it("renders cleanly at 360px and 420px across all 4 themes with zero horizontal overflow", async () => {
+    const themes = [
+      { theme: "takt-classic", appearance: "light", expectThemeId: "takt-classic" },
+      { theme: "takt-classic", appearance: "dark", expectThemeId: "takt-classic" },
+      { theme: "system", appearance: "light", expectThemeId: undefined },
+      { theme: "system", appearance: "dark", expectThemeId: undefined },
+    ] as const;
+
+    const container = document.createElement("div");
+    await using _screen = await render(
+      <T3SapHostProvider>
+        <FormControlsMatrixProbe />
+      </T3SapHostProvider>,
+      { container },
+    );
+
+    const prevTheme = document.documentElement.dataset.themeId;
+    const prevDark = document.documentElement.classList.contains("dark");
+    try {
+      for (const mode of themes) {
+        document.documentElement.classList.toggle("dark", mode.appearance === "dark");
+        applyThemePalette(mode.theme, mode.appearance);
+        expect(document.documentElement.dataset.themeId).toBe(mode.expectThemeId);
+
+        for (const width of [360, 420]) {
+          container.style.width = `${width}px`;
+          await vi.waitFor(() => {
+            expect(
+              container.scrollWidth,
+              `overflow in ${mode.theme}/${mode.appearance} @ ${width}px`,
+            ).toBeLessThanOrEqual(container.clientWidth + 1);
+            const rootRect = container.getBoundingClientRect();
+            for (const el of container.querySelectorAll<HTMLElement>(
+              '[data-slot="input-control"], [data-slot="sap-select"], [data-slot="sap-checkbox"]',
+            )) {
+              const rect = el.getBoundingClientRect();
+              expect(rect.right).toBeLessThanOrEqual(rootRect.right + 1);
+            }
+          });
+        }
+      }
+    } finally {
+      applyThemePalette("system", prevDark ? "dark" : "light");
+      if (prevTheme === undefined) {
+        delete document.documentElement.dataset.themeId;
+      } else {
+        document.documentElement.dataset.themeId = prevTheme;
+      }
+      document.documentElement.classList.toggle("dark", prevDark);
     }
   });
 });
