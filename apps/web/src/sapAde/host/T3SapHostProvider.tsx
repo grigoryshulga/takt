@@ -333,8 +333,8 @@ function T3Tabs({
       }}
       value={value}
     >
+      {/* Keep manual activation so focus recovery onto an inactive tab does not switch away from Repository or Diff. */}
       <Tabs.List
-        activateOnFocus
         aria-label={ariaLabel}
         className={cn(
           "flex w-fit max-w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-input/40 p-0.5 [scrollbar-width:none] *:focus-visible:z-10",

@@ -525,6 +525,7 @@ jobs:
         with:
           name: sap-ade-e2e-${{ matrix.shard }}-${{ github.run_id }}
           path: scripts/.e2e/
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
 
