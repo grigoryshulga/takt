@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { AbapOutlineNode } from "../abaplint/abaplintTypes";
@@ -10,7 +12,14 @@ import {
   isOutlineShortcutEvent,
   resolveOutlineBreadcrumbs,
 } from "./abapOutline";
-import { clearAbapOutlineCache, fetchAbapOutline, isOutlineObjectType } from "./useAbapOutline";
+import {
+  clearAbapOutlineCache,
+  fetchAbapOutline,
+  isOutlineObjectType,
+  useAbapOutline,
+  type UseAbapOutlineInput,
+  type UseAbapOutlineResult,
+} from "./useAbapOutline";
 
 const RICH_CLASS_OUTLINE: readonly AbapOutlineNode[] = [
   {
@@ -333,22 +342,84 @@ describe("abapOutline model & sap.navigation.outline client cache", () => {
     });
     expect(request).toHaveBeenCalledTimes(2);
 
-    // Remote lookups without source isolate cache by workspaceId and environmentId.
+    // Worktree file lookups without source require filename + workspaceId and isolate cache by workspaceId and environmentId.
     await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-1",
+      filename: "src/zcl_remote.clas.abap",
+    });
+    await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-2",
+      filename: "src/zcl_remote.clas.abap",
+    });
+    await fetchAbapOutline(
+      { ...apiClient, environmentId: "env-other" },
+      { workspaceId: "ws-1", filename: "src/zcl_remote.clas.abap" },
+    );
+    expect(request).toHaveBeenCalledTimes(5);
+
+    // Explicit empty source returns empty nodes without calling RPC or touching disk.
+    const emptySource = await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-1",
+      filename: "src/zcl_remote.clas.abap",
+      objectType: "CLAS",
+      objectName: "ZCL_REMOTE",
+      source: "",
+    });
+    expect(emptySource).toEqual({
+      engine: "tree-sitter",
+      objectType: "CLAS",
+      objectName: "ZCL_REMOTE",
+      nodes: [],
+    });
+
+    // Missing source and filename (or missing workspaceId) must not send an invalid RPC.
+    const noFilename = await fetchAbapOutline(apiClient, {
       workspaceId: "ws-1",
       objectType: "CLAS",
       objectName: "ZCL_REMOTE",
     });
-    await fetchAbapOutline(apiClient, {
-      workspaceId: "ws-2",
-      objectType: "CLAS",
-      objectName: "ZCL_REMOTE",
+    const noWorkspace = await fetchAbapOutline(apiClient, {
+      filename: "src/zcl_remote.clas.abap",
     });
-    await fetchAbapOutline(
-      { ...apiClient, environmentId: "env-other" },
-      { workspaceId: "ws-1", objectType: "CLAS", objectName: "ZCL_REMOTE" },
-    );
+    expect(noFilename.nodes).toEqual([]);
+    expect(noWorkspace.nodes).toEqual([]);
     expect(request).toHaveBeenCalledTimes(5);
+
+    // Verify useAbapOutline hook gating directly matches the takt-core!190 contract.
+    const probeHook = (input: UseAbapOutlineInput): UseAbapOutlineResult => {
+      let result!: UseAbapOutlineResult;
+      const Probe = () => {
+        result = useAbapOutline(input);
+        return null;
+      };
+      renderToStaticMarkup(createElement(Probe));
+      return result;
+    };
+    expect(
+      probeHook({
+        client: apiClient,
+        workspaceId: "ws-1",
+        filename: "src/zcl_remote.clas.abap",
+        objectType: "CLAS",
+        objectName: "ZCL_REMOTE",
+        source: "",
+      }),
+    ).toEqual({ nodes: [], loading: false, error: null });
+    expect(
+      probeHook({
+        client: apiClient,
+        workspaceId: "ws-1",
+        objectType: "CLAS",
+        objectName: "ZCL_REMOTE",
+      }),
+    ).toEqual({ nodes: [], loading: false, error: null });
+    expect(
+      probeHook({
+        client: apiClient,
+        workspaceId: "ws-1",
+        filename: "src/zcl_uncached.clas.abap",
+      }),
+    ).toEqual({ nodes: [], loading: true, error: null });
   });
 
   it("filters symbols case-insensitively by name, interface method suffix, section, and fuzzy match", () => {

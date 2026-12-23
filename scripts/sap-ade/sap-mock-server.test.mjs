@@ -158,20 +158,87 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       ).json();
       NodeAssert.ok(outline.methods.some((m) => m.name === "CALC_TOTAL"));
 
-      const rpcOutline = await (
+      const rpcOutlineBySource = await (
         await fetch(`${server.baseUrl}/api/sap-ade/rpc/sap.navigation.outline`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            params: {
+              objectType: "CLAS",
+              objectName: "ZCL_INLINE",
+              source:
+                "CLASS zcl_inline DEFINITION.\n  PUBLIC SECTION.\n    METHODS run.\nENDCLASS.\nCLASS zcl_inline IMPLEMENTATION.\n  METHOD run.\n  ENDMETHOD.\nENDCLASS.",
+            },
+          }),
+        })
+      ).json();
+      NodeAssert.equal(rpcOutlineBySource.ok, true);
+      NodeAssert.equal(rpcOutlineBySource.data.engine, "tree-sitter");
+      NodeAssert.equal(typeof rpcOutlineBySource.data.parseMs, "number");
+      NodeAssert.ok(rpcOutlineBySource.data.nodes[0].children.some((node) => node.name === "RUN"));
+
+      const rpcOutlineEmptySource = await (
+        await fetch(`${server.baseUrl}/api/sap-ade/rpc/sap.navigation.outline`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            params: {
+              workspaceId: "ws-1",
+              filename: "src/zcl_demo_order.clas.abap",
+              objectType: "CLAS",
+              objectName: "ZCL_DEMO_ORDER",
+              source: "",
+            },
+          }),
+        })
+      ).json();
+      NodeAssert.equal(rpcOutlineEmptySource.ok, true);
+      NodeAssert.deepEqual(rpcOutlineEmptySource.data.nodes, []);
+
+      const rpcOutlineByFile = await (
+        await fetch(`${server.baseUrl}/api/sap-ade/rpc/sap.navigation.outline`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            params: { workspaceId: "ws-1", filename: "src/zcl_demo_order.clas.abap" },
+          }),
+        })
+      ).json();
+      NodeAssert.equal(rpcOutlineByFile.ok, true);
+      NodeAssert.equal(rpcOutlineByFile.data.engine, "tree-sitter");
+      NodeAssert.equal(typeof rpcOutlineByFile.data.parseMs, "number");
+      NodeAssert.ok(rpcOutlineByFile.data.nodes.length >= 1);
+      NodeAssert.ok(
+        rpcOutlineByFile.data.nodes[0].children.some((node) => node.name === "CALC_TOTAL"),
+      );
+
+      const rpcOutlineInvalidRes = await fetch(
+        `${server.baseUrl}/api/sap-ade/rpc/sap.navigation.outline`,
+        {
           method: "POST",
           headers: jsonHeaders,
           body: JSON.stringify({
             params: { objectType: "CLAS", objectName: "ZCL_DEMO_ORDER" },
           }),
-        })
-      ).json();
-      NodeAssert.equal(rpcOutline.ok, true);
-      NodeAssert.equal(rpcOutline.data.engine, "tree-sitter");
-      NodeAssert.equal(typeof rpcOutline.data.parseMs, "number");
-      NodeAssert.ok(rpcOutline.data.nodes.length >= 1);
-      NodeAssert.ok(rpcOutline.data.nodes[0].children.some((node) => node.name === "CALC_TOTAL"));
+        },
+      );
+      NodeAssert.equal(rpcOutlineInvalidRes.status, 400);
+      const rpcOutlineInvalid = await rpcOutlineInvalidRes.json();
+      NodeAssert.equal(rpcOutlineInvalid.ok, false);
+
+      const rpcOutlineNoWsRes = await fetch(
+        `${server.baseUrl}/api/sap-ade/rpc/sap.navigation.outline`,
+        {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            params: { filename: "src/zcl_demo_order.clas.abap" },
+          }),
+        },
+      );
+      NodeAssert.equal(rpcOutlineNoWsRes.status, 400);
+      const rpcOutlineNoWs = await rpcOutlineNoWsRes.json();
+      NodeAssert.equal(rpcOutlineNoWs.ok, false);
 
       const history = await (
         await fetch(`${server.baseUrl}/api/ide/history/CLASS/ZCL_DEMO_ORDER`)

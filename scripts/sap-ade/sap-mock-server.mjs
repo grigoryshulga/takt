@@ -1279,17 +1279,45 @@ export async function startRuSapMockServer(options = {}) {
         const parsed = parseJsonBody(bodyText);
         if (!parsed.ok) return send(400, { ok: false, error: "Invalid JSON body" });
         const p = parsed.value?.params ?? parsed.value ?? {};
+        if (p.source !== undefined && p.source !== null && typeof p.source !== "string") {
+          return send(400, { ok: false, error: "Некорректные параметры запроса outline." });
+        }
         const reqType = p.objectType ? normalizeSapObjectType(p.objectType) : undefined;
         const reqName = p.objectName ? String(p.objectName).trim().toUpperCase() : undefined;
-        const src =
-          typeof p.source === "string"
-            ? p.source
-            : objects
-                .find((o) => o.name === reqName && (!reqType || o.type === reqType) && o.lines)
-                ?.lines?.join("\n");
+        const opts = { objectType: reqType, objectName: reqName };
+        if (typeof p.source === "string") {
+          return send(200, { ok: true, data: buildMockAbapOutline(p.source, opts) });
+        }
+        const reqFilename = typeof p.filename === "string" ? p.filename.trim() : "";
+        const reqWorkspaceId = typeof p.workspaceId === "string" ? p.workspaceId.trim() : "";
+        if (!reqFilename) {
+          return send(400, {
+            ok: false,
+            error: "Укажите source или пару filename и workspaceId для построения outline.",
+          });
+        }
+        if (!reqWorkspaceId) {
+          return send(400, {
+            ok: false,
+            error: "Укажите workspaceId для чтения локального файла.",
+          });
+        }
+        const base = reqFilename.split(/[\\/]/).pop() ?? "";
+        const match =
+          /^([a-z0-9_/$#-]+)(?:\.(clas|intf|prog|rept|incl|fugr|func)(?:\.[a-z0-9_]+)?)?\.abap$/i.exec(
+            base,
+          );
+        const lookupName = reqName ?? match?.[1]?.toUpperCase();
+        const lookupType = reqType ?? (match?.[2] ? normalizeSapObjectType(match[2]) : undefined);
+        const found = objects.find(
+          (o) => o.name === lookupName && (!lookupType || o.type === lookupType) && o.lines,
+        );
+        if (!found) {
+          return send(404, { ok: false, error: `Файл outline не найден: "${reqFilename}".` });
+        }
         return send(200, {
           ok: true,
-          data: buildMockAbapOutline(src ?? "", { objectType: reqType, objectName: reqName }),
+          data: buildMockAbapOutline(found.lines.join("\n"), opts),
         });
       }
 

@@ -19,10 +19,23 @@ export const isOutlineObjectType = (objectType?: string, filename?: string) =>
   OUTLINE_TYPES.has((objectType ?? "").trim().toUpperCase()) ||
   Boolean(filename && ABAP_EXT_RE.test(filename.trim()));
 export const clearAbapOutlineCache = () => cache.clear();
+const hasWorktreeFile = (r: SapNavigationOutlineRequest) =>
+  Boolean(r.filename?.trim() && r.workspaceId?.trim());
+const canRequestOutline = (r: SapNavigationOutlineRequest) =>
+  typeof r.source === "string" ? r.source !== "" : hasWorktreeFile(r);
+const emptyOutline = (r: SapNavigationOutlineRequest): SapNavigationOutlineResponse => ({
+  engine: "tree-sitter",
+  ...(r.objectType ? { objectType: r.objectType } : {}),
+  ...(r.objectName ? { objectName: r.objectName } : {}),
+  nodes: EMPTY,
+});
 const keyOf = (r: SapNavigationOutlineRequest, envId = "") => {
-  const id = (r.filename || r.objectName || "").trim().toLowerCase();
-  if (!id && !r.source) return null;
-  const h = r.source ? computeAbapContentHash(r.source) : `remote:${envId}:${r.workspaceId ?? ""}`;
+  if (!canRequestOutline(r)) return null;
+  const id = (r.filename?.trim() || r.objectName?.trim() || "").toLowerCase();
+  const h =
+    typeof r.source === "string"
+      ? computeAbapContentHash(r.source)
+      : `remote:${envId}:${r.workspaceId?.trim() ?? ""}`;
   return `${(r.objectType ?? "").trim().toUpperCase()}\0${id}\0${h}`;
 };
 const readCache = (k: string) => {
@@ -40,7 +53,8 @@ export async function fetchAbapOutline(
   opts?: { readonly signal?: AbortSignal | undefined },
 ): Promise<SapNavigationOutlineResponse> {
   const key = keyOf(request, client.environmentId);
-  const hit = key ? readCache(key) : undefined;
+  if (!key) return emptyOutline(request);
+  const hit = readCache(key);
   if (hit) return hit;
   const ws = request.workspaceId ? { workspaceId: request.workspaceId } : {};
   const res = await client.request("sap.navigation.outline", request, {
@@ -71,12 +85,8 @@ export interface UseAbapOutlineResult {
 
 export function useAbapOutline(input: UseAbapOutlineInput): UseAbapOutlineResult {
   const { enabled = true, client, workspaceId, source, filename, objectType, objectName } = input;
-  const canLoad =
-    enabled &&
-    Boolean(client) &&
-    (Boolean(source) || Boolean(objectType && objectName && workspaceId));
   const req = { workspaceId, source, filename, objectType, objectName };
-  const key = canLoad ? keyOf(req, client?.environmentId) : null;
+  const key = enabled && client ? keyOf(req, client.environmentId) : null;
   const cached = key ? cache.get(key) : undefined;
   const [state, setState] = useState<{
     key: string;
