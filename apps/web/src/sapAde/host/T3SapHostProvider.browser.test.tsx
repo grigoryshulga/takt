@@ -29,6 +29,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { applyThemePalette } from "~/themePalette";
+import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
 import { render } from "../../../test/render";
 import { McpAppFrameMinimal } from "../SapMcpAppMinimal";
 import { T3SapHostProvider, toSapPrActionDeps } from "./T3SapHostProvider";
@@ -1274,9 +1275,13 @@ describe("SapInput, SapSelect, SapCheckbox via T3SapHostProvider", () => {
     expect(onTabChange).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{ArrowRight}");
-    await expect
-      .element(screen.getByRole("tab", { name: "Код" }))
-      .toHaveAttribute("aria-selected", "true");
+    const codeTab = screen.getByRole("tab", { name: "Код" });
+    await expect.element(codeTab).toHaveFocus();
+    await expect.element(codeTab).toHaveAttribute("aria-selected", "false");
+    expect(onTabChange).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(codeTab).toHaveAttribute("aria-selected", "true");
     expect(onTabChange).toHaveBeenCalledWith("code");
 
     const toggleGroup = screen.container.querySelector<HTMLElement>('[data-slot="probe-toggle"]')!;
@@ -1290,6 +1295,75 @@ describe("SapInput, SapSelect, SapCheckbox via T3SapHostProvider", () => {
     const mineBtn = screen.getByRole("button", { name: "Мои (DEV)" });
     await userEvent.hover(mineBtn);
     await expect.element(page.getByText("Только мои записи")).toBeVisible();
+  });
+
+  it("does not switch SapTabs when workspace focus recovery focuses an inactive tab after a submit button becomes disabled", async () => {
+    const controller = createWorkspaceFocusController(document);
+    const onTabChange = vi.fn();
+
+    function RepositorySearchFocusProbe() {
+      const [surface, setSurface] = useState<"worktree" | "repository">("repository");
+      const [pending, setPending] = useState(false);
+
+      return (
+        <div data-workspace-area="panel">
+          <div data-right-panel-surface-content>
+            <SapTabs
+              ariaLabel="Разделы SAP"
+              dataSlot="panel-tabs"
+              items={[
+                { id: "objects", label: "Объекты" },
+                { id: "transports", label: "Транспорты" },
+              ]}
+              onValueChange={(next) => {
+                onTabChange(next);
+                setSurface("worktree");
+              }}
+              size="sm"
+              value={surface === "worktree" ? "objects" : ""}
+            />
+            {surface === "repository" ? (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setPending(true);
+                }}
+              >
+                <SapButton disabled={pending} pending={pending} pendingLabel="Ищем…" type="submit">
+                  Найти
+                </SapButton>
+              </form>
+            ) : (
+              <div data-testid="worktree-fallback">Worktree</div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    try {
+      await using screen = await render(
+        <T3SapHostProvider>
+          <RepositorySearchFocusProbe />
+        </T3SapHostProvider>,
+      );
+
+      const objectsTab = screen.getByRole("tab", { name: "Объекты" });
+      await expect.element(objectsTab).toHaveAttribute("aria-selected", "false");
+
+      const submitBtn = screen.getByRole("button", { name: "Найти" });
+      await userEvent.click(submitBtn);
+      await expect.element(screen.getByRole("button", { name: "Ищем…" })).toBeDisabled();
+
+      // Wait for focusout -> requestAnimationFrame focus recovery in workspaceFocus.
+      await vi.waitFor(() => {
+        expect(document.activeElement).toBe(objectsTab.element());
+      });
+      expect(onTabChange).not.toHaveBeenCalled();
+      expect(screen.container.querySelector('[data-testid="worktree-fallback"]')).toBeNull();
+    } finally {
+      controller.dispose();
+    }
   });
 
   it("renders SapTabs, T3Dialog, and T3ConfirmDialog cleanly across 4 themes at narrow and desktop widths", async () => {
