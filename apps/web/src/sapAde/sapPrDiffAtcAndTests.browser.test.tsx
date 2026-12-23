@@ -483,4 +483,279 @@ describe("SapPrWorkspace (#130 ATC diff & #133 ABAP Unit Tests tab)", () => {
       expect(ws.scrollWidth).toBeLessThanOrEqual(ws.clientWidth + 2);
     }
   });
+
+  it("shows diagnostic alert for passed:false with warning/message/details and empty testClasses", async () => {
+    await page.viewport(1000, 800);
+    applyThemePalette("takt-classic", "light");
+    seedStore();
+    const dispatched: SapAgentActionEvent[] = [];
+    const host = makeHost(dispatched);
+
+    await using screen = await render(
+      <SapHostProvider value={host}>
+        <SapCodeThemeProvider value={{ light: "github-light", dark: "github-dark" }}>
+          <div className="h-[700px] w-[960px]">
+            <SapPrWorkspace
+              environmentId="env-130"
+              initialAtcResult={{
+                ...sampleAtc,
+                summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+                findings: [],
+              }}
+              initialDiff={sampleDiff}
+              initialTab="tests"
+              initialUnitResult={{
+                testsFound: true,
+                passed: false,
+                failureCount: 0,
+                summary: { total: 0, passed: 0, failed: 0, skipped: 0, durationMs: 0 },
+                testClasses: [],
+                warning: "CCAU отключен в системе",
+                message: "Тестовые методы не были выполнены",
+                details: ["Проверьте транзакцию SAUNIT_CLIENT_SETUP"],
+              }}
+              prNumber={130}
+              repository="sap-pr/dev-main"
+              workspaceId="ws-130"
+            />
+          </div>
+        </SapCodeThemeProvider>
+      </SapHostProvider>,
+    );
+
+    expect(
+      screen.container.querySelector('[data-slot="sap-pr-tab-tests-failed-badge"]')?.textContent,
+    ).toBe("×");
+    const diagnostic = screen.container.querySelector('[data-slot="sap-pr-tests-diagnostic"]');
+    expect(diagnostic?.textContent).toContain("Прогон ABAP Unit завершился с ошибкой");
+    expect(diagnostic?.textContent).toContain("CCAU отключен в системе");
+    expect(diagnostic?.textContent).toContain("Тестовые методы не были выполнены");
+    expect(diagnostic?.textContent).toContain("Проверьте транзакцию SAUNIT_CLIENT_SETUP");
+    expect(screen.container.textContent).not.toContain("Замечаний ATC не найдено");
+
+    await userEvent.click(screen.getByRole("button", { name: "Исправить с агентом" }));
+    await vi.waitFor(() => {
+      expect(
+        dispatched.some(
+          (event) =>
+            event.kind === "custom" &&
+            event.markdown.includes("CCAU отключен в системе") &&
+            event.markdown.includes("SAUNIT_CLIENT_SETUP"),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("skips auto-running sap.unit.run for unsupported object types (DDLS) and disables run button", async () => {
+    await page.viewport(1000, 800);
+    applyThemePalette("takt-classic", "light");
+    const ddlsPr: SapPullRequest = {
+      ...samplePr,
+      id: "pr-ddls",
+      number: 131,
+      title: "CDS view update",
+    };
+    useSapStore.getState().hydratePrs([ddlsPr], { environmentId: "env-ddls" });
+    const requestedMethods: string[] = [];
+    const host = createTestSapHost({
+      environment: {
+        environmentId: "env-ddls",
+        availability: "enabled",
+        readConnection: () => ({ environmentId: "env-ddls", httpBaseUrl: "" }),
+        createClient: () => ({
+          environmentId: "env-ddls",
+          request: vi.fn(async (method: string) => {
+            requestedMethods.push(method);
+            return {
+              ...sampleAtc,
+              summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+              findings: [],
+            };
+          }) as never,
+          getHealth: vi.fn() as never,
+          subscribeEvents: () => () => {},
+        }),
+        hasOperateScope: () => true,
+      },
+    });
+    const ddlsPatch = [
+      "diff --git a/src/zi_sales_order.ddls.asddls b/src/zi_sales_order.ddls.asddls",
+      "index 1111111..2222222 100644",
+      "--- a/src/zi_sales_order.ddls.asddls",
+      "+++ b/src/zi_sales_order.ddls.asddls",
+      "@@ -1,2 +1,2 @@",
+      " define view ZI_SALES_ORDER as select from vbak {",
+      "-  key vbeln",
+      "+  key vbeln, erdat",
+      "",
+    ].join("\n");
+
+    await using screen = await render(
+      <SapHostProvider value={host}>
+        <SapCodeThemeProvider value={{ light: "github-light", dark: "github-dark" }}>
+          <div className="h-[700px] w-[960px]">
+            <SapPrWorkspace
+              autoRunChecks
+              environmentId="env-ddls"
+              initialDiff={{ prId: "pr-ddls", prNumber: 131, patch: ddlsPatch }}
+              initialTab="tests"
+              prNumber={131}
+              repository="sap-pr/dev-main"
+              workspaceId="ws-ddls"
+            />
+          </div>
+        </SapCodeThemeProvider>
+      </SapHostProvider>,
+    );
+
+    await vi.waitFor(() => {
+      expect(requestedMethods).toContain("sap.atc.check");
+    });
+    expect(requestedMethods).not.toContain("sap.unit.run");
+    expect(screen.container.textContent).toContain("ABAP Unit не поддерживается для DDLS");
+    expect(
+      screen.container
+        .querySelector('[data-slot="sap-pr-tests-run-all"]')
+        ?.hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
+  it("resets state and ignores stale in-flight RPC responses when environment changes for the same prNumber", async () => {
+    await page.viewport(1000, 800);
+    applyThemePalette("takt-classic", "light");
+    useSapStore.getState().hydratePrs([{ ...samplePr, workspaceId: "ws-a" }], {
+      environmentId: "env-a",
+    });
+    useSapStore.getState().hydratePrs([{ ...samplePr, workspaceId: "ws-b" }], {
+      environmentId: "env-b",
+    });
+
+    type Deferred<T> = {
+      promise: Promise<T>;
+      resolve: (value: T) => void;
+    };
+    const makeDeferred = <T,>(): Deferred<T> => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    const envAAtc = makeDeferred<SapAtcCheckResult>();
+    const envAUnit = makeDeferred<SapUnitRunResult>();
+    const envBAtc = makeDeferred<SapAtcCheckResult>();
+    const envBUnit = makeDeferred<SapUnitRunResult>();
+    const startedRequests: string[] = [];
+    const abortedSignals: string[] = [];
+
+    const host = createTestSapHost({
+      environment: {
+        environmentId: "env-a",
+        availability: "enabled",
+        readConnection: (envId) => ({ environmentId: envId, httpBaseUrl: "" }),
+        createClient: (conn) => ({
+          environmentId: conn.environmentId,
+          request: vi.fn((method: string, _params: unknown, opts?: { signal?: AbortSignal }) => {
+            startedRequests.push(`${conn.environmentId}:${method}`);
+            if (opts?.signal) {
+              opts.signal.addEventListener("abort", () => {
+                abortedSignals.push(`${conn.environmentId}:${method}`);
+              });
+            }
+            if (conn.environmentId === "env-a") {
+              // Deliberately ignore AbortSignal to verify seqRef + remount protection.
+              return method === "sap.atc.check" ? envAAtc.promise : envAUnit.promise;
+            }
+            return method === "sap.atc.check" ? envBAtc.promise : envBUnit.promise;
+          }) as never,
+          getHealth: vi.fn() as never,
+          subscribeEvents: () => () => {},
+        }),
+        hasOperateScope: () => true,
+      },
+    });
+
+    const renderForEnv = (envId: "env-a" | "env-b", wsId: string) => (
+      <SapHostProvider value={host}>
+        <SapCodeThemeProvider value={{ light: "github-light", dark: "github-dark" }}>
+          <div className="h-[700px] w-[960px]">
+            <SapPrWorkspace
+              autoRunChecks
+              environmentId={envId}
+              initialDiff={sampleDiff}
+              initialTab="code"
+              prNumber={130}
+              repository="sap-pr/dev-main"
+              workspaceId={wsId}
+            />
+          </div>
+        </SapCodeThemeProvider>
+      </SapHostProvider>
+    );
+
+    await using screen = await render(renderForEnv("env-a", "ws-a"));
+
+    // Toggle local UI state on env-a so we confirm it resets on switch.
+    await userEvent.click(screen.getByRole("button", { name: "Скрыть тест-классы (1)" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Показать тест-классы (1)" }))
+      .toBeVisible();
+
+    await vi.waitFor(() => {
+      expect(startedRequests).toContain("env-a:sap.atc.check");
+      expect(startedRequests).toContain("env-a:sap.unit.run");
+    });
+
+    // Switch to env-b with the same repository and prNumber.
+    await screen.rerender(renderForEnv("env-b", "ws-b"));
+
+    expect(abortedSignals).toContain("env-a:sap.atc.check");
+    expect(abortedSignals).toContain("env-a:sap.unit.run");
+    await expect
+      .element(screen.getByRole("button", { name: "Скрыть тест-классы (1)" }))
+      .toBeVisible();
+
+    // Resolve env-b cleanly with 0 ATC and 1 passed test.
+    envBAtc.resolve({
+      ...sampleAtc,
+      summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+      findings: [],
+    });
+    envBUnit.resolve({
+      testsFound: true,
+      passed: true,
+      failureCount: 0,
+      summary: { total: 1, passed: 1, failed: 0, skipped: 0, durationMs: 8 },
+      testClasses: [
+        {
+          name: "ltc_env_b",
+          methods: [{ name: "test_env_b_ok", status: "passed", durationMs: 8 }],
+        },
+      ],
+    });
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Замечаний ATC не найдено");
+      expect(
+        screen.container.querySelector('[data-slot="sap-pr-tab-tests"]')?.textContent,
+      ).toContain("Тесты 1/1");
+    });
+
+    // Now resolve stale env-a responses with failing tests and P1 findings; env-b must stay intact.
+    envAAtc.resolve(sampleAtc);
+    envAUnit.resolve(sampleUnit);
+    await Promise.resolve();
+    await new Promise<void>((resolve) => {
+      queueMicrotask(() => resolve());
+    });
+
+    expect(screen.container.textContent).toContain("Замечаний ATC не найдено");
+    expect(screen.container.querySelector('[data-slot="sap-pr-tab-tests"]')?.textContent).toContain(
+      "Тесты 1/1",
+    );
+    expect(
+      screen.container.querySelector('[data-slot="sap-pr-tab-tests-failed-badge"]'),
+    ).toBeNull();
+  });
 });

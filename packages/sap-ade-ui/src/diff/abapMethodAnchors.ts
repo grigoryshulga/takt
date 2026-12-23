@@ -40,7 +40,8 @@ export interface MethodUnitBadgeSummary {
   readonly testMethods: readonly NormalizedAbapUnitMethod[];
 }
 
-const METHOD_HEADER_RE = /^\s*METHOD\s+([A-Za-z_][A-Za-z0-9_~/]*)\s*\.\s*(?:".*)?$/i;
+const METHOD_HEADER_RE =
+  /^\s*METHOD\s+((?:\/[A-Za-z0-9_]+\/)?[A-Za-z_][A-Za-z0-9_~/]*)(?:\s*\.\s*(?:".*)?|\s+BY\s+DATABASE\s+(?:PROCEDURE|FUNCTION)\b.*)$/i;
 
 const TEST_PREFIXES = [
   "test_should_",
@@ -106,9 +107,9 @@ function collectOutlineMethodAnchors(
 }
 
 function parseMethodHeaderFromLine(text: string): string | null {
-  const trimmed = text.trimStart();
+  const trimmed = text.trim();
   if (!trimmed || trimmed.startsWith("*") || trimmed.startsWith('"')) return null;
-  const match = METHOD_HEADER_RE.exec(text);
+  const match = METHOD_HEADER_RE.exec(trimmed);
   return match?.[1]?.trim() ?? null;
 }
 

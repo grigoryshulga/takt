@@ -9,8 +9,10 @@ import {
   filterUnitClasses,
   formatCleanRunBannerText,
   formatUnitDurationRu,
+  isUnitTestableObjectType,
   normalizeAbapUnitResult,
   summarizeUnitClass,
+  unitObjectRpcType,
 } from "../inspector/abapUnitModel";
 import {
   formatSapPrTestClassesToggleLabel,
@@ -258,6 +260,31 @@ describe("abapMethodAnchors", () => {
       "calc_discount",
     );
   });
+
+  it("extracts namespace methods and AMDP database procedure/function headers", () => {
+    const patch = [
+      "diff --git a/src/zcl_amdp.clas.abap b/src/zcl_amdp.clas.abap",
+      "index 1111111..2222222 100644",
+      "--- a/src/zcl_amdp.clas.abap",
+      "+++ b/src/zcl_amdp.clas.abap",
+      "@@ -1,6 +1,8 @@",
+      " CLASS /ns/cl_amdp IMPLEMENTATION.",
+      "   METHOD /ns/if_calc~run.",
+      "   ENDMETHOD.",
+      "   METHOD calc_totals BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT OPTIONS READ-ONLY USING ztab.",
+      "   ENDMETHOD.",
+      "   METHOD /ns/fn BY DATABASE FUNCTION FOR HDB LANGUAGE SQLSCRIPT.",
+      "   ENDMETHOD.",
+      " ENDCLASS.",
+      "",
+    ].join("\n");
+    const anchors = extractAbapMethodAnchors({ fileDiff: parseSampleFile(patch) });
+    expect(anchors.map((a) => ({ name: a.normalizedName, line: a.line }))).toEqual([
+      { name: "/ns/if_calc~run", line: 2 },
+      { name: "calc_totals", line: 4 },
+      { name: "/ns/fn", line: 6 },
+    ]);
+  });
 });
 
 describe("abapUnitModel and Zero Human Proxying events", () => {
@@ -296,6 +323,37 @@ describe("abapUnitModel and Zero Human Proxying events", () => {
     expect(createEvent.kind).toBe("custom");
     expect(createEvent.explicit).toBe(true);
     expect(createEvent.markdown).toContain("ZCL_PRICE_CALC");
+  });
+
+  it("matches takt-core NormalizeUnitTestType strictly and rejects non-testable types", () => {
+    expect(unitObjectRpcType("CLAS")).toBe("CLASS");
+    expect(unitObjectRpcType(" class ")).toBe("CLASS");
+    expect(unitObjectRpcType("PROG")).toBe("REPORT");
+    expect(unitObjectRpcType("PROGRAM")).toBe("REPORT");
+    expect(unitObjectRpcType("REPORT")).toBe("REPORT");
+    expect(unitObjectRpcType("FUGR")).toBe("FUNCTION_GROUP");
+    expect(unitObjectRpcType("FGRP")).toBe("FUNCTION_GROUP");
+    expect(unitObjectRpcType("FUNCTION_GROUP")).toBe("FUNCTION_GROUP");
+    expect(isUnitTestableObjectType("CLAS")).toBe(true);
+    expect(isUnitTestableObjectType("PROG")).toBe(true);
+    expect(isUnitTestableObjectType("FUGR")).toBe(true);
+
+    for (const unsupported of [
+      "INTF",
+      "DDLS",
+      "TABL",
+      "DTEL",
+      "DOMA",
+      "TTYP",
+      "STRU",
+      "ENHO",
+      "MSAG",
+      "INCL",
+      "",
+    ]) {
+      expect(unitObjectRpcType(unsupported)).toBeNull();
+      expect(isUnitTestableObjectType(unsupported)).toBe(false);
+    }
   });
 });
 
@@ -418,5 +476,72 @@ describe("UI hygiene and state rendering", () => {
     );
     expect(errHtml).toContain("Не удалось запустить ABAP Unit");
     expect(errHtml).toContain("Повторить запуск");
+
+    const diagnosticUnitResult: SapUnitRunResult = {
+      testsFound: true,
+      passed: false,
+      failureCount: 0,
+      summary: { total: 0, passed: 0, failed: 0, skipped: 0, durationMs: 0 },
+      testClasses: [],
+      warning: "Запуск ABAP Unit заблокирован настройками системы",
+      message: "Не выполнена ни одна проверка в локальных тест-классах",
+      details: ["CCAU не активен", "Обратитесь к администратору"],
+    };
+    const diagnosticHtml = renderMarkup(
+      <SapPrTestsTab
+        baseEnv="DEV"
+        loading={false}
+        objectName="ZCL_PRICE_CALC"
+        objectType="CLAS"
+        onFixRunWithAgent={() => {}}
+        onRunAll={() => {}}
+        showCleanRunBanner
+        unitResult={diagnosticUnitResult}
+      />,
+    );
+    expect(diagnosticHtml).toContain("Прогон ABAP Unit завершился с ошибкой");
+    expect(diagnosticHtml).toContain("Запуск ABAP Unit заблокирован настройками системы");
+    expect(diagnosticHtml).toContain("Не выполнена ни одна проверка в локальных тест-классах");
+    expect(diagnosticHtml).toContain("CCAU не активен");
+    expect(diagnosticHtml).toContain("Исправить с агентом");
+    expect(diagnosticHtml).toContain("Повторить запуск");
+    expect(diagnosticHtml).not.toContain("Замечаний ATC не найдено");
+
+    const codeNoCleanHtml = renderMarkup(
+      <SapPrCodeTab
+        atcResult={{
+          ...sampleAtcResult,
+          summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+          findings: [],
+        }}
+        patch={sampleClassPatch}
+        reviewThreads={[]}
+        showCleanRunBanner
+        unitResult={{
+          testsFound: true,
+          passed: true,
+          failureCount: 0,
+          summary: { total: 1, passed: 1, failed: 0, skipped: 0, durationMs: 5 },
+          testClasses: [],
+          warning: "Часть проверок пропущена",
+        }}
+      />,
+    );
+    expect(codeNoCleanHtml).not.toContain("Замечаний ATC не найдено");
+
+    const unsupportedHtml = renderMarkup(
+      <SapPrTestsTab
+        baseEnv="DEV"
+        loading={false}
+        objectName="ZI_SALES_ORDER"
+        objectType="DDLS"
+        onRunAll={() => {}}
+        unitResult={null}
+        unitSupported={false}
+      />,
+    );
+    expect(unsupportedHtml).toContain("ABAP Unit не поддерживается для DDLS");
+    expect(unsupportedHtml).toMatch(/data-slot="sap-pr-tests-run-all"[^>]*disabled=""/);
+    expect(unsupportedHtml).not.toContain("Замечаний ATC не найдено");
   });
 });

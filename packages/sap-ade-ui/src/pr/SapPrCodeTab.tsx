@@ -411,6 +411,9 @@ export function SapPrCodeTab({
     atcMap.summary.total === 0 &&
     normalizedUnit !== null &&
     normalizedUnit.testsFound &&
+    unitResult?.passed !== false &&
+    (unitResult?.failureCount ?? 0) === 0 &&
+    !normalizedUnit.warning &&
     normalizedUnit.summary.failed === 0 &&
     cleanPassedTests > 0;
 

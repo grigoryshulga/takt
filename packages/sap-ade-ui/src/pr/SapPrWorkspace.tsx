@@ -62,6 +62,7 @@ export interface SapPrWorkspaceProps {
 
 function primaryTargetFromPatch(
   patch: string,
+  fallbackType: string,
   fallbackName: string,
 ): { readonly objectType: string; readonly objectName: string } {
   const trimmed = patch.trim();
@@ -85,14 +86,21 @@ function primaryTargetFromPatch(
       // Fall through to metadata fallback when patch text is incomplete.
     }
   }
-  return { objectType: "CLAS", objectName: fallbackName };
+  return { objectType: fallbackType, objectName: fallbackName };
 }
 
 /**
  * Dedicated SAP PR Workspace (`ADR-D2-05`) combining interactive ATC diff annotations (`#130`)
  * and ABAP Unit results in a dedicated «Тесты» tab (`#133`) on a single flat T3Code surface.
  */
-export function SapPrWorkspace({
+export function SapPrWorkspace(props: SapPrWorkspaceProps) {
+  const host = useSapHost();
+  const scopeEnvId = props.environmentId ?? host.environment.environmentId ?? "";
+  const scopeKey = `${scopeEnvId}:${props.repository}#${props.prNumber}`;
+  return <SapPrWorkspaceBody key={scopeKey} {...props} />;
+}
+
+function SapPrWorkspaceBody({
   environmentId,
   repository,
   prNumber,
@@ -140,11 +148,13 @@ export function SapPrWorkspace({
   const unitSeqRef = useRef(0);
   const lastDiffRequestKeyRef = useRef<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight ATC and ABAP Unit RPC requests when the workspace unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight ATC and ABAP Unit RPC requests and invalidates seq refs on unmount or scope change
   useEffect(() => {
     return () => {
+      atcSeqRef.current += 1;
       atcAbortRef.current?.abort();
       atcAbortRef.current = null;
+      unitSeqRef.current += 1;
       unitAbortRef.current?.abort();
       unitAbortRef.current = null;
     };
@@ -170,9 +180,12 @@ export function SapPrWorkspace({
 
   const targetObject = useMemo(() => {
     const firstCommitObj = pr?.commits.flatMap((commit) => commit.touchedObjects ?? [])[0];
+    const fallbackType = firstCommitObj?.objectType || "CLAS";
     const fallbackName = firstCommitObj?.objectName || `PR_${prNumber}`;
-    return primaryTargetFromPatch(patch, fallbackName);
+    return primaryTargetFromPatch(patch, fallbackType, fallbackName);
   }, [patch, pr?.commits, prNumber]);
+  const unitRpcType = unitObjectRpcType(targetObject.objectType);
+  const unitTestable = unitRpcType !== null;
 
   const effectiveAtcLoading = atcLoadingOverride ?? atcLoading;
   const effectiveAtcError = atcErrorDismissed
@@ -250,7 +263,7 @@ export function SapPrWorkspace({
   ]);
 
   const runUnit = useCallback(async () => {
-    if (!resolvedEnvId || !resolvedWorkspaceId) return;
+    if (!resolvedEnvId || !resolvedWorkspaceId || !unitRpcType) return;
     const connection = host.environment.readConnection(resolvedEnvId);
     if (!connection) {
       setUnitErrorDismissed(false);
@@ -272,7 +285,7 @@ export function SapPrWorkspace({
         "sap.unit.run",
         {
           workspaceId: resolvedWorkspaceId,
-          type: unitObjectRpcType(targetObject.objectType),
+          type: unitRpcType,
           name: targetObject.objectName,
           runMode: "A",
         },
@@ -307,8 +320,8 @@ export function SapPrWorkspace({
     resolvedEnvId,
     resolvedWorkspaceId,
     targetObject.objectName,
-    targetObject.objectType,
     threadId,
+    unitRpcType,
   ]);
 
   const { refreshDiff } = data;
@@ -343,7 +356,7 @@ export function SapPrWorkspace({
       if (cancelled || autoRunKeyRef.current === autoRunKey) return;
       autoRunKeyRef.current = autoRunKey;
       if (initialAtcResult === undefined) void runAtc();
-      if (initialUnitResult === undefined) void runUnit();
+      if (initialUnitResult === undefined && unitTestable) void runUnit();
     });
     return () => {
       cancelled = true;
@@ -363,6 +376,7 @@ export function SapPrWorkspace({
     runAtc,
     runUnit,
     targetObject.objectName,
+    unitTestable,
   ]);
 
   const normalizedUnit = useMemo(
@@ -438,6 +452,30 @@ export function SapPrWorkspace({
     );
   }, [baseEnv, host.agent, targetObject]);
 
+  const handleFixRunWithAgent = useCallback(async () => {
+    if (!host.agent.dispatchAction || !normalizedUnit) return;
+    const diagnosticMessage =
+      normalizedUnit.message && normalizedUnit.message !== normalizedUnit.warning
+        ? normalizedUnit.message
+        : null;
+    const lines = [
+      `Прогон ABAP Unit для ${targetObject.objectType} ${targetObject.objectName} завершился с ошибкой.`,
+      ...(normalizedUnit.warning ? [`Предупреждение: ${normalizedUnit.warning}`] : []),
+      ...(diagnosticMessage ? [`Сообщение: ${diagnosticMessage}`] : []),
+      ...(normalizedUnit.details.length > 0
+        ? ["Подробности:", ...normalizedUnit.details.map((item) => `- ${item}`)]
+        : []),
+      "Проверь причину, исправь проблему и повтори прогон ABAP Unit.",
+    ];
+    await host.agent.dispatchAction({
+      kind: "custom",
+      explicit: true,
+      title: "Исправить ошибку прогона ABAP Unit",
+      ...(baseEnv ? { environment: baseEnv } : {}),
+      markdown: lines.join("\n"),
+    });
+  }, [baseEnv, host.agent, normalizedUnit, targetObject]);
+
   const handleSelectUnitMethodFromDiff = useCallback(
     (badge: MethodUnitBadgeSummary) => {
       setFocusedMethodName(badge.methodName);
@@ -465,7 +503,11 @@ export function SapPrWorkspace({
   const passedTests = normalizedUnit?.summary.passed ?? 0;
   const totalTests = normalizedUnit?.summary.total ?? 0;
   const failedTests = normalizedUnit?.summary.failed ?? 0;
+  const unitExplicitlyFailed = unitResult?.passed === false || (unitResult?.failureCount ?? 0) > 0;
+  const failedBadgeCount =
+    failedTests > 0 ? failedTests : unitExplicitlyFailed ? (unitResult?.failureCount ?? 0) : 0;
   const showCleanRunBanner =
+    unitTestable &&
     !cleanBannerDismissed &&
     !effectiveAtcLoading &&
     !effectiveAtcError &&
@@ -475,6 +517,8 @@ export function SapPrWorkspace({
     (atcResult.summary?.total ?? atcResult.findings.length) === 0 &&
     normalizedUnit !== null &&
     normalizedUnit.testsFound &&
+    !unitExplicitlyFailed &&
+    !normalizedUnit.warning &&
     failedTests === 0 &&
     passedTests > 0;
 
@@ -566,12 +610,12 @@ export function SapPrWorkspace({
             {totalTests > 0 ? `Тесты ${passedTests}/${totalTests}` : "Тесты"}
           </span>
           <span className="@[440px]:hidden">Тесты</span>
-          {failedTests > 0 ? (
+          {failedBadgeCount > 0 || unitExplicitlyFailed ? (
             <span
               className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-error-surface px-1 font-mono font-semibold text-3xs text-error-foreground leading-none"
               data-slot="sap-pr-tab-tests-failed-badge"
             >
-              {`×${failedTests}`}
+              {failedBadgeCount > 0 ? `×${failedBadgeCount}` : "×"}
             </span>
           ) : null}
         </button>
@@ -694,6 +738,7 @@ export function SapPrWorkspace({
             onCreateTestsWithAgent={handleCreateTestsWithAgent}
             onDismissCleanRunBanner={() => setCleanBannerDismissed(true)}
             onDismissError={() => setUnitErrorDismissed(true)}
+            onFixRunWithAgent={handleFixRunWithAgent}
             onFixWithAgent={handleFixUnitWithAgent}
             onOpenSourceLine={handleOpenSourceLineFromTests}
             onRerunTest={() => runUnit()}
@@ -702,6 +747,7 @@ export function SapPrWorkspace({
             showCleanRunBanner={showCleanRunBanner}
             targetMethodByTestKey={targetMethodByTestKey}
             unitResult={unitResult}
+            unitSupported={unitTestable}
           />
         </div>
       ) : null}

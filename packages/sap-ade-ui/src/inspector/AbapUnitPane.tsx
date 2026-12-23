@@ -135,16 +135,22 @@ async function runUnit(
     },
   };
   const runMode = mode === "S" || mode === "D" || mode === "C" ? mode : "A";
+  const rpcType = unitObjectRpcType(objectType);
+  if (!rpcType) {
+    throw new Error(
+      `ABAP Unit не поддерживается для ${objectType.trim().toUpperCase() || objectType}.`,
+    );
+  }
   if (viewId) {
     return client.request(
       "sap.view.unitRun",
-      { viewId, type: unitObjectRpcType(objectType), name: objectName, runMode },
+      { viewId, type: rpcType, name: objectName, runMode },
       requestOptions,
     );
   }
   return client.request(
     "sap.unit.run",
-    { workspaceId, type: unitObjectRpcType(objectType), name: objectName, runMode },
+    { workspaceId, type: rpcType, name: objectName, runMode },
     requestOptions,
   );
 }

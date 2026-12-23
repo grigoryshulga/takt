@@ -452,11 +452,22 @@ export function buildCreateUnitTestsActionEvent(input: {
   };
 }
 
-export function unitObjectRpcType(objectType: string): string {
-  const upper = objectType.toUpperCase();
-  if (upper === "CLAS" || upper === "CLASS" || upper === "INTF") return "CLASS";
-  if (upper === "PROG") return "REPORT";
-  return upper;
+export type SapUnitRpcObjectType = "CLASS" | "REPORT" | "FUNCTION_GROUP";
+
+/**
+ * Mirrors takt-core `NormalizeUnitTestType` (`object_types.go`).
+ * Returns `null` for object types that do not support ABAP Unit execution.
+ */
+export function unitObjectRpcType(objectType: string): SapUnitRpcObjectType | null {
+  const upper = objectType.trim().toUpperCase();
+  if (upper === "CLAS" || upper === "CLASS") return "CLASS";
+  if (upper === "PROG" || upper === "PROGRAM" || upper === "REPORT") return "REPORT";
+  if (upper === "FUGR" || upper === "FGRP" || upper === "FUNCTION_GROUP") return "FUNCTION_GROUP";
+  return null;
+}
+
+export function isUnitTestableObjectType(objectType: string): boolean {
+  return unitObjectRpcType(objectType) !== null;
 }
 
 export function formatCleanRunBannerText(passedTests: number): string {

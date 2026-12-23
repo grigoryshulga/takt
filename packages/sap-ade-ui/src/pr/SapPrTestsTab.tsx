@@ -43,6 +43,7 @@ export interface SapPrTestsTabProps {
   readonly baseEnv: string;
   readonly unitResult: SapUnitRunResult | null;
   readonly loading: boolean;
+  readonly unitSupported?: boolean | undefined;
   readonly progress?: SapPrUnitRunProgress | null | undefined;
   readonly error?: string | null | undefined;
   readonly onDismissError?: (() => void) | undefined;
@@ -55,6 +56,7 @@ export interface SapPrTestsTabProps {
   readonly onFixWithAgent?:
     | ((method: NormalizedAbapUnitMethod) => Promise<void> | void)
     | undefined;
+  readonly onFixRunWithAgent?: (() => Promise<void> | void) | undefined;
   readonly onCreateTestsWithAgent?: (() => Promise<void> | void) | undefined;
   readonly onOpenSourceLine?:
     | ((target: {
@@ -94,6 +96,7 @@ export function SapPrTestsTab({
   baseEnv,
   unitResult,
   loading,
+  unitSupported = true,
   progress,
   error,
   onDismissError,
@@ -104,6 +107,7 @@ export function SapPrTestsTab({
   onRunAll,
   onRerunTest,
   onFixWithAgent,
+  onFixRunWithAgent,
   onCreateTestsWithAgent,
   onOpenSourceLine,
   className,
@@ -119,11 +123,34 @@ export function SapPrTestsTab({
     { resetDelayMs: 1800 },
   );
 
+  const fixRunAction = useAsyncAction(
+    async () => {
+      if (!onFixRunWithAgent) return;
+      await onFixRunWithAgent();
+    },
+    { resetDelayMs: 1800 },
+  );
+
   const normalized = normalizeAbapUnitResult(unitResult, { objectType, objectName });
   const visibleClasses = filterUnitClasses(normalized.testClasses, filter);
   const totalCount = normalized.summary.total;
   const failedCount = normalized.summary.failed;
   const passedCount = normalized.summary.passed;
+  const explicitFailure = unitResult?.passed === false || (unitResult?.failureCount ?? 0) > 0;
+  const diagnosticMessage =
+    normalized.message && normalized.message !== normalized.warning ? normalized.message : null;
+  const hasDiagnosticInfo = Boolean(
+    normalized.warning || diagnosticMessage || normalized.details.length > 0,
+  );
+  const showDiagnosticBlock =
+    unitSupported &&
+    !loading &&
+    !error &&
+    unitResult !== null &&
+    (hasDiagnosticInfo ||
+      (explicitFailure &&
+        (normalized.testClasses.length === 0 || normalized.failedMethods.length === 0)));
+  const canonicalTypeLabel = objectType.trim().toUpperCase() || "OBJECT";
 
   const progressTotal = progress && progress.total > 0 ? progress.total : Math.max(totalCount, 1);
   const progressCompleted = progress ? Math.min(progressTotal, Math.max(0, progress.completed)) : 0;
@@ -219,7 +246,7 @@ export function SapPrTestsTab({
 
           <SapButton
             data-slot="sap-pr-tests-run-all"
-            disabled={loading}
+            disabled={loading || !unitSupported}
             onClick={() => void onRunAll()}
             pending={loading}
             pendingLabel={runningLabel}
@@ -269,7 +296,14 @@ export function SapPrTestsTab({
           </div>
         ) : null}
 
-        {showCleanRunBanner && !loading && !error && failedCount === 0 && passedCount > 0 ? (
+        {showCleanRunBanner &&
+        unitSupported &&
+        !loading &&
+        !error &&
+        !explicitFailure &&
+        !normalized.warning &&
+        failedCount === 0 &&
+        passedCount > 0 ? (
           <div className="px-3 pt-2.5">
             <SapAlert
               autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
@@ -283,7 +317,90 @@ export function SapPrTestsTab({
           </div>
         ) : null}
 
-        {!loading && !error && unitResult && !normalized.testsFound ? (
+        {showDiagnosticBlock ? (
+          <div className="px-3 pt-2.5" data-slot="sap-pr-tests-diagnostic">
+            <SapAlert
+              action={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <SapButton
+                    data-slot="sap-pr-tests-diagnostic-retry"
+                    onClick={() => void onRunAll()}
+                    size="xs"
+                    variant="outline"
+                  >
+                    <RefreshCwIcon aria-hidden className="size-3" />
+                    <span>Повторить запуск</span>
+                  </SapButton>
+                  {explicitFailure && onFixRunWithAgent ? (
+                    <SapButton
+                      actionStatus={fixRunAction.status}
+                      data-slot="sap-pr-tests-diagnostic-fix"
+                      onClick={() => void fixRunAction.run()}
+                      pending={fixRunAction.pending}
+                      pendingLabel="Отправка…"
+                      size="xs"
+                      successLabel="Отправлено"
+                      variant="outline"
+                    >
+                      <SparklesIcon aria-hidden className="size-3" />
+                      <span>Исправить с агентом</span>
+                    </SapButton>
+                  ) : null}
+                </div>
+              }
+              size="compact"
+              title={
+                explicitFailure
+                  ? "Прогон ABAP Unit завершился с ошибкой"
+                  : "Предупреждение ABAP Unit"
+              }
+              tone={explicitFailure ? "danger" : "warning"}
+            >
+              <div className="flex min-w-0 flex-col gap-1">
+                {normalized.warning ? (
+                  <p className="min-w-0 break-words">{normalized.warning}</p>
+                ) : null}
+                {diagnosticMessage ? (
+                  <p className="min-w-0 break-words">{diagnosticMessage}</p>
+                ) : null}
+                {!normalized.warning && !diagnosticMessage && normalized.details.length === 0 ? (
+                  <p className="min-w-0 break-words">
+                    SAP вернул неуспешный статус прогона без списка выполненных тест-методов.
+                  </p>
+                ) : null}
+                {normalized.details.length > 0 ? (
+                  <ul
+                    className="mt-1 flex min-w-0 flex-col gap-0.5 font-mono text-2xs"
+                    data-slot="sap-pr-tests-diagnostic-details"
+                  >
+                    {(() => {
+                      const seen = new Map<string, number>();
+                      return normalized.details.map((line) => {
+                        const occurrence = (seen.get(line) ?? 0) + 1;
+                        seen.set(line, occurrence);
+                        return (
+                          <li className="min-w-0 break-words" key={`${line}::${occurrence}`}>
+                            {line}
+                          </li>
+                        );
+                      });
+                    })()}
+                  </ul>
+                ) : null}
+              </div>
+            </SapAlert>
+          </div>
+        ) : null}
+
+        {!unitSupported && !loading && !error && !unitResult ? (
+          <SapEmptyState
+            description="Выберите класс, программу или группу функций для запуска тестов."
+            icon={FlaskConicalIcon}
+            title={`ABAP Unit не поддерживается для ${canonicalTypeLabel}`}
+          />
+        ) : null}
+
+        {unitSupported && !loading && !error && unitResult && !normalized.testsFound ? (
           <SapEmptyState
             action={
               onCreateTestsWithAgent ? (
@@ -308,7 +425,7 @@ export function SapPrTestsTab({
           />
         ) : null}
 
-        {!loading && !error && !unitResult ? (
+        {unitSupported && !loading && !error && !unitResult ? (
           <SapEmptyState
             action={
               <SapButton onClick={() => void onRunAll()} size="xs" variant="outline">

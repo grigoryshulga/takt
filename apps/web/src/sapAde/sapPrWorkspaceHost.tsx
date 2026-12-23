@@ -66,6 +66,7 @@ export function SapPrWorkspaceHost({
           autoRunChecks
           environmentId={environmentId}
           initialTab={mapInitialTab(initialTab)}
+          key={`${environmentId}:${resolvedReference.repository}#${resolvedReference.number}`}
           onBack={onBack}
           onTabChange={(tab) => {
             if (tab === "summary" || tab === "code" || tab === "commits") {
