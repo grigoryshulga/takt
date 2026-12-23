@@ -181,10 +181,14 @@ export interface SapHostDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly title: ReactNode;
+  readonly headerBadge?: ReactNode | undefined;
   readonly description?: ReactNode | undefined;
   readonly footer?: ReactNode | undefined;
   readonly className?: string | undefined;
+  readonly bodyClassName?: string | undefined;
+  readonly flushBody?: boolean | undefined;
   readonly closeDisabled?: boolean | undefined;
+  readonly "data-slot"?: string | undefined;
   readonly children: ReactNode;
 }
 
@@ -198,6 +202,7 @@ export interface SapHostConfirmDialogProps {
   readonly tone?: "primary" | "danger" | undefined;
   readonly busy?: boolean | undefined;
   readonly className?: string | undefined;
+  readonly "data-slot"?: string | undefined;
   readonly onConfirm: () => void;
 }
 
@@ -224,8 +229,23 @@ export interface SapHostDropdownMenuProps {
 export interface SapHostToggleGroupItem {
   readonly value: string;
   readonly label: ReactNode;
+  readonly tooltip?: ReactNode | undefined;
   readonly disabled?: boolean | undefined;
   readonly "aria-label"?: string | undefined;
+  readonly "data-testid"?: string | undefined;
+}
+
+export type SapHostTabsItem = SapHostToggleGroupItem;
+
+export interface SapHostTabsProps {
+  readonly value: string;
+  readonly onValueChange: (value: string) => void;
+  readonly items: readonly SapHostTabsItem[];
+  readonly size?: "default" | "sm" | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly "aria-label"?: string | undefined;
+  readonly "data-slot"?: string | undefined;
   readonly "data-testid"?: string | undefined;
 }
 
@@ -253,6 +273,7 @@ export interface SapHostControls {
   readonly Select: ComponentType<SapHostSelectProps>;
   readonly Tooltip: ComponentType<SapHostTooltipProps>;
   readonly DropdownMenu: ComponentType<SapHostDropdownMenuProps>;
+  readonly Tabs: ComponentType<SapHostTabsProps>;
   readonly ToggleGroup: ComponentType<SapHostToggleGroupProps>;
   readonly Dialog: ComponentType<SapHostDialogProps>;
   readonly ConfirmDialog: ComponentType<SapHostConfirmDialogProps>;

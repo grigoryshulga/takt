@@ -156,6 +156,8 @@ export {
   type SapHostSelectOption,
   type SapHostSelectProps,
   type SapHostSwitchProps,
+  type SapHostTabsItem,
+  type SapHostTabsProps,
   type SapHostTextareaProps,
   type SapHostToast,
   type SapHostToastAction,

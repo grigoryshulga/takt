@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
+import { Tabs } from "@base-ui/react/tabs";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -28,6 +29,7 @@ import {
   type SapHostNavigation,
   type SapHostSelectProps,
   type SapHostSwitchProps,
+  type SapHostTabsProps,
   type SapHostTextareaProps,
   type SapHostToast,
   type SapHostToggleGroupProps,
@@ -73,6 +75,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
@@ -309,6 +312,70 @@ function T3DropdownMenu({
   );
 }
 
+function T3Tabs({
+  value,
+  onValueChange,
+  items,
+  size = "default",
+  disabled = false,
+  className,
+  "aria-label": ariaLabel,
+  "data-slot": dataSlot = "tabs",
+  "data-testid": dataTestId,
+}: SapHostTabsProps) {
+  return (
+    <Tabs.Root
+      className="contents"
+      onValueChange={(next) => {
+        if (typeof next === "string") {
+          onValueChange(next);
+        }
+      }}
+      value={value}
+    >
+      <Tabs.List
+        activateOnFocus
+        aria-label={ariaLabel}
+        className={cn(
+          "flex w-fit max-w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-input/40 p-0.5 [scrollbar-width:none] *:focus-visible:z-10",
+          className,
+        )}
+        data-size={size}
+        data-slot={dataSlot}
+        data-testid={dataTestId}
+      >
+        {items.map((item) => {
+          const selected = item.value === value;
+          const tab = (
+            <Tabs.Tab
+              aria-label={item["aria-label"]}
+              data-testid={item["data-testid"]}
+              disabled={disabled || item.disabled}
+              key={item.value}
+              render={
+                <Button
+                  size={size === "sm" ? "xs" : "compact"}
+                  variant={selected ? "outline" : "ghost-muted"}
+                />
+              }
+              value={item.value}
+            >
+              {item.label}
+            </Tabs.Tab>
+          );
+          return item.tooltip ? (
+            <T3Tooltip key={item.value} label={item.tooltip}>
+              {tab}
+            </T3Tooltip>
+          ) : (
+            tab
+          );
+        })}
+      </Tabs.List>
+    </Tabs.Root>
+  );
+}
+
 function T3ToggleGroup({
   value,
   onValueChange,
@@ -340,17 +407,26 @@ function T3ToggleGroup({
       value={[value]}
       variant={variant}
     >
-      {items.map((item) => (
-        <ToggleGroupItem
-          aria-label={item["aria-label"]}
-          data-testid={item["data-testid"]}
-          disabled={item.disabled}
-          key={item.value}
-          value={item.value}
-        >
-          {item.label}
-        </ToggleGroupItem>
-      ))}
+      {items.map((item) => {
+        const button = (
+          <ToggleGroupItem
+            aria-label={item["aria-label"]}
+            data-testid={item["data-testid"]}
+            disabled={item.disabled}
+            key={item.value}
+            value={item.value}
+          >
+            {item.label}
+          </ToggleGroupItem>
+        );
+        return item.tooltip ? (
+          <T3Tooltip key={item.value} label={item.tooltip}>
+            {button}
+          </T3Tooltip>
+        ) : (
+          button
+        );
+      })}
     </ToggleGroup>
   );
 }
@@ -369,28 +445,68 @@ function T3Dialog({
   open,
   onOpenChange,
   title,
+  headerBadge,
   description,
   footer,
   className,
+  bodyClassName,
+  flushBody = false,
   closeDisabled = false,
+  "data-slot": dataSlot,
   children,
 }: SapHostDialogProps) {
+  const inner = (
+    <>
+      <DialogHeader className={closeDisabled ? undefined : "me-8"}>
+        {headerBadge !== undefined ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="min-w-0">
+              <DialogTitle>
+                <span className="block truncate">{title}</span>
+              </DialogTitle>
+            </div>
+            <span className="shrink-0">{headerBadge}</span>
+          </div>
+        ) : (
+          <DialogTitle>
+            <span className="block truncate">{title}</span>
+          </DialogTitle>
+        )}
+        {description !== undefined ? <DialogDescription>{description}</DialogDescription> : null}
+      </DialogHeader>
+      {flushBody ? (
+        <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", bodyClassName)}>
+          {children}
+        </div>
+      ) : (
+        <DialogPanel>
+          {bodyClassName ? <div className={bodyClassName}>{children}</div> : children}
+        </DialogPanel>
+      )}
+      {footer !== undefined ? <DialogFooter>{footer}</DialogFooter> : null}
+    </>
+  );
+
   return (
     <Dialog
       disablePointerDismissal={closeDisabled}
-      onOpenChange={(next) => {
-        if (!next && closeDisabled) return;
+      onOpenChange={(next, eventDetails) => {
+        if (!next && closeDisabled) {
+          eventDetails.cancel();
+          return;
+        }
         onOpenChange(next);
       }}
       open={open}
     >
       <DialogPopup className={className} showCloseButton={!closeDisabled}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description !== undefined ? <DialogDescription>{description}</DialogDescription> : null}
-        </DialogHeader>
-        <DialogPanel>{children}</DialogPanel>
-        {footer !== undefined ? <DialogFooter>{footer}</DialogFooter> : null}
+        {dataSlot ? (
+          <div className="flex min-h-0 flex-1 flex-col" data-slot={dataSlot}>
+            {inner}
+          </div>
+        ) : (
+          inner
+        )}
       </DialogPopup>
     </Dialog>
   );
@@ -406,33 +522,51 @@ function T3ConfirmDialog({
   tone = "primary",
   busy = false,
   className,
+  "data-slot": dataSlot,
   onConfirm,
 }: SapHostConfirmDialogProps) {
+  const inner = (
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription>{description}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogClose render={<Button disabled={busy} variant="outline" />}>
+          {cancelLabel}
+        </AlertDialogClose>
+        <Button
+          aria-busy={busy || undefined}
+          disabled={busy}
+          onClick={onConfirm}
+          variant={tone === "danger" ? "destructive" : "default"}
+        >
+          {busy ? <Spinner aria-hidden size="xs" /> : null}
+          {confirmLabel}
+        </Button>
+      </AlertDialogFooter>
+    </>
+  );
+
   return (
     <AlertDialog
-      onOpenChange={(next) => {
-        if (!next && busy) return;
+      onOpenChange={(next, eventDetails) => {
+        if (!next && busy) {
+          eventDetails.cancel();
+          return;
+        }
         onOpenChange(next);
       }}
       open={open}
     >
       <AlertDialogPopup className={className}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button disabled={busy} variant="outline" />}>
-            {cancelLabel}
-          </AlertDialogClose>
-          <Button
-            disabled={busy}
-            onClick={onConfirm}
-            variant={tone === "danger" ? "destructive" : "default"}
-          >
-            {confirmLabel}
-          </Button>
-        </AlertDialogFooter>
+        {dataSlot ? (
+          <div className="flex min-h-0 flex-1 flex-col" data-slot={dataSlot}>
+            {inner}
+          </div>
+        ) : (
+          inner
+        )}
       </AlertDialogPopup>
     </AlertDialog>
   );
@@ -448,6 +582,7 @@ export const T3_SAP_HOST_CONTROLS: SapHostControls = {
   Select: T3Select,
   Tooltip: T3Tooltip,
   DropdownMenu: T3DropdownMenu,
+  Tabs: T3Tabs,
   ToggleGroup: T3ToggleGroup,
   Dialog: T3Dialog,
   ConfirmDialog: T3ConfirmDialog,

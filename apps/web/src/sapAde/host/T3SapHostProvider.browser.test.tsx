@@ -9,6 +9,7 @@ import {
   SapInput,
   SapSearchInput,
   SapSelect,
+  SapTabs,
   SapTargetBadge,
   TestSapHostProvider,
   createTestSapHost,
@@ -1077,6 +1078,329 @@ describe("SapInput, SapSelect, SapCheckbox via T3SapHostProvider", () => {
         document.documentElement.dataset.themeId = prevTheme;
       }
       document.documentElement.classList.toggle("dark", prevDark);
+    }
+  });
+
+  it("blocks Cancel, Confirm, Escape, and backdrop dismissal in T3ConfirmDialog while busy=true", async () => {
+    const onOpenChange = vi.fn();
+    const onConfirm = vi.fn();
+
+    function BusyConfirmProbe({ busy }: { readonly busy: boolean }) {
+      const { controls } = useSapHost();
+      return (
+        <controls.ConfirmDialog
+          busy={busy}
+          cancelLabel="Отмена"
+          confirmLabel="Удалить профиль"
+          data-slot="sap-confirm-dialog"
+          description="Профиль будет удалён без возможности отмены."
+          onConfirm={onConfirm}
+          onOpenChange={onOpenChange}
+          open
+          title="Удалить профиль SAP?"
+          tone="danger"
+        />
+      );
+    }
+
+    await using screen = await render(
+      <T3SapHostProvider>
+        <BusyConfirmProbe busy />
+      </T3SapHostProvider>,
+    );
+
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog).toBeVisible();
+    expect(document.querySelector('[data-slot="sap-confirm-dialog"]')).not.toBeNull();
+
+    const cancelButton = page.getByRole("button", { name: "Отмена" });
+    const confirmButton = page.getByRole("button", { name: "Удалить профиль" });
+    await expect.element(cancelButton).toBeDisabled();
+    await expect.element(confirmButton).toBeDisabled();
+    await expect.element(confirmButton).toHaveAttribute("aria-busy", "true");
+
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    const backdrop = document.querySelector<HTMLElement>('[data-slot="alert-dialog-backdrop"]');
+    expect(backdrop).not.toBeNull();
+    backdrop!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    backdrop!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(onConfirm).not.toHaveBeenCalled();
+    await expect.element(dialog).toBeVisible();
+
+    await screen.rerender(
+      <T3SapHostProvider>
+        <BusyConfirmProbe busy={false} />
+      </T3SapHostProvider>,
+    );
+    await expect.element(cancelButton).toBeEnabled();
+    await expect.element(confirmButton).toBeEnabled();
+    await expect.element(confirmButton).not.toHaveAttribute("aria-busy");
+
+    await userEvent.click(confirmButton);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("delegates T3Dialog focus trap, Escape, headerBadge naming, maxWidth, and flushBody to upstream Dialog", async () => {
+    const onOpenChange = vi.fn();
+
+    function ModalProbe(props: { readonly open: boolean; readonly flushBody?: boolean }) {
+      const { controls } = useSapHost();
+      return (
+        <div>
+          <button data-testid="outside-trigger" type="button">
+            Открыть
+          </button>
+          <controls.Dialog
+            className="max-h-full sm:max-h-[85dvh] sm:max-w-[60rem]"
+            data-slot="sap-modal"
+            description="Подзаголовок сверки"
+            flushBody={props.flushBody}
+            footer={<button type="button">Готово</button>}
+            headerBadge={<span>DEV</span>}
+            onOpenChange={onOpenChange}
+            open={props.open}
+            title="Сверка с SAP"
+          >
+            <input aria-label="Комментарий" data-testid="modal-input" type="text" />
+          </controls.Dialog>
+        </div>
+      );
+    }
+
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <T3SapHostProvider>
+        <ModalProbe open />
+      </T3SapHostProvider>,
+    );
+
+    const dialog = page.getByRole("dialog", { name: "Сверка с SAP" });
+    await expect.element(dialog).toBeVisible();
+    const popup = document.querySelector<HTMLElement>('[data-slot="dialog-popup"]');
+    expect(popup).not.toBeNull();
+    expect(popup!.querySelector('[data-slot="sap-modal"]')).not.toBeNull();
+    expect(popup!.getBoundingClientRect().width).toBeGreaterThan(512);
+
+    const input = page.getByTestId("modal-input");
+    await userEvent.click(input);
+    for (let i = 0; i < 6; i += 1) {
+      await userEvent.tab();
+      await vi.waitFor(() => {
+        const active = document.activeElement;
+        expect(
+          popup!.contains(active),
+          `Tab #${i + 1} escaped dialog popup to: ${active?.tagName} (${active?.getAttribute("data-slot") ?? active?.getAttribute("data-base-ui-focus-guard") ?? active?.textContent?.slice(0, 30) ?? "none"})`,
+        ).toBe(true);
+      });
+    }
+
+    await screen.rerender(
+      <T3SapHostProvider>
+        <ModalProbe flushBody open />
+      </T3SapHostProvider>,
+    );
+    expect(document.querySelector('[data-slot="dialog-panel"]')).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("delegates SapTabs tabs/toggle roles, keyboard skipping, and non-deselecting toggle clicks", async () => {
+    const onTabChange = vi.fn();
+    const onToggleChange = vi.fn();
+
+    function TabsProbe() {
+      const [tab, setTab] = useState("overview");
+      const [mode, setMode] = useState("all");
+      return (
+        <div className="flex flex-col gap-3 p-4">
+          <SapTabs
+            ariaLabel="Разделы"
+            dataSlot="probe-tabs"
+            items={[
+              { id: "overview", label: "Обзор", badge: 2 },
+              { id: "locked", label: "Закрыто", disabled: true },
+              { id: "code", label: "Код" },
+            ]}
+            onValueChange={(next) => {
+              setTab(next);
+              onTabChange(next);
+            }}
+            size="sm"
+            value={tab}
+          />
+          <SapTabs
+            ariaLabel="Фильтр"
+            dataSlot="probe-toggle"
+            items={[
+              { id: "all", label: "Все" },
+              { id: "mine", label: "Мои", ariaLabel: "Мои (DEV)", tooltip: "Только мои записи" },
+            ]}
+            onValueChange={(next) => {
+              setMode(next);
+              onToggleChange(next);
+            }}
+            selectionMode="toggle"
+            size="sm"
+            value={mode}
+          />
+        </div>
+      );
+    }
+
+    await using screen = await render(
+      <T3SapHostProvider>
+        <TabsProbe />
+      </T3SapHostProvider>,
+    );
+
+    const tablist = screen.container.querySelector<HTMLElement>('[data-slot="probe-tabs"]')!;
+    expect(tablist.getAttribute("role")).toBe("tablist");
+    const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(tabs[0]!.hasAttribute("aria-pressed")).toBe(false);
+    expect(tabs[1]!.getAttribute("aria-disabled")).toBe("true");
+
+    tabs[0]!.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("false");
+    expect(onTabChange).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{ArrowRight}");
+    await expect
+      .element(screen.getByRole("tab", { name: "Код" }))
+      .toHaveAttribute("aria-selected", "true");
+    expect(onTabChange).toHaveBeenCalledWith("code");
+
+    const toggleGroup = screen.container.querySelector<HTMLElement>('[data-slot="probe-toggle"]')!;
+    expect(toggleGroup.getAttribute("role")).toBe("group");
+    const allBtn = toggleGroup.querySelector<HTMLButtonElement>("button:first-child")!;
+    expect(allBtn.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(allBtn);
+    expect(allBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(onToggleChange).not.toHaveBeenCalled();
+
+    const mineBtn = screen.getByRole("button", { name: "Мои (DEV)" });
+    await userEvent.hover(mineBtn);
+    await expect.element(page.getByText("Только мои записи")).toBeVisible();
+  });
+
+  it("renders SapTabs, T3Dialog, and T3ConfirmDialog cleanly across 4 themes at narrow and desktop widths", async () => {
+    const themes = [
+      { themeId: "takt-classic", dark: false },
+      { themeId: "takt-classic", dark: true },
+      { themeId: undefined, dark: false },
+      { themeId: undefined, dark: true },
+    ] as const;
+
+    function ThemeMatrixProbe({ width }: { readonly width: 360 | 420 | 1280 }) {
+      const { controls } = useSapHost();
+      return (
+        <div className="bg-background p-3 text-foreground" style={{ width }}>
+          <SapTabs
+            ariaLabel="Режимы"
+            dataSlot="theme-tabs"
+            items={[
+              { id: "objects", label: "Объекты" },
+              { id: "transports", label: "Транспорты", badge: 4 },
+            ]}
+            onValueChange={() => {}}
+            size="sm"
+            value="objects"
+          />
+          <controls.Dialog
+            className="max-h-full sm:max-h-[85dvh] sm:max-w-[60rem]"
+            data-slot="sap-modal"
+            description="Проверка темы и геометрии"
+            footer={<span>Подвал</span>}
+            headerBadge={<span>DEV</span>}
+            onOpenChange={() => {}}
+            open={width !== 420}
+            title="Очень длинный заголовок модального окна публикации SAP"
+          >
+            <p>Содержимое окна</p>
+          </controls.Dialog>
+          <controls.ConfirmDialog
+            confirmLabel="Удалить"
+            data-slot="sap-confirm-dialog"
+            description="Подтвердите действие."
+            onConfirm={() => {}}
+            onOpenChange={() => {}}
+            open={width === 420}
+            title="Подтверждение"
+            tone="danger"
+          />
+        </div>
+      );
+    }
+
+    const assertSurface = (root: HTMLElement, label: string) => {
+      expect(root.scrollWidth, `${label} horizontal overflow`).toBeLessThanOrEqual(
+        root.clientWidth + 1,
+      );
+      for (const el of root.querySelectorAll<HTMLElement>("*")) {
+        expect(
+          Number.parseFloat(getComputedStyle(el).borderLeftWidth),
+          `${label} thick left border`,
+        ).toBeLessThanOrEqual(1);
+      }
+    };
+
+    try {
+      for (const theme of themes) {
+        if (theme.themeId) {
+          document.documentElement.dataset.themeId = theme.themeId;
+        } else {
+          delete document.documentElement.dataset.themeId;
+        }
+        document.documentElement.classList.toggle("dark", theme.dark);
+
+        for (const width of [360, 420, 1280] as const) {
+          await page.viewport(width, 844);
+          await using screen = await render(
+            <T3SapHostProvider>
+              <ThemeMatrixProbe width={width} />
+            </T3SapHostProvider>,
+          );
+
+          const tabs = screen.container.querySelector<HTMLElement>('[data-slot="theme-tabs"]')!;
+          assertSurface(
+            tabs,
+            `${theme.themeId ?? "default"}-${theme.dark ? "dark" : "light"}-${width}-tabs`,
+          );
+
+          const activeTab = tabs.querySelector<HTMLElement>('[aria-selected="true"]')!;
+          const tabStyle = getComputedStyle(activeTab);
+          expect(tabStyle.color).not.toBe(tabStyle.backgroundColor);
+
+          const popupSelector =
+            width === 420 ? '[data-slot="alert-dialog-popup"]' : '[data-slot="dialog-popup"]';
+          const popup = document.querySelector<HTMLElement>(popupSelector)!;
+          expect(popup).not.toBeNull();
+          assertSurface(
+            popup,
+            `${theme.themeId ?? "default"}-${theme.dark ? "dark" : "light"}-${width}-popup`,
+          );
+
+          if (width === 360) {
+            const titleEl = popup.querySelector<HTMLElement>('[data-slot="dialog-title"]')!;
+            const closeEl = popup.querySelector<HTMLElement>('button[aria-label="Close"]')!;
+            expect(titleEl.getBoundingClientRect().right).toBeLessThanOrEqual(
+              closeEl.getBoundingClientRect().left + 1,
+            );
+          }
+        }
+      }
+    } finally {
+      document.documentElement.classList.remove("dark");
+      delete document.documentElement.dataset.themeId;
     }
   });
 });
