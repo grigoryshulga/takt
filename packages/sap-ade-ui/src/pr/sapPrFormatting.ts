@@ -15,6 +15,16 @@ export function formatSapPrEnv(env: string | undefined): SapPrBaseEnv {
   return "DEV";
 }
 
+export function makeCanonicalEnvProfile(env: string | undefined) {
+  const canonical = formatSapPrEnv(env);
+  return {
+    id: canonical.toLowerCase(),
+    system: canonical,
+    client: "",
+    label: canonical,
+  };
+}
+
 export function formatSapPrTime(iso: string | undefined): string {
   if (!iso) return "";
   const timestamp = Date.parse(iso);

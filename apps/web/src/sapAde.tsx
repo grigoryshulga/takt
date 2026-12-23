@@ -66,6 +66,8 @@ import {
   parseSapUri,
   SapMarkdownLinkChip,
 } from "./sapAde/sapLinks";
+import { registerSapPrWorkspaceRenderer } from "./sapAde/prRendererBoundary";
+import { SapPrWorkspaceHost } from "./sapAde/sapPrWorkspaceHost";
 import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
 import { SapProfileSlot, type SapProfileContext } from "./sapAde/SapProfileSlot";
 import { SapSidebarHoverRowsContent } from "./sapAde/sapSidebarBadge";
@@ -731,6 +733,7 @@ export function startSapNotifications(
   router: AnyRouter,
 ): () => void {
   setRegisteredSapRouter(router);
+  const unregisterWorkspace = registerSapPrWorkspaceRenderer(SapPrWorkspaceHost);
   const stop = startSapNotificationsWithAdapter(registry, router, {
     readConnection: readSapAdeConnection,
     isEnabled: (reg, envId) => {
@@ -741,6 +744,7 @@ export function startSapNotifications(
       reg.subscribe(sapAdeHealthAtom(envId), () => onChange()),
   });
   return () => {
+    unregisterWorkspace();
     if (readRegisteredSapRouter() === router) setRegisteredSapRouter(null);
     stop();
   };

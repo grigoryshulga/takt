@@ -223,12 +223,12 @@ describe("SAP PR diff headers and testclasses toggle", () => {
     expect(nonAbap?.textContent).toBe("README.md");
     expect(nonAbap?.getAttribute("data-sap-diff-tooltip")).toBe("README.md");
 
-    const toggle = screen.getByRole("button", { name: "Скрыть testclasses" });
+    const toggle = screen.getByRole("button", { name: "Скрыть тест-классы (1)" });
     await expect.element(toggle).toBeVisible();
     await userEvent.click(toggle);
 
     await expect
-      .element(screen.getByRole("button", { name: "Показать testclasses (1)" }))
+      .element(screen.getByRole("button", { name: "Показать тест-классы (1)" }))
       .toBeVisible();
     await vi.waitFor(() => {
       expect(
@@ -238,7 +238,7 @@ describe("SAP PR diff headers and testclasses toggle", () => {
       ).toBeNull();
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "Показать testclasses (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Показать тест-классы (1)" }));
     await vi.waitFor(() => {
       expect(
         container.querySelector(
@@ -267,7 +267,7 @@ describe("SAP PR diff headers and testclasses toggle", () => {
       { container },
     );
 
-    const toggle = screen.getByRole("button", { name: "Скрыть testclasses" });
+    const toggle = screen.getByRole("button", { name: "Скрыть тест-классы (1)" });
     await expect.element(toggle).toBeVisible();
     await toggle.click();
     await vi.waitFor(
