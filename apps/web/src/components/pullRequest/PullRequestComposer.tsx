@@ -28,7 +28,6 @@ export function PullRequestComposer({
   onCommentAction,
   onCommented,
   onReviewSubmitted,
-  onRevealDiscussions,
   openReviewRequest,
 }: {
   environmentId: EnvironmentId;
@@ -43,7 +42,6 @@ export function PullRequestComposer({
   ) => Promise<{ readonly commentPosted: boolean }>;
   onCommented: () => void;
   onReviewSubmitted: () => void;
-  onRevealDiscussions?: (() => void) | undefined;
   openReviewRequest?: number | undefined;
 }) {
   const gt = useGT();
@@ -224,7 +222,6 @@ export function PullRequestComposer({
               active={open && mode === "review"}
               environmentId={environmentId}
               reference={reference}
-              provider={detail.provider}
               headSha={shownHeadSha}
               completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
               verdicts={verdicts}
@@ -241,7 +238,6 @@ export function PullRequestComposer({
               }}
               // A refusal usually means new commits, so show what the host has now.
               onRefused={onReviewSubmitted}
-              onRevealDiscussions={onRevealDiscussions}
             />
           </div>
         ) : null}

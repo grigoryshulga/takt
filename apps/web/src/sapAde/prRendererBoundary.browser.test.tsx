@@ -302,13 +302,16 @@ describe("PullRequestDetailPanel renderer boundary", () => {
     await expect.element(screen.getByText("SAP Workspace #42")).toBeVisible();
     expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).not.toBeNull();
 
-    // Explicit opt-out writes "0" and falls back to upstream immediately.
+    // Explicit opt-out writes "0" and falls back to plain upstream UI (no legacy SAP slots).
     await act(async () => {
       setSapPrWorkspaceEnabled(false);
     });
     expect(window.localStorage.getItem(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe("0");
-    await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Commits" }).query()).toBeNull();
     expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
+    expect(document.querySelector('[data-slot="sap-pr-merge-status-banner"]')).toBeNull();
+    expect(document.querySelector('[data-slot="sap-pr-header-progress-badge"]')).toBeNull();
 
     // Re-enabling writes "1" and restores SapPrWorkspace.
     await act(async () => {
@@ -328,7 +331,8 @@ describe("PullRequestDetailPanel renderer boundary", () => {
         }),
       );
     });
-    await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Commits" }).query()).toBeNull();
     expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
 
     // Removing the key via storage event returns to default-ON.
@@ -348,7 +352,8 @@ describe("PullRequestDetailPanel renderer boundary", () => {
     await act(async () => {
       scope.unregister();
     });
-    await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Commits" }).query()).toBeNull();
     expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
   });
 
@@ -446,11 +451,12 @@ describe("PullRequestDetailPanel renderer boundary", () => {
     expect(stub?.getAttribute("data-initial-tab")).toBe("commits");
     expect(stub?.getAttribute("data-host-availability")).toBe("enabled");
 
-    // Flipping the flag off reverts the mounted panel back to upstream immediately.
+    // Flipping the flag off reverts the mounted panel back to plain upstream UI immediately.
     await act(async () => {
       setSapPrWorkspaceEnabled(false);
     });
-    await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Commits" }).query()).toBeNull();
     expect(screen.container.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
 
     // Non-SAP GitHub PR stays on upstream when back on default-ON.
@@ -539,9 +545,10 @@ describe("PullRequestDetailPanel renderer boundary", () => {
 
     await expect.element(screen.getByText("SAP Workspace #42")).toBeVisible();
 
-    // Triggering per-PR fallback switches this PR back to upstream without affecting another PR.
+    // Triggering per-PR fallback switches this PR back to plain upstream UI without affecting another PR.
     await userEvent.click(screen.getByRole("button", { name: "Fallback to upstream" }));
-    await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Commits" }).query()).toBeNull();
     expect(screen.container.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
 
     // Switching to another PR with host-less reference + matching listEntry routes back to workspace.

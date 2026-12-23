@@ -156,13 +156,6 @@ import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
 import { createDiffExpandFailureTracker, DIFF_EXPAND_FAILED_CSS } from "./diffExpandFailure";
 import {
-  SAP_PR_DIFF_HEADER_CSS,
-  SapPrDiffHeaderPrefix,
-  SapPrHiddenTestsEmptyState,
-  isSapPrProvider,
-  sapPrHiddenTestToggleLabel,
-} from "~/sapAde/sapPrDiffHeader";
-import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
   usePendingReviewComments,
@@ -506,7 +499,6 @@ function PullRequestCodeTab({
   const gt = useGT();
   const messages = useMessages();
   const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
-  const isSapPr = isSapPrProvider(detail.provider);
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   // Initialize the shared tokenizer and workers while the diff request is still pending.
@@ -1249,7 +1241,7 @@ function PullRequestCodeTab({
 
   const renderHeaderPrefix = (item: CodeViewItem<ReviewAnnotationGroup>) => {
     const collapsed = item.collapsed === true;
-    const toggle = (
+    return (
       <Button
         size="icon-micro"
         variant="ghost-muted"
@@ -1268,16 +1260,6 @@ function PullRequestCodeTab({
           <ChevronDownIcon className="size-4" />
         )}
       </Button>
-    );
-    return isSapPr && item.type === "diff" ? (
-      <SapPrDiffHeaderPrefix
-        path={resolveFileDiffPath(item.fileDiff)}
-        previousPath={resolveFileDiffPreviousPath(item.fileDiff)}
-      >
-        {toggle}
-      </SapPrDiffHeaderPrefix>
-    ) : (
-      toggle
     );
   };
 
@@ -1907,31 +1889,16 @@ function PullRequestCodeTab({
           <SharedTooltipTrigger
             render={
               <Toggle
-                aria-label={
-                  isSapPr
-                    ? sapPrHiddenTestToggleLabel(hideTestFiles, testFileCount)
-                    : gt`Hide test files`
-                }
+                aria-label={gt`Hide test files`}
                 variant="ghost"
                 size="sm"
                 pressed={hideTestFiles}
                 onPressedChange={(pressed) => setHideTestFiles(Boolean(pressed))}
               />
             }
-            label={
-              isSapPr
-                ? sapPrHiddenTestToggleLabel(hideTestFiles, testFileCount)
-                : hideTestFiles
-                  ? gt`Show test files`
-                  : gt`Hide test files`
-            }
+            label={hideTestFiles ? gt`Show test files` : gt`Hide test files`}
           >
             <FlaskConicalOffIcon className="size-3.5" />
-            {isSapPr && hideTestFiles ? (
-              <span className="hidden font-mono text-2xs tabular-nums @md:inline">
-                {testFileCount}
-              </span>
-            ) : null}
           </SharedTooltipTrigger>
         ) : null}
         {fileKeys.length > 0 ? (
@@ -2073,14 +2040,6 @@ function PullRequestCodeTab({
 
   if (items.length === 0 && nextCursor === null) {
     if (hiddenTestFilesLabel !== null && files.length === 0) {
-      if (isSapPr) {
-        return withToolbar(
-          <SapPrHiddenTestsEmptyState
-            count={hiddenTestFileCount}
-            onShow={() => setHideTestFiles(false)}
-          />,
-        );
-      }
       return withToolbar(
         <div className="flex flex-wrap items-center gap-2 px-4 py-5 text-sm text-muted-foreground">
           <p>{hiddenTestFilesLabel}</p>
@@ -2221,7 +2180,7 @@ function PullRequestCodeTab({
               renderHeaderPrefix={renderHeaderPrefix}
               renderHeaderMetadata={renderHeaderMetadata}
               renderAnnotation={renderAnnotation}
-              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}\n${DIFF_EXPAND_FAILED_CSS}${isSapPr ? `\n${SAP_PR_DIFF_HEADER_CSS}` : ""}`}
+              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}\n${DIFF_EXPAND_FAILED_CSS}`}
             />
           </FileViewedToggleContext>
         </div>
