@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SapCollisionThreadTarget } from "../core/laneContracts";
 import { objectTypeCode, type Collision } from "../core/models";
 import type { SapLandscapeEnv } from "../core/sapAgentBridge";
+import { normalizeAbapMethodToken } from "../pr/sapPrFormatting";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
@@ -49,6 +50,37 @@ function formatOwnerContext(
   return parts.length > 0 ? ` (${parts.join(" · ")})` : "";
 }
 
+function normalizeCollisionMethods(
+  methods: readonly string[] | undefined,
+  objectName?: string,
+): readonly string[] {
+  if (!methods || methods.length === 0) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of methods) {
+    const cleaned = normalizeAbapMethodToken(raw, objectName).method;
+    if (!cleaned) continue;
+    const key = cleaned.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(cleaned);
+  }
+  return normalized;
+}
+
+function errorBannerHeading(collisions: readonly Collision[]): string {
+  if (collisions.length === 0) return "Объект занят подготовленной публикацией";
+  let totalMethods = 0;
+  for (const collision of collisions) {
+    const methods = normalizeCollisionMethods(collision.methods, collision.objectName);
+    if (methods.length === 0) return "Объект занят подготовленной публикацией";
+    totalMethods += methods.length;
+  }
+  return totalMethods === 1
+    ? "Метод занят подготовленной публикацией"
+    : "Методы заняты подготовленной публикацией";
+}
+
 function collisionSignature(collision: Collision): string {
   return [
     collision.objectKey ?? `${collision.objectType}:${collision.objectName}`,
@@ -56,7 +88,7 @@ function collisionSignature(collision: Collision): string {
     collision.ownerBatchId ?? "",
     collision.ownerThreadId ?? "",
     collision.ownerBranch ?? "",
-    (collision.methods ?? []).filter(Boolean).join(","),
+    normalizeCollisionMethods(collision.methods, collision.objectName).join(","),
   ].join("|");
 }
 
@@ -90,7 +122,7 @@ function CollisionRadarErrorBanner({
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
           <span className="min-w-0 flex-1 font-medium text-destructive text-xs leading-snug">
-            Объект занят подготовленной публикацией
+            {errorBannerHeading(collisions)}
           </span>
           {collisions.length > 1 ? (
             <SapBadge className="font-sans font-semibold" size="sm" variant="error">
@@ -134,9 +166,12 @@ function CollisionRadarErrorBanner({
           id="sap-collision-radar-error-body"
         >
           {collisions.map((collision) => {
-            const key = `${collision.objectKey ?? `${collision.objectType}:${collision.objectName}`}:${collision.ownerWorkspaceId ?? collision.siblingWorkspaceId}:${collision.ownerBatchId ?? ""}`;
             const typeCode = objectTypeCode(collision.objectType);
-            const methodsLabel = collision.methods?.filter(Boolean).join(", ") ?? "";
+            const methodsLabel = normalizeCollisionMethods(
+              collision.methods,
+              collision.objectName,
+            ).join(", ");
+            const key = `${collision.objectKey ?? `${collision.objectType}:${collision.objectName}`}:${collision.ownerWorkspaceId ?? collision.siblingWorkspaceId}:${collision.ownerBatchId ?? ""}:${methodsLabel}`;
             const ownerLabel =
               collision.ownerName?.trim() ||
               collision.ownerBranch?.trim() ||
@@ -306,9 +341,12 @@ export function CollisionRadarBanner({
           </div>
           <ul className="flex min-w-0 flex-col divide-y divide-border/40">
             {warningCollisions.map((collision) => {
-              const key = `${collision.siblingWorkspaceId}:${collision.objectType}:${collision.objectName}`;
               const typeCode = objectTypeCode(collision.objectType);
-              const methodsLabel = collision.methods?.filter(Boolean).join(", ") ?? "";
+              const methodsLabel = normalizeCollisionMethods(
+                collision.methods,
+                collision.objectName,
+              ).join(", ");
+              const key = `${collision.siblingWorkspaceId}:${collision.objectType}:${collision.objectName}:${methodsLabel}`;
               const branchLabel = collision.siblingBranch?.trim() || collision.siblingName.trim();
               const targetThread = resolveCollisionThread?.(collision) ?? null;
 

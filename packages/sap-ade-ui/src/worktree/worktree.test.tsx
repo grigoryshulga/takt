@@ -1,7 +1,7 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
 import { TestSapHostProvider } from "../host/testHost";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   writeDiffDocument,
@@ -438,6 +438,166 @@ describe("Collision Radar", () => {
     expect(html).toContain('data-slot="sap-collision-toggle"');
     expect(html).toContain('data-slot="sap-collision-dismiss"');
     expect(html).not.toMatch(/border-l-[234]/);
+  });
+
+  it("switches error banner heading for single, multiple, full-class, and mixed method collisions", () => {
+    const singleMethodHtml = renderToStaticMarkup(
+      <CollisionRadarBanner
+        collisions={[
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_DEMO",
+            objectKey: "CLASS:ZCL_DEMO",
+            methods: ["LIMU METH ZCL_DEMO RUN", "run", "METH"],
+            paths: ["src/zcl_demo.clas.abap"],
+            siblingWorkspaceId: "ws-owner",
+            siblingName: "Правка RUN",
+            siblingBranch: "feat/run",
+            severity: "error",
+            ownerName: "Правка RUN",
+          },
+        ]}
+      />,
+    );
+    expect(singleMethodHtml).toContain("Метод занят подготовленной публикацией");
+    expect(singleMethodHtml).toContain("ZCL_DEMO");
+    expect(singleMethodHtml).toContain("· RUN");
+    expect(singleMethodHtml).not.toContain("ZCL_DEMO RUN");
+    expect(singleMethodHtml).not.toContain("· METH");
+    expect(singleMethodHtml).not.toContain("LIMU METH");
+
+    const multiMethodOneItemHtml = renderToStaticMarkup(
+      <CollisionRadarBanner
+        collisions={[
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_DEMO",
+            objectKey: "CLASS:ZCL_DEMO",
+            methods: ["RUN", "SAVE"],
+            paths: ["src/zcl_demo.clas.abap"],
+            siblingWorkspaceId: "ws-owner",
+            siblingName: "Правка RUN и SAVE",
+            siblingBranch: "feat/run-save",
+            severity: "error",
+            ownerName: "Правка RUN и SAVE",
+          },
+        ]}
+      />,
+    );
+    expect(multiMethodOneItemHtml).toContain("Методы заняты подготовленной публикацией");
+
+    const fullClassHtml = renderToStaticMarkup(
+      <CollisionRadarBanner
+        collisions={[
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_DEMO",
+            objectKey: "CLASS:ZCL_DEMO",
+            paths: ["src/zcl_demo.clas.abap"],
+            siblingWorkspaceId: "ws-owner",
+            siblingName: "Весь класс",
+            siblingBranch: "feat/class",
+            severity: "error",
+            ownerName: "Весь класс",
+          },
+        ]}
+      />,
+    );
+    expect(fullClassHtml).toContain("Объект занят подготовленной публикацией");
+
+    const mixedHtml = renderToStaticMarkup(
+      <CollisionRadarBanner
+        collisions={[
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_DEMO",
+            objectKey: "CLASS:ZCL_DEMO",
+            methods: ["RUN"],
+            paths: ["src/zcl_demo.clas.abap"],
+            siblingWorkspaceId: "ws-owner-1",
+            siblingName: "Метод",
+            siblingBranch: "feat/run",
+            severity: "error",
+          },
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_FULL",
+            objectKey: "CLASS:ZCL_FULL",
+            paths: ["src/zcl_full.clas.abap"],
+            siblingWorkspaceId: "ws-owner-2",
+            siblingName: "Класс",
+            siblingBranch: "feat/full",
+            severity: "error",
+          },
+        ]}
+      />,
+    );
+    expect(mixedHtml).toContain("Объект занят подготовленной публикацией");
+  });
+
+  it("uses unique React keys for distinct methods of the same class in warning and error lists", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const html = renderToStaticMarkup(
+        <CollisionRadarBanner
+          collisions={[
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_DEMO",
+              methods: ["LIMU METH RUN"],
+              paths: ["src/zcl_demo.clas.abap"],
+              siblingWorkspaceId: "ws-same",
+              siblingName: "Правка методов",
+              siblingBranch: "feat/methods",
+              severity: "warning",
+            },
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_DEMO",
+              methods: ["METH SAVE"],
+              paths: ["src/zcl_demo.clas.abap"],
+              siblingWorkspaceId: "ws-same",
+              siblingName: "Правка методов",
+              siblingBranch: "feat/methods",
+              severity: "warning",
+            },
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_LOCKED",
+              objectKey: "CLASS:ZCL_LOCKED",
+              methods: ["RUN"],
+              paths: ["src/zcl_locked.clas.abap"],
+              siblingWorkspaceId: "ws-owner",
+              ownerWorkspaceId: "ws-owner",
+              ownerBatchId: "batch-1",
+              siblingName: "Владелец",
+              siblingBranch: "feat/lock",
+              severity: "error",
+            },
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_LOCKED",
+              objectKey: "CLASS:ZCL_LOCKED",
+              methods: ["SAVE"],
+              paths: ["src/zcl_locked.clas.abap"],
+              siblingWorkspaceId: "ws-owner",
+              ownerWorkspaceId: "ws-owner",
+              ownerBatchId: "batch-1",
+              siblingName: "Владелец",
+              siblingBranch: "feat/lock",
+              severity: "error",
+            },
+          ]}
+        />,
+      );
+      expect(html).toContain("Методы заняты подготовленной публикацией");
+      expect(html).toContain("· RUN");
+      expect(html).toContain("· SAVE");
+      expect(html).not.toContain("LIMU METH");
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
 

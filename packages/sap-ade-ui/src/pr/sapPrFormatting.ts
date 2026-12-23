@@ -190,9 +190,124 @@ export function hasForeignLockInDetails(
   return (
     details.foreignLock === true ||
     details.lockedByOtherTransport === true ||
+    (Array.isArray(details.lockConflicts) && details.lockConflicts.length > 0) ||
     isForeignLockSignal(details.blockedReason) ||
     isForeignLockSignal(details.errorCode) ||
     isForeignLockSignal(details.code)
+  );
+}
+
+const BARE_LIMU_OR_METH_PATTERN = /^(?:LIMU(?:\s+METH)?|METH)$/i;
+const SAP_TRANSPORT_CODE_PATTERN = /^[A-Z0-9]{3}K\d{6}$/;
+const NON_METHOD_UPPER_TOKENS = new Set([
+  "LOCKED",
+  "LOCKED_BY_OTHER_TRANSPORT",
+  "FOREIGN_LOCK",
+  "BLOCKED",
+  "BY",
+  "IN",
+  "ON",
+  "AT",
+  "THE",
+  "TRANSPORT",
+  "REQUEST",
+  "OBJECT",
+  "ERROR",
+  "FAILED",
+  "FAILURE",
+  "CONFLICT",
+]);
+
+function isLikelyAbapMethodToken(token: string): boolean {
+  if (!token || BARE_LIMU_OR_METH_PATTERN.test(token)) return false;
+  if (!/^[A-Z0-9_/#~]+$/.test(token)) return false;
+  if (NON_METHOD_UPPER_TOKENS.has(token)) return false;
+  if (SAP_TRANSPORT_CODE_PATTERN.test(token)) return false;
+  return true;
+}
+
+/** Normalizes a structured method or `LIMU METH` part descriptor without dropping object names. */
+export function normalizeAbapMethodToken(
+  raw: string,
+  objectName?: string,
+): { readonly objectName?: string | undefined; readonly method?: string | undefined } {
+  const collapsed = raw.trim().replace(/\s+/g, " ");
+  if (!collapsed || BARE_LIMU_OR_METH_PATTERN.test(collapsed)) {
+    return objectName ? { objectName } : {};
+  }
+  const stripped = collapsed.replace(/^(?:LIMU\s+)?METH\s+/i, "").trim();
+  if (!stripped || BARE_LIMU_OR_METH_PATTERN.test(stripped)) {
+    return objectName ? { objectName } : {};
+  }
+  const parts = stripped.split(" ");
+  if (parts.length >= 2 && parts[0] && parts[1]) {
+    const first = parts[0];
+    const second = parts[1];
+    if (objectName && first.toUpperCase() === objectName.toUpperCase()) {
+      return isLikelyAbapMethodToken(second.toUpperCase())
+        ? { objectName, method: second }
+        : { objectName };
+    }
+    if (
+      isLikelyAbapMethodToken(first.toUpperCase()) &&
+      isLikelyAbapMethodToken(second.toUpperCase())
+    ) {
+      return { objectName: objectName ?? first, method: second };
+    }
+    return objectName ? { objectName } : { method: first };
+  }
+  if (objectName && stripped.toUpperCase() === objectName.toUpperCase()) {
+    return { objectName };
+  }
+  return {
+    ...(objectName ? { objectName } : {}),
+    method: stripped,
+  };
+}
+
+const LIMU_METH_TEXT_PATTERN =
+  /\bLIMU[ \t]+METH(?:[ \t]+([A-Za-z0-9_/#~]+))?(?:([ \t]+)([A-Za-z0-9_/#~]+))?\b/gi;
+
+/** Extracts object/method targets from free-text `LIMU METH ...` mentions while ignoring prose and TRKORRs. */
+export function extractLimuMethodTargetsFromText(
+  text: string | undefined,
+  fallbackObjectName?: string | undefined,
+): readonly { readonly objectName?: string | undefined; readonly method?: string | undefined }[] {
+  if (!text || !/LIMU[ \t]+METH/i.test(text)) return [];
+  const results: {
+    readonly objectName?: string | undefined;
+    readonly method?: string | undefined;
+  }[] = [];
+  for (const match of text.matchAll(LIMU_METH_TEXT_PATTERN)) {
+    const first = match[1];
+    const second = match[3];
+    if (!first || !isLikelyAbapMethodToken(first)) continue;
+    if (second && isLikelyAbapMethodToken(second)) {
+      results.push({ objectName: fallbackObjectName ?? first, method: second });
+    } else if (fallbackObjectName && first.toUpperCase() === fallbackObjectName.toUpperCase()) {
+      results.push({ objectName: fallbackObjectName });
+    } else {
+      results.push({ objectName: fallbackObjectName, method: first });
+    }
+  }
+  return results;
+}
+
+/** Replaces raw ABAP `LIMU METH ...` lock tokens with human-readable labels. */
+export function humanizeLimuMethodText(text: string): string {
+  if (!/LIMU[ \t]+METH/i.test(text)) return text;
+  return text.replace(
+    LIMU_METH_TEXT_PATTERN,
+    (_match, first?: string, ws?: string, second?: string) => {
+      const trailing = second ? `${ws ?? " "}${second}` : "";
+      if (!first || !isLikelyAbapMethodToken(first)) {
+        return first ? `метод ${first}${trailing}` : "метод";
+      }
+      if (second && isLikelyAbapMethodToken(second)) {
+        return `${first} · ${second}`;
+      }
+      return `Метод ${first}${trailing}`;
+    },
   );
 }
 
