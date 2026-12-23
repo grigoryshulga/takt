@@ -17,6 +17,7 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { sapSurface, type SapRightPanelSurface } from "./sapAde/rightPanelSurface";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -33,8 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
-  "sap",
-  "sap-view",
+  ...sapSurface.kinds,
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -116,8 +116,7 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
-  | { id: "sap"; kind: "sap" }
-  | { id: `sap-view:${string}`; kind: "sap-view"; title: string }
+  | SapRightPanelSurface
   /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
    * the thread's own lineage, so the surface only names it.
@@ -154,7 +153,6 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 17;
-const sap = (v: unknown[]) => v.every((x) => typeof x === "string") && /^sap-view:/.test(`${v[0]}`);
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -363,6 +361,7 @@ const singletonSurface = (
     | "workflow-run"
   >,
 ): RightPanelSurface => {
+  if (sapSurface.isKind(kind)) return sapSurface.singleton;
   switch (kind) {
     case "diff":
       return { id: "diff", kind };
@@ -374,9 +373,6 @@ const singletonSurface = (
       return { id: "subagents", kind };
     case "device":
       return { id: "device", kind };
-    case "sap-view":
-    case "sap":
-      return { id: "sap", kind: "sap" };
   }
 };
 
@@ -889,7 +885,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
-                    if (surface.kind === "sap-view" && !sap([surface.id, surface.title])) return [];
+                    if (sapSurface.is(surface)) return sapSurface.migrate(surface);
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||

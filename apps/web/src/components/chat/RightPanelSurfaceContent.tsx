@@ -25,7 +25,7 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { renderSapRightPanelSurface } from "~/sapAde";
+import { sapPanelSurface } from "~/sapAde";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -111,6 +111,7 @@ export function RightPanelSurfaceContent(props: {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
   if (surface === null) return null;
+  if (sapPanelSurface.is(surface)) return sapPanelSurface.render(props, surface);
   switch (surface.kind) {
     case "preview":
       return (
@@ -351,8 +352,5 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     }
-    case "sap-view":
-    case "sap":
-      return renderSapRightPanelSurface(props, surface);
   }
 }

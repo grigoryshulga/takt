@@ -34,6 +34,7 @@ import { useOptionalSettingsScope } from "./components/settings/SettingsScopeCon
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./components/ui/sidebar";
 import { useRightPanelStore, type RightPanelSurface } from "./rightPanelStore";
 import { T3SapHostProvider } from "./sapAde/host/T3SapHostProvider";
+import { sapSurface, type SapRightPanelSurface } from "./sapAde/rightPanelSurface";
 import { subscribeSapEnvironmentEvents, useSapBindingSummary } from "./sapAde/sapBindingsStore";
 import {
   createSapLinkDispatchContext,
@@ -411,7 +412,7 @@ export function sapSurfaceProps(
   };
 }
 
-export function renderSapRightPanelSurface(
+function renderSapRightPanelSurface(
   input: Parameters<typeof sapSurfaceProps>[0],
   surface: Extract<RightPanelSurface, { kind: "sap" | "sap-view" }> | string,
 ) {
@@ -494,6 +495,65 @@ export function SapTabSurfaceIcon(props: {
   );
 }
 
+export const sapPanelSurface = {
+  ...sapSurface,
+  icon: (surface: SapRightPanelSurface, environmentId: EnvironmentId | null) => (
+    <SapTabSurfaceIcon surface={surface} environmentId={environmentId} />
+  ),
+  render: renderSapRightPanelSurface,
+} as const;
+
+type SharedSapSurfaceListener = (
+  event: Parameters<Parameters<typeof subscribeSapEnvironmentEvents>[2]>[0],
+) => void;
+
+const sharedSapSurfaceSubscriptions = new WeakMap<
+  object,
+  Map<
+    string,
+    {
+      readonly listeners: SharedSapSurfaceListener[];
+      readonly unsubscribe: () => void;
+    }
+  >
+>();
+
+// RightPanelTabs and RightPanelEmptyState can both call useSapSurfaceActions for the same
+// thread when activeSurfaceId is null; keep one WS handler per connection and thread scope.
+function subscribeSapSurfaceEventsShared(
+  environmentId: EnvironmentId,
+  connection: Parameters<typeof subscribeSapEnvironmentEvents>[1],
+  scopeKey: string,
+  listener: SharedSapSurfaceListener,
+): () => void {
+  let byScope = sharedSapSurfaceSubscriptions.get(connection);
+  if (byScope === undefined) {
+    byScope = new Map();
+    sharedSapSurfaceSubscriptions.set(connection, byScope);
+  }
+  const key = `${environmentId}\n${scopeKey}`;
+  let entry = byScope.get(key);
+  if (entry === undefined) {
+    const listeners: SharedSapSurfaceListener[] = [];
+    const unsubscribe = subscribeSapEnvironmentEvents(environmentId, connection, (event) => {
+      listeners.at(-1)?.(event);
+    });
+    entry = { listeners, unsubscribe };
+    byScope.set(key, entry);
+  }
+  entry.listeners.push(listener);
+  return () => {
+    const current = byScope.get(key);
+    if (!current) return;
+    const index = current.listeners.lastIndexOf(listener);
+    if (index >= 0) current.listeners.splice(index, 1);
+    if (current.listeners.length === 0) {
+      byScope.delete(key);
+      current.unsubscribe();
+    }
+  };
+}
+
 function useSapSurfaceAction(
   environmentId: EnvironmentId | null,
   selectionScope: string | null | undefined,
@@ -509,11 +569,12 @@ function useSapSurfaceAction(
       availability !== "enabled" ||
       environmentId === null ||
       connection === null ||
+      selectionScope == null ||
       scopedRef === null
     ) {
       return;
     }
-    return subscribeSapEnvironmentEvents(environmentId, connection, (event) => {
+    return subscribeSapSurfaceEventsShared(environmentId, connection, selectionScope, (event) => {
       if (
         event.topic !== "sap.panel.open" &&
         event.topic !== "sap.navigation" &&
