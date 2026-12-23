@@ -68,21 +68,43 @@ export function SapPrListFilters({
   const [quickStateOpen, setQuickStateOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks container width via ResizeObserver to switch between wide (>=512px) and narrow (380-400px) filter layouts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers ResizeObserver width updates to the next animation frame to prevent ResizeObserver loop notifications
   useEffect(() => {
     if (layoutMode !== "auto") return;
     const node = rootRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    const update = (width: number) => {
-      if (width > 0) setMeasuredNarrow(width < WIDE_BREAKPOINT_PX);
+    let rafId: number | null = null;
+    const applyWidth = (width: number) => {
+      if (width <= 0) return;
+      const next = width < WIDE_BREAKPOINT_PX;
+      setMeasuredNarrow((prev) => (prev === next ? prev : next));
     };
-    update(node.getBoundingClientRect().width);
+    const scheduleUpdate = (width: number) => {
+      if (width <= 0) return;
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+      if (typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          applyWidth(width);
+        });
+      } else {
+        applyWidth(width);
+      }
+    };
+    applyWidth(node.getBoundingClientRect().width);
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry) update(entry.contentRect.width);
+      if (entry) scheduleUpdate(entry.contentRect.width);
     });
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+      observer.disconnect();
+    };
   }, [layoutMode]);
 
   const isNarrow = layoutMode === "narrow" ? true : layoutMode === "wide" ? false : measuredNarrow;

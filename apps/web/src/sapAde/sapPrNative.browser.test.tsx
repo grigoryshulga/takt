@@ -2,6 +2,7 @@ import {
   DEFAULT_SAP_PR_LIST_FILTERS,
   EMPTY_DRAFT_TRANSPORT_HINT,
   SapPrActivityComments,
+  SapPrListFilters,
   SapPrListPanel,
   SapPrRecoveryCard,
   SapPrVersionCompareCard,
@@ -593,6 +594,85 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
     } finally {
       document.documentElement.classList.remove("dark");
       applyThemePalette("system", "light");
+    }
+  });
+
+  it("defers SapPrListFilters ResizeObserver layout updates to requestAnimationFrame and cancels on unmount", async () => {
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+    const observedCallbacks: ResizeObserverCallback[] = [];
+    const queuedRafs = new Map<number, FrameRequestCallback>();
+    const cancelledRafIds: number[] = [];
+    let nextRafId = 1;
+
+    class CapturingResizeObserver implements ResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observedCallbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+
+    globalThis.ResizeObserver = CapturingResizeObserver;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      queuedRafs.set(id, cb);
+      return id;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      cancelledRafIds.push(id);
+      queuedRafs.delete(id);
+    }) as typeof cancelAnimationFrame;
+
+    try {
+      await using screen = await render(
+        <div style={{ width: 640 }}>
+          <SapPrListFilters
+            filters={DEFAULT_SAP_PR_LIST_FILTERS}
+            layoutMode="auto"
+            onChange={() => {}}
+            options={{ transports: [], objects: [], authors: [] }}
+          />
+        </div>,
+      );
+
+      const filtersEl = () =>
+        screen.container.querySelector<HTMLElement>('[data-slot="sap-pr-list-filters"]');
+      await vi.waitFor(() => {
+        expect(observedCallbacks.length).toBeGreaterThan(0);
+        expect(filtersEl()?.getAttribute("data-layout-mode")).toBe("wide");
+      });
+
+      const cb = observedCallbacks[observedCallbacks.length - 1]!;
+      cb([{ contentRect: { width: 380 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+
+      expect(queuedRafs.size).toBe(1);
+      expect(filtersEl()?.getAttribute("data-layout-mode")).toBe("wide");
+
+      const [pendingId] = Array.from(queuedRafs.keys());
+      const pendingCbs = Array.from(queuedRafs.values());
+      queuedRafs.clear();
+      for (const frame of pendingCbs) {
+        frame(16);
+      }
+
+      await vi.waitFor(() => {
+        expect(filtersEl()?.getAttribute("data-layout-mode")).toBe("narrow");
+      });
+
+      cb([{ contentRect: { width: 640 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      expect(queuedRafs.size).toBe(1);
+      const [unmountRafId] = Array.from(queuedRafs.keys());
+      expect(unmountRafId).not.toBe(pendingId);
+      await screen.unmount();
+      expect(cancelledRafIds).toContain(unmountRafId);
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCancelRaf;
     }
   });
 });
