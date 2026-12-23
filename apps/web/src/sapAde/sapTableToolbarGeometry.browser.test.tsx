@@ -28,7 +28,7 @@ const render: typeof renderRaw = async (node, options) => {
   };
 };
 
-function stubClient(): SapApiClient {
+function stubClient(options?: { readonly multiProfile?: boolean | undefined }): SapApiClient {
   const getHealth: SapApiClient["getHealth"] = () =>
     Promise.reject(new Error("RPC getHealth is unavailable in geometry test"));
   const request = ((method: string) => {
@@ -41,6 +41,28 @@ function stubClient(): SapApiClient {
         tooLarge: false,
       });
     }
+    if (options?.multiProfile && method === "sap.attachmentOptions") {
+      return Promise.resolve({
+        profiles: [
+          {
+            id: "prof-erp",
+            label: "SAP ERP DEV",
+            system: "S4D",
+            client: "100",
+            baseUrl: "https://sap-dev.local",
+            verification: "verified",
+          },
+          {
+            id: "prof-erp-test",
+            label: "SAP ERP TEST",
+            system: "S4T",
+            client: "200",
+            baseUrl: "https://sap-test.local",
+            verification: "verified",
+          },
+        ],
+      });
+    }
     return Promise.reject(new Error(`RPC ${method} is unavailable in geometry test`));
   }) as SapApiClient["request"];
   return {
@@ -51,7 +73,7 @@ function stubClient(): SapApiClient {
   };
 }
 
-function stubNav(): SapLaneNavigation {
+function stubNav(options?: { readonly withHistory?: boolean | undefined }): SapLaneNavigation {
   const noop = () => {};
   return {
     openDiff: noop,
@@ -67,6 +89,14 @@ function stubNav(): SapLaneNavigation {
     insertChatReference: noop,
     requestMaximize: noop,
     refreshShellMetrics: () => Promise.resolve(),
+    ...(options?.withHistory
+      ? {
+          canNavigateBack: true,
+          canNavigateForward: false,
+          navigateHistoryBack: noop,
+          navigateHistoryForward: noop,
+        }
+      : {}),
   };
 }
 
@@ -166,8 +196,12 @@ const structureDocument: TableViewDocument = {
 
 const WIDTH_CLASS_BY_PX = {
   360: "w-[360px]",
+  380: "w-[380px]",
   420: "w-[420px]",
+  540: "w-[540px]",
   560: "w-[560px]",
+  600: "w-[600px]",
+  620: "w-[620px]",
   640: "w-[640px]",
   960: "w-[960px]",
   1200: "w-[1200px]",
@@ -256,6 +290,10 @@ function assertToolbarGeometry(
   container: HTMLElement,
   expectedWidth: number,
   mode: "data" | "struct",
+  options?: {
+    readonly expectHistoryControls?: boolean;
+    readonly expectReadProfileSwitcher?: boolean;
+  },
 ) {
   const toolbar = container.querySelector<HTMLElement>('[data-slot="sap-table-header"]');
   const thead = container.querySelector<HTMLElement>("thead");
@@ -284,13 +322,64 @@ function assertToolbarGeometry(
 
   const tabs = toolbar!.querySelector<HTMLElement>('[data-slot="sap-tabs"]');
   const envSwitcher = toolbar!.querySelector<HTMLElement>('[data-slot="sap-env-switcher"]');
+  const topRow = toolbar!.firstElementChild as HTMLElement | null;
+  const identityGroup = topRow?.firstElementChild as HTMLElement | null;
+  const actionsGroup = topRow?.lastElementChild as HTMLElement | null;
+  expect(identityGroup, "identity group should exist").not.toBeNull();
+  expect(actionsGroup, "actions group should exist").not.toBeNull();
+  expect(
+    rectsIntersect(identityGroup!.getBoundingClientRect(), actionsGroup!.getBoundingClientRect()),
+    "identity group must not overlap actions group",
+  ).toBe(false);
+
+  const objectIcon = identityGroup
+    ? ((Array.from(identityGroup.children).find(
+        (child) => child.tagName.toLowerCase() === "svg",
+      ) as HTMLElement | undefined) ?? null)
+    : null;
+  const titleSpan = identityGroup
+    ? ((Array.from(identityGroup.children).find(
+        (child) => child.tagName.toLowerCase() === "span" && child.textContent?.trim(),
+      ) as HTMLElement | undefined) ?? null)
+    : null;
 
   const checked: MeasuredControl[] = [
+    assertControlInsideToolbar(objectIcon, "SapObjectIcon", bounds),
+    assertControlInsideToolbar(titleSpan, "TableTitle", bounds),
     assertControlInsideToolbar(tabs, "SapTabs", bounds),
     assertControlInsideToolbar(queryControlByText(toolbar!, "CSV"), "CSV", bounds),
     assertControlInsideToolbar(queryControlByText(toolbar!, "JSON"), "JSON", bounds),
     assertControlInsideToolbar(envSwitcher, "SapEnvSwitcher", bounds),
   ];
+
+  const identityRect = identityGroup!.getBoundingClientRect();
+  expect(
+    objectIcon!.getBoundingClientRect().right,
+    "SapObjectIcon must stay inside identity group",
+  ).toBeLessThanOrEqual(identityRect.right + 1);
+
+  const historyControls = toolbar!.querySelector<HTMLElement>(
+    '[data-slot="sap-nav-history-controls"]',
+  );
+  if (options?.expectHistoryControls || historyControls) {
+    const measuredHistory = assertControlInsideToolbar(
+      historyControls,
+      "SapNavigationHistoryControls",
+      bounds,
+    );
+    expect(
+      measuredHistory.rect.right,
+      "SapNavigationHistoryControls must stay inside identity group",
+    ).toBeLessThanOrEqual(identityRect.right + 1);
+    checked.push(measuredHistory);
+  }
+
+  const readProfileSwitcher = toolbar!.querySelector<HTMLElement>(
+    '[data-slot="sap-read-profile-switcher"]',
+  );
+  if (options?.expectReadProfileSwitcher || readProfileSwitcher) {
+    checked.push(assertControlInsideToolbar(readProfileSwitcher, "SapReadProfileSwitcher", bounds));
+  }
 
   for (const env of ["DEV", "TEST", "PRD"] as const) {
     assertControlInsideToolbar(
@@ -359,6 +448,8 @@ function buildTablePaneTree(options: {
   readonly width: TestWidth;
   readonly inlineMode: boolean;
   readonly theme?: "light" | "dark";
+  readonly client?: SapApiClient;
+  readonly nav?: SapLaneNavigation;
 }) {
   const viewKey = options.document.kind === "structure" ? "table:MARA_S" : "table:MARA";
   const paneNode = (
@@ -366,8 +457,8 @@ function buildTablePaneTree(options: {
       className={`${WIDTH_CLASS_BY_PX[options.width]} flex h-[480px] flex-col bg-background text-foreground`}
     >
       <SapViewSurfacePane
-        client={stubClient()}
-        nav={stubNav()}
+        client={options.client ?? stubClient()}
+        nav={options.nav ?? stubNav()}
         view={{
           kind: "table",
           viewKey,
@@ -404,11 +495,51 @@ function renderTablePane(options: {
   readonly width: TestWidth;
   readonly inlineMode: boolean;
   readonly theme?: "light" | "dark";
+  readonly client?: SapApiClient;
+  readonly nav?: SapLaneNavigation;
 }) {
   return render(buildTablePaneTree(options));
 }
 
 describe("SapTablePane toolbar Chromium geometry", () => {
+  it("never overlaps SapObjectIcon, navigation history, SapEnvSwitcher, or SapReadProfileSwitcher across narrow and desktop widths", async () => {
+    const client = stubClient({ multiProfile: true });
+    const nav = stubNav({ withHistory: true });
+    const widths: readonly TestWidth[] = [380, 540, 560, 600, 620, 1200];
+
+    await using screen = await renderTablePane({
+      document: dataDocument,
+      width: 560,
+      inlineMode: true,
+      client,
+      nav,
+    });
+
+    await expect
+      .element(
+        screen.container.querySelector<HTMLElement>('[data-slot="sap-read-profile-switcher"]')!,
+      )
+      .toBeVisible();
+
+    for (const theme of ["light", "dark"] as const) {
+      for (const width of widths) {
+        await screen.rerender(
+          buildTablePaneTree({
+            document: dataDocument,
+            width,
+            inlineMode: true,
+            theme,
+            client,
+            nav,
+          }),
+        );
+        assertToolbarGeometry(screen.container, width, "data", {
+          expectHistoryControls: true,
+          expectReadProfileSwitcher: true,
+        });
+      }
+    }
+  });
   it("keeps toolbar above thead/tbody without clipping at 360px, 420px, and 1200px in a single mount", async () => {
     const cases = [
       { inlineMode: true, mode: "data" as const, width: 360 as const },
