@@ -70,6 +70,14 @@ import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
+import {
+  awaitPullRequestDetailsAfterAction,
+  captureMountedPullRequestDetails,
+} from "./pullRequestActionPending.ts";
+export {
+  didPullRequestActionApply,
+  isUnknownPullRequestActionOutcome,
+} from "./pullRequestActionPending.ts";
 
 export {
   type PullRequestDiffLoadError,
@@ -2114,6 +2122,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           readsBeforeSend: ReadonlySet<object> | undefined,
         ) {
           const reference = pullRequestReference(input);
+          const mountedDetails = captureMountedPullRequestDetails(
+            registry,
+            loadedDetails(registry, { environmentId, input: reference }),
+            pullRequestHostAnswer,
+          );
           yield* applyActionReply(
             registry,
             environmentId,
@@ -2124,6 +2137,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           // The re-read a bare reply starts would otherwise show the old state until it answers.
           if (reply === undefined)
             yield* acceptEdit(registry, environmentId, actionEdit(input), true);
+          yield* awaitPullRequestDetailsAfterAction(
+            registry,
+            mountedDetails,
+            input.action,
+            input.stackNumber,
+            reply,
+          );
           if (input.action !== "approve-workflows") return;
           const query = checks({ environmentId, input: reference });
           if (!registry.getNodes().get(query)?.listeners.size) return;
