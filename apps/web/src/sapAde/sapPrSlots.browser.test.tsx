@@ -576,6 +576,119 @@ describe("sapPrSlots native UI seams", () => {
     expect(screen.container.textContent).not.toContain("Долить");
   });
 
+  it("hides Долить in thread row and HeaderBadge and shows Сверить с SAP in banner for numeric unknownSteps and transport_unresolved (#229)", async () => {
+    resetHarness();
+    const sapPr = makeSapPr({
+      id: "pr-229",
+      number: 229,
+      title: "Потерян ответ при создании транспорта",
+      state: "needs_attention",
+      requestedTransport: "$NEW_TRANSPORT",
+      resolvedTransport: undefined,
+      pendingTransportCreate: true,
+      reconcileReport: {
+        checkedAt: "2026-12-23T06:05:00.000Z",
+        outcome: "needs_attention",
+        recordedSteps: 1,
+        remainingSteps: 2,
+        unknownSteps: 1,
+        conflictReason: "transport_create_outcome_unknown",
+      },
+    });
+    useSapStore.getState().hydratePrs([sapPr]);
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(
+        makeDetail({ number: 229, title: "Потерян ответ при создании транспорта" }),
+      ),
+    );
+
+    const reference: PullRequestRef = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 229,
+    };
+
+    await using screen = await render(
+      <div className="flex flex-col gap-3" style={{ width: 380 }}>
+        <PullRequestDetailPanel
+          environmentId={environmentId}
+          getShortcutContext={() => ({}) as never}
+          reference={reference}
+          shortcutsEnabled={false}
+        />
+        {renderSapThreadPrRow({
+          environmentId,
+          pr: {
+            number: 229,
+            title: "Потерян ответ при создании транспорта",
+            url: "https://sap-pr.local/sap-pr/dev-main/pull/229",
+            baseRef: "DEV",
+            headRef: "sap-pr-229",
+            state: "open",
+          },
+          number: 229,
+          reference,
+          detail: makeDetail({ number: 229, title: "Потерян ответ при создании транспорта" }),
+          onOpen: vi.fn(),
+        })}
+      </div>,
+    );
+
+    const banner = document.querySelector('[data-banner-kind="recovery-blocked"]') as HTMLElement;
+    expect(banner).not.toBeNull();
+    expect(banner.getAttribute("data-recovery-kind")).toBe("transport_unresolved");
+    await expect.element(screen.getByText("Сверить с SAP")).toBeVisible();
+    await expect.element(screen.getByText(/SE09\/SE10/)).toBeVisible();
+    expect(document.querySelector('[data-slot="sap-thread-pr-resume"]')).toBeNull();
+    expect(document.querySelector('[data-slot="sap-pr-header-inline-action"]')).toBeNull();
+    expect(banner.textContent).not.toContain("Долить оставшиеся");
+    expect(banner.scrollWidth).toBeLessThanOrEqual(banner.clientWidth + 1);
+  });
+
+  it("shows warning indicator instead of Открыт in thread row for open PR with active recoveryBlock (#229)", async () => {
+    resetHarness();
+    const reference: PullRequestRef = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 230,
+    };
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        id: "pr-230",
+        number: 230,
+        title: "Заблокированный открытый PR",
+        state: "open",
+        recoveryBlock: { active: true, reason: "pending_publication" },
+      }),
+    ]);
+
+    await using screen = await render(
+      <div style={{ width: 380 }}>
+        {renderSapThreadPrRow({
+          environmentId,
+          pr: {
+            number: 230,
+            title: "Заблокированный открытый PR",
+            url: "https://sap-pr.local/sap-pr/dev-main/pull/230",
+            baseRef: "DEV",
+            headRef: "sap-pr-230",
+            state: "open",
+          },
+          number: 230,
+          reference,
+          detail: makeDetail({ number: 230, title: "Заблокированный открытый PR" }),
+          onOpen: vi.fn(),
+        })}
+      </div>,
+    );
+
+    await expect.element(screen.getByText("Требуется сверка")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Открыт\n");
+    expect(screen.container.querySelector('[data-slot="sap-thread-pr-resume"]')).toBeNull();
+  });
+
   it("renders SapPrStaleBanner for stale PRs with 2-click confirm, cancel, loading state, and Takt tokens", async () => {
     resetHarness();
     let resolveSync!: () => void;

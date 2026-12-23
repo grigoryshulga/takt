@@ -526,4 +526,59 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
       applyThemePalette("system", "light");
     }
   });
+
+  it("renders blocked SapPrRecoveryCard at 360px across Takt Classic and T3 themes without overflow or resume CTA (#229)", async () => {
+    try {
+      await using screen = await render(
+        <div
+          className="flex flex-col gap-3 bg-background p-3 text-foreground"
+          data-testid="recovery-360-root"
+          style={{ width: 360 }}
+        >
+          <SapPrRecoveryCard
+            environment="DEV"
+            onAcceptSapState={() => {}}
+            onReconcile={() => {}}
+            onResume={() => {}}
+            pendingTransportCreate
+            recordedCount={2}
+            remainingCount={3}
+            sourceSystem="ERP-DEV"
+            steps={[
+              { id: "1", label: "Сохранение исходного кода", status: "recorded" },
+              { id: "2", label: "Создание транспорта", status: "unknown" },
+              { id: "3", label: "Активация в DEV", status: "remaining" },
+            ]}
+            unknownCount={1}
+          />
+        </div>,
+      );
+
+      const root = screen.getByTestId("recovery-360-root").element() as HTMLElement;
+      const card = root.querySelector('[data-slot="sap-pr-recovery-card"]') as HTMLElement;
+      const modes = [
+        { theme: "takt-classic", appearance: "light" },
+        { theme: "takt-classic", appearance: "dark" },
+        { theme: "system", appearance: "light" },
+        { theme: "system", appearance: "dark" },
+      ] as const;
+
+      for (const mode of modes) {
+        document.documentElement.classList.toggle("dark", mode.appearance === "dark");
+        applyThemePalette(mode.theme, mode.appearance);
+        await expect.element(screen.getByRole("button", { name: "Сверить с SAP" })).toBeVisible();
+        await expect.element(screen.getByText(/SE09\/SE10/)).toBeVisible();
+        expect(root.querySelector('[data-slot="sap-pr-recovery-resume"]')).toBeNull();
+        expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+        expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth + 1);
+        const leftBorderWidth = Number.parseFloat(
+          getComputedStyle(card.parentElement!).borderLeftWidth || "0",
+        );
+        expect(leftBorderWidth).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      document.documentElement.classList.remove("dark");
+      applyThemePalette("system", "light");
+    }
+  });
 });

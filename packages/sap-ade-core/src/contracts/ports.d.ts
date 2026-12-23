@@ -2905,6 +2905,8 @@ export interface SapPrMergeJob {
   readonly maxResumeAttempts?: number;
   readonly transport?: string;
   readonly createdTransport?: string;
+  readonly pendingTransportCreate?: boolean;
+  readonly transportCreateAttemptedAt?: string;
   readonly startedAt?: string;
   readonly finishedAt?: string;
   readonly errorCode?: string;
@@ -2913,6 +2915,33 @@ export interface SapPrMergeJob {
 
 /** Alias aligned with `takt-core` `SapPrMergeJobSummary`. */
 export type SapPrMergeJobSummary = SapPrMergeJob;
+
+/** Reason why an SAP PR publication is locked pending explicit SAP verification. */
+export type SapPrRecoveryBlockReason =
+  | "unknown_mutation"
+  | "partial_write"
+  | "reconcile_required"
+  | "cts_missing"
+  | "cts_unknown"
+  | "conflict"
+  | "transport_unresolved"
+  | "pending_publication"
+  | (string & {});
+
+/** Persisted marker protecting an unresolved SAP PR publication from bypass. */
+export interface SapPrRecoveryBlock {
+  readonly active: boolean;
+  readonly reason?: SapPrRecoveryBlockReason;
+  readonly errorCode?: string;
+  readonly summary?: string;
+  readonly commitOid?: string;
+  readonly transport?: string;
+  readonly jobId?: string;
+  readonly recordedSteps?: number;
+  readonly remainingSteps?: number;
+  readonly unknownSteps?: number;
+  readonly blockedAt?: string;
+}
 
 /** Reconciliation report comparing local SAP PR commit against live SAP system state. */
 export interface SapPrReconcileReport {
@@ -2928,6 +2957,7 @@ export interface SapPrReconcileReport {
   readonly driftedObjects?: readonly SapPrObjectRef[];
   readonly recordedSteps?: number | readonly Readonly<Record<string, unknown>>[];
   readonly remainingSteps?: number | readonly Readonly<Record<string, unknown>>[];
+  readonly unknownSteps?: number;
   readonly conflictReason?: string;
   readonly summary?: string;
   readonly details?: Readonly<Record<string, unknown>>;
@@ -2950,7 +2980,7 @@ export interface SapPullRequest {
   readonly baseEnv: SapPrBaseEnv;
   readonly title: string;
   readonly body?: string;
-  readonly state: SapPrStatus;
+  readonly state: SapPrState;
   readonly isDraft?: boolean;
   readonly dependsOn?: string;
   readonly dependsOnPrId?: string | null;
@@ -2958,6 +2988,10 @@ export interface SapPullRequest {
   readonly requestedTransport?: string;
   readonly transport?: string;
   readonly resolvedTransport?: string;
+  readonly pendingTransportCreate?: boolean;
+  readonly transportCreateAttemptedAt?: string;
+  readonly recoveryBlock?: SapPrRecoveryBlock;
+  readonly pendingPublication?: boolean | SapPrRecoveryBlock;
   readonly baseBaseline?: Readonly<Record<string, string>>;
   readonly headCommitOid?: string;
   readonly commits: readonly SapPrCommit[];

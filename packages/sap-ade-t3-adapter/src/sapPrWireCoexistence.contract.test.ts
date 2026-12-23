@@ -194,7 +194,7 @@ describe("Golden wire snapshots & SAP PR coexistence contracts (#160, #146)", ()
       state: "needs_attention",
       workspaceId: "ws-wire-160",
       profileId: "erp-dev-sample",
-      baseEnv: "DEV",
+      baseEnv: "DEV" as const,
       headCommitOid: "oid-head-2",
       resolvedTransport: inspect.trkorr,
       createdAt: "2026-12-21T08:00:00Z",
@@ -379,5 +379,113 @@ describe("Golden wire snapshots & SAP PR coexistence contracts (#160, #146)", ()
         threads: [{ path: "src/zcl.clas.abap", line: 30, comments: [{ body: "Extract method" }] }],
       },
     });
+  });
+
+  it("reports hasRecordedWrites=null when unknownSteps > 0, recoveryBlock is active, or pendingTransportCreate is set (#229)", () => {
+    const basePr = {
+      id: "sap-pr-229",
+      number: 229,
+      repository: "sap-pr/dev",
+      workspaceId: "ws-1",
+      baseEnv: "DEV" as const,
+      profileId: "erp-dev-sample",
+      title: "Recovery safety",
+      state: "needs_attention" as const,
+      headCommitOid: "oid-1",
+      createdAt: "2026-12-23T06:00:00Z",
+      updatedAt: "2026-12-23T06:05:00Z",
+      commits: [],
+      checks: [],
+    };
+    const binding = {
+      profileId: "erp-dev-sample",
+      system: "DEV",
+      environment: "DEV",
+      readOnly: false,
+    };
+
+    const withUnknown = summarizeSapPrStatus(
+      {
+        ...basePr,
+        reconcileReport: {
+          checkedAt: "2026-12-23T06:05:00Z",
+          recordedSteps: 0,
+          remainingSteps: 2,
+          unknownSteps: 1,
+        },
+      },
+      binding,
+      [],
+      "warn",
+      [],
+    );
+    expect(withUnknown.pr?.hasRecordedWrites).toBeNull();
+
+    const withPendingCreate = summarizeSapPrStatus(
+      {
+        ...basePr,
+        state: "open",
+        pendingTransportCreate: true,
+        reconcileReport: {
+          checkedAt: "2026-12-23T06:05:00Z",
+          recordedSteps: 0,
+        },
+      },
+      binding,
+      [],
+      "warn",
+      [],
+    );
+    expect(withPendingCreate.pr?.hasRecordedWrites).toBeNull();
+
+    const withRecoveryBlock = summarizeSapPrStatus(
+      {
+        ...basePr,
+        state: "open",
+        recoveryBlock: {
+          active: true,
+          reason: "pending_publication",
+        },
+      },
+      binding,
+      [],
+      "warn",
+      [],
+    );
+    expect(withRecoveryBlock.pr?.hasRecordedWrites).toBeNull();
+
+    const withUnknownOutcome = summarizeSapPrStatus(
+      {
+        ...basePr,
+        reconcileReport: {
+          checkedAt: "2026-12-23T06:05:00Z",
+          outcome: "unknown",
+          recordedSteps: 0,
+        },
+      },
+      binding,
+      [],
+      "warn",
+      [],
+    );
+    expect(withUnknownOutcome.pr?.hasRecordedWrites).toBeNull();
+
+    const withCreatingTransportPhase = summarizeSapPrStatus(
+      {
+        ...basePr,
+        state: "open",
+        mergeJob: {
+          jobId: "j-tr",
+          state: "failed",
+          phase: "creating_transport",
+          completedSteps: 0,
+        },
+      },
+      binding,
+      [],
+      "warn",
+      [],
+    );
+    expect(withCreatingTransportPhase.pr?.hasRecordedWrites).toBeNull();
   });
 });

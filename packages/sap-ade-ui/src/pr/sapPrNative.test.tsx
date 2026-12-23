@@ -445,4 +445,63 @@ describe("Native SAP PR UI components (Figma 72a/72b/73/74)", () => {
     expect(legacyBlock).not.toContain("Без ответа");
     expect(legacyBlock).not.toContain("sap-pr-unanswered-badge");
   });
+
+  it("hides resume on SapPrRecoveryCard when unknown steps, recoveryBlock, or pendingTransportCreate are active (#229)", () => {
+    const unknownHtml = renderToStaticMarkup(
+      <SapPrRecoveryCard
+        environment="DEV"
+        onAcceptSapState={() => {}}
+        onReconcile={() => {}}
+        onResume={() => {}}
+        pendingTransportCreate
+        recordedCount={2}
+        remainingCount={3}
+        sourceSystem="ERP-DEV"
+        steps={[
+          { id: "s1", label: "Сохранение исходного кода", status: "recorded" },
+          { id: "s2", label: "Создание транспорта", status: "unknown" },
+          { id: "s3", label: "Активация объекта", status: "remaining" },
+        ]}
+        unknownCount={1}
+      />,
+    );
+    expect(unknownHtml).toContain('data-recovery-blocked="true"');
+    expect(unknownHtml).toContain("Не удалось подтвердить создание транспорта");
+    expect(unknownHtml).toContain("Записано: 2");
+    expect(unknownHtml).toContain("Осталось: 3");
+    expect(unknownHtml).toContain("Неизвестно: 1");
+    expect(unknownHtml).toContain("SE09/SE10");
+    expect(unknownHtml).toContain("Сверить с SAP");
+    expect(unknownHtml).not.toContain("Продолжить остаток");
+    expect(unknownHtml).not.toMatch(THICK_LEFT_BORDER);
+
+    const reasonBlockedHtml = renderToStaticMarkup(
+      <SapPrRecoveryCard
+        conflictReason="cts_missing (E071 empty)"
+        environment="DEV"
+        onReconcile={() => {}}
+        onResume={() => {}}
+        remainingCount={2}
+        sourceSystem="ERP-DEV"
+        steps={[{ id: "s1", label: "Активация", status: "remaining" }]}
+      />,
+    );
+    expect(reasonBlockedHtml).toContain('data-recovery-blocked="true"');
+    expect(reasonBlockedHtml).toContain("Не подтверждено включение в транспорт CTS");
+    expect(reasonBlockedHtml).not.toContain("Продолжить остаток");
+
+    const conflictCardHtml = renderToStaticMarkup(
+      <SapPrRecoveryCard
+        environment="DEV"
+        onReconcile={() => {}}
+        onResume={() => {}}
+        outcome="conflict"
+        remainingCount={2}
+        sourceSystem="ERP-DEV"
+        steps={[{ id: "s1", label: "Запись класса", status: "conflict" }]}
+      />,
+    );
+    expect(conflictCardHtml).toContain("Конфликт публикации");
+    expect(conflictCardHtml).not.toContain("Продолжить остаток");
+  });
 });

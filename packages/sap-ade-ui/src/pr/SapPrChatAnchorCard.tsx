@@ -6,12 +6,12 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapLiveStatus } from "../core/ui/SapLiveStatus";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { deriveRecoveryPresentation } from "./deriveRecoveryPresentation";
 import {
   formatCommitCountRu,
   formatSapPrEnv,
   formatSapPrTime,
   formatStackLayerBadge,
-  resolvePrAttentionReason,
   resolvePrDiffTotals,
   resolvePrTransportCode,
   summarizePrChecks,
@@ -184,7 +184,19 @@ export function SapPrChatAnchorCard({
     }
   })();
 
+  const recovery = deriveRecoveryPresentation(pr, activeJob);
+  const showOpenSafetyBlock = pr.state === "open" && recovery.hasSafetyBlock;
+
   const statusHeader = (() => {
+    if (showOpenSafetyBlock) {
+      return {
+        icon: (
+          <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
+        ),
+        label: recovery.isTransportUnresolved ? "Транспорт не подтверждён" : "Требуется сверка",
+        toneClass: "text-warning-foreground",
+      };
+    }
     switch (pr.state) {
       case "merging": {
         const suffix = totalSteps > 0 ? ` ${completedSteps}/${totalSteps}` : "";
@@ -244,19 +256,16 @@ export function SapPrChatAnchorCard({
     }
   })();
 
-  const recordedCount =
-    pr.reconcileReport?.recordedSteps?.length ??
-    pr.lastReconcile?.recordedSteps?.length ??
-    completedSteps;
-  const remainingCount =
-    pr.reconcileReport?.remainingSteps?.length ?? pr.lastReconcile?.remainingSteps?.length ?? 0;
+  const recordedCount = recovery.recordedCount;
+  const remainingCount = recovery.remainingCount;
+  const unknownCount = recovery.unknownCount;
   const totalForAttention =
-    recordedCount + remainingCount > 0 ? recordedCount + remainingCount : totalSteps;
-  const attentionReason = resolvePrAttentionReason(
-    pr,
-    activeJob,
-    "требуется проверка состояния в SAP",
-  );
+    recordedCount + remainingCount + unknownCount > 0
+      ? recordedCount + remainingCount + unknownCount
+      : totalSteps;
+  const attentionReason = recovery.hasSafetyBlock
+    ? recovery.heading
+    : recovery.description || "требуется проверка состояния в SAP";
 
   return (
     <article
@@ -370,11 +379,17 @@ export function SapPrChatAnchorCard({
             ? `${formatCommitCountRu(commitCount)}, разблокирован ${resolvedUnlockedChildren.map((num) => `PR#${num}`).join(", ")}`
             : formatCommitCountRu(commitCount)}
         </div>
+      ) : showOpenSafetyBlock ? (
+        <div className="min-w-0 break-words text-xs text-warning-foreground">
+          {recovery.description}
+        </div>
       ) : pr.state === "needs_attention" ? (
-        <div className="text-xs text-warning-foreground">
-          {totalForAttention > 0
-            ? `Записано ${recordedCount} из ${totalForAttention}, ${attentionReason}`
-            : attentionReason}
+        <div className="min-w-0 break-words text-xs text-warning-foreground tabular-nums">
+          {unknownCount > 0
+            ? `Записано ${recordedCount} из ${totalForAttention}, неизвестно ${unknownCount}, ${attentionReason}`
+            : totalForAttention > 0
+              ? `Записано ${recordedCount} из ${totalForAttention}, ${attentionReason}`
+              : attentionReason}
         </div>
       ) : pr.state === "closed" ? (
         <div className="text-xs text-muted-foreground">Закрыт без публикации</div>

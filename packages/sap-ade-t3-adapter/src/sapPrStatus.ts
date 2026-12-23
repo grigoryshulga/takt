@@ -95,22 +95,77 @@ const normalizeAtcSummary = (
 const isAtcCheck = (check: NormalizedCheckEntry): boolean =>
   check.kind === "atc" || check.kind === "atc_gate" || check.kind.toLowerCase().includes("atc");
 
+const hasActiveRecoveryBlockOf = (pr: SapPullRequest): boolean => {
+  if (pr.state === "merged" || pr.state === "closed") return false;
+  if (pr.recoveryBlock?.active === true) return true;
+  if (pr.pendingPublication === true) return true;
+  if (isRecord(pr.pendingPublication) && pr.pendingPublication.active === true) return true;
+  return false;
+};
+
+const hasPendingTransportCreateSignalOf = (
+  pr: SapPullRequest,
+  jobs: readonly SapBackgroundJob[],
+): boolean => {
+  if (pr.resolvedTransport?.trim()) return false;
+  const lastMerge = pr.lastMergeJob ?? pr.mergeJob;
+  if (
+    pr.pendingTransportCreate === true ||
+    Boolean(pr.transportCreateAttemptedAt?.trim()) ||
+    lastMerge?.pendingTransportCreate === true ||
+    Boolean(lastMerge?.transportCreateAttemptedAt?.trim()) ||
+    lastMerge?.phase?.trim().toLowerCase() === "creating_transport"
+  ) {
+    return true;
+  }
+  return jobs.some(
+    (job) => job.kind === "pr_merge" && job.phase?.trim().toLowerCase() === "creating_transport",
+  );
+};
+
+const hasIndeterminateWriteStateOf = (
+  pr: SapPullRequest,
+  jobs: readonly SapBackgroundJob[],
+): boolean => {
+  const reconcile = pr.reconcileReport ?? pr.lastReconcile;
+  if (
+    reconcile !== undefined &&
+    ((typeof reconcile.unknownSteps === "number" && reconcile.unknownSteps > 0) ||
+      reconcile.outcome === "unknown")
+  ) {
+    return true;
+  }
+  return hasActiveRecoveryBlockOf(pr) || hasPendingTransportCreateSignalOf(pr, jobs);
+};
+
 const hasRecordedWritesOf = (
   pr: SapPullRequest,
   jobs: readonly SapBackgroundJob[],
 ): boolean | null => {
   const reconcile = pr.reconcileReport ?? pr.lastReconcile;
   if (reconcile !== undefined) {
-    if (typeof reconcile.recordedSteps === "number") {
-      return reconcile.recordedSteps > 0;
+    if (typeof reconcile.recordedSteps === "number" && reconcile.recordedSteps > 0) {
+      return true;
     }
-    if (Array.isArray(reconcile.recordedSteps)) {
-      return reconcile.recordedSteps.length > 0;
+    if (Array.isArray(reconcile.recordedSteps) && reconcile.recordedSteps.length > 0) {
+      return true;
+    }
+    if (hasIndeterminateWriteStateOf(pr, jobs)) {
+      return null;
+    }
+    if (typeof reconcile.recordedSteps === "number" || Array.isArray(reconcile.recordedSteps)) {
+      return false;
     }
   }
   const lastMerge = pr.lastMergeJob ?? pr.mergeJob;
+  if (typeof lastMerge?.completedSteps === "number" && lastMerge.completedSteps > 0) {
+    return true;
+  }
+  if (hasIndeterminateWriteStateOf(pr, jobs)) {
+    return null;
+  }
   if (typeof lastMerge?.completedSteps === "number") {
-    return lastMerge.completedSteps > 0;
+    return false;
   }
   const mergeJob = jobs.find((job) => job.kind === "pr_merge");
   if (mergeJob !== undefined && typeof mergeJob.completedSteps === "number") {

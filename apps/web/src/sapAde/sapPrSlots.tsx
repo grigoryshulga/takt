@@ -12,7 +12,7 @@ import {
   SapPrMergeStatusBanner,
   SapPrRowProgressPill,
   SapTargetBadge,
-  hasFatalUnsupportedPrError,
+  deriveRecoveryPresentation,
   hasForeignLockInDetails,
   isForeignLockSignal,
   isPreflightEtagCheck,
@@ -627,7 +627,11 @@ function SapPrHeaderBadgeContent({
 
   const hasFailedChecks = summarizePrChecks(pr.checks).failed.length > 0;
   const checksRunning = isChecksRunning(pr, activeJob);
-  if ((pr.state === "open" && !checksRunning && !hasFailedChecks) || pr.state === "closed") {
+  const recovery = deriveRecoveryPresentation(pr, activeJob);
+  if (
+    (pr.state === "open" && !checksRunning && !hasFailedChecks && !recovery.hasSafetyBlock) ||
+    pr.state === "closed"
+  ) {
     return null;
   }
 
@@ -637,7 +641,6 @@ function SapPrHeaderBadgeContent({
     repository: detail.repository,
     number: detail.number,
   };
-  const fatalUnsupported = hasFatalUnsupportedPrError(pr, activeJob);
   const labels: SapPrProgressLabels = {
     publishing: (counter) => gt`Publishing ${{ counter }}`,
     publishingFallback: gt`Publishing…`,
@@ -662,7 +665,7 @@ function SapPrHeaderBadgeContent({
       job={activeJob}
       labels={labels}
       onActionClick={
-        pr.state === "needs_attention" && !fatalUnsupported
+        pr.state === "needs_attention" && recovery.canResume
           ? async (target, action) => {
               if (action === "resume") {
                 const { resumeSapPrMerge } = await loadSapPrActions();
@@ -890,15 +893,14 @@ function SapThreadPrRowContent({
 
   const completedSteps = activeJob?.completedSteps ?? sapPr?.mergeJob?.completedSteps ?? 0;
   const totalSteps = activeJob?.totalSteps ?? sapPr?.mergeJob?.totalSteps ?? 0;
-  const remainingSteps =
-    sapPr?.reconcileReport?.remainingSteps?.length ??
-    sapPr?.lastReconcile?.remainingSteps?.length ??
-    Math.max(0, totalSteps - completedSteps);
+  const recovery = sapPr ? deriveRecoveryPresentation(sapPr, activeJob) : null;
+  const remainingSteps = recovery?.remainingCount ?? 0;
 
   const statusIcon =
     effectiveState === "merged" ? (
       <PullRequestGlyph.merged aria-hidden className="size-4 shrink-0 text-success-foreground" />
-    ) : effectiveState === "needs_attention" ? (
+    ) : effectiveState === "needs_attention" ||
+      (effectiveState === "open" && recovery?.hasSafetyBlock) ? (
       <AlertTriangleIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
     ) : effectiveState === "closed" ? (
       <PullRequestGlyph.closed aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -945,7 +947,19 @@ function SapThreadPrRowContent({
         ) : null}
         <SapTargetBadge hideDot profile={makeEnvProfile(env)} />
         {effectiveState === "open" ? (
-          <span className="truncate text-2xs text-muted-foreground">Открыт</span>
+          <span
+            className={
+              recovery?.hasSafetyBlock
+                ? "truncate text-2xs font-medium text-warning-foreground"
+                : "truncate text-2xs text-muted-foreground"
+            }
+          >
+            {recovery?.hasSafetyBlock
+              ? recovery.isTransportUnresolved
+                ? "Транспорт не подтверждён"
+                : "Требуется сверка"
+              : "Открыт"}
+          </span>
         ) : null}
         <span className="flex-1" />
 
@@ -980,7 +994,7 @@ function SapThreadPrRowContent({
             <span>Опубликовано</span>
           </span>
         ) : effectiveState === "needs_attention" ? (
-          sapPr && remainingSteps > 0 && !hasFatalUnsupportedPrError(sapPr, activeJob) ? (
+          sapPr && recovery?.canResume ? (
             <button
               aria-busy={resumeAction.pending || undefined}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-warning-foreground text-xs tabular-nums hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"

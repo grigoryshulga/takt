@@ -17,6 +17,22 @@ export {
   type SapPrRecoveryStepStatus,
 } from "./SapPrRecoveryCard";
 export {
+  TRANSPORT_UNRESOLVED_HINT,
+  deriveRecoveryPresentation,
+  getActiveRecoveryBlock,
+  isAttemptOutdatedForHead,
+  isReconcileUnknownReason,
+  isTransportUnresolvedReason,
+  resolveCtsBlockKind,
+  resolveStepCount,
+  resolveStepItems,
+  type RecoveryActionId,
+  type RecoveryBadge,
+  type RecoveryKind,
+  type RecoveryPresentation,
+  type RecoveryTone,
+} from "./deriveRecoveryPresentation";
+export {
   SapPrVersionCompareCard,
   type SapPrVersionCompareCardProps,
   type SapPrVersionDiffLine,
