@@ -9,7 +9,6 @@ import * as Path from "effect/Path";
 
 import {
   antigravitySessionBelongsToOtherWorkspace,
-  copyAntigravitySessionArtifacts,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
@@ -210,31 +209,6 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
 
       yield* removeRetired;
       expect((yield* fs.readDirectory(parent)).toSorted()).toEqual(["other-instance"]);
-    }),
-  );
-});
-
-it.layer(NodeServices.layer)("copyAntigravitySessionArtifacts", (it) => {
-  it.effect("copies user artifacts from parent to forked session and skips .system_generated", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profileDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-fork-" });
-      const targetSessionId = "11111111-2222-4333-8444-555555555555";
-      const sourceBrain = path.join(profileDirectory, "antigravity-acp", "brain", SESSION_ID);
-      const targetBrain = path.join(profileDirectory, "antigravity-acp", "brain", targetSessionId);
-      yield* fs.makeDirectory(path.join(sourceBrain, ".system_generated"), { recursive: true });
-      yield* fs.writeFileString(path.join(sourceBrain, "plan.md"), "# inherited plan");
-      yield* fs.writeFileString(path.join(sourceBrain, ".system_generated", "log.txt"), "skip");
-
-      yield* copyAntigravitySessionArtifacts({
-        profileDirectory,
-        sourceSessionId: SESSION_ID,
-        targetSessionId,
-      });
-
-      expect(yield* fs.readFileString(path.join(targetBrain, "plan.md"))).toBe("# inherited plan");
-      expect(yield* fs.exists(path.join(targetBrain, ".system_generated"))).toBe(false);
     }),
   );
 });
