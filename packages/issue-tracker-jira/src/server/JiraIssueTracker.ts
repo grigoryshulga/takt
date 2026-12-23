@@ -25,6 +25,7 @@ import type {
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
+import { downloadIssueAttachments, formatBodyWithAttachments } from "./jiraAttachments.ts";
 import { hasUnwritableWiki, markdownToWiki, wikiToMarkdown } from "./wikiMarkup.ts";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
@@ -501,9 +502,19 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           { concurrency: 5 },
         );
         const summary = toSummary(issue, origin, page.total);
+        const rawAttachments = issue.fields.attachment ?? [];
+        const attachments =
+          rawAttachments.length === 0
+            ? []
+            : yield* downloadIssueAttachments({
+                origin,
+                issueKey: key,
+                attachments: rawAttachments,
+                download: (contentUrl, maxBytes) => jira.downloadAttachment(contentUrl, maxBytes),
+              });
         return {
           ...summary,
-          body: text.toMarkdown(issue.fields.description),
+          body: formatBodyWithAttachments(text.toMarkdown(issue.fields.description), attachments),
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions:
             allowed === null
