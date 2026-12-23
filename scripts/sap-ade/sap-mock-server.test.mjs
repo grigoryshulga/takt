@@ -325,6 +325,86 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
   });
 
   NodeTest.it(
+    "accepts POST /api/ide/client/pushes, records metadata, and clears on reset",
+    async () => {
+      await withServer({}, async (server) => {
+        const firstPayload = {
+          result: "completed",
+          requestId: "pr-42",
+          objects: [{ kind: "CLASS", name: "ZCL_DEMO_ORDER", status: "completed" }],
+        };
+        const firstRes = await fetch(`${server.baseUrl}/api/ide/client/pushes`, {
+          method: "POST",
+          headers: {
+            ...jsonHeaders,
+            "user-agent": "takt/1.4.10",
+            "x-client-name": "takt",
+            "x-client-version": "1.4.10",
+            "x-sap-system": "dev-100",
+          },
+          body: JSON.stringify(firstPayload),
+        });
+        NodeAssert.equal(firstRes.status, 200);
+        const firstBody = await firstRes.json();
+        NodeAssert.equal(firstBody.id, "push-1");
+
+        const secondPayload = { result: "failed", objects: [] };
+        const secondRes = await fetch(`${server.baseUrl}/api/ide/client/pushes`, {
+          method: "POST",
+          headers: {
+            ...jsonHeaders,
+            "user-agent": "takt/1.4.10",
+            "x-sap-system": "dev-100",
+          },
+          body: JSON.stringify(secondPayload),
+        });
+        NodeAssert.equal(secondRes.status, 200);
+        const secondBody = await secondRes.json();
+        NodeAssert.equal(secondBody.id, "push-2");
+
+        const badRes = await fetch(`${server.baseUrl}/api/ide/client/pushes`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: "{not-json",
+        });
+        NodeAssert.equal(badRes.status, 400);
+
+        NodeAssert.deepEqual(server.clientPushes, [
+          {
+            id: "push-1",
+            payload: firstPayload,
+            userAgent: "takt/1.4.10",
+            clientName: "takt",
+            clientVersion: "1.4.10",
+            sapSystem: "dev-100",
+          },
+          {
+            id: "push-2",
+            payload: secondPayload,
+            userAgent: "takt/1.4.10",
+            clientName: "",
+            clientVersion: "",
+            sapSystem: "dev-100",
+          },
+        ]);
+        NodeAssert.deepEqual(server.unhandledRequests, []);
+
+        server.reset();
+        NodeAssert.deepEqual(server.clientPushes, []);
+
+        const afterResetRes = await fetch(`${server.baseUrl}/api/ide/client/pushes`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ result: "completed", objects: [] }),
+        });
+        NodeAssert.equal(afterResetRes.status, 200);
+        NodeAssert.equal((await afterResetRes.json()).id, "push-1");
+        NodeAssert.equal(server.clientPushes.length, 1);
+      });
+    },
+  );
+
+  NodeTest.it(
     "defaults DDIC and structure packageName when a custom dataset omits it (#160)",
     async () => {
       const baseSap = loadRuSapFixtures().sap;

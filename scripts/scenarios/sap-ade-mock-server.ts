@@ -3,13 +3,20 @@ import { loadRuSapFixtures } from "../sap-ade/fixtures/ru-sap/load.mjs";
 import {
   normalizeClassOverviewContract,
   startRuSapMockServer,
+  type SapMockClientPushLog,
   type SapMockFaultOptions,
   type SapMockRequestLog,
   type SapMockWriteBarrier,
   type SapMockWriteMatcher,
 } from "../sap-ade/sap-mock-server.mjs";
 
-export type { SapMockFaultOptions, SapMockRequestLog, SapMockWriteBarrier, SapMockWriteMatcher };
+export type {
+  SapMockClientPushLog,
+  SapMockFaultOptions,
+  SapMockRequestLog,
+  SapMockWriteBarrier,
+  SapMockWriteMatcher,
+};
 
 export interface SapMockServer {
   readonly baseUrl: string;
@@ -21,6 +28,7 @@ export interface SapMockServer {
   readonly secondaryTransport: string;
   readonly requests: ReadonlyArray<SapMockRequestLog>;
   readonly unhandledRequests: ReadonlyArray<SapMockRequestLog>;
+  readonly clientPushes: ReadonlyArray<SapMockClientPushLog>;
   readonly pauseNextWrite: (matcher?: SapMockWriteMatcher) => SapMockWriteBarrier;
   readonly failNextActivationOnce: (options?: SapMockFaultOptions) => void;
   readonly getObjectLines: (name: string) => ReadonlyArray<string> | undefined;

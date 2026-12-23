@@ -18,6 +18,15 @@ export interface SapMockRequestLog {
   readonly fault?: string;
 }
 
+export interface SapMockClientPushLog {
+  readonly id: string;
+  readonly payload: Record<string, unknown>;
+  readonly userAgent: string;
+  readonly clientName: string;
+  readonly clientVersion: string;
+  readonly sapSystem: string;
+}
+
 export interface SapMockWriteBarrier {
   readonly entered: Promise<void>;
   readonly release: () => void;
@@ -132,6 +141,7 @@ export interface RuSapMockServer {
   readonly secondaryTransport: string;
   readonly requests: ReadonlyArray<SapMockRequestLog>;
   readonly unhandledRequests: ReadonlyArray<SapMockRequestLog>;
+  readonly clientPushes: ReadonlyArray<SapMockClientPushLog>;
   readonly pauseNextWrite: (matcher?: SapMockWriteMatcher) => SapMockWriteBarrier;
   readonly failNextActivationOnce: (options?: SapMockFaultOptions) => void;
   readonly setFault: (rule: SapMockFaultRule) => SapMockFaultRule;
