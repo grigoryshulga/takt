@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- removes temporary Jira attachment cache directories created by the test.
+import * as NodeFSP from "node:fs/promises";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,6 +12,7 @@ import type {
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as JiraApi from "./JiraApi.ts";
+import { attachmentCacheDir } from "./jiraAttachments.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
 
 const STORED: IssueTrackerCredential = {
@@ -524,6 +527,153 @@ describe("JiraIssueTracker", () => {
         expect(requests.at(-1)?.body).toMatchObject({
           properties: [{ key: "sd.public.comment", value: { internal: false } }],
         });
+      }),
+  );
+
+  it.effect(
+    "requests attachment field, downloads attachments, replaces ADF placeholders, and appends ## Attachments",
+    () =>
+      Effect.gen(function* () {
+        const cacheDir = attachmentCacheDir("https://acme.atlassian.net", "ENG-42");
+        yield* Effect.promise(() => NodeFSP.rm(cacheDir, { recursive: true, force: true }));
+        const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+        const { tracker, requests } = fakeJira({
+          "GET /rest/api/3/myself": () => JULIUS,
+          "GET /rest/api/3/issue/ENG-42": ({ query }) => {
+            expect(query.get("fields")).toContain("attachment");
+            return issue("ENG-42", {
+              description: {
+                type: "doc",
+                content: [
+                  { type: "paragraph", content: [{ type: "text", text: "See screenshot:" }] },
+                  { type: "mediaSingle", content: [{ type: "media", attrs: { id: "m1" } }] },
+                ],
+              },
+              attachment: [
+                {
+                  id: "att-1",
+                  filename: "screen.png",
+                  mimeType: "image/png",
+                  size: pngBytes.byteLength,
+                  content: "https://acme.atlassian.net/rest/api/3/attachment/content/att-1",
+                  thumbnail: "https://acme.atlassian.net/rest/api/3/attachment/thumbnail/att-1",
+                },
+              ],
+            });
+          },
+          "GET /rest/api/3/issue/ENG-42/comment": () => ({ total: 0, comments: [] }),
+          "GET /rest/api/3/mypermissions": () => ({ permissions: {} }),
+          "GET /rest/api/3/attachment/content/att-1": () =>
+            new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } }),
+        });
+        yield* Effect.gen(function* () {
+          const api = yield* tracker;
+          const detail = yield* api.getIssue({ ...target, key: "ENG-42" });
+          expect(detail.body).toContain("screen.png");
+          expect(detail.body).not.toContain("_(attachment, open in Jira to view)_");
+          expect(detail.body).toContain("## Attachments");
+          expect(detail.body).toContain("image/png");
+          expect(detail.body).toContain("localPath");
+          expect(
+            requests
+              .filter((request) => request.path === "/rest/api/3/attachment/content/att-1")
+              .map((request) => request.authorization),
+          ).toEqual([`Basic ${btoa("julius@acme.test:tok_stored")}`]);
+
+          // Second read reuses the cached attachment without downloading again.
+          yield* api.getIssue({ ...target, key: "ENG-42" });
+          expect(
+            requests.filter((request) => request.path === "/rest/api/3/attachment/content/att-1"),
+          ).toHaveLength(1);
+        }).pipe(
+          Effect.ensuring(
+            Effect.promise(() => NodeFSP.rm(cacheDir, { recursive: true, force: true })),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "strips Authorization header when Jira Cloud redirects an attachment cross-origin",
+    () =>
+      Effect.gen(function* () {
+        const { jiraApi, requests } = fakeJira({
+          "GET /rest/api/3/attachment/content/att-9": () =>
+            new Response(null, {
+              status: 303,
+              headers: { location: "https://api.media.atlassian.com/file/att-9/binary" },
+            }),
+          "GET /file/att-9/binary": () =>
+            new Response(new Uint8Array([9, 8, 7]), {
+              status: 200,
+              headers: { "content-type": "application/octet-stream" },
+            }),
+        });
+        const api = yield* jiraApi;
+        const file = yield* api.downloadAttachment(
+          "https://acme.atlassian.net/rest/api/3/attachment/content/att-9",
+        );
+        expect(file.bytes).toEqual(new Uint8Array([9, 8, 7]));
+        expect(file.contentType).toBe("application/octet-stream");
+        expect(
+          requests.find((request) => request.path === "/rest/api/3/attachment/content/att-9")
+            ?.authorization,
+        ).toBe(`Basic ${btoa("julius@acme.test:tok_stored")}`);
+        expect(
+          requests.find((request) => request.path === "/file/att-9/binary")?.authorization,
+        ).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "does not re-attach Cloud auth on bounce-back redirects, blocks loopback redirects, and caps redirect hops",
+    () =>
+      Effect.gen(function* () {
+        const { jiraApi, requests } = fakeJira({
+          "GET /rest/api/3/attachment/content/bounce": () =>
+            new Response(null, {
+              status: 303,
+              headers: { location: "https://api.media.atlassian.com/hop1" },
+            }),
+          "GET /hop1": () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: "https://acme.atlassian.net/rest/api/3/attachment/final" },
+            }),
+          "GET /rest/api/3/attachment/final": () =>
+            new Response(new Uint8Array([1, 2]), { status: 200 }),
+          "GET /rest/api/3/attachment/content/loopback": () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: "https://127.0.0.1/secret" },
+            }),
+          "GET /rest/api/3/attachment/content/loop": () =>
+            new Response(null, {
+              status: 302,
+              headers: {
+                location: "https://acme.atlassian.net/rest/api/3/attachment/content/loop",
+              },
+            }),
+        });
+        const api = yield* jiraApi;
+        const bounced = yield* api.downloadAttachment(
+          "https://acme.atlassian.net/rest/api/3/attachment/content/bounce",
+        );
+        expect(bounced.bytes).toEqual(new Uint8Array([1, 2]));
+        expect(
+          requests.find((request) => request.path === "/rest/api/3/attachment/final")
+            ?.authorization,
+        ).toBeUndefined();
+
+        const loopback = yield* api
+          .downloadAttachment("https://acme.atlassian.net/rest/api/3/attachment/content/loopback")
+          .pipe(Effect.flip);
+        expect(loopback.detail).toContain("unsafe address");
+
+        const tooMany = yield* api
+          .downloadAttachment("https://acme.atlassian.net/rest/api/3/attachment/content/loop")
+          .pipe(Effect.flip);
+        expect(tooMany.detail).toContain("too many times");
       }),
   );
 });

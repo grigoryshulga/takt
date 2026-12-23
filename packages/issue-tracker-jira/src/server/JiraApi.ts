@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
@@ -25,6 +26,8 @@ const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
 const MAX_DETAIL = 300;
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENT_REDIRECTS = 3;
 /** Data Center answers a redirect to be read, never followed: the token stays on its server. */
 const NO_REDIRECT: RequestInit = { redirect: "manual" };
 
@@ -111,6 +114,16 @@ const IssueProject = Schema.Struct({
   projectTypeKey: Schema.optional(Schema.String),
 });
 
+const Attachment = Schema.Struct({
+  id: Schema.String,
+  filename: Schema.String,
+  mimeType: Schema.optional(Schema.NullOr(Schema.String)),
+  size: Schema.Number,
+  content: Schema.String,
+  thumbnail: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type JiraAttachment = typeof Attachment.Type;
+
 const Issue = Schema.Struct({
   id: Schema.String,
   key: Schema.String,
@@ -125,6 +138,7 @@ const Issue = Schema.Struct({
     updated: Schema.String,
     resolutiondate: Schema.optional(Schema.NullOr(Schema.String)),
     description: Schema.optional(Schema.Unknown),
+    attachment: Schema.optional(Schema.NullOr(Schema.Array(Attachment))),
   }),
   transitions: Schema.optional(Schema.Array(Transition)),
   changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
@@ -334,8 +348,16 @@ export class JiraApi extends Context.Service<
       { readonly issues: ReadonlyArray<JiraIssue>; readonly nextPageToken: string | null },
       IssueTrackerError
     >;
-    /** With the description, the transitions the account may make, and the change history. */
+    /** With the description, attachments, the transitions the account may make, and the change history. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    /** Downloads an attachment's binary bytes with origin checks, redirect guards, timeout, and size cap. */
+    readonly downloadAttachment: (
+      contentUrl: string,
+      maxBytes?: number,
+    ) => Effect.Effect<
+      { readonly bytes: Uint8Array; readonly contentType: string | null },
+      IssueTrackerError
+    >;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -697,15 +719,189 @@ export const make = Effect.gen(function* () {
       },
     });
 
+  const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
+    Effect.suspend(() => {
+      const chunks: Array<Uint8Array> = [];
+      let size = 0;
+      return body.pipe(
+        Stream.takeWhile((chunk) => {
+          size += chunk.byteLength;
+          if (size <= limit) chunks.push(chunk);
+          return size <= limit;
+        }),
+        Stream.runDrain,
+        Effect.map(() => {
+          if (size > limit) return undefined;
+          const bytes = new Uint8Array(size);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          return bytes;
+        }),
+      );
+    });
+
+  const isWithinSitePath = (target: URL, siteUrl: URL): boolean => {
+    if (target.origin !== siteUrl.origin) return false;
+    const basePath = siteUrl.pathname.replace(/\/+$/u, "");
+    if (basePath.length === 0) return true;
+    return target.pathname === basePath || target.pathname.startsWith(`${basePath}/`);
+  };
+
   const getIssue: JiraApi["Service"]["getIssue"] = (key) =>
     send("getIssue", Issue, {
       method: "GET",
       path: `/issue/${encodeURIComponent(key)}`,
       query: {
-        fields: [...ISSUE_FIELDS, "description"].join(","),
+        fields: [...ISSUE_FIELDS, "description", "attachment"].join(","),
         expand: "transitions,transitions.fields,changelog",
       },
     });
+
+  const downloadAttachment: JiraApi["Service"]["downloadAttachment"] = Effect.fn(
+    "JiraApi.downloadAttachment",
+  )(function* (contentUrl, maxBytes) {
+    const limit = maxBytes ?? MAX_ATTACHMENT_BYTES;
+    if (!Number.isFinite(limit) || limit < 0) {
+      return yield* fail("downloadAttachment", "failed", "Invalid attachment size limit.");
+    }
+    const site = yield* storedSite("downloadAttachment");
+    const siteUrl = new URL(site.origin);
+    const initial = URL.parse(contentUrl.trim());
+    if (
+      initial === null ||
+      initial.username !== "" ||
+      initial.password !== "" ||
+      (initial.protocol !== "https:" &&
+        !(
+          site.deployment === "datacenter" &&
+          initial.protocol === "http:" &&
+          LOOPBACK.has(initial.hostname.toLowerCase())
+        )) ||
+      !isWithinSitePath(initial, siteUrl)
+    ) {
+      return yield* fail(
+        "downloadAttachment",
+        "failed",
+        "Attachment URL does not match the connected Jira server.",
+      );
+    }
+
+    const unreachable = (cause: unknown) =>
+      fail("downloadAttachment", "failed", "Jira could not be reached.", { cause });
+    const limitLabel = `${(limit / (1024 * 1024)).toFixed(1)} MB`;
+
+    return yield* Effect.gen(function* () {
+      let currentUrl = initial;
+      let sendAuth = true;
+      for (let redirects = 0; redirects <= MAX_ATTACHMENT_REDIRECTS; redirects += 1) {
+        const request = HttpClientRequest.get(currentUrl.href).pipe(
+          sendAuth
+            ? site.deployment === "cloud"
+              ? HttpClientRequest.basicAuth(site.email, site.token)
+              : HttpClientRequest.bearerToken(site.token)
+            : (unsigned) => unsigned,
+        );
+        const response = yield* httpClient.execute(request).pipe(
+          Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+          Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
+          Effect.mapError(unreachable),
+        );
+        if (response.status >= 300 && response.status < 400) {
+          if (redirects === MAX_ATTACHMENT_REDIRECTS) {
+            return yield* fail(
+              "downloadAttachment",
+              "failed",
+              "Jira redirected the attachment too many times.",
+            );
+          }
+          const location = response.headers["location"]?.trim();
+          const nextUrl = location ? URL.parse(location, currentUrl.href) : null;
+          if (
+            nextUrl === null ||
+            nextUrl.username !== "" ||
+            nextUrl.password !== "" ||
+            (nextUrl.protocol !== "https:" &&
+              !(
+                site.deployment === "datacenter" &&
+                nextUrl.protocol === "http:" &&
+                LOOPBACK.has(nextUrl.hostname.toLowerCase())
+              ))
+          ) {
+            return yield* fail(
+              "downloadAttachment",
+              "failed",
+              "Jira redirected the attachment to an unsafe address.",
+            );
+          }
+          const sameSite = isWithinSitePath(nextUrl, siteUrl);
+          if (!sameSite && LOOPBACK.has(nextUrl.hostname.toLowerCase())) {
+            return yield* fail(
+              "downloadAttachment",
+              "failed",
+              "Jira redirected the attachment to an unsafe address.",
+            );
+          }
+          if (site.deployment === "datacenter" && !sameSite) {
+            return yield* fail(
+              "downloadAttachment",
+              "failed",
+              "Jira redirected the attachment to another origin and it was not downloaded.",
+            );
+          }
+          currentUrl = nextUrl;
+          sendAuth = sendAuth && sameSite;
+          continue;
+        }
+        if (response.status < 200 || response.status >= 300) {
+          return yield* refusal("downloadAttachment", response, site.deployment);
+        }
+        const disposition = (response.headers["content-disposition"] ?? "").toLowerCase();
+        if (
+          site.deployment === "datacenter" &&
+          (response.headers["x-ausername"] === "anonymous" ||
+            ((response.headers["content-type"] ?? "").toLowerCase().includes("text/html") &&
+              !disposition.includes("attachment")))
+        ) {
+          return yield* fail(
+            "downloadAttachment",
+            "unauthenticated",
+            "Jira did not accept the access token.",
+          );
+        }
+        const contentLengthHeader = response.headers["content-length"]?.trim() ?? "";
+        if (/^\d+$/u.test(contentLengthHeader) && Number(contentLengthHeader) > limit) {
+          return yield* fail(
+            "downloadAttachment",
+            "failed",
+            `Attachment exceeds the ${limitLabel} download limit.`,
+          );
+        }
+        const bytes = yield* readCapped(response.stream, limit).pipe(Effect.mapError(unreachable));
+        if (bytes === undefined) {
+          return yield* fail(
+            "downloadAttachment",
+            "failed",
+            `Attachment exceeds the ${limitLabel} download limit.`,
+          );
+        }
+        return {
+          bytes,
+          contentType: response.headers["content-type"] ?? null,
+        };
+      }
+      return yield* fail(
+        "downloadAttachment",
+        "failed",
+        "Jira redirected the attachment too many times.",
+      );
+    }).pipe(
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
+    );
+  });
 
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
@@ -941,6 +1137,7 @@ export const make = Effect.gen(function* () {
     projects,
     search,
     getIssue,
+    downloadAttachment,
     getComments,
     permissions,
     issueTypes,

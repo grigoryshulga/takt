@@ -152,7 +152,9 @@ function fakeGitLabTracker(overrides: Partial<IssueTrackerApi> = {}): IssueTrack
   };
 }
 
-function fakeJiraTracker(overrides: Partial<IssueTrackerApi> = {}): StandaloneIssueTrackerApi {
+function fakeJiraTracker(
+  overrides: Partial<StandaloneIssueTrackerApi> = {},
+): StandaloneIssueTrackerApi {
   const defaultGetIssue: IssueTrackerApi["getIssue"] = (input) =>
     Effect.succeed(
       fakeDetail({
@@ -1552,6 +1554,475 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
           scope: "third/repo",
           key: "9",
           writable: false,
+        });
+      }),
+  );
+
+  it.effect(
+    "lists issues, creates issues with scope, and resolves self-hosted Jira URLs with contextPath on mcp:* SAP projects without SAP profile",
+    () =>
+      Effect.gen(function* () {
+        const mcpProjectId = "mcp:sap-demo" as ProjectId;
+        const otherProjectId = "p_jira_home" as ProjectId;
+        const threadId = ThreadId.make("thread-mcp-jira-1");
+        const linkedInputs = yield* Ref.make<
+          ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>
+        >([]);
+        const createdCalls = yield* Ref.make<ReadonlyArray<{ scope: string; title: string }>>([]);
+        const listedScopes = yield* Ref.make<ReadonlyArray<string>>([]);
+
+        const unconfiguredSapBridge: SapTransportTrackerBridge = {
+          getScopes: async () => ({ configured: false, scopes: [] }),
+          getProjectScopes: async () => [],
+          isReadOnlyMode: () => false,
+          listTransports: async () => {
+            throw new Error("Подключите профиль SAP в настройках SAP ADE.");
+          },
+          getTransport: async () => null,
+          createTransport: async () => {
+            throw new Error("Подключите профиль SAP в настройках SAP ADE.");
+          },
+        };
+        registerActiveSapTransportTrackerBridge(unconfiguredSapBridge);
+        const sapTracker = yield* SapTransportDriver.make;
+        const selfHostedJiraUrl = "https://jira.example.com/jira/browse/LT-42";
+        const jiraTracker = fakeJiraTracker({
+          parseIssueUrl: (url) => {
+            const match = /(?:^|\/)browse\/(([A-Z][A-Z0-9_]*)-[1-9][0-9]*)\/?$/u.exec(url.pathname);
+            if (match === null) return null;
+            const contextPath = url.pathname.slice(0, match.index).replace(/\/+$/u, "");
+            return {
+              host: JIRA_HOST,
+              workspace: `${url.host}${contextPath}`,
+              scope: match[2]!,
+              key: match[1]!,
+            };
+          },
+          listIssues: (input) =>
+            Ref.update(listedScopes, (items) => [...items, input.scope]).pipe(
+              Effect.as({
+                items: [
+                  {
+                    key: `${input.scope}-1`,
+                    displayKey: `${input.scope}-1`,
+                    title: `Task in ${input.scope}`,
+                    url: `https://jira.example.com/jira/browse/${input.scope}-1`,
+                    author: null,
+                    state: { category: "open", name: "Open" },
+                    createdAt: "2026-07-01T00:00:00Z",
+                    updatedAt: "2026-07-02T00:00:00Z",
+                    closedAt: null,
+                    assignees: [],
+                    labels: [],
+                    commentCount: 0,
+                  },
+                ],
+                nextCursor: null,
+              }),
+            ),
+          getIssue: (input) =>
+            Effect.succeed(
+              fakeDetail({
+                key: input.key,
+                url: `https://jira.example.com/jira/browse/${input.key}`,
+                title: `Self-hosted ${input.key}`,
+              }),
+            ),
+          create: (input) =>
+            Ref.update(createdCalls, (items) => [
+              ...items,
+              { scope: input.scope, title: input.title },
+            ]).pipe(
+              Effect.as({
+                key: `${input.scope}-99`,
+                displayKey: `${input.scope}-99`,
+                url: `https://jira.example.com/jira/browse/${input.scope}-99`,
+              }),
+            ),
+        });
+
+        const projects = [project({ id: mcpProjectId }), project({ id: otherProjectId })];
+        const byId = new Map(projects.map((p) => [p.id, p]));
+        const issueLayer = makeIssueLayer({
+          projects,
+          trackers: [jiraTracker, sapTracker],
+          bindings: {
+            [mcpProjectId]: { tracker: SAP_TRANSPORT_TRACKER_KIND, scope: "dev_100" },
+            [otherProjectId]: { tracker: JIRA, scope: "LT" },
+          },
+        });
+
+        const threadShell = {
+          ...v2PullRequestThread({
+            id: threadId,
+            projectId: mcpProjectId,
+            title: "MCP SAP thread",
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            pullRequests: [],
+            createdAt: "2026-08-01T00:00:00.000Z",
+            updatedAt: "2026-08-20T00:00:00.000Z",
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            latestUserMessageAt: "2026-08-20T00:00:00.000Z",
+          }),
+          issues: [],
+        };
+
+        const layerDependencies = Layer.mergeAll(
+          Layer.mock(ProjectService.ProjectService)({
+            listShells: () => Effect.succeed(projects),
+            getShell: (id) => Effect.succeed(Option.fromNullishOr(byId.get(id))),
+          }),
+          issueLayer,
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadShell: (id) => Effect.succeed(id === threadId ? threadShell : null),
+          }),
+          Layer.mock(ThreadIssueService.ThreadIssueService)({
+            link: (input) =>
+              Ref.update(linkedInputs, (items) => [...items, input]).pipe(
+                Effect.as({ alreadyLinked: false }),
+              ),
+          }),
+          McpToolAccessTestkit.liveThreadsLayer,
+        );
+
+        const scope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("env-1"),
+          requestNamespace: "provider-session-mcp-jira",
+          thread: {
+            threadId,
+            providerSessionId: "provider-session-mcp-jira",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["issues"]),
+          issuedAt: 1,
+        };
+
+        const toolkit = yield* IssuesToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
+              Layer.provide(layerDependencies),
+            ),
+          ),
+        );
+        const call = <Name extends keyof typeof IssuesToolkit.tools>(
+          name: Name,
+          params: Parameters<typeof toolkit.handle<Name>>[1],
+        ) =>
+          toolkit.handle(name, params).pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map(
+              (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
+            ),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provide(layerDependencies),
+          );
+
+        const listed = yield* call("list_issues", { projectId: mcpProjectId });
+        expect(listed.errors).toEqual([]);
+        expect(listed.issues).toMatchObject([
+          { projectId: mcpProjectId, tracker: JIRA, scope: "LT", key: "LT-1" },
+        ]);
+        expect(yield* Ref.get(listedScopes)).toEqual(["LT"]);
+
+        const created = yield* call("create_issue", {
+          projectId: mcpProjectId,
+          scope: "LT",
+          title: "Bug from MCP SAP project",
+        });
+        expect(created).toMatchObject({
+          projectId: mcpProjectId,
+          tracker: JIRA,
+          host: JIRA_HOST,
+          scope: "LT",
+          key: "LT-99",
+        });
+        expect(yield* Ref.get(createdCalls)).toEqual([
+          { scope: "LT", title: "Bug from MCP SAP project" },
+        ]);
+
+        const readByUrl = yield* call("read_issue", {
+          projectId: mcpProjectId,
+          url: selfHostedJiraUrl,
+        });
+        expect(readByUrl).toMatchObject({
+          projectId: mcpProjectId,
+          tracker: JIRA,
+          host: JIRA_HOST,
+          scope: "LT",
+          key: "LT-42",
+          writable: true,
+        });
+
+        const linkedByUrl = yield* call("link_issue", {
+          projectId: mcpProjectId,
+          url: selfHostedJiraUrl,
+        });
+        expect(linkedByUrl).toMatchObject({
+          projectId: mcpProjectId,
+          tracker: JIRA,
+          host: JIRA_HOST,
+          scope: "LT",
+          key: "LT-42",
+        });
+      }),
+  );
+
+  it.effect(
+    "resolves list_issues and create_issue(scope: LT) on an unbound mcp:* project and falls back to default Jira account when only a non-default account is bound elsewhere",
+    () =>
+      Effect.gen(function* () {
+        const mcpProjectId = "mcp:sap-unbound" as ProjectId;
+        const otherProjectId = "p_second_acc" as ProjectId;
+        const defaultUrl = "https://jira.example.com/Jira/browse/LT-7";
+        const jiraTracker = fakeJiraTracker({
+          parseIssueUrl: (url) => {
+            const match = /(?:^|\/)browse\/(([A-Z][A-Z0-9_]*)-[1-9][0-9]*)\/?$/u.exec(url.pathname);
+            if (match === null) return null;
+            const contextPath = url.pathname.slice(0, match.index).replace(/\/+$/u, "");
+            return {
+              host: JIRA_HOST,
+              workspace: `${url.host}${contextPath}`,
+              scope: match[2]!,
+              key: match[1]!,
+            };
+          },
+          getIssue: (input) =>
+            Effect.serviceOption(IssueTrackerAccount).pipe(
+              Effect.flatMap((account) =>
+                Option.getOrNull(account) !== null
+                  ? Effect.fail(
+                      new IssueTrackerError({
+                        tracker: JIRA,
+                        operation: "getIssue",
+                        reason: "not-found",
+                        detail: "Not found on second account",
+                      }),
+                    )
+                  : Effect.succeed(
+                      fakeDetail({
+                        key: input.key,
+                        url: `https://jira.example.com/jira/browse/${input.key}`,
+                        title: `Default ${input.key}`,
+                      }),
+                    ),
+              ),
+            ),
+        });
+
+        const service = yield* makeService({
+          projects: [project({ id: mcpProjectId }), project({ id: otherProjectId })],
+          trackers: [jiraTracker],
+          bindings: {
+            [otherProjectId]: {
+              tracker: JIRA,
+              scope: "OTHER",
+              accountId: IssueTrackerAccountId.make("second"),
+            },
+          },
+        });
+
+        const createScope = yield* service.projectScope(mcpProjectId, { scope: "lt" });
+        expect(createScope).toEqual({
+          projectId: mcpProjectId,
+          tracker: JIRA,
+          host: JIRA_HOST,
+          scope: "LT",
+        });
+
+        const listScopeErr = yield* Effect.flip(service.projectScope(mcpProjectId));
+        expect(listScopeErr).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "scope",
+          reason: "not-found",
+        });
+
+        const listUnbound = yield* service.list({ projectId: mcpProjectId, state: "open" });
+        expect(listUnbound.trackers).toMatchObject([
+          { tracker: JIRA, host: JIRA_HOST, configured: true },
+        ]);
+        expect(listUnbound.errors).toEqual([
+          expect.objectContaining({
+            projectId: mcpProjectId,
+            message: expect.stringContaining("no project scope is bound"),
+          }),
+        ]);
+
+        const resolved = yield* service.resolveUrl(defaultUrl, mcpProjectId);
+        expect(resolved).toMatchObject({
+          projectId: mcpProjectId,
+          tracker: JIRA,
+          host: JIRA_HOST,
+          scope: "LT",
+          key: "LT-7",
+          writable: true,
+          issue: {
+            projectId: mcpProjectId,
+            title: "Default LT-7",
+            writable: true,
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    "paginates SAP-to-Jira list fallback by cursor, preserves configured on transient getViewer errors, and keeps foreign scopes read-only on URL fallback",
+    () =>
+      Effect.gen(function* () {
+        const mcpProjectId = "mcp:sap-paged" as ProjectId;
+        const jiraHomeId = "p_jira_lt" as ProjectId;
+        const seenCursors = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+        const seenViewers = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+
+        registerSapBridge({ projectScopes: { [mcpProjectId]: ["dev_100"] } });
+        const sapTracker = yield* SapTransportDriver.make;
+        const jiraTracker = fakeJiraTracker({
+          parseIssueUrl: (url) => {
+            const match = /(?:^|\/)browse\/(([A-Z][A-Z0-9_]*)-[1-9][0-9]*)\/?$/u.exec(url.pathname);
+            if (match === null) return null;
+            const contextPath = url.pathname.slice(0, match.index).replace(/\/+$/u, "");
+            return {
+              host: JIRA_HOST,
+              workspace: `${url.host}${contextPath}`,
+              scope: match[2]!,
+              key: match[1]!,
+            };
+          },
+          getIssue: (input) =>
+            Effect.succeed(
+              fakeDetail({
+                key: input.key,
+                url: `https://jira.example.com/jira/browse/${input.key}`,
+                title: `Issue ${input.key}`,
+              }),
+            ),
+          listIssues: (input) =>
+            Effect.all([
+              Ref.update(seenCursors, (items) => [...items, input.cursor]),
+              Ref.update(seenViewers, (items) => [
+                ...items,
+                input.involvement === "all" ? undefined : input.viewer,
+              ]),
+            ]).pipe(
+              Effect.as({
+                items: [
+                  {
+                    key: `${input.scope}-${input.cursor ?? "1"}`,
+                    displayKey: `${input.scope}-${input.cursor ?? "1"}`,
+                    title: "Paged Jira task",
+                    url: `https://jira.example.com/jira/browse/${input.scope}-2`,
+                    author: null,
+                    state: { category: "open", name: "Open" },
+                    createdAt: "2026-07-01T00:00:00Z",
+                    updatedAt: "2026-07-02T00:00:00Z",
+                    closedAt: null,
+                    assignees: [],
+                    labels: [],
+                    commentCount: 0,
+                  },
+                ],
+                nextCursor: null,
+              }),
+            ),
+        });
+
+        const service = yield* makeService({
+          projects: [project({ id: mcpProjectId }), project({ id: jiraHomeId })],
+          trackers: [jiraTracker, sapTracker],
+          bindings: {
+            [mcpProjectId]: { tracker: SAP_TRANSPORT_TRACKER_KIND, scope: "dev_100" },
+            [jiraHomeId]: { tracker: JIRA, scope: "LT" },
+          },
+        });
+
+        // Page 2 cursor without `host` still routes through the Jira fallback and drops SAP scope.
+        const page2 = yield* service.list({
+          projectId: mcpProjectId,
+          state: "open",
+          involvement: "assigned",
+          cursors: { "atlassian.net lt": "page2" },
+        });
+        expect(page2.entries).toMatchObject([
+          { projectId: mcpProjectId, tracker: JIRA, scope: "LT", key: "LT-page2" },
+        ]);
+        expect(page2.trackers).toMatchObject([
+          { tracker: JIRA, host: JIRA_HOST, configured: true },
+        ]);
+        expect(page2.scopes).toEqual([
+          { projectId: mcpProjectId, tracker: JIRA, host: JIRA_HOST, scope: "LT" },
+        ]);
+        expect(page2.viewers).toEqual({ [JIRA_HOST]: "demo-user" });
+        expect(yield* Ref.get(seenCursors)).toEqual(["page2"]);
+        expect(yield* Ref.get(seenViewers)).toEqual(["demo-user"]);
+
+        // Transient rate-limit error in getViewer keeps configured=true and omits stale SAP scopes.
+        const unconfiguredSap: SapTransportTrackerBridge = {
+          getScopes: async () => ({ configured: false, scopes: [] }),
+          getProjectScopes: async () => [],
+          isReadOnlyMode: () => false,
+          listTransports: async () => {
+            throw new Error("Подключите профиль SAP в настройках SAP ADE.");
+          },
+          getTransport: async () => null,
+          createTransport: async () => {
+            throw new Error("Подключите профиль SAP в настройках SAP ADE.");
+          },
+        };
+        registerActiveSapTransportTrackerBridge(unconfiguredSap);
+        const rateLimitedJira = fakeJiraTracker({
+          getViewer: () =>
+            Effect.fail(
+              new IssueTrackerError({
+                tracker: JIRA,
+                operation: "getViewer",
+                reason: "rate-limited",
+                detail: "Slow down",
+              }),
+            ),
+        });
+        const rateLimitedService = yield* makeService({
+          projects: [project({ id: mcpProjectId }), project({ id: jiraHomeId })],
+          trackers: [rateLimitedJira, sapTracker],
+          bindings: {
+            [mcpProjectId]: { tracker: SAP_TRANSPORT_TRACKER_KIND, scope: "dev_100" },
+            [jiraHomeId]: { tracker: JIRA, scope: "LT" },
+          },
+        });
+        const limitedList = yield* rateLimitedService.list({
+          projectId: mcpProjectId,
+          state: "open",
+          involvement: "assigned",
+        });
+        expect(limitedList.trackers).toMatchObject([
+          { tracker: JIRA, host: JIRA_HOST, configured: true, detail: null },
+        ]);
+        expect(limitedList.scopes).toEqual([]);
+        expect(limitedList.errors).toMatchObject([
+          { projectId: mcpProjectId, message: "Slow down" },
+        ]);
+
+        // Explicit default-account Jira binding keeps unbound foreign scope read-only on fallback.
+        const foreignScopeResolved = yield* service.resolveUrl(
+          "https://jira.example.com/Jira/browse/OTHER-42",
+          jiraHomeId,
+        );
+        expect(foreignScopeResolved).toMatchObject({
+          projectId: jiraHomeId,
+          tracker: JIRA,
+          scope: "OTHER",
+          key: "OTHER-42",
+          writable: false,
+          issue: {
+            projectId: jiraHomeId,
+            writable: false,
+          },
         });
       }),
   );

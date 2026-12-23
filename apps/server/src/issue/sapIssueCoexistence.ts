@@ -6,6 +6,9 @@ import {
   IssueUnavailableError,
   issueTrackerBindingScopes,
   type IssueTrackerProjectBinding,
+  type IssueTrackerSummary,
+  type IssueListEntry,
+  type IssueListProjectError,
   type OrchestrationProjectShell,
   type ProjectId,
   type RepositoryIdentity,
@@ -25,6 +28,7 @@ import {
   isStandaloneIssueTracker,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { projectChangeRequestHost } from "@t3tools/source-control-core/shared/definition";
 
@@ -40,8 +44,11 @@ export { appendSapTransportProjectBindings };
 const JIRA_KIND = IssueTrackerKind.make("jira");
 const GITLAB_KIND = IssueTrackerKind.make("gitlab");
 const PREFIXED_STANDALONE_KEY_RE = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/i;
+const STANDALONE_SCOPE_RE = /^[A-Z][A-Z0-9_]*$/i;
 const GIT_HOST_KEY_RE = /^#?[1-9][0-9]*$/;
 const SAP_TRANSPORT_URL_SCHEME_RE = /^sap:\/\/transport\//iu;
+const DEFAULT_LIST_LIMIT = 50;
+const STANDALONE_LIST_CONCURRENCY = 4;
 
 interface RemoteHostCandidate {
   readonly host: string;
@@ -286,9 +293,9 @@ export const wrapIssueService = Effect.fnUntraced(function* (
     return null;
   });
 
-  const resolveStandaloneTrackerForPrefix = Effect.fn(
-    "IssueService.sapCoexistence.resolveStandaloneTrackerForPrefix",
-  )(function* (project: OrchestrationProjectShell, prefix: string) {
+  const listDefaultStandaloneBindings = Effect.fn(
+    "IssueService.sapCoexistence.listDefaultStandaloneBindings",
+  )(function* () {
     const allBindings = yield* readBindings();
     const defaultCandidates: Array<{
       readonly binding: IssueTrackerProjectBinding;
@@ -302,8 +309,46 @@ export const wrapIssueService = Effect.fnUntraced(function* (
       if (api === null || !isStandaloneIssueTracker(api)) continue;
       defaultCandidates.push({ binding, tracker: binding.tracker, api });
     }
+    return preferJiraOrder(defaultCandidates);
+  });
 
-    const orderedBindings = preferJiraOrder(defaultCandidates);
+  const resolveConnectedStandaloneApi = Effect.fn(
+    "IssueService.sapCoexistence.resolveConnectedStandaloneApi",
+  )(function* (project: OrchestrationProjectShell, hostFilter?: string) {
+    const normalizedHost = hostFilter?.trim().toLowerCase();
+    const standaloneApis = (yield* registry.standalone)
+      .filter(
+        (api) =>
+          api.kind !== SAP_TRANSPORT_TRACKER_KIND &&
+          (normalizedHost === undefined || api.standalone.host.toLowerCase() === normalizedHost),
+      )
+      .map((api) => ({ tracker: api.kind, api }));
+    for (const candidate of preferJiraOrder(standaloneApis)) {
+      const viewer = yield* candidate.api
+        .getViewer({ cwd: project.workspaceRoot, host: candidate.api.standalone.host })
+        .pipe(Effect.provideService(IssueTrackerAccount, null), Effect.result);
+      if (viewer._tag === "Success") {
+        return { ...candidate, viewer: viewer.success };
+      }
+    }
+    return null;
+  });
+
+  const hasExplicitNonSapStandaloneBinding = Effect.fn(
+    "IssueService.sapCoexistence.hasExplicitNonSapStandaloneBinding",
+  )(function* (projectId: ProjectId) {
+    const ownBinding = (yield* readBindings(projectId)).get(projectId);
+    if (ownBinding === undefined || ownBinding.tracker === SAP_TRANSPORT_TRACKER_KIND) {
+      return false;
+    }
+    const ownApi = yield* registry.get(ownBinding.tracker);
+    return ownApi !== null && isStandaloneIssueTracker(ownApi);
+  });
+
+  const resolveStandaloneTrackerForPrefix = Effect.fn(
+    "IssueService.sapCoexistence.resolveStandaloneTrackerForPrefix",
+  )(function* (project: OrchestrationProjectShell, prefix: string) {
+    const orderedBindings = yield* listDefaultStandaloneBindings();
     const exactScopeMatch = orderedBindings.find((candidate) =>
       issueTrackerBindingScopes(candidate.binding).some(
         (scope) => scope.toLowerCase() === prefix.toLowerCase(),
@@ -319,21 +364,14 @@ export const wrapIssueService = Effect.fnUntraced(function* (
       };
     }
 
-    const standaloneApis = (yield* registry.standalone)
-      .filter((api) => api.kind !== SAP_TRANSPORT_TRACKER_KIND)
-      .map((api) => ({ tracker: api.kind, api }));
-    for (const candidate of preferJiraOrder(standaloneApis)) {
-      const viewer = yield* candidate.api
-        .getViewer({ cwd: project.workspaceRoot, host: candidate.api.standalone.host })
-        .pipe(Effect.result);
-      if (viewer._tag === "Success") {
-        return {
-          projectId: project.id,
-          tracker: candidate.tracker,
-          host: candidate.api.standalone.host,
-          scope: prefix,
-        };
-      }
+    const connected = yield* resolveConnectedStandaloneApi(project);
+    if (connected !== null) {
+      return {
+        projectId: project.id,
+        tracker: connected.tracker,
+        host: connected.api.standalone.host,
+        scope: prefix,
+      };
     }
 
     return null;
@@ -341,8 +379,56 @@ export const wrapIssueService = Effect.fnUntraced(function* (
 
   const projectScope: IssueService["Service"]["projectScope"] = Effect.fnUntraced(
     function* (projectId, select) {
-      if (select?.scope !== undefined || select?.key === undefined) {
-        return yield* base.projectScope(projectId, select);
+      if (select?.scope !== undefined) {
+        const delegated = yield* base.projectScope(projectId, select).pipe(Effect.result);
+        if (delegated._tag === "Success") return delegated.success;
+        const requestedScope = select.scope.trim();
+        if (
+          !(yield* hasExplicitNonSapStandaloneBinding(projectId)) &&
+          STANDALONE_SCOPE_RE.test(requestedScope)
+        ) {
+          const project = yield* readProjectShell(projectId);
+          if (Option.isSome(project)) {
+            const resolved = yield* resolveStandaloneTrackerForPrefix(
+              project.value,
+              requestedScope.toUpperCase(),
+            );
+            if (resolved !== null) return resolved;
+          }
+        }
+        return yield* delegated.failure;
+      }
+
+      if (select?.key === undefined) {
+        const delegated = yield* base.projectScope(projectId, select).pipe(Effect.result);
+        if (delegated._tag === "Success") return delegated.success;
+        if (
+          delegated.failure._tag === "IssueUnavailableError" &&
+          delegated.failure.reason === "tracker-unsupported"
+        ) {
+          const project = yield* readProjectShell(projectId);
+          if (Option.isSome(project)) {
+            const orderedBindings = yield* listDefaultStandaloneBindings();
+            const chosenBinding = orderedBindings[0];
+            if (chosenBinding !== undefined) {
+              return {
+                projectId,
+                tracker: chosenBinding.tracker,
+                host: chosenBinding.api.standalone.host,
+                scope: chosenBinding.binding.scope,
+              };
+            }
+            const connected = yield* resolveConnectedStandaloneApi(project.value);
+            if (connected !== null) {
+              return yield* new IssueOperationError({
+                operation: "scope",
+                reason: "not-found",
+                detail: `${connected.api.standalone.displayName} is connected, but no project scope is bound. Pass scope (for example, LT) or bind a project in Settings.`,
+              });
+            }
+          }
+        }
+        return yield* delegated.failure;
       }
 
       const classified = classifyIssueKey(select.key);
@@ -616,6 +702,111 @@ export const wrapIssueService = Effect.fnUntraced(function* (
     return null;
   });
 
+  const resolveStandaloneUrlFallback = Effect.fn(
+    "IssueService.sapCoexistence.resolveStandaloneUrlFallback",
+  )(function* (
+    url: string,
+    preferredProjectId: ProjectId | undefined,
+    error: IssueOperationError | IssueUnavailableError,
+  ) {
+    if (preferredProjectId === undefined) return null;
+    if (error._tag === "IssueOperationError" && error.reason === "rate-limited") return null;
+    const parsedUrl = parseUrl(url);
+    if (parsedUrl === null) return null;
+    const preferredProject = yield* readProjectShell(preferredProjectId);
+    if (Option.isNone(preferredProject)) return null;
+
+    const allBindings = yield* readBindings();
+    const preferredBinding = allBindings.get(preferredProjectId);
+    const standaloneApis = preferJiraOrder(
+      (yield* registry.standalone)
+        .filter((api) => api.kind !== SAP_TRANSPORT_TRACKER_KIND)
+        .map((api) => ({ tracker: api.kind, api })),
+    );
+
+    const isWorkspaceOrUnrecognised =
+      error._tag === "IssueOperationError" &&
+      (error.detail === "This issue URL does not belong to the connected workspace." ||
+        error.detail === "This is not a recognised issue URL.");
+
+    for (const candidate of standaloneApis) {
+      const link = candidate.api.parseIssueUrl(parsedUrl);
+      if (link === null) continue;
+      if (
+        preferredBinding?.tracker === candidate.tracker &&
+        (preferredBinding.accountId ?? null) !== null
+      ) {
+        continue;
+      }
+
+      const trackerBindings = [...allBindings.values()].filter(
+        (binding) => binding.tracker === candidate.tracker,
+      );
+      const hasDefaultBinding = trackerBindings.some(
+        (binding) => (binding.accountId ?? null) === null,
+      );
+      const hasNonDefaultOnly = trackerBindings.length > 0 && !hasDefaultBinding;
+      const defaultAlreadyTried =
+        error._tag === "IssueOperationError" &&
+        error.reason === "not-found" &&
+        !isWorkspaceOrUnrecognised &&
+        !hasNonDefaultOnly;
+      if (defaultAlreadyTried) continue;
+
+      const host = candidate.api.standalone.host;
+      const viewer = yield* candidate.api
+        .getViewer({ cwd: preferredProject.value.workspaceRoot, host })
+        .pipe(Effect.provideService(IssueTrackerAccount, null), Effect.result);
+      if (viewer._tag !== "Success") continue;
+
+      const read = yield* candidate.api
+        .getIssue({
+          cwd: preferredProject.value.workspaceRoot,
+          host,
+          scope: link.scope,
+          key: link.key,
+        })
+        .pipe(Effect.provideService(IssueTrackerAccount, null), Effect.result);
+      if (read._tag !== "Success") continue;
+
+      const canonicalUrl = parseUrl(read.success.url);
+      const canonical = canonicalUrl === null ? null : candidate.api.parseIssueUrl(canonicalUrl);
+      if (
+        canonical === null ||
+        canonical.workspace.toLowerCase() !== link.workspace.toLowerCase()
+      ) {
+        continue;
+      }
+
+      const writable =
+        preferredBinding?.tracker !== candidate.tracker ||
+        issueTrackerBindingScopes(preferredBinding).some(
+          (scope) => scope.toLowerCase() === link.scope.toLowerCase(),
+        );
+
+      return {
+        projectId: preferredProject.value.id,
+        tracker: candidate.tracker,
+        host,
+        scope: link.scope,
+        key: link.key,
+        writable,
+        issue: {
+          ...read.success,
+          tracker: candidate.tracker,
+          host,
+          scope: link.scope,
+          projectId: preferredProject.value.id,
+          projectTitle: preferredProject.value.title,
+          writable,
+          capabilities: candidate.api.capabilities,
+        },
+      };
+    }
+
+    return null;
+  });
+
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fnUntraced(
     function* (url, preferredProjectId) {
       if (SAP_TRANSPORT_URL_SCHEME_RE.test(url.trim())) {
@@ -649,6 +840,12 @@ export const wrapIssueService = Effect.fnUntraced(function* (
           const gitLabFallback = yield* resolveGitLabUrlFallback(url, preferredProjectId);
           if (gitLabFallback !== null) return gitLabFallback;
         }
+        const standaloneFallback = yield* resolveStandaloneUrlFallback(
+          url,
+          preferredProjectId,
+          error,
+        );
+        if (standaloneFallback !== null) return standaloneFallback;
         return yield* error;
       }
       const resolved = baseResult.success;
@@ -969,8 +1166,255 @@ export const wrapIssueService = Effect.fnUntraced(function* (
     return yield* result.failure;
   });
 
+  const list: IssueService["Service"]["list"] = Effect.fnUntraced(function* (input) {
+    const baseResult = yield* base.list(input);
+    if (input.projectId === undefined) return baseResult;
+    const requestedHost = input.host?.trim().toLowerCase();
+    if (requestedHost === SAP_TRANSPORT_TRACKER_HOST) return baseResult;
+    if (yield* hasExplicitNonSapStandaloneBinding(input.projectId)) return baseResult;
+
+    const hasSapOnlyOrEmpty = baseResult.trackers.every(
+      (tracker) => tracker.tracker === SAP_TRANSPORT_TRACKER_KIND,
+    );
+    const sapUnusable = baseResult.trackers.some(
+      (tracker) => tracker.tracker === SAP_TRANSPORT_TRACKER_KIND && !tracker.configured,
+    );
+    const cursorHosts = new Set(
+      Object.keys(input.cursors ?? {})
+        .map((key) => key.split(" ")[0]?.toLowerCase())
+        .filter((host): host is string => host !== undefined && host.length > 0),
+    );
+    const hasMissingCursorHost = [...cursorHosts].some(
+      (cursorHost) =>
+        cursorHost !== SAP_TRANSPORT_TRACKER_HOST &&
+        !baseResult.trackers.some((tracker) => tracker.host.toLowerCase() === cursorHost),
+    );
+    const wantsDifferentHost =
+      requestedHost !== undefined &&
+      !baseResult.trackers.some(
+        (tracker) => tracker.host.toLowerCase() === requestedHost && tracker.configured,
+      );
+    if (!(
+      (hasSapOnlyOrEmpty && (baseResult.trackers.length === 0 || sapUnusable)) ||
+      wantsDifferentHost ||
+      hasMissingCursorHost
+    )) {
+      return baseResult;
+    }
+
+    const projectOption = yield* readProjectShell(input.projectId);
+    if (Option.isNone(projectOption)) return baseResult;
+    const project = projectOption.value;
+
+    const orderedBindings = (yield* listDefaultStandaloneBindings()).filter((candidate) => {
+      const candidateHost = candidate.api.standalone.host.toLowerCase();
+      if (requestedHost !== undefined) return candidateHost === requestedHost;
+      if (hasMissingCursorHost) return cursorHosts.has(candidateHost);
+      return true;
+    });
+    const chosen = orderedBindings[0];
+    const dropSap =
+      sapUnusable ||
+      (hasSapOnlyOrEmpty && hasMissingCursorHost && !cursorHosts.has(SAP_TRANSPORT_TRACKER_HOST));
+    const keptTrackers = baseResult.trackers.filter(
+      (tracker) => !(dropSap && tracker.tracker === SAP_TRANSPORT_TRACKER_KIND),
+    );
+    const keptErrors =
+      hasSapOnlyOrEmpty && sapUnusable
+        ? baseResult.errors.filter((error) => error.projectId !== project.id)
+        : baseResult.errors;
+    const keptScopes = (baseResult.scopes ?? []).filter(
+      (scope) => !(dropSap && scope.tracker === SAP_TRANSPORT_TRACKER_KIND),
+    );
+
+    if (chosen === undefined) {
+      const connected = yield* resolveConnectedStandaloneApi(project, requestedHost);
+      if (connected === null) return baseResult;
+      const summary: IssueTrackerSummary = {
+        tracker: connected.tracker,
+        host: connected.api.standalone.host,
+        projectCount: 1,
+        capabilities: connected.api.capabilities,
+        configured: true,
+        detail: null,
+      };
+      return {
+        ...baseResult,
+        trackers: [...keptTrackers, summary],
+        errors: [
+          ...keptErrors,
+          {
+            projectId: project.id,
+            projectTitle: project.title,
+            message: `${connected.api.standalone.displayName} is connected, but no project scope is bound. Bind a project scope in Settings to list issues.`,
+          },
+        ],
+        scopes: keptScopes,
+      };
+    }
+
+    const host = chosen.api.standalone.host;
+    const seenScopes = new Set<string>();
+    const scopesToRead: Array<string> = [];
+    for (const candidate of orderedBindings) {
+      if (candidate.tracker !== chosen.tracker) continue;
+      for (const scope of issueTrackerBindingScopes(candidate.binding)) {
+        const lower = scope.toLowerCase();
+        if (seenScopes.has(lower)) continue;
+        seenScopes.add(lower);
+        scopesToRead.push(scope);
+      }
+    }
+
+    const involvement = input.involvement ?? "all";
+    const sort = input.sort ?? "updated";
+    const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+    const viewers: Record<string, string> = { ...baseResult.viewers };
+    let viewer: string | undefined;
+    if (involvement !== "all") {
+      const viewerResult = yield* chosen.api
+        .getViewer({ cwd: project.workspaceRoot, host })
+        .pipe(Effect.provideService(IssueTrackerAccount, null), Effect.result);
+      if (viewerResult._tag === "Failure") {
+        const viewerUnusable =
+          viewerResult.failure.reason === "missing-tool" ||
+          viewerResult.failure.reason === "unauthenticated";
+        const detail = viewerResult.failure.detail.trim() || "The issue tracker request failed.";
+        return {
+          ...baseResult,
+          trackers: [
+            ...keptTrackers,
+            {
+              tracker: chosen.tracker,
+              host,
+              projectCount: 1,
+              capabilities: chosen.api.capabilities,
+              configured: !viewerUnusable,
+              detail: viewerUnusable ? detail : null,
+            },
+          ],
+          errors: [
+            ...keptErrors,
+            {
+              projectId: project.id,
+              projectTitle: project.title,
+              message: detail,
+            },
+          ],
+          scopes: keptScopes,
+        };
+      }
+      viewer = viewerResult.success;
+      viewers[host] = viewer;
+    }
+
+    const entries: Array<IssueListEntry> = [...baseResult.entries];
+    const errors: Array<IssueListProjectError> = [...keptErrors];
+    const nextCursors: Record<string, string> = { ...baseResult.nextCursors };
+    let usable = false;
+    let unusableDetail: string | null = null;
+    const continuing = input.cursors;
+
+    yield* Effect.forEach(
+      scopesToRead,
+      (scope) =>
+        Effect.gen(function* () {
+          const cursorKey = `${host} ${scope.toLowerCase()}`;
+          if (continuing !== undefined && continuing[cursorKey] === undefined) return;
+          const cursor = continuing?.[cursorKey];
+          const filter =
+            involvement === "all" ? { involvement } : { involvement, viewer: viewer ?? "" };
+          const page = yield* chosen.api
+            .listIssues({
+              ...filter,
+              cwd: project.workspaceRoot,
+              host,
+              scope,
+              state: input.state,
+              limit,
+              query: input.query,
+              labels: input.labels,
+              assignee: input.assignee,
+              sort,
+              cursor,
+              refresh: input.refresh,
+            })
+            .pipe(Effect.provideService(IssueTrackerAccount, null), Effect.result);
+          if (page._tag === "Failure") {
+            if (cursor !== undefined) nextCursors[cursorKey] = cursor;
+            if (
+              page.failure.reason === "missing-tool" ||
+              page.failure.reason === "unauthenticated"
+            ) {
+              unusableDetail ??= page.failure.detail.trim() || "The issue tracker request failed.";
+            } else {
+              usable = true;
+            }
+            errors.push({
+              projectId: project.id,
+              projectTitle: scopesToRead.length > 1 ? `${project.title} (${scope})` : project.title,
+              message: page.failure.detail.trim() || "The issue tracker request failed.",
+            });
+            return;
+          }
+          usable = true;
+          for (const item of page.success.items) {
+            entries.push({
+              ...item,
+              tracker: chosen.tracker,
+              host,
+              scope,
+              projectId: project.id,
+              projectTitle: project.title,
+            });
+          }
+          if (page.success.nextCursor !== null) nextCursors[cursorKey] = page.success.nextCursor;
+        }),
+      { concurrency: STANDALONE_LIST_CONCURRENCY, discard: true },
+    );
+
+    const sortField = sort === "created" ? "createdAt" : "updatedAt";
+    const parseSortTime = (iso: string) => {
+      const time = Date.parse(iso);
+      return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+    };
+    entries.sort((a, b) => {
+      const aTime = parseSortTime(a[sortField]);
+      const bTime = parseSortTime(b[sortField]);
+      if (aTime !== bTime) return bTime > aTime ? 1 : -1;
+      return b[sortField].localeCompare(a[sortField]);
+    });
+
+    const trackerSummary: IssueTrackerSummary = {
+      tracker: chosen.tracker,
+      host,
+      projectCount: 1,
+      capabilities: chosen.api.capabilities,
+      configured: usable || unusableDetail === null,
+      detail: usable ? null : unusableDetail,
+    };
+
+    return {
+      viewers,
+      trackers: [...keptTrackers, trackerSummary],
+      entries,
+      errors,
+      nextCursors,
+      scopes: [
+        ...keptScopes,
+        ...scopesToRead.map((scope) => ({
+          projectId: project.id,
+          tracker: chosen.tracker,
+          host,
+          scope,
+        })),
+      ],
+    };
+  });
+
   return {
     ...base,
+    list,
     summaries,
     detail,
     linkMetadata,

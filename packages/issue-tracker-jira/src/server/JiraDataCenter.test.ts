@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- removes temporary Jira attachment cache directories created by the test.
+import * as NodeFSP from "node:fs/promises";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +11,7 @@ import type {
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as JiraApi from "./JiraApi.ts";
+import { attachmentCacheDir } from "./jiraAttachments.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
 
 const SERVER = "https://jira.corp/jira";
@@ -781,6 +784,163 @@ describe("JiraIssueTracker on Data Center", () => {
       Effect.gen(function* () {
         const unreadable = yield* read(new Response("not json", { status: 200 }));
         expect(unreadable.reason).toBe("failed");
+      }),
+    );
+  });
+
+  describe("attachments", () => {
+    it.effect(
+      "downloads attachments with Bearer auth on same origin/contextPath, enforces redirect and origin guards, and formats wiki embeds",
+      () =>
+        Effect.gen(function* () {
+          const cacheDir = attachmentCacheDir(SERVER, "PROJ-42");
+          yield* Effect.promise(() => NodeFSP.rm(cacheDir, { recursive: true, force: true }));
+          const bytes = new Uint8Array([10, 20, 30, 40]);
+          const { tracker, jiraApi, requests } = fakeDataCenter({
+            "GET /myself": () => user("julius", "Julius"),
+            "GET /issue/PROJ-42": () =>
+              issue("PROJ-42", {
+                description: "See !shot.png|thumbnail! and [^report.pdf]",
+                attachment: [
+                  {
+                    id: "dc-1",
+                    filename: "shot.png",
+                    mimeType: "image/png",
+                    size: bytes.byteLength,
+                    content: `${SERVER}/secure/attachment/dc-1/shot.png`,
+                  },
+                  {
+                    id: "dc-2",
+                    filename: "report.pdf",
+                    mimeType: "application/pdf",
+                    size: 100,
+                    content: `${SERVER}/secure/attachment/dc-2/report.pdf`,
+                  },
+                ],
+              }),
+            "GET /issue/PROJ-42/comment": () => ({ total: 0, comments: [] }),
+            "GET /mypermissions": () => ({ permissions: {} }),
+            "GET /jira/secure/attachment/dc-1/shot.png": () =>
+              new Response(null, {
+                status: 302,
+                headers: { location: `${SERVER}/secure/attachment/dc-1/shot-final.png` },
+              }),
+            "GET /jira/secure/attachment/dc-1/shot-final.png": () =>
+              new Response(bytes, { status: 200, headers: { "content-type": "image/png" } }),
+            "GET /jira/secure/attachment/dc-2/report.pdf": () =>
+              new Response(null, {
+                status: 302,
+                headers: { location: "https://external.example.com/report.pdf" },
+              }),
+          });
+
+          yield* Effect.gen(function* () {
+            const api = yield* tracker;
+            const detail = yield* api.getIssue({ ...target, key: "PROJ-42" });
+            expect(detail.body).toContain("_(image: `shot.png` -");
+            expect(detail.body).toContain("_(attachment: `report.pdf` - failed:");
+            expect(detail.body).toContain("## Attachments");
+            expect(requests.map((request) => request.route)).not.toContain(
+              "GET https://external.example.com/report.pdf",
+            );
+            expect(
+              requests.find((request) =>
+                request.route.endsWith("/jira/secure/attachment/dc-1/shot-final.png"),
+              )?.authorization,
+            ).toBe("Bearer pat");
+
+            // Context-path escape and foreign origin are rejected before any request goes out.
+            const jira = yield* jiraApi;
+            const before = requests.length;
+            const wrongPath = yield* jira
+              .downloadAttachment("https://jira.corp/other/secure/attachment/1/a.png")
+              .pipe(Effect.flip);
+            expect(wrongPath.detail).toContain("does not match the connected Jira server");
+            const wrongOrigin = yield* jira
+              .downloadAttachment("https://evil.corp/jira/secure/attachment/1/a.png")
+              .pipe(Effect.flip);
+            expect(wrongOrigin.detail).toContain("does not match the connected Jira server");
+            expect(requests).toHaveLength(before);
+          }).pipe(
+            Effect.ensuring(
+              Effect.promise(() => NodeFSP.rm(cacheDir, { recursive: true, force: true })),
+            ),
+          );
+        }),
+    );
+
+    it.effect(
+      "enforces size limits and allows real HTML attachments while blocking anonymous HTML",
+      () =>
+        Effect.gen(function* () {
+          const { jiraApi } = fakeDataCenter({
+            "GET /jira/secure/attachment/1/big-header.bin": () =>
+              new Response(new Uint8Array([1]), {
+                status: 200,
+                headers: { "content-length": "999" },
+              }),
+            "GET /jira/secure/attachment/2/big-stream.bin": () =>
+              new Response(new Uint8Array(20), { status: 200 }),
+            "GET /jira/secure/attachment/3/dump.html": () =>
+              new Response("<html>ok</html>", {
+                status: 200,
+                headers: {
+                  "content-type": "text/html",
+                  "content-disposition": 'attachment; filename="dump.html"',
+                },
+              }),
+            "GET /jira/secure/attachment/4/login.html": () =>
+              new Response("<html>login</html>", {
+                status: 200,
+                headers: { "content-type": "text/html", "x-ausername": "anonymous" },
+              }),
+          });
+          const jira = yield* jiraApi;
+          const headerCap = yield* jira
+            .downloadAttachment(`${SERVER}/secure/attachment/1/big-header.bin`, 10)
+            .pipe(Effect.flip);
+          expect(headerCap.detail).toContain("limit");
+          const streamCap = yield* jira
+            .downloadAttachment(`${SERVER}/secure/attachment/2/big-stream.bin`, 10)
+            .pipe(Effect.flip);
+          expect(streamCap.detail).toContain("limit");
+          const htmlFile = yield* jira.downloadAttachment(
+            `${SERVER}/secure/attachment/3/dump.html`,
+            1024,
+          );
+          expect(new TextDecoder().decode(htmlFile.bytes)).toBe("<html>ok</html>");
+          const loginPage = yield* jira
+            .downloadAttachment(`${SERVER}/secure/attachment/4/login.html`, 1024)
+            .pipe(Effect.flip);
+          expect(loginPage.reason).toBe("unauthenticated");
+        }),
+    );
+
+    it.effect("rejects unsafe Data Center redirect targets with http or credentials", () =>
+      Effect.gen(function* () {
+        const { jiraApi } = fakeDataCenter({
+          "GET /jira/secure/attachment/5/http.bin": () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: "http://jira.corp/jira/secure/attachment/5/http.bin" },
+            }),
+          "GET /jira/secure/attachment/6/creds.bin": () =>
+            new Response(null, {
+              status: 302,
+              headers: {
+                location: "https://user:pass@jira.corp/jira/secure/attachment/6/creds.bin",
+              },
+            }),
+        });
+        const jira = yield* jiraApi;
+        const httpRedirect = yield* jira
+          .downloadAttachment(`${SERVER}/secure/attachment/5/http.bin`)
+          .pipe(Effect.flip);
+        expect(httpRedirect.detail).toContain("unsafe address");
+        const credsRedirect = yield* jira
+          .downloadAttachment(`${SERVER}/secure/attachment/6/creds.bin`)
+          .pipe(Effect.flip);
+        expect(credsRedirect.detail).toContain("unsafe address");
       }),
     );
   });
