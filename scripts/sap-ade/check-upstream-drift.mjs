@@ -7,13 +7,13 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 import {
+  DEFAULT_UPSTREAM_BASE_TAG,
   EXEMPT_UPSTREAM_FILES,
   EXEMPT_UPSTREAM_PREFIXES,
   GENERATED_FILES,
 } from "./seam-budget-config.mjs";
 
 const ZERO_SHA = "0000000000000000000000000000000000000000";
-const DEFAULT_UPSTREAM_BASE = "v0.1.17";
 const SYNC_BRANCH_RE = /^sync\/upstream-/i;
 const UPSTREAM_MERGE_SUBJECT_RE = /^Merge branch ['"]?sync\/upstream-[^\s'"]+['"]?/i;
 const UPSTREAM_SYNC_COMMIT_RE =
@@ -311,7 +311,7 @@ export function runDriftGuard({
   cwd = NodeProcess.cwd(),
   env = NodeProcess.env,
 } = {}) {
-  const upstreamBase = explicitUpstreamBase || env.SAP_ADE_BASE_TAG || DEFAULT_UPSTREAM_BASE;
+  const upstreamBase = explicitUpstreamBase || env.SAP_ADE_BASE_TAG || DEFAULT_UPSTREAM_BASE_TAG;
   const branch = resolveBranch(explicitBranch, env, cwd);
 
   if (isSyncBranch(branch)) {

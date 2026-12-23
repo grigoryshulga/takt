@@ -137,6 +137,7 @@ const spawn = (command, args, options = {}) => {
   });
   return {
     status: result.status ?? (result.error ? 1 : 0),
+    signal: result.signal,
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? "",
     error: result.error,
@@ -332,6 +333,16 @@ const runJsonGate = (repoRoot, config, name, scriptRelativePath, scriptArgs) => 
   progress(config, `Gate ${name}: node ${scriptRelativePath} ${scriptArgs.join(" ")}`);
   const result = spawn(NodeProcess.execPath, [scriptPath, ...scriptArgs], { cwd: repoRoot });
   let parsed;
+  const errorDetail = [
+    result.error
+      ? `${result.error.message}${result.error.code ? ` (${result.error.code})` : ""}`
+      : "",
+    result.signal ? `signal ${result.signal}` : "",
+    result.stderr.trim(),
+  ]
+    .filter(Boolean)
+    .join(": ")
+    .slice(-4000);
   try {
     parsed = JSON.parse(result.stdout);
   } catch {
@@ -340,7 +351,7 @@ const runJsonGate = (repoRoot, config, name, scriptRelativePath, scriptArgs) => 
       ok: false,
       exitCode: result.status,
       summary: "gate did not print JSON",
-      stderr: result.stderr.trim().slice(-4000),
+      stderr: errorDetail,
     };
   }
   const summary =
@@ -352,7 +363,7 @@ const runJsonGate = (repoRoot, config, name, scriptRelativePath, scriptArgs) => 
     ok: result.status === 0 && parsed.ok === true,
     exitCode: result.status,
     summary,
-    stderr: result.status === 0 ? "" : result.stderr.trim().slice(-4000),
+    stderr: result.status === 0 ? "" : errorDetail,
   };
 };
 
@@ -798,4 +809,4 @@ const main = () => {
   }
 };
 
-NodeProcess.exit(main());
+NodeProcess.default.exitCode = main();
