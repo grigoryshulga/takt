@@ -652,4 +652,169 @@ describe("sapPrActions", () => {
       description: "Ошибка [423]: занят",
     });
   });
+
+  it("[D2-13] isolates hydration, invalidation, merge routing, and right-panel tabs across environments with identical PR numbers", async () => {
+    const envAlpha = EnvironmentId.make("env-alpha");
+    const envBeta = EnvironmentId.make("env-beta");
+    const alphaRequest = vi.fn(async (method: string) => {
+      if (method === "sap.pr.get") {
+        return { pr: makePr({ id: "pr-alpha-42", number: 42, workspaceId: "ws-shared" }) };
+      }
+      if (method === "sap.pr.list") {
+        return { prs: [makePr({ id: "pr-alpha-42", number: 42, workspaceId: "ws-shared" })] };
+      }
+      if (method === "sap.jobs.list") return { jobs: [] };
+      if (method === "sap.pr.merge") {
+        return { pr: makePr({ id: "pr-alpha-42", number: 42, state: "merging" }) };
+      }
+      return {};
+    });
+    const betaRequest = vi.fn(async (method: string) => {
+      if (method === "sap.pr.get") {
+        return { pr: makePr({ id: "pr-beta-42", number: 42, workspaceId: "ws-shared" }) };
+      }
+      if (method === "sap.pr.list") {
+        return { prs: [makePr({ id: "pr-beta-42", number: 42, workspaceId: "ws-shared" })] };
+      }
+      if (method === "sap.jobs.list") return { jobs: [] };
+      if (method === "sap.pr.merge") {
+        return { pr: makePr({ id: "pr-beta-42", number: 42, state: "merging" }) };
+      }
+      return {};
+    });
+    const alphaInvalidate = vi.fn(async () => {});
+    const betaInvalidate = vi.fn(async () => {});
+
+    const makeEnvDeps = (targetEnv: EnvironmentId) => ({
+      readConnection: () => ({
+        environmentId: targetEnv,
+        httpBaseUrl: targetEnv === envAlpha ? "https://alpha.example" : "https://beta.example",
+      }),
+      createClient: () =>
+        ({
+          environmentId: targetEnv,
+          getHealth: vi.fn(),
+          subscribeEvents: vi.fn(() => () => {}),
+          request: targetEnv === envAlpha ? alphaRequest : betaRequest,
+        }) as unknown as SapApiClient,
+      invalidateNative: targetEnv === envAlpha ? alphaInvalidate : betaInvalidate,
+    });
+
+    const alphaDeps = makeEnvDeps(envAlpha);
+    const betaDeps = makeEnvDeps(envBeta);
+    const [alphaDetail, betaDetail] = await Promise.all([
+      hydrateSapPrDetail(envAlpha, "sap-pr/dev-main", 42, {
+        workspaceId: "ws-shared",
+        deps: alphaDeps,
+      }),
+      hydrateSapPrDetail(envBeta, "sap-pr/dev-main", 42, {
+        workspaceId: "ws-shared",
+        deps: betaDeps,
+      }),
+    ]);
+    expect(alphaDetail?.id).toBe("pr-alpha-42");
+    expect(betaDetail?.id).toBe("pr-beta-42");
+    expect(alphaRequest).toHaveBeenCalledWith("sap.pr.get", expect.any(Object), expect.any(Object));
+    expect(betaRequest).toHaveBeenCalledWith("sap.pr.get", expect.any(Object), expect.any(Object));
+
+    await Promise.all([
+      hydrateWorkspaceSapPrs(envAlpha, "ws-shared", { deps: alphaDeps }),
+      hydrateWorkspaceSapPrs(envBeta, "ws-shared", { deps: betaDeps }),
+    ]);
+    expect(alphaRequest).toHaveBeenCalledWith(
+      "sap.pr.list",
+      expect.objectContaining({ workspaceId: "ws-shared" }),
+      expect.any(Object),
+    );
+    expect(betaRequest).toHaveBeenCalledWith(
+      "sap.pr.list",
+      expect.objectContaining({ workspaceId: "ws-shared" }),
+      expect.any(Object),
+    );
+
+    const sharedRef = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 42,
+    };
+    await Promise.all([
+      invalidateNativePullRequest(envAlpha, sharedRef, { deps: alphaDeps }),
+      invalidateNativePullRequest(envBeta, sharedRef, { deps: betaDeps }),
+    ]);
+    expect(alphaInvalidate).toHaveBeenCalledTimes(1);
+    expect(betaInvalidate).toHaveBeenCalledTimes(1);
+
+    alphaRequest.mockClear();
+    betaRequest.mockClear();
+    await mergeSapPr({
+      environmentId: envBeta,
+      pr: makePr({ id: "pr-beta-42", number: 42, workspaceId: "ws-shared" }),
+      reference: sharedRef,
+      deps: betaDeps,
+    });
+    expect(alphaRequest).not.toHaveBeenCalled();
+    expect(betaRequest).toHaveBeenCalledWith(
+      "sap.pr.merge",
+      expect.objectContaining({ prId: "pr-beta-42", prNumber: 42, workspaceId: "ws-shared" }),
+      expect.any(Object),
+    );
+
+    // Right-panel tab IDs remain distinct per environment for identical PR references.
+    useRightPanelStore.setState({ byThreadKey: {} });
+    useRightPanelStore
+      .getState()
+      .openPullRequest(threadRef, { ...sharedRef, environmentId: envAlpha, detailTab: "commits" });
+    useRightPanelStore
+      .getState()
+      .openPullRequest(threadRef, { ...sharedRef, environmentId: envBeta, detailTab: "code" });
+    const panelState = useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`];
+    expect(panelState?.surfaces).toHaveLength(2);
+    expect(panelState?.surfaces[0]?.id).not.toBe(panelState?.surfaces[1]?.id);
+  });
+
+  it("[D2-16] reports disconnect failure on mergeSapPr without silent retry and allows reconcile recovery", async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === "sap.pr.merge") {
+        throw new Error("Соединение с сервером SAP ADE прервано.");
+      }
+      if (method === "sap.pr.reconcile") {
+        return { pr: makePr({ id: "pr-2", number: 2, state: "needs_attention" }) };
+      }
+      return {};
+    });
+    const deps = {
+      readConnection: () => connection,
+      createClient: () =>
+        ({
+          environmentId: envId,
+          getHealth: vi.fn(),
+          subscribeEvents: vi.fn(() => () => {}),
+          request,
+        }) as unknown as SapApiClient,
+      invalidateNative: vi.fn(async () => {}),
+    };
+
+    await expect(
+      mergeSapPr({
+        environmentId: envId,
+        pr: makePr({ id: "pr-2", number: 2 }),
+        deps,
+      }),
+    ).rejects.toThrow("Соединение с сервером SAP ADE прервано.");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "error",
+        title: "Не удалось запустить публикацию SAP PR",
+      }),
+    );
+
+    const reconciled = await reconcileSapPr({
+      environmentId: envId,
+      pr: makePr({ id: "pr-2", number: 2 }),
+      deps,
+    });
+    expect(reconciled.pr?.state).toBe("needs_attention");
+  });
 });

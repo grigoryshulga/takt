@@ -297,6 +297,111 @@ export async function verifyGoSidecarHealth(browser: Browser): Promise<void> {
   expect(health.goSidecar.executable).toContain("sap-ade-sidecar");
 }
 
+export interface PrPerfSnapshot {
+  readonly httpRequests: number;
+  readonly sapApiHttpRequests: number;
+  readonly otherHttpRequests: number;
+  readonly wsSentFrames: number;
+  readonly wsReceivedFrames: number;
+}
+
+export async function installPrPerfTracker(browser: Browser): Promise<void> {
+  await browser.evaluate(() => {
+    const win = globalThis as unknown as {
+      __sapPrPerf?: {
+        httpRequests: number;
+        sapApiHttpRequests: number;
+        otherHttpRequests: number;
+        wsSentFrames: number;
+        wsReceivedFrames: number;
+        seenSockets: WeakSet<WebSocket>;
+        originalFetch: typeof globalThis.fetch;
+        originalWsSend: WebSocket["send"];
+        uninstall: () => void;
+      };
+    };
+    win.__sapPrPerf?.uninstall();
+
+    const state = {
+      httpRequests: 0,
+      sapApiHttpRequests: 0,
+      otherHttpRequests: 0,
+      wsSentFrames: 0,
+      wsReceivedFrames: 0,
+      seenSockets: new WeakSet<WebSocket>(),
+      originalFetch: globalThis.fetch,
+      originalWsSend: WebSocket.prototype.send,
+      uninstall: () => {},
+    };
+
+    const onMessage = () => {
+      state.wsReceivedFrames += 1;
+    };
+
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      state.httpRequests += 1;
+      if (rawUrl.includes("/api/sap-ade/")) {
+        state.sapApiHttpRequests += 1;
+      } else {
+        state.otherHttpRequests += 1;
+      }
+      return state.originalFetch.call(globalThis, input, init);
+    }) as typeof globalThis.fetch;
+
+    const trackedSockets: WebSocket[] = [];
+    WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket["send"]>[0]) {
+      state.wsSentFrames += 1;
+      if (!state.seenSockets.has(this)) {
+        state.seenSockets.add(this);
+        trackedSockets.push(this);
+        this.addEventListener("message", onMessage);
+      }
+      return state.originalWsSend.call(this, data);
+    };
+
+    state.uninstall = () => {
+      globalThis.fetch = state.originalFetch;
+      WebSocket.prototype.send = state.originalWsSend;
+      for (const socket of trackedSockets) {
+        socket.removeEventListener("message", onMessage);
+      }
+      trackedSockets.length = 0;
+    };
+
+    win.__sapPrPerf = state;
+    return null;
+  });
+}
+
+export async function readPrPerfSnapshot(browser: Browser): Promise<PrPerfSnapshot> {
+  return (await browser.evaluate(() => {
+    const win = globalThis as unknown as {
+      __sapPrPerf?: PrPerfSnapshot;
+    };
+    const perf = win.__sapPrPerf;
+    return {
+      httpRequests: perf?.httpRequests ?? 0,
+      sapApiHttpRequests: perf?.sapApiHttpRequests ?? 0,
+      otherHttpRequests: perf?.otherHttpRequests ?? 0,
+      wsSentFrames: perf?.wsSentFrames ?? 0,
+      wsReceivedFrames: perf?.wsReceivedFrames ?? 0,
+    } as unknown as JsonValue;
+  })) as unknown as PrPerfSnapshot;
+}
+
+export async function uninstallPrPerfTracker(browser: Browser): Promise<void> {
+  await browser.evaluate(() => {
+    const win = globalThis as unknown as {
+      __sapPrPerf?: { uninstall: () => void };
+    };
+    win.__sapPrPerf?.uninstall();
+    delete win.__sapPrPerf;
+    return null;
+  });
+}
+
 export async function bindTransportAndCheckoutOrderObjects(
   sapRpc: SapRpcFn,
   sapMock: SapMockServer,
