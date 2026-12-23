@@ -136,3 +136,24 @@ export function buildSettleTodoListSqlStatements(
     `,
   ];
 }
+
+export function settleRunTodoLists<
+  T extends {
+    readonly plans: ReadonlyArray<OrchestrationV2PlanArtifact>;
+    readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  },
+>(projection: T, run: { readonly id: RunId; readonly status: string }): T {
+  return isTerminalRunStatusForTodoSettle(run.status)
+    ? settleTodoListsInProjection(projection, run.id)
+    : projection;
+}
+
+export function appendTodoSettleSql(
+  writes: Array<Statement.Statement<unknown>>,
+  sql: SqlClient.SqlClient,
+  run: { readonly id: RunId; readonly threadId: ThreadId; readonly status: string },
+): void {
+  if (isTerminalRunStatusForTodoSettle(run.status)) {
+    writes.push(...buildSettleTodoListSqlStatements(sql, run.threadId, run.id));
+  }
+}
