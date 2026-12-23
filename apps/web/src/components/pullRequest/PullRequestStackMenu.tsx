@@ -7,7 +7,8 @@ import type {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, Var, plural, part, select } from "gt-react";
-import { useState } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import { useContext, useState } from "react";
 
 import { useAtomCommand } from "~/state/use-atom-command";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -29,6 +30,7 @@ import { PullRequestStackHeader } from "./PullRequestStackHeader";
 import { PullRequestStackLayerContent } from "./PullRequestStackLayerContent";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { mergeHeadPin, readableFailure } from "./pullRequestDetail.logic";
+import { beginAction, guardPendingFlag, usePendingState } from "./pullRequestActionPending";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -74,7 +76,7 @@ export function PullRequestStackMenu({
   canCancelAutoMerge: boolean;
   mergeMethod: PullRequestMergeMethod;
   onSelect?: ((reference: PullRequestRef) => void) | undefined;
-  onActed: () => void;
+  onActed: () => void | Promise<void>;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -82,7 +84,8 @@ export function PullRequestStackMenu({
   const [confirmation, setConfirmation] = useState<
     "merge" | "enable-auto-merge" | "update-branch" | null
   >(null);
-  const [pending, setPending] = useState(false);
+  const registry = useContext(RegistryContext);
+  const [pending, setPending, pendingRef] = usePendingState(false);
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, { reportFailure: false });
   const top = stack.layers.at(-1);
   const unmerged = stack.layers.filter((layer) => layer.state !== "merged");
@@ -107,7 +110,7 @@ export function PullRequestStackMenu({
   const rebaseDisabled = pending || stale || hasUnknownHead || hasClosed || unmerged.length === 0;
   const run = async () => {
     if (
-      pending ||
+      pendingRef.current ||
       !confirmation ||
       (confirmation === "merge"
         ? !canMerge || mergeDisabled
@@ -122,6 +125,14 @@ export function PullRequestStackMenu({
     if (!target?.headSha) return;
     const actionHeads = (merging ? mergeLayers : unmerged).flatMap((layer) =>
       layer.headSha ? [{ number: layer.number, headSha: layer.headSha }] : [],
+    );
+    const finish = beginAction(
+      registry,
+      environmentId,
+      { ...reference, number: target.number },
+      action,
+      () => setPending(false),
+      merging ? { ...target, autoMergeEnabled: autoMergeArmed } : target,
     );
     setPending(true);
     setConfirmation(null);
@@ -146,9 +157,8 @@ export function PullRequestStackMenu({
         ...(merging ? { mergeMethod } : { updateMethod: "rebase" }),
       },
     });
-    setPending(false);
-    onActed();
-    if (result._tag === "Failure") {
+    const outcome = await finish.settle(result);
+    if (outcome.status === "failed") {
       toastManager.update(toastId, {
         type: "error",
         title:
@@ -158,7 +168,7 @@ export function PullRequestStackMenu({
               ? m(msg("Could not enable stack auto-merge"))
               : m(msg("Could not rebase the stack")),
         description: readableFailure(
-          squashAtomCommandFailure(result),
+          squashAtomCommandFailure(outcome.failure),
           merging
             ? m(
                 msg(
@@ -191,26 +201,35 @@ export function PullRequestStackMenu({
               : undefined,
       });
     }
+    await finish.release(onActed);
   };
   const cancelAutoMerge = async () => {
-    if (pending || !canCancelAutoMerge) return;
+    if (pendingRef.current || !canCancelAutoMerge) return;
+    const finish = beginAction(
+      registry,
+      environmentId,
+      reference,
+      "disable-auto-merge",
+      () => setPending(false),
+      selectedLayer ? { ...selectedLayer, autoMergeEnabled: autoMergeArmed } : undefined,
+    );
     setPending(true);
     const result = await runAction({
       environmentId,
       input: { ...reference, stackNumber: stack.number, action: "disable-auto-merge" },
     });
-    setPending(false);
-    onActed();
-    if (result._tag === "Failure") {
+    const outcome = await finish.settle(result);
+    if (outcome.status === "failed") {
       toastManager.add({
         type: "error",
         title: m(msg("Could not cancel stack auto-merge")),
         description: readableFailure(
-          squashAtomCommandFailure(result),
+          squashAtomCommandFailure(outcome.failure),
           m(msg("The host refused to cancel auto-merge. Refresh and try again.")),
         ),
       });
     }
+    await finish.release(onActed);
   };
   const confirmationLayers = confirmation === "update-branch" ? unmerged : mergeLayers;
   const leadsWithAutoMerge = canAutoMerge && preferAutoMerge;
@@ -288,7 +307,10 @@ export function PullRequestStackMenu({
                 </MenuItem>
               ) : null}
               {autoMergeArmed && canCancelAutoMerge ? (
-                <MenuItem disabled={pending} onClick={() => void cancelAutoMerge()}>
+                <MenuItem
+                  disabled={pending}
+                  onClick={() => guardPendingFlag(pendingRef, setPending, cancelAutoMerge)}
+                >
                   <XIcon aria-hidden />
                   <T>Cancel stack auto-merge</T>
                 </MenuItem>
@@ -462,7 +484,7 @@ export function PullRequestStackMenu({
             <Button variant="outline" onClick={() => setConfirmation(null)}>
               <T>Cancel</T>
             </Button>
-            <Button onClick={() => void run()}>
+            <Button onClick={() => guardPendingFlag(pendingRef, setPending, run)}>
               {confirmation === "merge"
                 ? gt`Merge stack`
                 : confirmation === "enable-auto-merge"

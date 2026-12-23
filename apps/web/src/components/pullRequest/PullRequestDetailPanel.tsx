@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/pullRequestAnchor";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -45,6 +45,7 @@ import {
   lazy,
   Suspense,
   use,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -199,6 +200,7 @@ import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
 import * as sapPr from "~/sapAde/sapPrSlots";
+import { beginAction, usePendingState } from "./pullRequestActionPending";
 
 const actionFailureLabels = (
   term: ChangeRequestTermKind,
@@ -971,7 +973,9 @@ function UpstreamPullRequestDetailPanel({
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
-  const [pendingAction, setPendingAction] = useState<PullRequestAction | null>(null);
+  const registry = useContext(RegistryContext);
+  const [pendingAction, setPendingAction, pendingActionRef] =
+    usePendingState<PullRequestAction | null>(null);
   const actionPending = pendingAction !== null;
   const newThread = useNewThreadHandler();
   const { environments } = useEnvironments();
@@ -1009,6 +1013,15 @@ function UpstreamPullRequestDetailPanel({
     method?: PullRequestMergeMethod,
     updateMethod?: PullRequestUpdateMethod,
   ) => {
+    const finish = beginAction(
+      registry,
+      environmentId,
+      reference,
+      action,
+      undefined,
+      detail,
+      refetchFromHost,
+    );
     onActed?.(action, "sent");
     const result = await runAction({
       environmentId,
@@ -1020,10 +1033,10 @@ function UpstreamPullRequestDetailPanel({
         ...(updateMethod ? { updateMethod } : {}),
       },
     });
-    setPendingAction(null);
-    if (result._tag === "Failure") {
+    const outcome = await finish.settle(result);
+    if (outcome.status === "failed") {
       // Azure DevOps provides no strategy availability; explain policy failures after the attempt.
-      const failure = squashAtomCommandFailure(result);
+      const failure = squashAtomCommandFailure(outcome.failure);
       const hint =
         updateMethod === "rebase"
           ? resolve(UPDATE_BRANCH_REBASE_FAILURE_HINT)
@@ -1034,7 +1047,8 @@ function UpstreamPullRequestDetailPanel({
         description: readableFailure(failure, hint),
       });
       // A refused merge usually means new commits, so show what the host has now.
-      if (action === "merge" || action === "enable-auto-merge") refreshDetail();
+      if (!outcome.clarified && (action === "merge" || action === "enable-auto-merge"))
+        refreshDetail();
       onActed?.(action, "failed");
       return false;
     }
@@ -1056,14 +1070,12 @@ function UpstreamPullRequestDetailPanel({
     if (action === "delete-branch") {
       toastManager.add({ type: "success", title: resolve(msg("Branch deleted")) });
     }
-    if (pullRequestActionNeedsHostRefresh(action)) {
-      void refetchFromHost();
-    } else {
+    if (!pullRequestActionNeedsHostRefresh(action)) {
       // The action command already showed the reply in the detail or re-read it.
       activityQuery.refresh();
       nativeStackQuery.refresh();
     }
-    onActed?.(action, "done", result.value);
+    onActed?.(action, "done", outcome.reply);
     return true;
   };
 
@@ -1072,13 +1084,14 @@ function UpstreamPullRequestDetailPanel({
     method?: PullRequestMergeMethod,
     updateMethod?: PullRequestUpdateMethod,
   ) => {
-    if (!canWriteSourceControl || pendingAction !== null) return false;
+    if (!canWriteSourceControl || pendingActionRef.current !== null) return false;
     setPendingAction(action);
-    return finishAction(action, method, updateMethod);
+    return finishAction(action, method, updateMethod).finally(() => setPendingAction(null));
   };
 
   const performCommentAction = async (body: string, action: "close" | "reopen") => {
-    if (!canWriteSourceControl || pendingAction !== null) return { commentPosted: false };
+    if (!canWriteSourceControl || pendingActionRef.current !== null)
+      return { commentPosted: false };
     setPendingAction(action);
     const commentResult = await postComment({
       environmentId,
@@ -1089,7 +1102,7 @@ function UpstreamPullRequestDetailPanel({
       toastManager.add({ type: "error", title: resolve(msg("Could not post the comment")) });
       return { commentPosted: false };
     }
-    const actionSucceeded = await finishAction(action);
+    const actionSucceeded = await finishAction(action).finally(() => setPendingAction(null));
     // Refresh the posted comment even if the subsequent state change fails.
     if (!actionSucceeded) refreshDetail();
     return { commentPosted: true };

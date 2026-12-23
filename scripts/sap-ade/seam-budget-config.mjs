@@ -5,9 +5,9 @@ export const DEFAULT_UPSTREAM_BASE_TAG = "v0.1.17";
 
 // Upstream line budget for the Takt (SAP ADE) seam: core/UI/PR/provider/MCP seams,
 // diff headers & testclasses toggle, PR header gap, checkpoint/todo/PR/feedback/preview fixes,
-// orchestrator MCP capabilities, and failover retry CTA.
-// Ratcheted after D2 server isolation: 825 actual upstream lines + 15-line margin.
-export const UPSTREAM_LINE_BUDGET = 840;
+// orchestrator MCP capabilities, failover retry CTA, PR renderer boundary,
+// and PR merge/action pending-state fix (exact measured count, zero RED_ZONE).
+export const UPSTREAM_LINE_BUDGET = 1028;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

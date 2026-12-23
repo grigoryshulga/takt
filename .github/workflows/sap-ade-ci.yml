@@ -63,7 +63,7 @@ jobs:
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter !@t3tools/web --filter @t3tools/shared... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code... --filter @t3tools/scripts..."
+          install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter !@t3tools/web --filter @t3tools/shared... --filter @t3tools/client-runtime... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code... --filter @t3tools/scripts..."
 
       - name: Ensure SAP ADE sidecar
         env:
@@ -103,7 +103,7 @@ jobs:
           wait "$pid_adapter"
 
       - name: Seam tests
-        run: pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/orchestration-v2/Adapters/CodexAdapter.mcpResume.test.ts apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts apps/server/src/sapAde/sapEventPipeline.invariant.test.ts apps/server/src/sapAde/sapCheckpointBaseline.test.ts apps/server/src/sapAde/sapTodoListSettle.test.ts apps/server/src/sapAde/sapProviderMcpCapabilities.test.ts apps/server/src/feedback/FeedbackReport.test.ts apps/server/src/mcp/McpHttpServer.test.ts apps/server/src/provider/acp/AntigravitySessionFiles.test.ts apps/server/src/sapAde/antigravityForkArtifacts.test.ts packages/shared/src/git.test.ts apps/server/src/mcp/providerMcpCapabilities.test.ts apps/server/src/mcp/opencodeMcpThreadId.test.ts apps/server/src/mcp/linkedPullRequest.test.ts
+        run: pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/orchestration-v2/Adapters/CodexAdapter.mcpResume.test.ts apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts apps/server/src/sapAde/sapEventPipeline.invariant.test.ts apps/server/src/sapAde/sapCheckpointBaseline.test.ts apps/server/src/sapAde/sapTodoListSettle.test.ts apps/server/src/sapAde/sapProviderMcpCapabilities.test.ts apps/server/src/feedback/FeedbackReport.test.ts apps/server/src/mcp/McpHttpServer.test.ts apps/server/src/provider/acp/AntigravitySessionFiles.test.ts apps/server/src/sapAde/antigravityForkArtifacts.test.ts packages/shared/src/git.test.ts apps/server/src/mcp/providerMcpCapabilities.test.ts apps/server/src/mcp/opencodeMcpThreadId.test.ts apps/server/src/mcp/linkedPullRequest.test.ts packages/client-runtime/src/state/pullRequestActionPending.test.ts
 
       - name: Lint SAP ADE files
         run: >-

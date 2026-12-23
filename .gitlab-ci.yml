@@ -608,7 +608,7 @@ sap-ade:test:
       pids=""
       seam_tests=""
       if [ "$run_full" -eq 1 ] || [ "$run_server_seam" -eq 1 ] || [ "$run_core" -eq 1 ] || [ "$run_adapter" -eq 1 ]; then
-        seam_tests="$seam_tests apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts apps/server/src/issue/IssueService.sapCoexistence.test.ts apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts apps/server/src/orchestration-v2/Adapters/CodexAdapter.mcpResume.test.ts apps/server/src/sourceControl/sapSourceControlRegistration.test.ts apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts apps/server/src/sapAde/sapBranchNameFallback.test.ts apps/server/src/sapAde/sapEventPipeline.invariant.test.ts apps/server/src/sapAde/sapCheckpointBaseline.test.ts apps/server/src/sapAde/sapTodoListSettle.test.ts apps/server/src/sapAde/sapProviderMcpCapabilities.test.ts apps/server/src/feedback/FeedbackReport.test.ts apps/server/src/mcp/McpHttpServer.test.ts apps/server/src/provider/acp/AntigravitySessionFiles.test.ts apps/server/src/sapAde/antigravityForkArtifacts.test.ts packages/shared/src/git.test.ts apps/server/src/mcp/providerMcpCapabilities.test.ts apps/server/src/mcp/opencodeMcpThreadId.test.ts apps/server/src/mcp/linkedPullRequest.test.ts"
+        seam_tests="$seam_tests apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts apps/server/src/issue/IssueService.sapCoexistence.test.ts apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts apps/server/src/orchestration-v2/Adapters/CodexAdapter.mcpResume.test.ts apps/server/src/sourceControl/sapSourceControlRegistration.test.ts apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts apps/server/src/sapAde/sapBranchNameFallback.test.ts apps/server/src/sapAde/sapEventPipeline.invariant.test.ts apps/server/src/sapAde/sapCheckpointBaseline.test.ts apps/server/src/sapAde/sapTodoListSettle.test.ts apps/server/src/sapAde/sapProviderMcpCapabilities.test.ts apps/server/src/feedback/FeedbackReport.test.ts apps/server/src/mcp/McpHttpServer.test.ts apps/server/src/provider/acp/AntigravitySessionFiles.test.ts apps/server/src/sapAde/antigravityForkArtifacts.test.ts packages/shared/src/git.test.ts apps/server/src/mcp/providerMcpCapabilities.test.ts apps/server/src/mcp/opencodeMcpThreadId.test.ts apps/server/src/mcp/linkedPullRequest.test.ts packages/client-runtime/src/state/pullRequestActionPending.test.ts"
       fi
       if [ "$run_issue_tracker" -eq 1 ]; then
         seam_tests="$seam_tests packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts"
@@ -764,7 +764,7 @@ sap-ade:web-test:
           if ! printf '%s\n' "$changed_files" | grep -qE '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.gitlab-ci\.yml$|apps/web/vite\.config\.|apps/web/vitest|packages/contracts/|packages/shared/|packages/client-runtime/|packages/sap-ade-ui/)'; then
             web_changed_args="--changed ${base_sha} --passWithNoTests"
             echo "Scoping sap-ade:web-test to changes against ${base_sha}"
-            if ! printf '%s\n' "$changed_files" | grep -qE '(\.browser\.test\.|^apps/web/src/sapAde/.*\.tsx$)'; then
+            if ! printf '%s\n' "$changed_files" | grep -qE '(\.browser\.test\.|^apps/web/src/sapAde/.*\.tsx$|^apps/web/src/components/pullRequest/)'; then
               run_browser=0
               echo "Skipping Playwright Chromium install and --project browser (no UI/browser test changes)"
             fi
@@ -785,7 +785,7 @@ sap-ade:web-test:
       pnpm --filter @t3tools/web exec vp test run --project unit --no-isolate $web_changed_args src/sapAde src/components/desktopUpdate.sapAde.test.ts src/components/issue/sapTransportIssueUrl.test.ts src/components/chat/ModelFailoverRetryAction.test.ts
       if [ "$run_browser" -eq 1 ]; then
         # shellcheck disable=SC2086
-        pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde
+        pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde src/components/pullRequest/pullRequestActionPending.browser.test.tsx
       fi
     - |
       if [ -d "$pnpm_config_store_dir" ] \
