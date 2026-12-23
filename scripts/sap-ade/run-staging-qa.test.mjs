@@ -51,6 +51,7 @@ import {
   validateReportSchema,
   writeReportAtomic,
 } from "./staging-qa/report.mjs";
+import { SERVER_READY_PATH, buildStagingChildEnv } from "./staging-qa/server-lifecycle.mjs";
 
 const REPO_ROOT = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -744,6 +745,45 @@ NodeTest.describe("report.json schema & dry-run end-to-end", () => {
       NodeAssert.match(errPort, /3774/);
     });
   });
+
+  NodeTest.it(
+    "uses unauthenticated environment probe and enables sap_ade feature flag in childEnv",
+    () => {
+      NodeAssert.equal(SERVER_READY_PATH, "/.well-known/t3/environment");
+      const env = buildStagingChildEnv({
+        baseEnv: { PATH: "/usr/bin", VITE_HTTP_URL: "http://stale:1234", HOST: "0.0.0.0" },
+        vpBinaryPath: "/repo/node_modules/.bin/vp",
+        sidecarPath: "/repo/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+        baseDir: "/tmp/staging-base",
+        serverPort: 3775,
+        webPort: 5740,
+        webOrigin: "http://127.0.0.1:5740",
+        platform: "linux",
+      });
+      NodeAssert.equal(env.T3CODE_FEATURE_FLAGS, "sap_ade");
+      NodeAssert.equal(env.SAP_ADE_ENGINE, "go");
+      NodeAssert.equal(env.T3CODE_HOME, "/tmp/staging-base");
+      NodeAssert.equal(env.T3CODE_PORT, "3775");
+      NodeAssert.equal(env.PORT, "5740");
+      NodeAssert.equal(env.T3CODE_SINGLE_ORIGIN_DEV, "1");
+      NodeAssert.equal(env.VITE_HTTP_URL, undefined);
+      NodeAssert.equal(env.HOST, undefined);
+      NodeAssert.equal(env.T3CODE_PORT_OFFSET, "7");
+      NodeAssert.equal(env.PATH.startsWith("/repo/node_modules/.bin:"), true);
+
+      const envWithExisting = buildStagingChildEnv({
+        baseEnv: { PATH: "/usr/bin", T3CODE_FEATURE_FLAGS: "secret_providers,sap_ade=false" },
+        vpBinaryPath: "/repo/node_modules/.bin/vp",
+        sidecarPath: "/repo/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+        baseDir: "/tmp/staging-base",
+        serverPort: 3775,
+        webPort: 5740,
+        webOrigin: "http://127.0.0.1:5740",
+        platform: "linux",
+      });
+      NodeAssert.equal(envWithExisting.T3CODE_FEATURE_FLAGS, "secret_providers,sap_ade");
+    },
+  );
 
   NodeTest.it("keeps staging QA files excluded from discoverSapAdeE2eSpecs()", () => {
     const specs = discoverSapAdeE2eSpecs(NodePath.join(REPO_ROOT, "scripts"));

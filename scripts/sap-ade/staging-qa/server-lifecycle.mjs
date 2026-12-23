@@ -10,6 +10,54 @@ const BASE_WEB_PORT = 5733;
 const LOOPBACK_HOST = "127.0.0.1";
 const READY_TIMEOUT_MS = 180_000;
 const SHUTDOWN_GRACE_MS = 5_000;
+export const SERVER_READY_PATH = "/.well-known/t3/environment";
+
+export function buildStagingChildEnv({
+  baseEnv = NodeProcess.env,
+  vpBinaryPath,
+  sidecarPath,
+  baseDir,
+  serverPort,
+  webPort,
+  webOrigin,
+  platform = NodeProcess.platform,
+}) {
+  const vpBinDir = NodePath.dirname(vpBinaryPath);
+  const pathDelimiter = platform === "win32" ? ";" : ":";
+  const existingFlags = String(baseEnv.T3CODE_FEATURE_FLAGS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && !entry.startsWith("sap_ade="));
+  if (!existingFlags.includes("sap_ade")) {
+    existingFlags.push("sap_ade");
+  }
+  const env = {
+    ...baseEnv,
+    PATH: [vpBinDir, baseEnv.PATH ?? ""].filter(Boolean).join(pathDelimiter),
+    PORT: String(webPort),
+    T3CODE_PORT: String(serverPort),
+    T3CODE_HOME: baseDir,
+    T3CODE_HOST: LOOPBACK_HOST,
+    T3CODE_DEV_WEB_HOST: LOOPBACK_HOST,
+    T3CODE_NO_BROWSER: "1",
+    T3CODE_TELEMETRY_ENABLED: "false",
+    T3CODE_SINGLE_ORIGIN_DEV: "1",
+    VITE_DEV_SERVER_URL: webOrigin,
+    SAP_ADE_ENGINE: "go",
+    SAP_ADE_SIDECAR_PATH: sidecarPath,
+    T3CODE_FEATURE_FLAGS: existingFlags.join(","),
+    T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+    T3CODE_PORT_OFFSET: String(webPort - BASE_WEB_PORT),
+  };
+  delete env.HOST;
+  delete env.VITE_HTTP_URL;
+  delete env.VITE_WS_URL;
+  delete env.T3_SERVICE_LAUNCHER_CONTEXT;
+  delete env.T3_BOOT_SERVICE_UNIT;
+  delete env.T3CODE_LAN;
+  delete env.T3CODE_DESKTOP_WS_URL;
+  return env;
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -120,47 +168,24 @@ export async function startStagingStack({
   const webOrigin = `http://${LOOPBACK_HOST}:${webPort}`;
   const serverOrigin = `http://${LOOPBACK_HOST}:${serverPort}`;
 
-  const vpBinDir = NodePath.dirname(vpBinaryPath);
-  const pathDelimiter = NodeProcess.platform === "win32" ? ";" : ":";
-  const childEnv = {
-    ...NodeProcess.env,
-    PATH: [vpBinDir, NodeProcess.env.PATH ?? ""].filter(Boolean).join(pathDelimiter),
-    SAP_ADE_ENGINE: "go",
-    SAP_ADE_SIDECAR_PATH: sidecarPath,
-    T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
-    T3CODE_PORT_OFFSET: String(webPort - BASE_WEB_PORT),
-  };
+  const childEnv = buildStagingChildEnv({
+    baseEnv: NodeProcess.env,
+    vpBinaryPath,
+    sidecarPath,
+    baseDir,
+    serverPort,
+    webPort,
+    webOrigin,
+  });
 
-  const serverArgs = [
-    "scripts/dev-runner.ts",
-    "dev:server",
-    "--home-dir",
-    baseDir,
-    "--no-seed",
-    "--port",
-    String(serverPort),
-    "--dev-url",
-    webOrigin,
-  ];
-  const webArgs = [
-    "scripts/dev-runner.ts",
-    "dev:web",
-    "--home-dir",
-    baseDir,
-    "--no-seed",
-    "--port",
-    String(serverPort),
-    "--dev-url",
-    webOrigin,
-    "--",
-    "--host",
-    LOOPBACK_HOST,
-  ];
+  // Launch server and Vite directly (never via `vp run` / `pnpm`, which can mutate pnpm-lock.yaml).
+  const serverCwd = NodePath.join(repoRoot, "apps", "server");
+  const webCwd = NodePath.join(repoRoot, "apps", "web");
 
   const logs = { server: "", web: "" };
-  const spawnGroup = (label, args, extraEnv = {}) => {
-    const child = NodeChildProcess.spawn(NodeProcess.execPath, args, {
-      cwd: repoRoot,
+  const spawnGroup = (label, command, args, cwd, extraEnv = {}) => {
+    const child = NodeChildProcess.spawn(command, args, {
+      cwd,
       env: { ...childEnv, ...extraEnv },
       detached: NodeProcess.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
@@ -178,11 +203,33 @@ export async function startStagingStack({
     return child;
   };
 
-  const serverChild = spawnGroup("server", serverArgs, {
-    T3CODE_DEV_ALLOWED_ORIGINS: webOrigin,
-    T3CODE_DEV_AUTH_TOKEN: authToken,
-  });
-  const webChild = spawnGroup("web", webArgs);
+  const serverChild = spawnGroup(
+    "server",
+    NodeProcess.execPath,
+    [
+      "src/bin.ts",
+      "--port",
+      String(serverPort),
+      "--host",
+      LOOPBACK_HOST,
+      "--base-dir",
+      baseDir,
+      "--dev-url",
+      webOrigin,
+      "--no-browser",
+    ],
+    serverCwd,
+    {
+      T3CODE_DEV_ALLOWED_ORIGINS: webOrigin,
+      T3CODE_DEV_AUTH_TOKEN: authToken,
+    },
+  );
+  const webChild = spawnGroup(
+    "web",
+    vpBinaryPath,
+    ["dev", "--host", LOOPBACK_HOST, "--port", String(webPort)],
+    webCwd,
+  );
 
   let teardownPromise = null;
   let tearingDown = false;
@@ -252,19 +299,12 @@ export async function startStagingStack({
   });
 
   try {
-    await waitForUrlReady(`${serverOrigin}/api/sap-ade/health`, {
+    await waitForUrlReady(`${serverOrigin}${SERVER_READY_PATH}`, {
       timeoutMs: READY_TIMEOUT_MS,
       earlyExitPromise,
-      predicate: (body) => {
-        try {
-          const parsed = JSON.parse(body);
-          return typeof parsed === "object" && parsed !== null;
-        } catch {
-          return false;
-        }
-      },
+      predicate: (body) => body.includes("environmentId"),
     });
-    await waitForUrlReady(`${webOrigin}/.well-known/t3/environment`, {
+    await waitForUrlReady(`${webOrigin}${SERVER_READY_PATH}`, {
       timeoutMs: READY_TIMEOUT_MS,
       earlyExitPromise,
       predicate: (body) => body.includes("environmentId"),

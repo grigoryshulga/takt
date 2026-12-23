@@ -221,6 +221,18 @@ async function browserSapRpc(
   );
 }
 
+async function waitForAppHydrated(page, fallbackUrl) {
+  await page
+    .locator("#boot-shell")
+    .waitFor({ state: "detached", timeout: 60_000 })
+    .catch(() => {});
+  await dismissWelcomeIfPresent(page, fallbackUrl);
+  await page
+    .locator("#boot-shell")
+    .waitFor({ state: "detached", timeout: 30_000 })
+    .catch(() => {});
+}
+
 async function dismissWelcomeIfPresent(page, fallbackUrl) {
   const url = page.url();
   if (!url.includes("/welcome")) return;
@@ -456,7 +468,11 @@ export async function runStagingScenarios({
       // B01 — Isolation, sidecar, and DEV 100 connection.
       await executeScenario("B01", async ({ assertCheck }) => {
         await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
-        await dismissWelcomeIfPresent(page, threadRoute);
+        await waitForAppHydrated(page, threadRoute);
+        await page
+          .locator('[data-slot="sap-profile-trigger"], [aria-label="Разделы SAP"], main')
+          .first()
+          .waitFor({ state: "visible", timeout: 45_000 });
 
         const themeCheck = await page.evaluate(() => ({
           themeId: document.documentElement.dataset.themeId ?? "",
@@ -539,12 +555,18 @@ export async function runStagingScenarios({
       await executeScenario(
         "B02",
         async ({ assertCheck }) => {
+          const landscapeUrl = `${stack.webOrigin}/settings/sap/landscape`;
           await page.setViewportSize(VIEWPORT_DESKTOP);
-          await page.goto(`${stack.webOrigin}/settings/sap/landscape`, {
+          await page.goto(landscapeUrl, {
             waitUntil: "domcontentloaded",
             timeout: 45_000,
           });
-          await page.waitForTimeout(800);
+          await waitForAppHydrated(page, landscapeUrl);
+          await page
+            .getByRole("button", { name: /Добавить(?: профиль)?/i })
+            .first()
+            .waitFor({ state: "visible", timeout: 45_000 });
+          await page.waitForTimeout(400);
 
           const checkViewport = async (label) => {
             const metrics = await page.evaluate(() => {
@@ -583,7 +605,7 @@ export async function runStagingScenarios({
       // B03 — Right SAP Panel and Search (7 filters bbox check + live search + tab persistence).
       await executeScenario("B03", async ({ assertCheck }) => {
         await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
-        await dismissWelcomeIfPresent(page, threadRoute);
+        await waitForAppHydrated(page, threadRoute);
         await openSapRightPanel(page);
 
         const sapTabs = page.locator('[aria-label="Разделы SAP"]');
@@ -663,7 +685,7 @@ export async function runStagingScenarios({
       await executeScenario("B04", async ({ assertCheck }) => {
         if (!page.url().includes(stagingSession.threadId)) {
           await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
-          await dismissWelcomeIfPresent(page, threadRoute);
+          await waitForAppHydrated(page, threadRoute);
         }
         await searchAndOpenObjectAction(page, config.className, config.className, "Обзор класса");
 
@@ -758,7 +780,7 @@ export async function runStagingScenarios({
       await executeScenario("B06", async ({ assertCheck }) => {
         if (!page.url().includes(stagingSession.threadId)) {
           await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
-          await dismissWelcomeIfPresent(page, threadRoute);
+          await waitForAppHydrated(page, threadRoute);
         }
         const tablesToCheck = [
           config.tableName,
@@ -1037,7 +1059,7 @@ export async function runStagingScenarios({
         async ({ assertCheck }) => {
           if (themeGateLedger.length === 0) {
             await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
-            await dismissWelcomeIfPresent(page, threadRoute);
+            await waitForAppHydrated(page, threadRoute);
             await openSapRightPanel(page);
             const standaloneGate = await runDomSecurityGate(page, {
               forbiddenDomains,
