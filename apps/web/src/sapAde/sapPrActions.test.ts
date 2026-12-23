@@ -297,6 +297,30 @@ describe("sapPrActions", () => {
     expect(sentText).toContain("Активация ZCL_ORDER");
     expect(sentText).toContain("ATC Gate");
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+
+    const numericPr = makePr({
+      state: "needs_attention",
+      reconcileReport: {
+        checkedAt: "2026-12-23T06:10:00.000Z",
+        conflictReason: "Ошибка активации ABAP",
+        recordedSteps: 1,
+        remainingSteps: 2,
+        unknownSteps: 1,
+      },
+    });
+    const numericRes = await fixSapPrWithAgent({
+      environmentId: envId,
+      pr: numericPr,
+      threadRef,
+      deps: {
+        hasOperateScope: () => true,
+        sendTurn,
+      },
+    });
+    expect(numericRes).toEqual({ ok: true });
+    const numericText = sendTurn.mock.calls[1]![0].input.message.text as string;
+    expect(numericText).toContain("Невыполненные шаги: 2");
+    expect(numericText).toContain("Шаги с неизвестным исходом: 1");
   });
 
   it("shows toast and skips startTurn when fixSapPrWithAgent has no linked thread or lacks scope", async () => {

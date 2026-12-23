@@ -276,6 +276,8 @@ export type {
   SapPrReconcileReport,
   SapPrReconcileReportSummary,
   SapPrReconcileResult,
+  SapPrRecoveryBlock,
+  SapPrRecoveryBlockReason,
   SapPrReplyThreadParams,
   SapPrReplyThreadResult,
   SapPrResolveThreadParams,

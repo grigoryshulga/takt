@@ -9,11 +9,8 @@ import {
 import { cn } from "../core/ui/cn";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
-import {
-  formatStackLayerBadge,
-  hasFatalUnsupportedPrError,
-  summarizePrChecks,
-} from "./sapPrFormatting";
+import { deriveRecoveryPresentation } from "./deriveRecoveryPresentation";
+import { formatStackLayerBadge, summarizePrChecks } from "./sapPrFormatting";
 
 export interface SapPrProgressLabels {
   readonly publishing?: ((counter: string) => string) | undefined;
@@ -125,6 +122,7 @@ function describePrProgress(
   pr: SapPullRequest,
   job: SapBackgroundJob | null,
   labels?: SapPrProgressLabels,
+  precomputedRecovery?: ReturnType<typeof deriveRecoveryPresentation>,
 ): PillDescriptor {
   const l = {
     publishing: labels?.publishing ?? DEFAULT_PROGRESS_LABELS.publishing,
@@ -185,22 +183,31 @@ function describePrProgress(
       check: true,
     };
   }
-  if (pr.state === "needs_attention") {
-    const recorded =
-      pr.reconcileReport?.recordedSteps?.length ??
-      pr.lastReconcile?.recordedSteps?.length ??
-      completed;
-    const remaining =
-      pr.reconcileReport?.remainingSteps?.length ?? pr.lastReconcile?.remainingSteps?.length ?? 0;
-    const totalCount = recorded + remaining > 0 ? recorded + remaining : total;
+  const recovery =
+    precomputedRecovery ??
+    (pr.state === "needs_attention" || pr.state === "open"
+      ? deriveRecoveryPresentation(pr, job)
+      : null);
+  if (pr.state === "needs_attention" || (pr.state === "open" && recovery?.hasSafetyBlock)) {
+    const activeRecovery = recovery ?? deriveRecoveryPresentation(pr, job);
+    const recorded = activeRecovery.recordedCount;
+    const remaining = activeRecovery.remainingCount;
+    const unknown = activeRecovery.unknownCount;
+    const totalCount = recorded + remaining + unknown > 0 ? recorded + remaining + unknown : total;
     const counter = totalCount > 0 ? `${recorded}/${totalCount}` : "";
     const text = counter ? l.attention(counter) : l.attentionFallback;
+    const tooltipText =
+      unknown > 0
+        ? `${text} (неизвестно: ${unknown})`
+        : activeRecovery.isTransportUnresolved
+          ? `${text} (транспорт не подтверждён)`
+          : text;
     return {
       kind: "needs_attention",
       text,
       compactText: text,
       headerText: text,
-      tooltipText: text,
+      tooltipText,
       counter: counter || undefined,
       toneClass: "text-warning-foreground",
       badgeClass: "border-warning/30 bg-warning-surface/50 text-warning-foreground",
@@ -333,11 +340,10 @@ export function SapPrHeaderProgressBadge({
   });
   if (!pr) return null;
 
-  const descriptor = describePrProgress(pr, job, labels);
+  const recovery = deriveRecoveryPresentation(pr, job);
+  const descriptor = describePrProgress(pr, job, labels, recovery);
   const stackBadge = formatStackLayerBadge(pr);
-  const fatalUnsupported = hasFatalUnsupportedPrError(pr, job);
-  const remainingSteps =
-    pr.reconcileReport?.remainingSteps?.length ?? pr.lastReconcile?.remainingSteps?.length ?? 0;
+  const remainingSteps = recovery.remainingCount;
   const resumeLabel = labels?.resume ?? DEFAULT_PROGRESS_LABELS.resume;
   const resumingLabel = labels?.resuming ?? DEFAULT_PROGRESS_LABELS.resuming;
   const openActionLabel = labels?.openAction ?? DEFAULT_PROGRESS_LABELS.openAction;
@@ -351,7 +357,7 @@ export function SapPrHeaderProgressBadge({
   ) : null;
 
   const inlineAction = onActionClick ? (
-    pr.state === "needs_attention" && remainingSteps > 0 && !fatalUnsupported ? (
+    pr.state === "needs_attention" && recovery.canResume ? (
       <button
         aria-busy={resumeAction.pending || undefined}
         className="inline-flex cursor-pointer items-center gap-1 font-medium text-warning-foreground text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
@@ -369,7 +375,7 @@ export function SapPrHeaderProgressBadge({
           <span>{resumeLabel(remainingSteps)}</span>
         )}
       </button>
-    ) : pr.state === "open" ? (
+    ) : pr.state === "open" && !recovery.hasSafetyBlock ? (
       <button
         className="cursor-pointer font-medium text-primary text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring"
         data-slot="sap-pr-header-inline-action"

@@ -37,6 +37,8 @@ export {
   type SapPrObjectRef,
   type SapPrRecheckResult,
   type SapPrReconcileReport,
+  type SapPrRecoveryBlock,
+  type SapPrRecoveryBlockReason,
   type SapPrRef,
   type SapPrReviewThread,
   type SapPrReviewThreadComment,

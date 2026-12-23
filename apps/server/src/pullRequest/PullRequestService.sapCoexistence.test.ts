@@ -1428,3 +1428,189 @@ it.effect(
       ]);
     }),
 );
+
+it.effect(
+  "preserves recovery safety fields through createSapPullRequestBridgeAdapter into SapPullRequestProvider (#229)",
+  () =>
+    Effect.gen(function* () {
+      let mergeCalls = 0;
+      const baseWire = {
+        workspaceId: "ws-229",
+        profileId: "dev",
+        baseEnv: "DEV" as const,
+        title: "Recovery guard",
+        state: "open" as const,
+        isDraft: false,
+        headCommitOid: "head-229",
+        commits: [],
+        checks: [],
+        createdAt: "2026-12-23T08:00:00.000Z",
+        updatedAt: "2026-12-23T08:05:00.000Z",
+      };
+      const records = [
+        {
+          ...baseWire,
+          id: "pr-unknown",
+          number: 2291,
+          reconcileReport: {
+            checkedAt: "2026-12-23T08:05:00.000Z",
+            recordedSteps: 1,
+            remainingSteps: 2,
+            unknownSteps: 1,
+          },
+        },
+        {
+          ...baseWire,
+          id: "pr-pending-tr",
+          number: 2292,
+          pendingTransportCreate: true,
+          transportCreateAttemptedAt: "2026-12-23T08:04:00.000Z",
+          mergeJob: {
+            jobId: "j-tr",
+            state: "failed",
+            pendingTransportCreate: true,
+            transportCreateAttemptedAt: "2026-12-23T08:04:00.000Z",
+          },
+        },
+        {
+          ...baseWire,
+          id: "pr-block",
+          number: 2293,
+          recoveryBlock: {
+            active: true,
+            reason: "pending_publication" as const,
+            recordedSteps: 1,
+            remainingSteps: 2,
+            unknownSteps: 0,
+            blockedAt: "2026-12-23T08:04:00.000Z",
+          },
+        },
+        {
+          ...baseWire,
+          id: "pr-pending-pub",
+          number: 2294,
+          pendingPublication: true,
+        },
+        {
+          ...baseWire,
+          id: "pr-v149",
+          number: 2295,
+          mergeJob: {
+            jobId: "j-v149",
+            state: "failed",
+            completedSteps: 1,
+            totalSteps: 3,
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-23T08:05:00.000Z",
+            recordedSteps: 1,
+            remainingSteps: 2,
+            unknownSteps: 0,
+            conflictReason: "RECONCILE_START_FAILED",
+          },
+        },
+      ];
+
+      const adapter = createSapPullRequestBridgeAdapter({
+        prBridge: {
+          listPrs: async () => ({ prs: records }),
+          getPr: async ({ prNumber }) => {
+            const pr = records.find((entry) => entry.number === prNumber);
+            if (!pr) throw new Error(`missing PR ${prNumber}`);
+            return { pr };
+          },
+          getActivity: async () => ({ entries: [], comments: [], reviewThreads: [], commits: [] }),
+          getDiff: async () => ({ patch: "" }),
+          getDiffFileContents: async () => ({ path: "", beforeContent: "", afterContent: "" }),
+          listJobs: async () => ({ jobs: [] }),
+          recheck: async () => ({ jobId: "j-1" }),
+          updatePr: async () => {
+            throw new Error("unused");
+          },
+          comment: async () => {
+            throw new Error("unused");
+          },
+          submitReview: async () => {
+            throw new Error("unused");
+          },
+          replyThread: async () => {
+            throw new Error("unused");
+          },
+          resolveThread: async () => {
+            throw new Error("unused");
+          },
+          close: async () => {
+            throw new Error("unused");
+          },
+          merge: async () => {
+            mergeCalls += 1;
+            return { jobId: "j-m" };
+          },
+          reconcile: async () => ({ jobId: "j-r" }),
+          resumeMerge: async () => ({ jobId: "j-rm" }),
+          acceptSapState: async () => {
+            throw new Error("unused");
+          },
+          subscribePrEvents: () => () => undefined,
+        },
+      });
+
+      const mappedPendingTr = yield* Effect.promise(() =>
+        adapter.getPr({ cwd: "", repository: "sap-pr/dev", number: 2292 }),
+      );
+      expect(mappedPendingTr?.pendingTransportCreate).toBe(true);
+      expect(mappedPendingTr?.transportCreateAttemptedAt).toBe("2026-12-23T08:04:00.000Z");
+      expect(mappedPendingTr?.mergeJob?.pendingTransportCreate).toBe(true);
+      expect(mappedPendingTr?.mergeJob?.transportCreateAttemptedAt).toBe(
+        "2026-12-23T08:04:00.000Z",
+      );
+
+      const mappedUnknown = yield* Effect.promise(() =>
+        adapter.getPr({ cwd: "", repository: "sap-pr/dev", number: 2291 }),
+      );
+      expect(mappedUnknown?.reconcileReport?.unknownSteps).toBe(1);
+
+      const mappedBlock = yield* Effect.promise(() =>
+        adapter.getPr({ cwd: "", repository: "sap-pr/dev", number: 2293 }),
+      );
+      expect(mappedBlock?.recoveryBlock?.active).toBe(true);
+
+      const mappedPendingPub = yield* Effect.promise(() =>
+        adapter.getPr({ cwd: "", repository: "sap-pr/dev", number: 2294 }),
+      );
+      expect(mappedPendingPub?.pendingPublication).toBe(true);
+
+      const provider = makeSapPullRequestProvider({ getBridge: () => adapter });
+      for (const number of [2291, 2292, 2293, 2294, 2295]) {
+        const detail = yield* provider.getChangeRequest({
+          cwd: "",
+          repository: "sap-pr/dev",
+          host: SAP_PR_HOST,
+          number,
+        });
+        const perms = yield* provider.getViewerPermissions({
+          cwd: "",
+          repository: "sap-pr/dev",
+          host: SAP_PR_HOST,
+          number,
+        });
+        expect(detail.mergeability, `PR #${number}`).toBe("conflicting");
+        expect(perms.actions, `PR #${number}`).not.toContain("merge");
+
+        const exit = yield* Effect.exit(
+          provider.runAction({
+            cwd: "",
+            repository: "sap-pr/dev",
+            host: SAP_PR_HOST,
+            number,
+            action: "merge",
+          }),
+        );
+        expect(Exit.isFailure(exit), `runAction PR #${number}`).toBe(true);
+        if (Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail") {
+          expect(exit.cause.reasons[0].error.reason).toBe("forbidden");
+        }
+      }
+      expect(mergeCalls).toBe(0);
+    }),
+);

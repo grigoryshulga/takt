@@ -4285,20 +4285,54 @@ export interface SapPrMergeJob {
   readonly maxResumeAttempts?: number | undefined;
   readonly transport?: string | undefined;
   readonly createdTransport?: string | undefined;
+  readonly pendingTransportCreate?: boolean | undefined;
+  readonly transportCreateAttemptedAt?: string | undefined;
   readonly startedAt?: string | undefined;
   readonly finishedAt?: string | undefined;
   readonly errorCode?: string | undefined;
   readonly errorMessage?: string | undefined;
 }
 
+export type SapPrRecoveryBlockReason =
+  | "unknown_mutation"
+  | "partial_write"
+  | "reconcile_required"
+  | "cts_missing"
+  | "cts_unknown"
+  | "conflict"
+  | "transport_unresolved"
+  | "pending_publication"
+  | (string & {});
+
+export interface SapPrRecoveryBlock {
+  readonly active: boolean;
+  readonly reason?: SapPrRecoveryBlockReason | undefined;
+  readonly errorCode?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly commitOid?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly jobId?: string | undefined;
+  readonly recordedSteps?: number | undefined;
+  readonly remainingSteps?: number | undefined;
+  readonly unknownSteps?: number | undefined;
+  readonly blockedAt?: string | undefined;
+}
+
 export interface SapPrReconcileReport {
   readonly checkedAt: string;
   readonly commitOid?: string | undefined;
   readonly inSync?: boolean | undefined;
-  readonly outcome?: string | undefined;
+  readonly outcome?:
+    | "merged"
+    | "auto_resuming"
+    | "reverted_to_open"
+    | "needs_attention"
+    | (string & {})
+    | undefined;
   readonly driftedObjects?: readonly SapPrObjectRef[] | undefined;
-  readonly recordedSteps?: readonly Readonly<Record<string, unknown>>[] | undefined;
-  readonly remainingSteps?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly recordedSteps?: number | readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly remainingSteps?: number | readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly unknownSteps?: number | undefined;
   readonly conflictReason?: string | undefined;
   readonly summary?: string | undefined;
   readonly details?: Readonly<Record<string, unknown>> | undefined;
@@ -4320,11 +4354,15 @@ export interface SapPullRequest {
   readonly state: SapPrStatus;
   readonly isDraft?: boolean | undefined;
   readonly dependsOn?: string | undefined;
-  readonly dependsOnPrId?: string | undefined;
+  readonly dependsOnPrId?: string | null | undefined;
   readonly dependsOnNumber?: number | undefined;
   readonly requestedTransport?: string | undefined;
   readonly transport?: string | undefined;
   readonly resolvedTransport?: string | undefined;
+  readonly pendingTransportCreate?: boolean | undefined;
+  readonly transportCreateAttemptedAt?: string | undefined;
+  readonly recoveryBlock?: SapPrRecoveryBlock | undefined;
+  readonly pendingPublication?: boolean | SapPrRecoveryBlock | undefined;
   readonly baseBaseline?: Readonly<Record<string, string>> | undefined;
   readonly headCommitOid?: string | undefined;
   readonly commits: readonly SapPrCommit[];

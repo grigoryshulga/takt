@@ -27,15 +27,13 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
+  deriveRecoveryPresentation,
+  type RecoveryActionId,
+  type RecoveryBadge,
+} from "./deriveRecoveryPresentation";
+import {
   formatCheckDisplayName,
   formatSapPrEnv,
-  hasFatalUnsupportedPrError,
-  hasForeignLockInDetails,
-  isForeignLockSignal,
-  isPreflightEtagCheck,
-  isPreflightEtagForeignLockFailure,
-  isStaleSourceError,
-  resolvePrAttentionReason,
   resolvePrTransportCode,
   summarizePrChecks,
   visiblePrChecks,
@@ -75,75 +73,6 @@ export interface SapPrMergeStatusBannerProps {
   readonly className?: string | undefined;
 }
 
-const SAP_UNAVAILABLE_PATTERN =
-  /\b(timeout|timed out|connection refused|econnrefused|etimedout|enotfound|econnreset|http\s*50[234]|unavailable|sap_unavailable|bridge_unavailable|network_error|offline|failed to fetch)\b|обрыв связи/i;
-
-const DOMAIN_NON_NETWORK_ERROR_CODE =
-  /\b(THREAD_REQUIRED|PROFILE_NOT_FOUND|PREFLIGHT_FAILED|SYNTAX_CHECK_FAILED|VALIDATION_FAILED|ACTIVATION_FAILED|OPERATION_UNSUPPORTED|LANDSCAPE_WRITE_FORBIDDEN|FORBIDDEN|UNAUTHORIZED)\b/i;
-
-function isOpenRetrySuppressedFailure(
-  errorCode: string | undefined,
-  errorMessage: string | undefined,
-): boolean {
-  return (
-    isStaleSourceError(errorCode, errorMessage) ||
-    isForeignLockSignal(errorCode) ||
-    isForeignLockSignal(errorMessage)
-  );
-}
-
-function selectLatestCommit(
-  commits: SapPullRequest["commits"],
-): SapPullRequest["commits"][number] | undefined {
-  if (commits.length === 0) return undefined;
-  let latest = commits[0]!;
-  for (let i = 1; i < commits.length; i += 1) {
-    const candidate = commits[i]!;
-    const latestSeq = typeof latest.seq === "number" ? latest.seq : undefined;
-    const candidateSeq = typeof candidate.seq === "number" ? candidate.seq : undefined;
-    if (latestSeq !== undefined && candidateSeq !== undefined) {
-      if (candidateSeq >= latestSeq) latest = candidate;
-      continue;
-    }
-    const latestMs = Date.parse(latest.createdAt ?? latest.timestamp ?? "");
-    const candidateMs = Date.parse(candidate.createdAt ?? candidate.timestamp ?? "");
-    if (Number.isFinite(latestMs) && Number.isFinite(candidateMs)) {
-      if (candidateMs >= latestMs) latest = candidate;
-      continue;
-    }
-    latest = candidate;
-  }
-  return latest;
-}
-
-function isAttemptOutdatedForHead(
-  attemptCommitOid: string | undefined,
-  attemptTimestamp: string | undefined,
-  currentHeadOid: string | undefined,
-  latestCommitTimestamp: string | undefined,
-): boolean {
-  const trimmedAttemptOid = attemptCommitOid?.trim();
-  if (trimmedAttemptOid && currentHeadOid) {
-    return trimmedAttemptOid !== currentHeadOid;
-  }
-  if (!trimmedAttemptOid && attemptTimestamp && latestCommitTimestamp) {
-    const attemptMs = Date.parse(attemptTimestamp);
-    const commitMs = Date.parse(latestCommitTimestamp);
-    if (Number.isFinite(attemptMs) && Number.isFinite(commitMs)) {
-      return commitMs > attemptMs;
-    }
-  }
-  return false;
-}
-
-function isActivationOrCompileError(
-  reason: string | undefined,
-  errorCode: string | undefined,
-): boolean {
-  const combined = `${errorCode ?? ""} ${reason ?? ""}`.toLowerCase();
-  return /активац|компиляц|синтакс|syntax|activat|compil/.test(combined);
-}
-
 function stepDisplayLabel(step: Readonly<Record<string, unknown>>, index: number): string {
   const label =
     (typeof step.label === "string" && step.label.trim()) ||
@@ -157,6 +86,19 @@ function stepDisplayLabel(step: Readonly<Record<string, unknown>>, index: number
     (typeof step.objectName === "string" && step.objectName.trim()) ||
     "";
   return [kind, target].filter(Boolean).join(" ") || `Шаг ${index + 1}`;
+}
+
+function recoveryBadgeClass(tone: RecoveryBadge["tone"]): string {
+  if (tone === "warning") {
+    return "border-warning/35 bg-warning/10 text-warning-foreground dark:bg-warning/18";
+  }
+  if (tone === "error") {
+    return "border-error/35 bg-error/10 text-error-foreground dark:bg-error/18";
+  }
+  if (tone === "info") {
+    return "border-info/30 bg-info/8 text-info-foreground dark:bg-info/16";
+  }
+  return "border-border/60 bg-background/70 text-muted-foreground";
 }
 
 /**
@@ -208,7 +150,6 @@ export function SapPrMergeStatusBanner({
 
   const env = formatSapPrEnv(pr.baseEnv);
   const transport = resolvePrTransportCode(pr, activeJob);
-  const reconcileReport = pr.reconcileReport ?? pr.lastReconcile;
   const mergeJob = pr.mergeJob ?? pr.lastMergeJob;
   const completedSteps = activeJob?.completedSteps ?? mergeJob?.completedSteps ?? 0;
   const totalSteps = activeJob?.totalSteps ?? mergeJob?.totalSteps ?? 0;
@@ -218,111 +159,14 @@ export function SapPrMergeStatusBanner({
     pr.state === "merging" &&
     (activeJob?.phase === "resuming" || mergeJob?.phase === "resuming" || (resumeAttempt ?? 0) > 0);
 
-  const recordedSteps = reconcileReport?.recordedSteps ?? [];
-  const remainingSteps = reconcileReport?.remainingSteps ?? [];
-  const recordedCount = recordedSteps.length > 0 ? recordedSteps.length : completedSteps;
-  const remainingCount =
-    remainingSteps.length > 0 ? remainingSteps.length : Math.max(0, totalSteps - recordedCount);
-
-  const latestCommit = selectLatestCommit(pr.commits);
-  const currentHeadOid = (pr.headCommitOid ?? latestCommit?.oid)?.trim() || undefined;
-  const latestCommitTimestamp = latestCommit?.createdAt ?? latestCommit?.timestamp;
-  const effectiveReconcileReport =
-    reconcileReport &&
-    !isAttemptOutdatedForHead(
-      reconcileReport.commitOid,
-      reconcileReport.checkedAt,
-      currentHeadOid,
-      latestCommitTimestamp,
-    )
-      ? reconcileReport
-      : undefined;
-  const effectiveMergeJob =
-    mergeJob &&
-    !isAttemptOutdatedForHead(
-      mergeJob.commitOid,
-      mergeJob.finishedAt ?? mergeJob.startedAt,
-      currentHeadOid,
-      latestCommitTimestamp,
-    )
-      ? mergeJob
-      : undefined;
-  const effectiveRecordedSteps = effectiveReconcileReport?.recordedSteps ?? [];
-
-  const preflightEtagCheck = (pr.checks ?? []).find(isPreflightEtagCheck);
-  const isPreflightEtagForeignLock = isPreflightEtagForeignLockFailure(preflightEtagCheck);
-
-  const isForeignLockOpenRetry =
-    pr.reasons?.foreignLock === true ||
-    pr.reasons?.lockedByOtherTransport === true ||
-    isForeignLockSignal(pr.reasons?.blockedReason) ||
-    isPreflightEtagForeignLock ||
-    hasForeignLockInDetails(effectiveReconcileReport?.details) ||
-    (activeJob?.kind === "pr_merge" &&
-      (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage)));
-
-  const effectiveFailedActiveJob =
-    activeJob?.kind === "pr_merge" &&
-    activeJob.state === "failed" &&
-    !isAttemptOutdatedForHead(
-      activeJob.commitOid,
-      activeJob.finishedAt ?? activeJob.updatedAt ?? activeJob.startedAt,
-      currentHeadOid,
-      latestCommitTimestamp,
-    )
-      ? activeJob
-      : undefined;
-
-  const isSuppressedOpenRetry =
-    isForeignLockOpenRetry ||
-    isOpenRetrySuppressedFailure(effectiveMergeJob?.errorCode, effectiveMergeJob?.errorMessage) ||
-    isOpenRetrySuppressedFailure(
-      effectiveFailedActiveJob?.errorCode,
-      effectiveFailedActiveJob?.errorMessage,
-    ) ||
-    isOpenRetrySuppressedFailure(
-      effectiveReconcileReport?.conflictReason,
-      effectiveReconcileReport?.summary,
-    );
-
-  const hasZeroMutationOpenRetry =
-    pr.state === "open" &&
-    !isSuppressedOpenRetry &&
-    ((effectiveReconcileReport &&
-      effectiveRecordedSteps.length === 0 &&
-      Boolean(
-        effectiveReconcileReport.conflictReason ||
-        effectiveReconcileReport.summary ||
-        effectiveReconcileReport.outcome === "zero_mutations",
-      )) ||
-      (effectiveMergeJob?.state === "failed" && (effectiveMergeJob.completedSteps ?? 0) === 0) ||
-      (effectiveFailedActiveJob !== undefined && effectiveFailedActiveJob.completedSteps === 0));
-
-  const combinedRetryErrorText = [
-    effectiveMergeJob?.errorCode,
-    effectiveMergeJob?.errorMessage,
-    effectiveFailedActiveJob?.errorCode,
-    effectiveFailedActiveJob?.errorMessage,
-    effectiveReconcileReport?.conflictReason,
-    effectiveReconcileReport?.summary,
-  ]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .join(" ");
-  const hasDomainNonNetworkError = DOMAIN_NON_NETWORK_ERROR_CODE.test(combinedRetryErrorText);
-  const hasExplicitNonNetworkError =
-    combinedRetryErrorText.length > 0 && !SAP_UNAVAILABLE_PATTERN.test(combinedRetryErrorText);
-  const isSapUnavailableOpenRetry =
-    !hasDomainNonNetworkError &&
-    (SAP_UNAVAILABLE_PATTERN.test(combinedRetryErrorText) ||
-      (effectiveReconcileReport?.outcome === "zero_mutations" && !hasExplicitNonNetworkError));
-  const openRetryFailureDetail =
-    effectiveMergeJob?.errorMessage ||
-    effectiveFailedActiveJob?.errorMessage ||
-    effectiveReconcileReport?.conflictReason ||
-    effectiveMergeJob?.errorCode ||
-    effectiveFailedActiveJob?.errorCode ||
-    effectiveReconcileReport?.summary ||
-    "обнаружено расхождение при публикации";
+  const recovery = deriveRecoveryPresentation(pr, activeJob);
+  const {
+    recordedCount,
+    remainingCount,
+    recordedItems: recordedSteps,
+    remainingItems: remainingSteps,
+  } = recovery;
+  const hasZeroMutationOpenRetry = pr.state === "open" && recovery.kind === "zero_mutation_retry";
 
   const stackMembership = pr.stack?.membership;
   const postAtcBlocker = pr.blockedByPostAtc;
@@ -352,6 +196,72 @@ export function SapPrMergeStatusBanner({
   const checksJobActive =
     activeJob?.kind === "pr_checks" &&
     (activeJob.state === "queued" || activeJob.state === "running");
+
+  const renderRecoveryAction = (actionId: RecoveryActionId) => {
+    const isPrimary = actionId === recovery.primaryAction;
+    if (actionId === "resume") {
+      if (!onResumeMerge || !recovery.canResume) return null;
+      return (
+        <SapButton
+          actionStatus={resumeAction.status}
+          key="resume"
+          onClick={() => void resumeAction.run()}
+          pending={resumeAction.pending}
+          pendingLabel="Доливаем…"
+          size="compact"
+          variant={isPrimary ? "default" : "outline"}
+        >
+          {`Долить оставшиеся (${remainingCount})`}
+        </SapButton>
+      );
+    }
+    if (actionId === "fix_with_agent") {
+      if (!onFixWithAgent) return null;
+      return (
+        <SapButton
+          actionStatus={fixAction.status}
+          key="fix_with_agent"
+          onClick={() => void fixAction.run()}
+          pending={fixAction.pending}
+          pendingLabel="Передаём агенту…"
+          size="compact"
+          variant={isPrimary ? "default" : "outline"}
+        >
+          Исправить с агентом
+        </SapButton>
+      );
+    }
+    if (actionId === "accept_sap_state") {
+      if (!onAcceptSapState) return null;
+      return (
+        <SapButton
+          actionStatus={acceptAction.status}
+          key="accept_sap_state"
+          onClick={() => void acceptAction.run()}
+          pending={acceptAction.pending}
+          pendingLabel="Принимаем…"
+          size="compact"
+          variant={isPrimary ? "default" : "outline"}
+        >
+          Принять состояние SAP
+        </SapButton>
+      );
+    }
+    if (!onReconcile) return null;
+    return (
+      <SapButton
+        actionStatus={reconcileAction.status}
+        key="reconcile"
+        onClick={() => void reconcileAction.run()}
+        pending={reconcileAction.pending}
+        pendingLabel="Сверяем…"
+        size="compact"
+        variant={isPrimary ? "default" : "ghost"}
+      >
+        {recovery.reconcileLabel}
+      </SapButton>
+    );
+  };
 
   const blocks: React.ReactNode[] = [];
 
@@ -472,11 +382,6 @@ export function SapPrMergeStatusBanner({
       </div>,
     );
   } else if (hasZeroMutationOpenRetry) {
-    const retryAttempt = activeJob?.resumeAttempt ?? effectiveMergeJob?.resumeAttempt;
-    const retryMaxAttempts = activeJob?.maxResumeAttempts ?? effectiveMergeJob?.maxResumeAttempts;
-    const attemptSuffix =
-      retryAttempt && retryMaxAttempts ? ` (попытки ${retryAttempt}/${retryMaxAttempts})` : "";
-
     blocks.push(
       <div
         className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-muted/40 px-3 py-2.5"
@@ -484,41 +389,138 @@ export function SapPrMergeStatusBanner({
         key="open-retry"
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="font-medium text-foreground text-xs">
-            {postAtcBlocker
-              ? `Публикация заблокирована ATC${attemptSuffix}`
-              : isSapUnavailableOpenRetry
-                ? `SAP недоступен${attemptSuffix}`
-                : `Публикация не выполнена${attemptSuffix}`}
-          </div>
-          {!postAtcBlocker ? (
-            <div className="text-xs text-muted-foreground">
-              {isSapUnavailableOpenRetry
-                ? "В SAP ничего не записано. Можно безопасно повторить публикацию."
-                : openRetryFailureDetail}
-            </div>
+          <div className="font-medium text-foreground text-xs">{recovery.heading}</div>
+          {recovery.description ? (
+            <div className="text-xs text-muted-foreground">{recovery.description}</div>
           ) : null}
         </div>
       </div>,
     );
-  } else if (pr.state === "needs_attention") {
-    const fatalUnsupported = hasFatalUnsupportedPrError(pr, activeJob);
-    const reason = resolvePrAttentionReason(pr, activeJob);
-    const preferAgentFix = isActivationOrCompileError(
-      reason,
-      mergeJob?.errorCode ?? activeJob?.errorCode,
-    );
+  } else if (recovery.hasSafetyBlock) {
+    blocks.push(
+      <div
+        className="flex flex-col gap-2 border-b border-border/60 bg-warning/8 px-3 py-2.5 dark:bg-warning/16"
+        data-banner-kind="recovery-blocked"
+        data-recovery-kind={recovery.kind}
+        key="recovery-blocked"
+      >
+        <div className="flex items-start justify-between gap-2 text-xs">
+          <div className="flex min-w-0 items-start gap-1.5 font-medium text-warning-foreground">
+            <AlertTriangleIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span className="min-w-0 break-words">{recovery.heading}</span>
+          </div>
+          {transport ? (
+            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+              {transport}
+            </span>
+          ) : null}
+        </div>
 
+        {recovery.badges.length > 0 ? (
+          <div
+            className="flex flex-wrap items-center gap-1.5 text-2xs tabular-nums"
+            data-slot="sap-pr-recovery-badges"
+          >
+            {recovery.badges.map((badge) => (
+              <span
+                className={cn(
+                  "rounded-sm border px-2 py-0.5 font-medium",
+                  recoveryBadgeClass(badge.tone),
+                )}
+                data-badge-id={badge.id}
+                key={badge.id}
+              >
+                {badge.label}
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="min-w-0 break-words text-xs text-muted-foreground leading-relaxed">
+          {recovery.description}
+        </div>
+
+        {recovery.hint ? (
+          <div
+            className="min-w-0 break-words text-xs text-foreground/90 leading-relaxed"
+            data-slot="sap-pr-recovery-hint"
+          >
+            {recovery.hint}
+          </div>
+        ) : null}
+
+        {recordedSteps.length > 0 || remainingSteps.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <button
+              aria-expanded={stepsExpanded}
+              className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-foreground text-xs hover:underline"
+              data-slot="sap-pr-toggle-steps"
+              onClick={() => setStepsExpanded((prev) => !prev)}
+              type="button"
+            >
+              <span>Показать шаги</span>
+              {stepsExpanded ? (
+                <ChevronUpIcon aria-hidden className="size-3.5" />
+              ) : (
+                <ChevronDownIcon aria-hidden className="size-3.5" />
+              )}
+            </button>
+          </div>
+        ) : null}
+
+        {stepsExpanded ? (
+          <div
+            className="divide-y divide-border/50 rounded-md border border-border/60 bg-background/70 text-xs"
+            data-slot="sap-pr-steps-list"
+          >
+            {recordedSteps.map((step, index) => (
+              <div
+                className="flex items-center gap-2 px-2.5 py-1.5 text-success-foreground"
+                key={`rec:${typeof step.id === "string" ? step.id : stepDisplayLabel(step, index)}`}
+              >
+                <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+                <span className="truncate">{stepDisplayLabel(step, index)}</span>
+              </div>
+            ))}
+            {remainingSteps.map((step, index) => (
+              <div
+                className="flex items-center gap-2 px-2.5 py-1.5 text-muted-foreground"
+                key={`rem:${typeof step.id === "string" ? step.id : stepDisplayLabel(step, recordedSteps.length + index)}`}
+              >
+                <CircleIcon aria-hidden className="size-3 shrink-0" />
+                <span className="truncate">
+                  {stepDisplayLabel(step, recordedSteps.length + index)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {recovery.allowedActions.some(
+          (id) =>
+            (id === "reconcile" && onReconcile) ||
+            (id === "accept_sap_state" && onAcceptSapState) ||
+            (id === "fix_with_agent" && onFixWithAgent) ||
+            (id === "resume" && onResumeMerge && recovery.canResume),
+        ) ? (
+          <div className="flex flex-wrap items-center gap-2" data-slot="sap-pr-recovery-actions">
+            {recovery.allowedActions.map((actionId) => renderRecoveryAction(actionId))}
+          </div>
+        ) : null}
+      </div>,
+    );
+  } else if (pr.state === "needs_attention") {
     blocks.push(
       <div
         className="flex flex-col gap-2 border-b border-border/60 bg-warning/8 px-3 py-2.5 dark:bg-warning/16"
         data-banner-kind="needs-attention"
+        data-recovery-kind={recovery.kind}
         key="needs-attention"
       >
         <div className="flex items-start justify-between gap-2 text-xs">
           <div className="flex min-w-0 items-center gap-1.5 font-medium text-warning-foreground">
             <AlertTriangleIcon aria-hidden className="size-4 shrink-0" />
-            <span className="truncate">{`Требует внимания: ${reason}`}</span>
+            <span className="truncate">{recovery.heading}</span>
           </div>
           {transport ? (
             <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
@@ -575,71 +577,8 @@ export function SapPrMergeStatusBanner({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {preferAgentFix && onFixWithAgent ? (
-            <SapButton
-              actionStatus={fixAction.status}
-              onClick={() => void fixAction.run()}
-              pending={fixAction.pending}
-              pendingLabel="Передаём агенту…"
-              size="compact"
-              variant="default"
-            >
-              Исправить с агентом
-            </SapButton>
-          ) : null}
-
-          {!fatalUnsupported && onResumeMerge && remainingCount > 0 ? (
-            <SapButton
-              actionStatus={resumeAction.status}
-              onClick={() => void resumeAction.run()}
-              pending={resumeAction.pending}
-              pendingLabel="Доливаем…"
-              size="compact"
-              variant={preferAgentFix && onFixWithAgent ? "outline" : "default"}
-            >
-              {`Долить оставшиеся (${remainingCount})`}
-            </SapButton>
-          ) : null}
-
-          {!preferAgentFix && onFixWithAgent ? (
-            <SapButton
-              actionStatus={fixAction.status}
-              onClick={() => void fixAction.run()}
-              pending={fixAction.pending}
-              pendingLabel="Передаём агенту…"
-              size="compact"
-              variant="outline"
-            >
-              Исправить с агентом
-            </SapButton>
-          ) : null}
-
-          {onAcceptSapState ? (
-            <SapButton
-              actionStatus={acceptAction.status}
-              onClick={() => void acceptAction.run()}
-              pending={acceptAction.pending}
-              pendingLabel="Принимаем…"
-              size="compact"
-              variant="outline"
-            >
-              Принять состояние SAP
-            </SapButton>
-          ) : null}
-
-          {onReconcile ? (
-            <SapButton
-              actionStatus={reconcileAction.status}
-              onClick={() => void reconcileAction.run()}
-              pending={reconcileAction.pending}
-              pendingLabel="Сверяем…"
-              size="compact"
-              variant="ghost"
-            >
-              Перепроверить SAP
-            </SapButton>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-2" data-slot="sap-pr-recovery-actions">
+          {recovery.allowedActions.map((actionId) => renderRecoveryAction(actionId))}
         </div>
       </div>,
     );

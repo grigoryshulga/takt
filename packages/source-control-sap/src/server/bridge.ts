@@ -101,8 +101,35 @@ export interface SapPrMergeJob {
   readonly resumeAttempt?: number | undefined;
   readonly maxResumeAttempts?: number | undefined;
   readonly createdTransport?: string | null | undefined;
+  readonly pendingTransportCreate?: boolean | undefined;
+  readonly transportCreateAttemptedAt?: string | undefined;
   readonly errorCode?: string | null | undefined;
   readonly errorMessage?: string | null | undefined;
+}
+
+export type SapPrRecoveryBlockReason =
+  | "unknown_mutation"
+  | "partial_write"
+  | "reconcile_required"
+  | "cts_missing"
+  | "cts_unknown"
+  | "conflict"
+  | "transport_unresolved"
+  | "pending_publication"
+  | (string & {});
+
+export interface SapPrRecoveryBlock {
+  readonly active: boolean;
+  readonly reason?: SapPrRecoveryBlockReason | undefined;
+  readonly errorCode?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly commitOid?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly jobId?: string | undefined;
+  readonly recordedSteps?: number | undefined;
+  readonly remainingSteps?: number | undefined;
+  readonly unknownSteps?: number | undefined;
+  readonly blockedAt?: string | undefined;
 }
 
 export interface SapPrReconcileReport {
@@ -110,6 +137,7 @@ export interface SapPrReconcileReport {
   readonly summary?: string | undefined;
   readonly recordedSteps?: number | undefined;
   readonly remainingSteps?: number | undefined;
+  readonly unknownSteps?: number | undefined;
   readonly conflictReason?: string | null | undefined;
   readonly checkedAt?: string | undefined;
 }
@@ -161,6 +189,10 @@ export interface SapPullRequestRecord {
   readonly isDraft: boolean;
   readonly transport?: string | null | undefined;
   readonly resolvedTransport?: string | null | undefined;
+  readonly pendingTransportCreate?: boolean | undefined;
+  readonly transportCreateAttemptedAt?: string | undefined;
+  readonly recoveryBlock?: SapPrRecoveryBlock | null | undefined;
+  readonly pendingPublication?: boolean | SapPrRecoveryBlock | null | undefined;
   readonly headCommitOid: string;
   readonly commits: ReadonlyArray<SapPrCommit>;
   readonly checks: ReadonlyArray<SapPrCheck>;

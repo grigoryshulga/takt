@@ -959,4 +959,173 @@ describe("SAP PR flat UI components", () => {
     expect(codeOnlyDomainErrorHtml).toContain("THREAD_REQUIRED");
     expect(codeOnlyDomainErrorHtml).not.toContain("Опубликовать в SAP");
   });
+
+  it("renders numeric step counters, hides unsafe resume/retry on unknownSteps/recoveryBlock/transport_unresolved, and avoids duplicate buttons (#229)", () => {
+    const numericAttentionHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onAcceptSapState={() => {}}
+        onFixWithAgent={() => {}}
+        onReconcile={() => {}}
+        onResumeMerge={() => {}}
+        pr={makePr({
+          state: "needs_attention",
+          reconcileReport: {
+            checkedAt: "2026-12-23T06:05:00.000Z",
+            outcome: "needs_attention",
+            recordedSteps: 3,
+            remainingSteps: 2,
+            unknownSteps: 0,
+            conflictReason: "ошибка активации ABAP",
+          },
+        })}
+      />,
+    );
+    expect(numericAttentionHtml).toContain("Записано: 3 · Осталось: 2");
+    expect(numericAttentionHtml).toContain("Долить оставшиеся (2)");
+    expect(numericAttentionHtml).not.toContain("sap-pr-toggle-steps");
+    expect(numericAttentionHtml.match(/Исправить с агентом/g) ?? []).toHaveLength(1);
+    expect(numericAttentionHtml.match(/Долить оставшиеся/g) ?? []).toHaveLength(1);
+    expect(numericAttentionHtml.match(/Перепроверить SAP/g) ?? []).toHaveLength(1);
+
+    const unknownBannerHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onAcceptSapState={() => {}}
+        onFixWithAgent={() => {}}
+        onReconcile={() => {}}
+        onResumeMerge={() => {}}
+        pr={makePr({
+          state: "needs_attention",
+          reconcileReport: {
+            checkedAt: "2026-12-23T06:05:00.000Z",
+            outcome: "needs_attention",
+            recordedSteps: 2,
+            remainingSteps: 3,
+            unknownSteps: 1,
+            conflictReason: "RECONCILE_UNKNOWN",
+          },
+        })}
+      />,
+    );
+    expect(unknownBannerHtml).toContain('data-banner-kind="recovery-blocked"');
+    expect(unknownBannerHtml).toContain('data-recovery-kind="unknown_mutation"');
+    expect(unknownBannerHtml).toContain("Записано: 2");
+    expect(unknownBannerHtml).toContain("Осталось: 3");
+    expect(unknownBannerHtml).toContain("Неизвестно: 1");
+    expect(unknownBannerHtml).toContain("Сверить с SAP");
+    expect(unknownBannerHtml.match(/Сверить с SAP/g) ?? []).toHaveLength(1);
+    expect(unknownBannerHtml).not.toContain("Долить оставшиеся");
+    expect(unknownBannerHtml).not.toContain("Исправить с агентом");
+    expect(unknownBannerHtml).not.toContain("Можно безопасно повторить публикацию");
+
+    const blockedOpenBannerHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onAcceptSapState={() => {}}
+        onReconcile={() => {}}
+        onResumeMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          recoveryBlock: {
+            active: true,
+            reason: "pending_publication",
+            recordedSteps: 1,
+            remainingSteps: 2,
+            unknownSteps: 0,
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-23T06:05:00.000Z",
+            outcome: "zero_mutations",
+            recordedSteps: 0,
+            remainingSteps: 0,
+          },
+        })}
+      />,
+    );
+    expect(blockedOpenBannerHtml).toContain('data-banner-kind="recovery-blocked"');
+    expect(blockedOpenBannerHtml).not.toContain('data-banner-kind="open-retry"');
+    expect(blockedOpenBannerHtml).not.toContain("Можно безопасно повторить публикацию");
+    expect(blockedOpenBannerHtml).toContain("Сверить с SAP");
+    expect(blockedOpenBannerHtml).not.toContain("Долить оставшиеся");
+
+    const transportUnresolvedHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onAcceptSapState={() => {}}
+        onReconcile={() => {}}
+        onResumeMerge={() => {}}
+        pr={makePr({
+          state: "needs_attention",
+          requestedTransport: "$NEW_TRANSPORT",
+          resolvedTransport: undefined,
+          pendingTransportCreate: true,
+          reconcileReport: {
+            checkedAt: "2026-12-23T06:05:00.000Z",
+            outcome: "needs_attention",
+            unknownSteps: 1,
+            conflictReason: "transport_create_outcome_unknown",
+          },
+        })}
+      />,
+    );
+    expect(transportUnresolvedHtml).toContain('data-recovery-kind="transport_unresolved"');
+    expect(transportUnresolvedHtml).toContain("Не удалось подтвердить создание транспорта");
+    expect(transportUnresolvedHtml).toContain("SE09/SE10");
+    expect(transportUnresolvedHtml).toContain("Сверить с SAP");
+    expect(transportUnresolvedHtml).not.toContain("Долить оставшиеся");
+    expect(transportUnresolvedHtml).not.toContain("transport_create_outcome_unknown");
+
+    const numericPillHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge
+        job={null}
+        onActionClick={() => {}}
+        pr={makePr({
+          state: "needs_attention",
+          reconcileReport: {
+            checkedAt: "2026-12-23T06:05:00.000Z",
+            recordedSteps: 2,
+            remainingSteps: 3,
+            unknownSteps: 1,
+          },
+        })}
+        variant="header"
+      />,
+    );
+    expect(numericPillHtml).toContain("Внимание 2/6");
+    expect(numericPillHtml).toContain("неизвестно: 1");
+    expect(numericPillHtml).not.toContain("Долить");
+    expect(numericPillHtml).not.toContain("<button");
+
+    const openBlockedPillHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge
+        job={null}
+        onActionClick={() => {}}
+        pr={makePr({
+          state: "open",
+          recoveryBlock: { active: true, reason: "pending_publication" },
+        })}
+        variant="header"
+      />,
+    );
+    expect(openBlockedPillHtml).toContain('data-pr-state="open"');
+    expect(openBlockedPillHtml).toContain("Внимание");
+    expect(openBlockedPillHtml).not.toContain("Открыть");
+    expect(openBlockedPillHtml).not.toContain("<button");
+
+    const anchorUnknownHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard
+        pr={makePr({
+          state: "needs_attention",
+          reconcileReport: {
+            checkedAt: "2026-12-23T06:05:00.000Z",
+            recordedSteps: 2,
+            remainingSteps: 3,
+            unknownSteps: 1,
+          },
+        })}
+      />,
+    );
+    expect(anchorUnknownHtml).toContain("Записано 2 из 6, неизвестно 1");
+
+    const allHtml = `${numericAttentionHtml}${unknownBannerHtml}${blockedOpenBannerHtml}${transportUnresolvedHtml}${numericPillHtml}${openBlockedPillHtml}${anchorUnknownHtml}`;
+    expect(allHtml).not.toMatch(RAW_TAILWIND_COLORS);
+    expect(allHtml).not.toMatch(THICK_LEFT_BORDER);
+  });
 });

@@ -1007,4 +1007,120 @@ describe("SapPullRequestProvider", () => {
       }
     }),
   );
+
+  it.effect(
+    "marks open PR conflicting, blocks merge action on safety block, and keeps merging/reconciling unknown (#229)",
+    () =>
+      Effect.gen(function* () {
+        const blocked = makeRecord({
+          id: "pr-229",
+          number: 229,
+          state: "open",
+          isDraft: false,
+          recoveryBlock: { active: true, reason: "pending_publication" },
+        });
+        const pendingCreate = makeRecord({
+          id: "pr-230",
+          number: 230,
+          state: "open",
+          isDraft: false,
+          resolvedTransport: null,
+          pendingTransportCreate: true,
+        });
+        const ctsReason = makeRecord({
+          id: "pr-231",
+          number: 231,
+          state: "open",
+          isDraft: false,
+          reconcileReport: { conflictReason: "cts_missing (E071 empty)" },
+        });
+        const transportJobErr = makeRecord({
+          id: "pr-232",
+          number: 232,
+          state: "open",
+          isDraft: false,
+          resolvedTransport: null,
+          mergeJob: {
+            jobId: "job-tr-err",
+            state: "failed",
+            errorCode: "transport_create_outcome_unknown",
+          },
+        });
+        const mergingCreating = makeRecord({
+          id: "pr-233",
+          number: 233,
+          state: "merging",
+          isDraft: false,
+          resolvedTransport: null,
+          mergeJob: { jobId: "job-merging", state: "running", phase: "creating_transport" },
+        });
+        const reconcilingBlocked = makeRecord({
+          id: "pr-234",
+          number: 234,
+          state: "reconciling",
+          isDraft: false,
+          recoveryBlock: { active: true, reason: "reconcile_required" },
+        });
+        const v149ReconcileStartFailed = makeRecord({
+          id: "pr-235",
+          number: 235,
+          state: "open",
+          isDraft: false,
+          reconcileReport: { conflictReason: "RECONCILE_START_FAILED" },
+        });
+        const v149PendingPubMergeJob = makeRecord({
+          id: "pr-236",
+          number: 236,
+          state: "open",
+          isDraft: false,
+          mergeJob: {
+            jobId: "job-pending-pub",
+            state: "failed",
+            completedSteps: 1,
+            totalSteps: 3,
+            errorCode: "SAP_PR_PENDING_PUBLICATION",
+          },
+        });
+        const v149ReconcileRequired = makeRecord({
+          id: "pr-237",
+          number: 237,
+          state: "open",
+          isDraft: false,
+          reconcileReport: { conflictReason: "reconcile_required: restart" },
+        });
+        const { bridge, spies } = makeStubBridge([
+          blocked,
+          pendingCreate,
+          ctsReason,
+          transportJobErr,
+          mergingCreating,
+          reconcilingBlocked,
+          v149ReconcileStartFailed,
+          v149PendingPubMergeJob,
+          v149ReconcileRequired,
+        ]);
+        const provider = makeSapPullRequestProvider({ getBridge: () => bridge });
+
+        for (const num of [229, 230, 231, 232, 235, 236, 237]) {
+          const detail = yield* provider.getChangeRequest({ ...BASE_REF, number: num });
+          const perms = yield* provider.getViewerPermissions({ ...BASE_REF, number: num });
+          expect(detail.mergeability, `PR #${num}`).toBe("conflicting");
+          expect(perms.actions, `PR #${num}`).not.toContain("merge");
+
+          const exit = yield* Effect.exit(
+            provider.runAction({ ...BASE_REF, number: num, action: "merge" }),
+          );
+          expect(Exit.isFailure(exit), `runAction PR #${num}`).toBe(true);
+          if (Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail") {
+            expect(exit.cause.reasons[0].error.reason).toBe("forbidden");
+          }
+        }
+        expect(spies.merge).not.toHaveBeenCalled();
+
+        const mergingDetail = yield* provider.getChangeRequest({ ...BASE_REF, number: 233 });
+        const reconcilingDetail = yield* provider.getChangeRequest({ ...BASE_REF, number: 234 });
+        expect(mergingDetail.mergeability).toBe("unknown");
+        expect(reconcilingDetail.mergeability).toBe("unknown");
+      }),
+  );
 });

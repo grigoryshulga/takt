@@ -834,9 +834,9 @@ function buildFixSapPrPrompt(pr: SapPullRequest): string {
   if (reason) {
     lines.push(`Причина: ${reason}`);
   }
-  const remainingSteps = reconcile?.remainingSteps ?? [];
-  if (remainingSteps.length > 0) {
-    const formatted = remainingSteps
+  const rawRemainingSteps = reconcile?.remainingSteps;
+  if (Array.isArray(rawRemainingSteps) && rawRemainingSteps.length > 0) {
+    const formatted = rawRemainingSteps
       .map((step, index) => {
         const label =
           (typeof step.label === "string" && step.label.trim()) ||
@@ -847,7 +847,18 @@ function buildFixSapPrPrompt(pr: SapPullRequest): string {
         return `- ${label}`;
       })
       .join("\n");
-    lines.push(`Невыполненные шаги (${remainingSteps.length}):\n${formatted}`);
+    lines.push(`Невыполненные шаги (${rawRemainingSteps.length}):\n${formatted}`);
+  } else if (typeof rawRemainingSteps === "number" && Number.isFinite(rawRemainingSteps)) {
+    const remainingCount = Math.max(0, Math.trunc(rawRemainingSteps));
+    if (remainingCount > 0) {
+      lines.push(`Невыполненные шаги: ${remainingCount}`);
+    }
+  }
+  const unknownSteps = reconcile?.unknownSteps;
+  if (typeof unknownSteps === "number" && Number.isFinite(unknownSteps) && unknownSteps > 0) {
+    lines.push(
+      `Шаги с неизвестным исходом: ${Math.trunc(unknownSteps)} (сначала выполните сверку с SAP).`,
+    );
   }
   const failedChecks = visiblePrChecks(pr.checks).filter(
     (check) => check.status === "failure" || check.status === "action-required",

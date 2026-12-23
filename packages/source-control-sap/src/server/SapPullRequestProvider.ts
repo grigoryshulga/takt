@@ -205,11 +205,102 @@ function computeChecksState(checks: ReadonlyArray<SapPrCheck>): PullRequestCheck
   return "passing";
 }
 
+const TRANSPORT_UNRESOLVED_CODES = new Set([
+  "transport_lookup_failed",
+  "ambiguous_created_transport",
+  "transport_adopt_failed",
+  "transport_create_outcome_unknown",
+  "transport_unresolved",
+]);
+
+function splitRecoveryReasonCodes(raw: string | null | undefined): readonly string[] {
+  if (!raw) return [];
+  return raw
+    .split(";")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0);
+}
+
+function isTransportUnresolvedReasonCode(raw: string | null | undefined): boolean {
+  return splitRecoveryReasonCodes(raw).some((token) => TRANSPORT_UNRESOLVED_CODES.has(token));
+}
+
+function isReconcileOrCtsBlockedReasonCode(raw: string | null | undefined): boolean {
+  return splitRecoveryReasonCodes(raw).some(
+    (lower) =>
+      lower === "reconcile_unknown" ||
+      lower === "reconcile_start_failed" ||
+      lower.startsWith("reconcile_start_failed ") ||
+      lower.startsWith("reconcile_start_failed:") ||
+      lower === "reconcile_required" ||
+      lower.startsWith("reconcile_required ") ||
+      lower.startsWith("reconcile_required:") ||
+      lower === "sap_pr_pending_publication" ||
+      lower.startsWith("sap_pr_pending_publication ") ||
+      lower.startsWith("sap_pr_pending_publication:") ||
+      lower === "cts_missing" ||
+      lower.startsWith("cts_missing ") ||
+      lower === "cts_transport_mismatch" ||
+      lower.startsWith("cts_transport_mismatch ") ||
+      lower === "cts_unknown" ||
+      lower.startsWith("cts_unknown ") ||
+      lower === "cts_transport_unverified" ||
+      lower.startsWith("cts_transport_unverified ") ||
+      lower === "cts_transport_missing" ||
+      lower.startsWith("cts_transport_missing ") ||
+      lower === "cts_not_required_rejected" ||
+      lower.startsWith("cts_not_required_rejected ") ||
+      lower === "cts_unverified" ||
+      lower.startsWith("cts_unverified "),
+  );
+}
+
+function hasSapPrSafetyBlock(pr: SapPullRequestRecord): boolean {
+  if (pr.state !== "open" && pr.state !== "needs_attention") return false;
+  if (pr.recoveryBlock?.active === true) return true;
+  if (pr.pendingPublication === true) return true;
+  if (
+    pr.pendingPublication &&
+    typeof pr.pendingPublication === "object" &&
+    pr.pendingPublication.active === true
+  ) {
+    return true;
+  }
+  const hasResolvedTransport = Boolean(pr.resolvedTransport?.trim());
+  const reconcile = pr.reconcileReport;
+  if (reconcile) {
+    if (
+      (typeof reconcile.unknownSteps === "number" && reconcile.unknownSteps > 0) ||
+      reconcile.outcome === "unknown" ||
+      isReconcileOrCtsBlockedReasonCode(reconcile.conflictReason) ||
+      (!hasResolvedTransport && isTransportUnresolvedReasonCode(reconcile.conflictReason))
+    ) {
+      return true;
+    }
+  }
+  if (isReconcileOrCtsBlockedReasonCode(pr.mergeJob?.errorCode)) {
+    return true;
+  }
+  if (!hasResolvedTransport) {
+    if (
+      pr.pendingTransportCreate === true ||
+      Boolean(pr.transportCreateAttemptedAt?.trim()) ||
+      pr.mergeJob?.pendingTransportCreate === true ||
+      Boolean(pr.mergeJob?.transportCreateAttemptedAt?.trim()) ||
+      pr.mergeJob?.phase?.trim().toLowerCase() === "creating_transport" ||
+      isTransportUnresolvedReasonCode(pr.mergeJob?.errorCode)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function computeMergeability(
   pr: SapPullRequestRecord,
   allPrs: ReadonlyArray<SapPullRequestRecord>,
 ): PullRequestMergeability {
-  if (pr.state === "needs_attention") return "conflicting";
+  if (pr.state === "needs_attention" || hasSapPrSafetyBlock(pr)) return "conflicting";
   if (pr.state !== "open") return "unknown";
   if (getSapPrParentMergeBlock(pr, allPrs) !== null) return "unknown";
   if (computeChecksState(pr.checks) === "failing") return "unknown";
@@ -227,7 +318,11 @@ function computeViewerPermissions(
     if (pr.isDraft) {
       actions.push("ready", "close");
     } else {
-      if (!mcpInvocation && getSapPrParentMergeBlock(pr, allPrs) === null) {
+      if (
+        !mcpInvocation &&
+        !hasSapPrSafetyBlock(pr) &&
+        getSapPrParentMergeBlock(pr, allPrs) === null
+      ) {
         actions.push("merge");
       }
       actions.push("draft", "close");
@@ -1286,6 +1381,14 @@ export function makeSapPullRequestProvider(
           operation: "runAction",
           reason: "forbidden",
           detail: parentBlock.detail,
+        });
+      }
+      if (hasSapPrSafetyBlock(pr)) {
+        return yield* new PullRequestProviderError({
+          provider: SAP_PR_PROVIDER_KIND,
+          operation: "runAction",
+          reason: "forbidden",
+          detail: `Нельзя опубликовать SAP PR #${pr.number}: требуется предварительная сверка состояния в SAP.`,
         });
       }
       const result = yield* callBridge("runAction", (bridge) =>

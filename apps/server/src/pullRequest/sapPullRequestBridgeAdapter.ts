@@ -285,6 +285,12 @@ function mapMergeJob(job: AdapterPrMergeJob | undefined): SapPrMergeJob | null {
       : job.transport !== undefined
         ? { createdTransport: job.transport }
         : {}),
+    ...(job.pendingTransportCreate === undefined
+      ? {}
+      : { pendingTransportCreate: job.pendingTransportCreate }),
+    ...(job.transportCreateAttemptedAt === undefined
+      ? {}
+      : { transportCreateAttemptedAt: job.transportCreateAttemptedAt }),
     ...(job.errorCode === undefined ? {} : { errorCode: job.errorCode }),
     ...(job.errorMessage === undefined ? {} : { errorMessage: job.errorMessage }),
   };
@@ -311,6 +317,7 @@ function mapReconcileReport(
     ...(report.summary === undefined ? {} : { summary: report.summary }),
     ...(recordedSteps === undefined ? {} : { recordedSteps }),
     ...(remainingSteps === undefined ? {} : { remainingSteps }),
+    ...(report.unknownSteps === undefined ? {} : { unknownSteps: report.unknownSteps }),
     ...(report.conflictReason === undefined ? {} : { conflictReason: report.conflictReason }),
     checkedAt: report.checkedAt,
   };
@@ -378,6 +385,14 @@ function mapPullRequestRecord(pr: AdapterPr, fallbackRepository?: string): SapPu
         ? { transport: pr.requestedTransport }
         : {}),
     ...(pr.resolvedTransport === undefined ? {} : { resolvedTransport: pr.resolvedTransport }),
+    ...(pr.pendingTransportCreate === undefined
+      ? {}
+      : { pendingTransportCreate: pr.pendingTransportCreate }),
+    ...(pr.transportCreateAttemptedAt === undefined
+      ? {}
+      : { transportCreateAttemptedAt: pr.transportCreateAttemptedAt }),
+    ...(pr.recoveryBlock === undefined ? {} : { recoveryBlock: pr.recoveryBlock }),
+    ...(pr.pendingPublication === undefined ? {} : { pendingPublication: pr.pendingPublication }),
     headCommitOid,
     commits: commits.map(mapCommit),
     checks: (pr.checks ?? []).map(mapCheck),
