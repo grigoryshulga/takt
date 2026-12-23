@@ -7,11 +7,7 @@ import {
   pendingGuestMessageCount,
   ProviderRequestKind,
 } from "@t3tools/contracts";
-import {
-  buildSettleTodoListSqlStatements,
-  isTerminalRunStatusForTodoSettle,
-  settleTodoListsInProjection,
-} from "../sapAde/sapTodoListSettle.ts";
+import { appendTodoSettleSql, settleRunTodoLists } from "../sapAde/sapTodoListSettle.ts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -1487,9 +1483,7 @@ export function applyToProjection(
           ),
         ),
       });
-      return isTerminalRunStatusForTodoSettle(event.payload.status)
-        ? settleTodoListsInProjection(next, event.payload.id)
-        : next;
+      return settleRunTodoLists(next, event.payload);
     }
     case "run.background-work-cancelled":
       return {
@@ -3260,15 +3254,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ),
                 )}
             `);
-              if (isTerminalRunStatusForTodoSettle(event.payload.status)) {
-                writes.push(
-                  ...buildSettleTodoListSqlStatements(
-                    sql,
-                    event.payload.threadId,
-                    event.payload.id,
-                  ),
-                );
-              }
+              appendTodoSettleSql(writes, sql, event.payload);
               break;
             }
             case "run.background-work-cancelled": {
