@@ -701,13 +701,48 @@ test(
       );
       await expect(needsAttentionBanner).toBeVisible({ timeout: 20_000 });
       const resumeBtn = needsAttentionBanner.getByRole("button", /^Долить оставшиеся/);
+      const reconcileBtn = needsAttentionBanner.getByRole("button", "Сверить с SAP", {
+        exact: true,
+      });
       const acceptBtn = needsAttentionBanner.getByRole("button", "Принять состояние SAP", {
         exact: true,
       });
-      await expect(resumeBtn).toBeVisible();
+      await expect(resumeBtn).toHaveCount(0);
+      await expect(reconcileBtn).toBeVisible();
       await expect(acceptBtn).toBeVisible();
+      await expect(needsAttentionBanner).toContainText("Неизвестно: 1");
       await assertFlatUiAndNoQas(browser, "main");
       await app.screenshot("sap-pr-needs-attention");
+
+      await reconcileBtn.tap();
+      await expect
+        .poll(
+          async () => {
+            const snap = await sapRpc<{
+              readonly pr?: {
+                readonly state?: string;
+                readonly reconcileReport?: {
+                  readonly outcome?: string;
+                  readonly recordedSteps?: number | ReadonlyArray<unknown> | null;
+                  readonly remainingSteps?: number | ReadonlyArray<unknown> | null;
+                  readonly unknownSteps?: number | ReadonlyArray<unknown> | null;
+                };
+              };
+            }>("sap.pr.get", { prId: parentPr.prId }, panelCaller);
+            const report = snap.pr?.reconcileReport;
+            if (!report) return `${snap.pr?.state ?? ""}:no_report`;
+            const stepCount = (v: number | ReadonlyArray<unknown> | null | undefined) =>
+              Array.isArray(v) ? v.length : typeof v === "number" ? v : -1;
+            const unknownCount = report.unknownSteps == null ? 0 : stepCount(report.unknownSteps);
+            return `${snap.pr?.state ?? ""}:${stepCount(report.recordedSteps)}:${stepCount(report.remainingSteps)}:${unknownCount}`;
+          },
+          { timeout: 30_000 },
+        )
+        .toBe("needs_attention:1:1:0");
+      await expect(resumeBtn).toBeVisible({ timeout: 20_000 });
+      await expect(resumeBtn).toHaveText("Долить оставшиеся (1)");
+      await expect(needsAttentionBanner).not.toContainText("Неизвестно:");
+      await expect(acceptBtn).toBeVisible();
 
       await resumeBtn.tap();
       await expect(
