@@ -331,7 +331,9 @@ describe("SapPrWorkspace (#236, #237, #238)", () => {
     expect(html).not.toContain("Отправить агенту");
     expect(formatSapPrReviewToastCopy({ verdict: "approve", hasOwnerThread: true })).toEqual({
       title: "Ревью одобрено",
-      description: "Решение передано агенту в тред",
+    });
+    expect(formatSapPrReviewToastCopy({ verdict: "approve", hasOwnerThread: false })).toEqual({
+      title: "Ревью одобрено",
     });
     expect(
       formatSapPrReviewToastCopy({ verdict: "request-changes", hasOwnerThread: false }),

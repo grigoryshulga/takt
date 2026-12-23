@@ -950,34 +950,16 @@ function SapPrWorkspaceBody({
     async (input: {
       readonly verdict: "approve" | "comment" | "request-changes";
       readonly body?: string | undefined;
-    }): Promise<{ readonly deliveredToAgent: boolean }> => {
-      if (!pr) return { deliveredToAgent: false };
-      const result = await data.operations.submitReview({
+    }) => {
+      if (!pr) return;
+      // Server-side SapPrAgentWakeReactor owns waking on sap.pr.reviewSubmitted.
+      await data.operations.submitReview({
         verdict: input.verdict,
         ...(input.body ? { body: input.body } : {}),
       });
-      let deliveredToAgent = false;
-      if (hasOwnerThread && host.agent.dispatchAction) {
-        try {
-          const dispatchResult = await host.agent.dispatchAction({
-            kind: "sap_pr_review_submitted",
-            explicit: true,
-            prId: pr.id,
-            prNumber: pr.number,
-            verdict: input.verdict,
-            ...(input.body ? { body: input.body } : {}),
-            ...(result.review?.id ? { reviewId: result.review.id } : {}),
-            environment: baseEnv,
-          });
-          deliveredToAgent = dispatchResult?.status === "sent";
-        } catch {
-          deliveredToAgent = false;
-        }
-      }
       onActed?.("review");
-      return { deliveredToAgent };
     },
-    [baseEnv, data.operations, hasOwnerThread, host.agent, onActed, pr],
+    [data.operations, onActed, pr],
   );
 
   const handleSelectUnitMethodFromDiff = useCallback(

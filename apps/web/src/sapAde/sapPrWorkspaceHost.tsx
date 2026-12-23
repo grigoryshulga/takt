@@ -105,11 +105,10 @@ export function SapPrWorkspaceHost({
           initialTab={mapInitialTab(initialTab)}
           key={`${environmentId}:${resolvedReference.repository}#${resolvedReference.number}`}
           onActed={(action) => {
-            if (action === "merge") {
-              onActed?.("merge", "done");
-            } else if (action === "close") {
+            if (action === "close") {
               onActed?.("close", "done");
             } else {
+              // Async sap.pr.merge only starts StartMerge; refresh without forcing state: "merged".
               onActed?.();
             }
           }}

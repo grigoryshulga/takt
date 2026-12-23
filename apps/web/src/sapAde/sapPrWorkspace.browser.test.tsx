@@ -1,3 +1,4 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import {
   SapCodeThemeProvider,
   SapHostProvider,
@@ -18,6 +19,7 @@ import { render } from "../../test/render";
 import { applyThemePalette } from "../themePalette";
 import { T3SapHostProvider } from "./host/T3SapHostProvider";
 import { isSapPrWorkspaceEnabled } from "./prRendererBoundary";
+import { SapPrWorkspaceHost } from "./sapPrWorkspaceHost";
 
 const samplePatch = [
   "diff --git a/src/zcl_order_pricing.clas.abap b/src/zcl_order_pricing.clas.abap",
@@ -346,7 +348,7 @@ describe("SapPrWorkspace full suite (#236, #237, #238)", () => {
       expect(toasts.some((t) => t.title === "Публикация запущена")).toBe(true);
     });
 
-    // Review popover: Zero Human Proxying (NO checkbox), submits & notifies agent directly + toast
+    // Review popover: Zero Human Proxying (NO checkbox), submits via sap.pr.submitReview without client duplicate wake
     await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-review-trigger"]')!);
     const reviewForm = screen.container.querySelector('[data-slot="sap-pr-review-form"]')!;
     expect(reviewForm.querySelector('input[type="checkbox"]')).toBeNull();
@@ -359,9 +361,9 @@ describe("SapPrWorkspace full suite (#236, #237, #238)", () => {
     await userEvent.click(reviewForm.querySelector('[data-slot="sap-pr-review-submit"]')!);
     await vi.waitFor(() => {
       expect(calledMethods).toContain("sap.pr.submitReview");
-      expect(dispatched.some((event) => event.kind === "sap_pr_review_submitted")).toBe(true);
       expect(toasts.some((t) => t.title === "Запрошены изменения")).toBe(true);
     });
+    expect(dispatched.some((event) => event.kind === "sap_pr_review_submitted")).toBe(false);
 
     // Overflow menu actions
     await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-overflow-trigger"]')!);
@@ -591,10 +593,13 @@ describe("SapPrWorkspace full suite (#236, #237, #238)", () => {
     }
   });
 
-  it("closes review popover cleanly without claiming agent delivery when dispatchAction throws, and blocks Cmd+Enter when disabled", async () => {
-    const pr = makePr({ id: "pr-dispatch-fail", number: 242, workspaceId: "ws-242" });
+  it("never dispatches client sap_pr_review_submitted on comment or approve (#155), omits thread copy on approve toast, and blocks Cmd+Enter when disabled", async () => {
+    const pr = makePr({ id: "pr-single-wake", number: 242, workspaceId: "ws-242" });
     useSapStore.getState().hydratePrs([pr], { environmentId: "env-238" });
     const submitCalls: string[] = [];
+    const dispatchAction = vi.fn(async () => {
+      throw new Error("should not be called on review submit");
+    });
     const toasts: Array<{ readonly title: unknown; readonly description?: unknown }> = [];
     const host = createTestSapHost({
       environment: {
@@ -618,9 +623,7 @@ describe("SapPrWorkspace full suite (#236, #237, #238)", () => {
       },
       agent: {
         sendTurn: vi.fn(async () => ({ _tag: "Success" as const })),
-        dispatchAction: vi.fn(async () => {
-          throw new Error("dispatch offline");
-        }),
+        dispatchAction,
       },
       toast: {
         add: vi.fn((toast) => {
@@ -648,19 +651,31 @@ describe("SapPrWorkspace full suite (#236, #237, #238)", () => {
       </SapHostProvider>,
     );
 
+    // Comment review must NOT trigger client-side dispatchAction (server reactor is sole wake authority).
     await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-review-trigger"]')!);
     await userEvent.click(screen.getByRole("button", { name: "Комментарий" }));
     await userEvent.fill(
       screen.container.querySelector('[data-slot="sap-pr-review-body"]')!,
-      "Замечание без доставки",
+      "Замечание через серверный реактор",
     );
     await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-review-submit"]')!);
     await vi.waitFor(() => {
       expect(submitCalls.length).toBe(1);
       expect(screen.container.querySelector('[data-slot="sap-pr-review-form"]')).toBeNull();
-      expect(toasts.some((t) => t.title === "Ревью сохранено в PR")).toBe(true);
-      expect(toasts.some((t) => String(t.description ?? "").includes("передан"))).toBe(false);
     });
+    expect(dispatchAction).not.toHaveBeenCalled();
+
+    // Approve review must NOT trigger client dispatchAction and toast omits thread delivery text.
+    await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-review-trigger"]')!);
+    await userEvent.click(screen.getByRole("button", { name: "Одобрить" }));
+    await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-review-submit"]')!);
+    await vi.waitFor(() => {
+      expect(submitCalls.length).toBe(2);
+      expect(toasts.some((t) => t.title === "Ревью одобрено")).toBe(true);
+    });
+    const approveToast = toasts.find((t) => t.title === "Ревью одобрено");
+    expect(approveToast?.description).toBeUndefined();
+    expect(dispatchAction).not.toHaveBeenCalled();
 
     // Disabled Cmd/Ctrl+Enter guard
     const disabledSubmit = vi.fn();
@@ -675,5 +690,91 @@ describe("SapPrWorkspace full suite (#236, #237, #238)", () => {
     await userEvent.click(textarea);
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     expect(disabledSubmit).not.toHaveBeenCalled();
+  });
+
+  it("calls onActed() without forcing merged state on async sap.pr.merge start, and calls onActed('close', 'done') on close", async () => {
+    await page.viewport(1280, 820);
+    applyThemePalette("takt-classic", "light");
+    const envId = EnvironmentId.make("env-host-acted");
+    const projectId = ProjectId.make("proj-host-acted");
+    const pr = makePr({
+      id: "pr-host-acted",
+      number: 243,
+      workspaceId: "ws-host-acted",
+      state: "open",
+    });
+    useSapStore.getState().hydratePrs([pr], { environmentId: envId });
+
+    const onActedCalls: Array<readonly unknown[]> = [];
+    const onActed = vi.fn((...args: unknown[]) => {
+      onActedCalls.push(args);
+    });
+    const ref = {
+      projectId,
+      host: "sap-pr.local",
+      repository: pr.repository!,
+      number: pr.number,
+    };
+
+    await using screen = await render(
+      <T3SapHostProvider
+        availability="enabled"
+        environment={{
+          environmentId: envId,
+          isConnected: true,
+          readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+          createClient: () => ({
+            environmentId: envId,
+            request: vi.fn(async (method: string) => {
+              if (method === "sap.pr.diff") {
+                return { prId: pr.id, prNumber: pr.number, patch: samplePatch };
+              }
+              if (method === "sap.pr.merge") {
+                return { pr: { ...pr, state: "merging" } };
+              }
+              if (method === "sap.pr.close") {
+                return { pr: { ...pr, state: "closed" } };
+              }
+              return {};
+            }) as never,
+            getHealth: vi.fn() as never,
+            subscribeEvents: () => () => {},
+          }),
+          hasOperateScope: () => true,
+        }}
+        environmentId={envId}
+      >
+        <div className="h-[780px] w-[1240px]">
+          <SapPrWorkspaceHost
+            decision={{ renderer: "sap-workspace", isSap: true, reason: "reference-host" }}
+            environmentId={envId}
+            getShortcutContext={() => ({}) as never}
+            initialTab="summary"
+            onActed={onActed}
+            onFallbackToUpstream={() => {}}
+            reference={ref}
+            resolvedReference={ref}
+            shortcutsEnabled={false}
+          />
+        </div>
+      </T3SapHostProvider>,
+    );
+
+    // Async merge start must refresh via onActed() with zero args (no optimistic state: "merged").
+    await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-publish-button"]')!);
+    await vi.waitFor(() => {
+      expect(onActedCalls.length).toBeGreaterThanOrEqual(1);
+    });
+    expect(onActedCalls[0]).toEqual([]);
+
+    // Synchronous close must keep onActed("close", "done").
+    await userEvent.click(screen.container.querySelector('[data-slot="sap-pr-overflow-trigger"]')!);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Закрыть PR" }));
+    await userEvent.click(
+      screen.container.querySelector('[data-slot="sap-pr-close-confirm-submit"]')!,
+    );
+    await vi.waitFor(() => {
+      expect(onActedCalls.some((args) => args[0] === "close" && args[1] === "done")).toBe(true);
+    });
   });
 });

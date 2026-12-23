@@ -44,7 +44,6 @@ export function formatSapPrReviewToastCopy(input: {
   if (input.verdict === "approve") {
     return {
       title: "Ревью одобрено",
-      ...(input.hasOwnerThread ? { description: "Решение передано агенту в тред" } : {}),
     };
   }
   if (input.verdict === "request-changes") {
@@ -65,8 +64,8 @@ export function formatSapPrReviewToastCopy(input: {
 
 /**
  * Native review popover inside `SapPrWorkspace` (`#238`).
- * Follows Zero Human Proxying: dispatches straight to the linked agent with a single passive hint
- * and zero "Send to agent" checkbox.
+ * Follows Zero Human Proxying: server-side `SapPrAgentWakeReactor` wakes the linked agent
+ * on `sap.pr.reviewSubmitted` without a "Send to agent" checkbox (`#155`).
  */
 export function SapPrReviewPopover({
   open: controlledOpen,
