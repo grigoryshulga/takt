@@ -376,6 +376,33 @@ describe("ATC model and view routing (#48)", () => {
       objectType: "CLAS",
       objectName: "ZCL_DEMO_ORDER",
     });
+
+    const callers: unknown[] = [];
+    const threadClient: Pick<SapApiClient, "request"> = {
+      request: (async (_method: string, _params: unknown, options?: { caller?: unknown }) => {
+        callers.push(options?.caller);
+        return {
+          summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+          variant: "DEFAULT",
+          scope: { kind: "object", objectType: "CLAS", objectName: "ZCL_DEMO_ORDER" },
+          env: "DEV",
+          findings: [],
+        };
+      }) as SapApiClient["request"],
+    };
+    await requestAtcCheck(
+      threadClient,
+      {
+        workspaceId: "ws-1",
+        scopeKind: "object",
+        objectType: "CLAS",
+        objectName: "ZCL_DEMO_ORDER",
+      },
+      { threadId: "thread-42" },
+    );
+    expect(callers).toEqual([
+      { surface: "panel", contributionId: "sap", workspaceId: "ws-1", threadId: "thread-42" },
+    ]);
   });
 });
 

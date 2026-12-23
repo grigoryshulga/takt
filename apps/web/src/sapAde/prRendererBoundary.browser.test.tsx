@@ -24,6 +24,8 @@ import { act, render } from "../../test/render";
 import {
   SAP_PR_HOST,
   SAP_PR_PROVIDER,
+  SAP_PR_WORKSPACE_STORAGE_KEY,
+  isSapPrWorkspaceEnabled,
   registerSapPrWorkspaceRenderer,
   setSapPrWorkspaceEnabled,
   type SapPrWorkspaceRendererProps,
@@ -254,7 +256,6 @@ const shortcutContext = () => ({
 
 function createBoundaryScope() {
   window.localStorage.clear();
-  setSapPrWorkspaceEnabled(false);
   harness.projects = [];
   harness.serverConfigs = new Map();
   harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
@@ -273,15 +274,16 @@ function createBoundaryScope() {
     [Symbol.dispose]() {
       unregister?.();
       unregister = null;
-      setSapPrWorkspaceEnabled(false);
       window.localStorage.clear();
     },
   };
 }
 
 describe("PullRequestDetailPanel renderer boundary", () => {
-  it("keeps default rendering unchanged for SAP PRs when flag is off or no workspace is registered", async () => {
+  it("routes SAP PRs to SapPrWorkspace by default, respects explicit opt-out and storage events, and guards missing renderer", async () => {
     using scope = createBoundaryScope();
+    expect(window.localStorage.getItem(SAP_PR_WORKSPACE_STORAGE_KEY)).toBeNull();
+    expect(isSapPrWorkspaceEnabled()).toBe(true);
     scope.register(StubSapWorkspace);
     await using screen = await render(
       <PullRequestDetailPanel
@@ -297,21 +299,61 @@ describe("PullRequestDetailPanel renderer boundary", () => {
       />,
     );
 
+    await expect.element(screen.getByText("SAP Workspace #42")).toBeVisible();
+    expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).not.toBeNull();
+
+    // Explicit opt-out writes "0" and falls back to upstream immediately.
+    await act(async () => {
+      setSapPrWorkspaceEnabled(false);
+    });
+    expect(window.localStorage.getItem(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe("0");
     await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
     expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
 
-    // Enabling the flag with no registered workspace still safely falls back to upstream.
-    scope.unregister();
+    // Re-enabling writes "1" and restores SapPrWorkspace.
     await act(async () => {
       setSapPrWorkspaceEnabled(true);
+    });
+    expect(window.localStorage.getItem(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe("1");
+    await expect.element(screen.getByText("SAP Workspace #42")).toBeVisible();
+
+    // Cross-tab storage event with "false" triggers opt-out reactively.
+    await act(async () => {
+      window.localStorage.setItem(SAP_PR_WORKSPACE_STORAGE_KEY, " FALSE ");
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: SAP_PR_WORKSPACE_STORAGE_KEY,
+          newValue: " FALSE ",
+          oldValue: "1",
+        }),
+      );
+    });
+    await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
+    expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
+
+    // Removing the key via storage event returns to default-ON.
+    await act(async () => {
+      window.localStorage.removeItem(SAP_PR_WORKSPACE_STORAGE_KEY);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: SAP_PR_WORKSPACE_STORAGE_KEY,
+          newValue: null,
+          oldValue: " FALSE ",
+        }),
+      );
+    });
+    await expect.element(screen.getByText("SAP Workspace #42")).toBeVisible();
+
+    // Even with default-ON, missing registered workspace safely falls back to upstream.
+    await act(async () => {
+      scope.unregister();
     });
     await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
     expect(document.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
   });
 
-  it("routes RightPanelSurfaceContent SAP tabs (explicit host and legacy host-less snapshot) while keeping GitHub upstream", async () => {
+  it("routes RightPanelSurfaceContent SAP tabs under default-ON while keeping GitHub and GitLab upstream", async () => {
     using scope = createBoundaryScope();
-    setSapPrWorkspaceEnabled(true);
     scope.register(StubSapWorkspace);
     harness.projects = [
       {
@@ -398,8 +440,8 @@ describe("PullRequestDetailPanel renderer boundary", () => {
     await expect.element(screen.getByText("SAP Workspace #42")).toBeVisible();
     const stub = screen.container.querySelector('[data-slot="stub-sap-pr-workspace"]');
     expect(stub).not.toBeNull();
-    // Host-keyed sap-pr.local snapshots surface through sapSummary (restoreDetail: true).
-    expect(stub?.getAttribute("data-reason")).toBe("summary");
+    // On a clean cold load, the host-keyed sap-pr.local snapshot resolves through snapshotDetail.
+    expect(stub?.getAttribute("data-reason")).toBe("snapshot");
     expect(stub?.getAttribute("data-resolved-host")).toBe(SAP_PR_HOST);
     expect(stub?.getAttribute("data-initial-tab")).toBe("commits");
     expect(stub?.getAttribute("data-host-availability")).toBe("enabled");
@@ -411,7 +453,7 @@ describe("PullRequestDetailPanel renderer boundary", () => {
     await expect.element(screen.getByRole("button", { name: "Commits" })).toBeVisible();
     expect(screen.container.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
 
-    // Non-SAP GitHub PR stays on upstream even when the flag is re-enabled.
+    // Non-SAP GitHub PR stays on upstream when back on default-ON.
     harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
       AsyncResult.success(
         makeDetail({
@@ -441,11 +483,38 @@ describe("PullRequestDetailPanel renderer boundary", () => {
     );
     await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
     expect(screen.container.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
+
+    // Non-SAP GitLab MR also stays untouched on upstream under default-ON.
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(
+        makeDetail({
+          provider: SourceControlProviderKind.make("gitlab"),
+          repository: "group/project",
+          number: 18,
+          url: "https://gitlab.example.test/group/project/-/merge_requests/18",
+        }),
+      ),
+    );
+    await screen.rerender(
+      <RightPanelSurfaceContent
+        {...commonProps}
+        activeSurfaceId="pull-request:gl"
+        surface={{
+          id: "pull-request:gl",
+          kind: "pull-request",
+          projectId,
+          host: "gitlab.example.test",
+          repository: "group/project",
+          number: 18,
+        }}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
+    expect(screen.container.querySelector('[data-slot="stub-sap-pr-workspace"]')).toBeNull();
   });
 
-  it("routes WorkflowReferencePanel and PullRequestDetailPanel fallback/listEntry cases cleanly", async () => {
+  it("routes WorkflowReferencePanel and PullRequestDetailPanel fallback/listEntry cases under default-ON", async () => {
     using scope = createBoundaryScope();
-    setSapPrWorkspaceEnabled(true);
     scope.register(StubSapWorkspace);
 
     const workflowRef: WorkflowRunReference = {

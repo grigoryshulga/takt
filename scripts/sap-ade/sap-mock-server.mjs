@@ -1708,6 +1708,17 @@ export async function startRuSapMockServer(options = {}) {
       if (method === "POST" && url.pathname === "/api/ide/unit-tests/run") {
         return send(200, baseSap.abapUnit);
       }
+      const unitByObjectMatch = /^\/api\/ide\/unit\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "POST" && unitByObjectMatch) {
+        const type = decodeURIComponent(unitByObjectMatch[1] ?? "").toUpperCase();
+        const name = decodeURIComponent(unitByObjectMatch[2] ?? "").toUpperCase();
+        return send(200, {
+          ...baseSap.abapUnit,
+          type,
+          name,
+          status: baseSap.abapUnit.failed > 0 ? "FAILED" : "PASSED",
+        });
+      }
 
       // Client push outcome reports (sap-mcp v1.37.5 ClientReportAccepted contract)
       if (method === "POST" && url.pathname === "/api/ide/client/pushes") {

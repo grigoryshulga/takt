@@ -18,7 +18,11 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { applyThemePalette } from "../themePalette";
 import { T3SapHostProvider } from "./host/T3SapHostProvider";
-import { isSapPrWorkspaceEnabled } from "./prRendererBoundary";
+import {
+  SAP_PR_WORKSPACE_STORAGE_KEY,
+  isSapPrWorkspaceEnabled,
+  setSapPrWorkspaceEnabled,
+} from "./prRendererBoundary";
 import { SapPrWorkspaceHost } from "./sapPrWorkspaceHost";
 
 const samplePatch = [
@@ -172,9 +176,24 @@ function makeTestHost(options?: {
 }
 
 describe("SapPrWorkspace full suite (#236, #237, #238)", () => {
-  it("keeps isSapPrWorkspaceEnabled() false by default (#239 owns flipping default)", () => {
-    localStorage.removeItem("takt.sapPrWorkspace.enabled");
-    expect(isSapPrWorkspaceEnabled()).toBe(false);
+  it("enables isSapPrWorkspaceEnabled() by default (#239) and respects explicit opt-out", () => {
+    try {
+      localStorage.removeItem(SAP_PR_WORKSPACE_STORAGE_KEY);
+      expect(isSapPrWorkspaceEnabled()).toBe(true);
+
+      setSapPrWorkspaceEnabled(false);
+      expect(localStorage.getItem(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe("0");
+      expect(isSapPrWorkspaceEnabled()).toBe(false);
+
+      localStorage.setItem(SAP_PR_WORKSPACE_STORAGE_KEY, "false");
+      expect(isSapPrWorkspaceEnabled()).toBe(false);
+
+      setSapPrWorkspaceEnabled(true);
+      expect(localStorage.getItem(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe("1");
+      expect(isSapPrWorkspaceEnabled()).toBe(true);
+    } finally {
+      localStorage.removeItem(SAP_PR_WORKSPACE_STORAGE_KEY);
+    }
   });
 
   it("renders cleanly across all 4 themes and both narrow (360-420px) and full-width (1280-1440px) viewports with single-row header & code toolbar", async () => {

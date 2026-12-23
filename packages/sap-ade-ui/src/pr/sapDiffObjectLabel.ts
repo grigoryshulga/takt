@@ -40,6 +40,93 @@ const CLASS_PART_SUFFIX_PATTERNS: ReadonlyArray<{
 ];
 
 const INCLUDE_FILE_PATTERN = /^([a-z0-9_#]+)\.incl\.(?:abap|xml)$/;
+const UNIFIED_HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+
+/**
+ * Reconciles the trailing-newline off-by-one hunk header emitted by the Go sidecar
+ * when both old/new counts include an unemitted EOF split element.
+ */
+export function normalizeSapUnifiedDiffHunks(patch: string): string {
+  if (!patch.includes("@@ -")) return patch;
+  const lines = patch.split("\n");
+  let changed = false;
+  let i = 0;
+
+  const isFileHeaderAt = (index: number): boolean => {
+    const cur = (lines[index] ?? "").replace(/\r$/, "");
+    if (cur.startsWith("diff --git ")) return true;
+    if (!cur.startsWith("--- ")) return false;
+    const next = (lines[index + 1] ?? "").replace(/\r$/, "");
+    const afterNext = (lines[index + 2] ?? "").replace(/\r$/, "");
+    return next.startsWith("+++ ") && UNIFIED_HUNK_HEADER_RE.test(afterNext);
+  };
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const hasCr = line.endsWith("\r");
+    const stripped = hasCr ? line.slice(0, -1) : line;
+    const match = UNIFIED_HUNK_HEADER_RE.exec(stripped);
+    if (!match) {
+      i += 1;
+      continue;
+    }
+
+    const oldStart = match[1]!;
+    const declaredOld = match[2] === undefined ? 1 : Number.parseInt(match[2], 10);
+    const newStart = match[3]!;
+    const declaredNew = match[4] === undefined ? 1 : Number.parseInt(match[4], 10);
+    const suffix = match[5] ?? "";
+
+    let actualOld = 0;
+    let actualNew = 0;
+    let intact = true;
+    let j = i + 1;
+    while (j < lines.length) {
+      const bodyRaw = lines[j]!;
+      const body = bodyRaw.endsWith("\r") ? bodyRaw.slice(0, -1) : bodyRaw;
+      if (body.startsWith("@@ ") || isFileHeaderAt(j)) {
+        break;
+      }
+      if (body.startsWith(" ")) {
+        actualOld += 1;
+        actualNew += 1;
+      } else if (body.startsWith("-")) {
+        actualOld += 1;
+      } else if (body.startsWith("+")) {
+        actualNew += 1;
+      } else if (body.startsWith("\\")) {
+        // "\ No newline at end of file" does not affect line counts.
+      } else if (body.length === 0) {
+        let k = j + 1;
+        while (k < lines.length && lines[k]!.replace(/\r$/, "").length === 0) k += 1;
+        const nextLine = k < lines.length ? lines[k]!.replace(/\r$/, "") : "";
+        if (k < lines.length && !nextLine.startsWith("@@ ") && !isFileHeaderAt(k)) {
+          intact = false;
+        }
+        break;
+      } else {
+        intact = false;
+        break;
+      }
+      j += 1;
+    }
+
+    if (
+      intact &&
+      (actualOld > 0 || actualNew > 0) &&
+      declaredOld - actualOld === 1 &&
+      declaredNew - actualNew === 1
+    ) {
+      lines[i] =
+        `@@ -${oldStart},${actualOld} +${newStart},${actualNew} @@${suffix}${hasCr ? "\r" : ""}`;
+      changed = true;
+    }
+
+    i = j;
+  }
+
+  return changed ? lines.join("\n") : patch;
+}
 
 export function stripGitDiffPrefix(path: string): string {
   const trimmed = path.trim();

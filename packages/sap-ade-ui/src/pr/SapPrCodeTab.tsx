@@ -58,7 +58,11 @@ import {
 } from "../diff/diffDiagnosticsOverlay";
 import { SapAtcDockedPanel } from "../diff/SapAtcDockedPanel";
 import { formatCleanRunBannerText, normalizeAbapUnitResult } from "../inspector/abapUnitModel";
-import { isSapTestClassPath, parseSapDiffObjectLabel } from "./sapDiffObjectLabel";
+import {
+  isSapTestClassPath,
+  normalizeSapUnifiedDiffHunks,
+  parseSapDiffObjectLabel,
+} from "./sapDiffObjectLabel";
 import { formatSapPrTime, resolveCommitTitle } from "./sapPrFormatting";
 
 export interface SapPrCodeJumpTarget {
@@ -180,7 +184,7 @@ function parseFiles(patch: string): readonly FileDiffMetadata[] {
   const trimmed = patch.trim();
   if (!trimmed) return [];
   try {
-    const parsed = parsePatchFiles(trimmed);
+    const parsed = parsePatchFiles(normalizeSapUnifiedDiffHunks(trimmed));
     return parsed.flatMap((group) => group.files);
   } catch {
     return [];

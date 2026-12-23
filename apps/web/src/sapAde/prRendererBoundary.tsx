@@ -104,14 +104,14 @@ function defaultStorage(): StorageLike | null {
 
 export function isSapPrWorkspaceEnabled(storage?: StorageLike | null): boolean {
   const target = storage === undefined ? defaultStorage() : storage;
-  if (target === null) return false;
+  if (target === null) return true;
   try {
     const raw = target.getItem(SAP_PR_WORKSPACE_STORAGE_KEY);
-    if (typeof raw !== "string") return false;
+    if (typeof raw !== "string") return true;
     const normalized = raw.trim().toLowerCase();
-    return normalized === "1" || normalized === "true";
+    return normalized !== "0" && normalized !== "false";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -119,8 +119,7 @@ export function setSapPrWorkspaceEnabled(enabled: boolean, storage?: StorageLike
   const target = storage === undefined ? defaultStorage() : storage;
   if (target !== null) {
     try {
-      if (enabled) target.setItem(SAP_PR_WORKSPACE_STORAGE_KEY, "1");
-      else target.removeItem(SAP_PR_WORKSPACE_STORAGE_KEY);
+      target.setItem(SAP_PR_WORKSPACE_STORAGE_KEY, enabled ? "1" : "0");
     } catch {
       // Ignore storage write errors so callers remain non-fatal in restricted contexts.
     }
@@ -134,7 +133,7 @@ export function useSapPrWorkspaceEnabled(): boolean {
   return useSyncExternalStore(
     subscribeSapPrWorkspaceFlag,
     () => isSapPrWorkspaceEnabled(),
-    () => false,
+    () => true,
   );
 }
 

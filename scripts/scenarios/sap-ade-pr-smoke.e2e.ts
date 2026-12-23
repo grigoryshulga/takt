@@ -224,7 +224,7 @@ test(
         wsSentFrames: 0,
         wsReceivedFrames: 0,
       };
-      const prTabsNav = browser.locator('nav[aria-label="Pull request tabs"]');
+      const prTabsNav = browser.locator('nav[aria-label="Навигация SAP PR"]');
       try {
         const sapMockBeforePrOpen = sapMock.requests.length;
         const prOpenStartMs = performance.now();
@@ -234,20 +234,23 @@ test(
         prOpenSapMockRequests = sapMock.requests.length - sapMockBeforePrOpen;
         prOpenPerf = await readPrPerfSnapshot(browser);
 
-        // Real UI Approve button must stay visible, confirmable, and record approval for SAP PRs.
-        const approveBtn = browser.locator('button[aria-label="Approve"]').first();
-        await expect(approveBtn).toBeVisible({ timeout: 20_000 });
-        await approveBtn.tap();
-        const confirmApproveBtn = browser.locator('button[aria-label="Confirm approve?"]').first();
-        await expect(confirmApproveBtn).toBeVisible({ timeout: 10_000 });
-        await confirmApproveBtn.tap();
-        await expect(
-          browser.locator('[role="img"][aria-label="You approved"]').first(),
-        ).toBeVisible({
-          timeout: 20_000,
-        });
+        // Real UI Approve flow inside SapPrWorkspace must submit and confirm approval.
+        const reviewTrigger = browser.locator('[data-slot="sap-pr-review-trigger"]').first();
+        await expect(reviewTrigger).toBeVisible({ timeout: 20_000 });
+        await reviewTrigger.tap();
+        const reviewForm = browser.locator('[data-slot="sap-pr-review-form"]');
+        await expect(reviewForm).toBeVisible({ timeout: 10_000 });
+        await browser
+          .locator('[data-slot="sap-pr-review-form"] [data-slot="sap-pr-review-verdict-group"]')
+          .getByRole("button", "Одобрить")
+          .tap();
+        await browser.locator('[data-slot="sap-pr-review-submit"]').tap();
+        await expect(reviewForm).toHaveCount(0, { timeout: 20_000 });
+        await expect(screen.getByText("Ревью одобрено").first()).toBeVisible({ timeout: 20_000 });
 
-        const commitsTab = prTabsNav.getByRole("button", /^Commits\b/);
+        const commitsTab = browser.locator(
+          'nav[aria-label="Навигация SAP PR"] [data-slot="sap-pr-tab-commits"]',
+        );
         await expect(commitsTab).toBeVisible({ timeout: 30_000 });
         await commitsTab.tap();
 
@@ -270,24 +273,20 @@ test(
             `[data-slot="sap-pr-commits-tab"] [data-commit-oid="${pr1Commit1.commit.oid}"] [data-slot="sap-pr-commit-diff-button"]`,
           )
           .tap();
-        const codeTab = prTabsNav.getByRole("button", /^Code\b/);
-        await expect(codeTab).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
-        await expect(
-          screen.getByRole("button", /Diff scope: Итерация 1: обновить номер заказа/),
-        ).toBeVisible({ timeout: 20_000 });
+        const codeTab = browser.locator(
+          'nav[aria-label="Навигация SAP PR"] [data-slot="sap-pr-tab-code"]',
+        );
+        await expect(codeTab).toHaveAttribute("aria-selected", "true", { timeout: 20_000 });
+        await expect(browser.locator('[data-slot="sap-pr-commit-select"]')).toContainText(
+          "Итерация 1: обновить номер заказа",
+          { timeout: 20_000 },
+        );
         const diffHeader = browser
-          .locator('[data-slot="sap-pr-diff-object-title"][data-sap-diff-object-type="CLAS"]')
+          .locator('[data-slot="sap-pr-diff-file"][data-file-path*="zcl_order_service.clas.abap"]')
           .first();
         await expect(diffHeader).toBeVisible({ timeout: 20_000 });
+        await expect(diffHeader).toContainText("CLAS");
         await expect(diffHeader).toContainText("ZCL_ORDER_SERVICE");
-        await expect(diffHeader).toHaveAttribute(
-          "data-sap-diff-tooltip",
-          /zcl_order_service\.clas\.abap/,
-        );
-        const expandAllBtn = screen.getByRole("button", "Expand all files");
-        if ((await expandAllBtn.count()) > 0) {
-          await expandAllBtn.first().tap();
-        }
         let commit1DiffText = "";
         await expect
           .poll(
@@ -346,15 +345,15 @@ test(
       console.log(`[D2-PERF-BASELINE] ${JSON.stringify(perfBaseline)}`);
 
       const originBeforeLink = (await browser.evaluate(() => globalThis.location.origin)) as string;
-      const openOnHostBtn = screen
-        .getByRole("button", `Open pull request #${pr1Commit1.prNumber} on host`)
+      const headerTransportLink = browser
+        .locator('[data-slot="sap-pr-header-transport-link"]')
         .first();
-      await expect(openOnHostBtn).toBeVisible({ timeout: 15_000 });
-      await openOnHostBtn.tap();
+      await expect(headerTransportLink).toBeVisible({ timeout: 15_000 });
+      await headerTransportLink.tap();
       await drainDiagnostics();
-      expect(collectedOpenedUrls.filter((url) => /^https?:\/\/sap-pr\.local\//i.test(url))).toEqual(
-        [],
-      );
+      expect(
+        collectedOpenedUrls.filter((url) => /^https?:\/\/sap-(?:pr|transport)\.local\//i.test(url)),
+      ).toEqual([]);
       expect((await browser.evaluate(() => globalThis.location.origin)) as string).toBe(
         originBeforeLink,
       );
@@ -754,16 +753,9 @@ test(
       expect(sapMock.getObjectLines("ZREP_ORDER_LIST")?.join("\n") ?? "").toContain("2500.00");
 
       await childRow.tap();
-      await expect(
-        screen.getByRole("button", `Open pull request #${childPr.prNumber} on host`).first(),
-      ).toBeVisible({ timeout: 30_000 });
-      await expect(
-        browser
-          .locator(
-            'button[aria-label="Merge"], button[aria-label="Squash and merge"], button[aria-label="Rebase and merge"]',
-          )
-          .first(),
-      ).toBeVisible({ timeout: 30_000 });
+      const childPublishBtn = browser.locator('[data-slot="sap-pr-publish-button"]').first();
+      await expect(childPublishBtn).toBeVisible({ timeout: 30_000 });
+      await expect(childPublishBtn).toBeEnabled({ timeout: 30_000 });
       await expect
         .poll(
           async () => {

@@ -111,6 +111,7 @@ import {
 } from "~/components/pullRequest/pullRequestReviewStore";
 import { toastManager } from "~/components/ui/toast";
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
+import { SAP_PR_WORKSPACE_STORAGE_KEY, setSapPrWorkspaceEnabled } from "./prRendererBoundary";
 import {
   buildSapPrReviewToast,
   isSapPrStaleSource,
@@ -269,8 +270,18 @@ function resetHarness(): void {
   usePullRequestReviewStore.setState({ drafts: {}, summaries: {} });
 }
 
+function createLegacyRendererScope() {
+  setSapPrWorkspaceEnabled(false);
+  return {
+    [Symbol.dispose]() {
+      window.localStorage.removeItem(SAP_PR_WORKSPACE_STORAGE_KEY);
+    },
+  };
+}
+
 describe("sapPrSlots native UI seams", () => {
   it("renders SAP PR banner states, header badge, and Commits tab in PullRequestDetailPanel without affecting GitHub PRs", async () => {
+    using _legacy = createLegacyRendererScope();
     resetHarness();
     const sapPr = makeSapPr({
       state: "needs_attention",
@@ -621,6 +632,7 @@ describe("sapPrSlots native UI seams", () => {
       number: 229,
     };
 
+    using _legacy = createLegacyRendererScope();
     await using screen = await render(
       <div className="flex flex-col gap-3" style={{ width: 380 }}>
         <PullRequestDetailPanel
@@ -745,6 +757,7 @@ describe("sapPrSlots native UI seams", () => {
       ),
     );
 
+    using _legacy = createLegacyRendererScope();
     await using screen = await render(
       <div style={{ width: 400 }}>
         <PullRequestDetailPanel
@@ -862,6 +875,7 @@ describe("sapPrSlots native UI seams", () => {
       AsyncResult.success(makeDetail()),
     );
 
+    using _legacy = createLegacyRendererScope();
     await using screen = await render(
       <div className="h-[720px] w-[380px]">
         <PullRequestDetailPanel
@@ -1020,6 +1034,7 @@ describe("sapPrSlots native UI seams", () => {
       AsyncResult.success(makeDetail()),
     );
 
+    using _legacy = createLegacyRendererScope();
     await using screen = await render(
       <div className="h-[720px] w-[380px]">
         <PullRequestDetailPanel
@@ -1482,6 +1497,7 @@ describe("sapPrSlots native UI seams", () => {
       number: 2,
     };
 
+    using _legacy = createLegacyRendererScope();
     {
       await using enScreen = await render(
         <div className="h-[720px] w-[960px]">
