@@ -88,11 +88,15 @@ import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { threadEnvironment } from "./state/threads";
 import { useOrchestrationCommand } from "./state/use-orchestration-command";
 
-export function SapBadgeSlot(props: { readonly workspaceId: string }) {
+export function SapBadgeSlot(props: {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly workspaceId: string;
+}) {
   return (
     <T3SapHostProvider reuseIfPresent>
       <SapBadgeIndicator
         className="pointer-events-none absolute -top-0.5 -right-1 size-[5px] ring-1 ring-background"
+        environmentId={props.environmentId}
         size="dot"
         workspaceId={props.workspaceId}
       />
@@ -521,7 +525,7 @@ export function SapRightPanelHost(props: {
           }
           onOpenThread={openThread}
           onOpenSapPr={(pr, opts) => {
-            useSapStore.getState().hydratePrs([pr]);
+            useSapStore.getState().hydratePrs([pr], { environmentId: props.environmentId });
             preloadPullRequestDetailPanel();
             const resolvedProjectId =
               props.projectId ?? readThreadShell(props.threadRef)?.projectId;

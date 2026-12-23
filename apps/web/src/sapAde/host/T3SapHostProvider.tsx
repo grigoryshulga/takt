@@ -4,6 +4,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -483,6 +484,27 @@ export function createT3SapHostEnvironment(input?: {
         ? false
         : readEnvironmentScope(branded, AuthOrchestrationOperateScope);
     },
+    invalidateNative: async (envId, reference) => {
+      const branded = toEnvironmentId(envId);
+      if (branded === null) return;
+      const { pullRequestEnvironment } = await import("~/state/pullRequests");
+      await runAtomCommand(
+        appAtomRegistry,
+        pullRequestEnvironment.invalidate,
+        {
+          environmentId: branded,
+          input: reference
+            ? {
+                reference: {
+                  ...reference,
+                  projectId: ProjectId.make(reference.projectId),
+                },
+              }
+            : {},
+        },
+        { reportFailure: false, reportDefect: false },
+      );
+    },
     readActiveWorkspaceId: (envId) => {
       const branded = toEnvironmentId(envId);
       return branded === null ? null : readSapActiveWorkspaceId(branded);
@@ -594,6 +616,7 @@ export function toSapPrActionDeps(host: SapHostAdapter): SapPrActionDeps {
   return {
     readConnection: deps.readConnection,
     createClient: deps.createClient,
+    ...(deps.invalidateNative !== undefined ? { invalidateNative: deps.invalidateNative } : {}),
     sendTurn: deps.sendTurn,
     hasOperateScope: deps.hasOperateScope,
   };

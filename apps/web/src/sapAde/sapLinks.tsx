@@ -1139,20 +1139,21 @@ export async function dispatchSapLink(
         return;
       }
       case "pr": {
+        const prEnvScope = { environmentId };
         let pr: SapPullRequest | null = selectSapPrByNumber(
           useSapStore.getState(),
           parsed.prNumber,
           {
+            ...prEnvScope,
             ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
             workspaceId,
           },
         );
         if (!pr) {
-          pr = selectSapPrByNumber(
-            useSapStore.getState(),
-            parsed.prNumber,
-            parsed.profileId ? { profileId: parsed.profileId } : undefined,
-          );
+          pr = selectSapPrByNumber(useSapStore.getState(), parsed.prNumber, {
+            ...prEnvScope,
+            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+          });
         }
         if (!pr) {
           try {
@@ -1164,7 +1165,7 @@ export async function dispatchSapLink(
             const fetchedPr = extractSapPr(fetched);
             if (fetchedPr) {
               pr = fetchedPr;
-              useSapStore.getState().hydratePrs([fetchedPr]);
+              useSapStore.getState().hydratePrs([fetchedPr], prEnvScope);
             }
           } catch {
             // Fall back to deterministic synthetic repository target below.
@@ -1184,7 +1185,7 @@ export async function dispatchSapLink(
           const projectId = shell?.projectId;
           if (projectId) {
             useRightPanelStore.getState().openPullRequest(context.threadRef, {
-              ...(context.environmentId ? { environmentId: context.environmentId } : {}),
+              environmentId,
               projectId,
               host: "sap-pr.local",
               repository,

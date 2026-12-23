@@ -302,6 +302,13 @@ export interface SapHostNavigation {
 
 export type SapHostAvailability = "checking" | "enabled" | "disabled";
 
+export interface SapPrNativeReference {
+  readonly projectId: string;
+  readonly host?: string | undefined;
+  readonly repository: string;
+  readonly number: number;
+}
+
 export interface SapHostEnvironment {
   readonly environmentId: string | null;
   readonly availability?: SapHostAvailability | undefined;
@@ -310,6 +317,9 @@ export interface SapHostEnvironment {
   readonly readConnection: (environmentId: string) => SapConnectionConfig | null;
   readonly createClient: (connection: SapConnectionConfig) => SapApiClient;
   readonly hasOperateScope: (environmentId: string) => boolean;
+  readonly invalidateNative?:
+    | ((environmentId: string, reference?: SapPrNativeReference) => Promise<void>)
+    | undefined;
   readonly readActiveWorkspaceId?: ((environmentId: string) => string | null) | undefined;
   readonly readWorkspaceId?:
     | ((
@@ -356,6 +366,7 @@ export interface SapHostAgentBridge {
 export interface SapHostPrActionDeps {
   readonly readConnection: SapHostEnvironment["readConnection"];
   readonly createClient: SapHostEnvironment["createClient"];
+  readonly invalidateNative?: SapHostEnvironment["invalidateNative"];
   readonly sendTurn: SapHostAgentBridge["sendTurn"];
   readonly hasOperateScope: SapHostEnvironment["hasOperateScope"];
 }

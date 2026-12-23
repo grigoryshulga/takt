@@ -363,11 +363,12 @@ function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
 
   const livePr = useSapStore((state) => {
     if (fallback.prId) {
-      const byId = selectSapPrById(state, fallback.prId);
+      const byId = selectSapPrById(state, fallback.prId, { environmentId: props.environmentId });
       if (byId) return byId;
     }
     if (fallback.prNumber !== undefined) {
       return selectSapPrByNumber(state, fallback.prNumber, {
+        environmentId: props.environmentId,
         profileId: fallback.profileId,
       });
     }
@@ -382,6 +383,7 @@ function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
   const activeJob = useSapStore((state) =>
     resolvedPr
       ? selectActiveJobForPr(state, {
+          environmentId: props.environmentId,
           prId: resolvedPr.id,
           repository: resolvedPr.repository,
           profileId: resolvedPr.profileId,

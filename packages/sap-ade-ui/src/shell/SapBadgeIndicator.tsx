@@ -1,6 +1,7 @@
 import { cn } from "../core/ui/cn";
 import { SapBadge } from "../core/ui/SapBadge";
 import { useSapStore, selectPendingApprovalCount } from "../core/sapStore";
+import { useOptionalSapHost } from "../host/SapHostContext";
 
 export type SapBadgeTone = "neutral" | "warning" | "danger" | "success";
 
@@ -19,6 +20,7 @@ const dotClass = {
 } as const;
 
 export interface SapBadgeIndicatorProps {
+  readonly environmentId?: string | null | undefined;
   readonly workspaceId?: string | null | undefined;
   readonly size?: "dot" | "sm" | undefined;
   readonly count?: number | undefined;
@@ -27,14 +29,23 @@ export interface SapBadgeIndicatorProps {
 }
 
 export function SapBadgeIndicator({
+  environmentId,
   workspaceId,
   size = "sm",
   count,
   tone = "warning",
   className,
 }: SapBadgeIndicatorProps) {
+  const host = useOptionalSapHost();
+  const resolvedEnvironmentId = environmentId ?? host?.environment.environmentId ?? undefined;
   const pending = useSapStore((state) =>
-    count === undefined ? selectPendingApprovalCount(state, workspaceId ?? null) : count,
+    count === undefined
+      ? selectPendingApprovalCount(
+          state,
+          workspaceId ?? null,
+          resolvedEnvironmentId ? { environmentId: resolvedEnvironmentId } : undefined,
+        )
+      : count,
   );
   if (pending <= 0) return null;
   const label = `Ожидают публикации: ${pending}`;

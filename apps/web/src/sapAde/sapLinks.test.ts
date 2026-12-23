@@ -1471,6 +1471,30 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
           url: "https://sap-pr.local/sap-pr/dev-erp/pull/43",
         }),
       );
+
+      openPullRequestSpy.mockClear();
+      await dispatchSapLink(
+        { kind: "pr", prNumber: 43, profileId: "sap-pr/dev-erp" },
+        {
+          environmentId: null,
+          threadRef,
+          cwd: "/repo/wt-pr-link",
+          readConnection: () => connection,
+          readActiveWorkspaceId: () => "ws-pr-link",
+          readWorkspaceId: vi.fn(async () => "ws-pr-link"),
+          notify: vi.fn(),
+          createClient: () => mockClient,
+        },
+      );
+
+      expect(openPullRequestSpy).toHaveBeenCalledWith(
+        threadRef,
+        expect.objectContaining({
+          environmentId: envId,
+          repository: "sap-pr/dev-erp",
+          number: 43,
+        }),
+      );
     } finally {
       openPullRequestSpy.mockRestore();
       readThreadShellSpy.mockRestore();

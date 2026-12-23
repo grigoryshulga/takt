@@ -7,10 +7,14 @@ import {
   SapTargetBadge,
   TestSapHostProvider,
   createTestSapHost,
+  resetSapPrCoordinatorCachesForTests,
   useSapHost,
+  useSapPrWorkspaceData,
+  useSapStore,
   type SapApiClient,
   type SapConnectionConfig,
   type SapHostAdapter,
+  type UseSapPrWorkspaceDataResult,
 } from "@sap-ade/ui";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
@@ -622,5 +626,130 @@ describe("T3SapHostProvider", () => {
       root.classList.toggle("dark", prevDark);
       root.style.colorScheme = prevColorScheme;
     }
+  });
+
+  it("handles auto-hydration on reconnect, independent diff/activity aborts, and A->B->A loading reset in useSapPrWorkspaceData", async () => {
+    resetSapPrCoordinatorCachesForTests();
+    useSapStore.setState({ sapPrByKey: {}, jobsById: {} });
+
+    const envId = "env-data-hook";
+    let online = false;
+    let resolveActivity!: (value: {
+      entries: Array<{ id: string; kind: string; createdAt: string }>;
+    }) => void;
+    let activitySignal: AbortSignal | undefined;
+    let diffCalls = 0;
+
+    const fakeRequest = vi.fn(
+      (method: string, _params: unknown, options?: { signal?: AbortSignal }) => {
+        if (method === "sap.pr.get") {
+          return Promise.resolve({
+            pr: {
+              id: "pr-hook-42",
+              number: 42,
+              repository: "sap-pr/dev-main",
+              workspaceId: "ws-hook",
+              profileId: "dev-main",
+              baseEnv: "DEV",
+              title: "Hook test PR",
+              state: "open",
+              commits: [],
+              createdAt: "2026-12-20T09:00:00.000Z",
+              updatedAt: "2026-12-20T10:00:00.000Z",
+            },
+          });
+        }
+        if (method === "sap.jobs.list") return Promise.resolve({ jobs: [] });
+        if (method === "sap.pr.activity") {
+          activitySignal = options?.signal;
+          return new Promise((resolve) => {
+            resolveActivity = resolve;
+          });
+        }
+        if (method === "sap.pr.diff") {
+          diffCalls += 1;
+          return new Promise(() => {});
+        }
+        return Promise.resolve({});
+      },
+    ) as unknown as SapApiClient["request"];
+
+    const fakeClient: SapApiClient = {
+      environmentId: envId,
+      request: fakeRequest,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+    };
+
+    let latest!: UseSapPrWorkspaceDataResult;
+    function WorkspaceProbe(props: { readonly commitOid: string; readonly isConnected: boolean }) {
+      const data = useSapPrWorkspaceData({
+        repository: "sap-pr/dev-main",
+        prNumber: 42,
+        commitOid: props.commitOid,
+      });
+      useEffect(() => {
+        latest = data;
+      }, [data]);
+      return (
+        <div
+          data-activity-count={String(data.activity?.entries.length ?? 0)}
+          data-connected={String(props.isConnected && data.isConnected)}
+          data-diff-loading={String(data.diffLoading)}
+          data-title={data.view?.metadata.title ?? ""}
+        />
+      );
+    }
+
+    function Harness(props: { readonly commitOid: string; readonly isConnected: boolean }) {
+      return (
+        <TestSapHostProvider
+          environment={{
+            environmentId: envId,
+            isConnected: props.isConnected,
+            readConnection: () =>
+              online ? { environmentId: envId, httpBaseUrl: "http://127.0.0.1:4100" } : null,
+            createClient: () => fakeClient,
+          }}
+        >
+          <WorkspaceProbe commitOid={props.commitOid} isConnected={props.isConnected} />
+        </TestSapHostProvider>
+      );
+    }
+
+    await using screen = await render(<Harness commitOid="commit-a" isConnected={false} />);
+    expect(fakeRequest).not.toHaveBeenCalled();
+
+    // Reconnect triggers auto-hydration cleanly.
+    online = true;
+    await screen.rerender(<Harness commitOid="commit-a" isConnected />);
+    await vi.waitFor(() => {
+      expect(latest.view?.metadata.title).toBe("Hook test PR");
+    });
+
+    // Start both activity and diff requests; switching commitOid A -> B must NOT abort activity,
+    // and switching B -> A must NOT leave diffLoading stuck true.
+    void latest.refreshActivity();
+    void latest.refreshDiff();
+    await vi.waitFor(() => {
+      expect(latest.diffLoading).toBe(true);
+      expect(latest.activityLoading).toBe(true);
+      expect(diffCalls).toBe(1);
+    });
+
+    await screen.rerender(<Harness commitOid="commit-b" isConnected />);
+    expect(activitySignal?.aborted).toBe(false);
+
+    await screen.rerender(<Harness commitOid="commit-a" isConnected />);
+    expect(latest.diffLoading).toBe(false);
+    expect(latest.activityLoading).toBe(true);
+
+    resolveActivity({
+      entries: [{ id: "act-1", kind: "comment", createdAt: "2026-12-20T10:00:00.000Z" }],
+    });
+    await vi.waitFor(() => {
+      expect(latest.activity?.entries).toHaveLength(1);
+      expect(latest.activityLoading).toBe(false);
+    });
   });
 });

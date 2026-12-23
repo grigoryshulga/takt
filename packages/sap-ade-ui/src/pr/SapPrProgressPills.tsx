@@ -6,6 +6,7 @@ import {
   selectSapPrByNumber,
   useSapStore,
 } from "../core/sapStore";
+import { useOptionalSapHost } from "../host/SapHostContext";
 import { cn } from "../core/ui/cn";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
@@ -34,6 +35,7 @@ export interface SapPrProgressLabels {
 }
 
 export interface SapPrProgressLookupProps {
+  readonly environmentId?: string | undefined;
   readonly pr?: SapPullRequest | null | undefined;
   readonly job?: SapBackgroundJob | null | undefined;
   readonly prId?: string | undefined;
@@ -48,11 +50,16 @@ function useResolvedPrAndJob(props: SapPrProgressLookupProps): {
   readonly pr: SapPullRequest | null;
   readonly job: SapBackgroundJob | null;
 } {
+  const host = useOptionalSapHost();
+  const environmentId = props.environmentId ?? host?.environment.environmentId ?? undefined;
   const storePr = useSapStore((state) => {
     if (props.pr) return null;
-    if (props.prId) return selectSapPrById(state, props.prId);
+    if (props.prId) {
+      return selectSapPrById(state, props.prId, environmentId ? { environmentId } : undefined);
+    }
     if (props.prNumber !== undefined) {
       return selectSapPrByNumber(state, props.prNumber, {
+        ...(environmentId ? { environmentId } : {}),
         repository: props.repository,
         profileId: props.profileId,
       });
@@ -64,6 +71,7 @@ function useResolvedPrAndJob(props: SapPrProgressLookupProps): {
   const storeJob = useSapStore((state) => {
     if (props.job !== undefined) return null;
     return selectActiveJobForPr(state, {
+      ...(environmentId ? { environmentId } : {}),
       prId: pr?.id ?? props.prId,
       repository: pr?.repository ?? props.repository,
       profileId: pr?.profileId ?? props.profileId,

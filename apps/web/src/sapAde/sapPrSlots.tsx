@@ -13,19 +13,18 @@ import {
   SapPrRowProgressPill,
   SapTargetBadge,
   deriveRecoveryPresentation,
-  hasForeignLockInDetails,
-  isForeignLockSignal,
-  isPreflightEtagCheck,
-  isPreflightEtagForeignLockFailure,
-  isStaleSourceError,
+  isSapPrStaleSource,
   normalizeSapEnvironment,
+  resolveSapPrStaleBannerState,
   selectActiveJobForPr,
   selectSapPrByNumber,
   summarizePrChecks,
   useAsyncAction,
+  useOptionalSapHost,
   useSapStore,
   type SapBackgroundJob,
   type SapPrProgressLabels,
+  type SapPrStaleBannerState,
   type SapPullRequest,
 } from "@sap-ade/ui";
 import { useGT } from "gt-react";
@@ -123,99 +122,7 @@ export function hasCommitsTab(detail: Pick<PullRequestDetail, "provider"> | null
   return isSapPrProvider(detail?.provider);
 }
 
-export type SapPrStaleBannerState = "none" | "foreign-lock" | "sync-conflict";
-
-export function resolveSapPrStaleBannerState(
-  pr: Pick<
-    SapPullRequest,
-    | "state"
-    | "checks"
-    | "reasons"
-    | "lastMergeJob"
-    | "mergeJob"
-    | "reconcileReport"
-    | "lastReconcile"
-  >,
-  activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
-): SapPrStaleBannerState {
-  if (pr.state === "merged" || pr.state === "closed") return "none";
-
-  const preflightEtag = (pr.checks ?? []).find(isPreflightEtagCheck);
-  const preflightEtagStatus = preflightEtag
-    ? String(preflightEtag.status ?? "")
-        .trim()
-        .toLowerCase()
-    : "";
-
-  // Explicit active foreign-lock flags always hard-block.
-  if (
-    pr.reasons?.foreignLock === true ||
-    pr.reasons?.lockedByOtherTransport === true ||
-    isForeignLockSignal(pr.reasons?.blockedReason)
-  ) {
-    return "foreign-lock";
-  }
-
-  const isPreflightEtagFailed =
-    preflightEtagStatus === "failure" || preflightEtagStatus === "failed";
-  if (isPreflightEtagForeignLockFailure(preflightEtag)) {
-    return "foreign-lock";
-  }
-
-  if (pr.reasons?.stale === true) return "sync-conflict";
-  if (pr.reasons?.stale === false) return "none";
-  if (preflightEtagStatus === "success") return "none";
-  if (isPreflightEtagFailed) return "sync-conflict";
-
-  // Historical job/reconcile fallbacks when neither reasons nor preflight_etag settled state.
-  if (
-    isForeignLockSignal(pr.lastMergeJob?.errorCode) ||
-    isForeignLockSignal(pr.lastMergeJob?.errorMessage) ||
-    isForeignLockSignal(pr.mergeJob?.errorCode) ||
-    isForeignLockSignal(pr.mergeJob?.errorMessage) ||
-    (activeJob?.kind === "pr_merge" &&
-      (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage))) ||
-    isForeignLockSignal(pr.reconcileReport?.conflictReason) ||
-    hasForeignLockInDetails(pr.reconcileReport?.details) ||
-    isForeignLockSignal(pr.lastReconcile?.conflictReason) ||
-    hasForeignLockInDetails(pr.lastReconcile?.details)
-  ) {
-    return "foreign-lock";
-  }
-
-  if (
-    pr.lastMergeJob &&
-    isStaleSourceError(pr.lastMergeJob.errorCode, pr.lastMergeJob.errorMessage)
-  ) {
-    return "sync-conflict";
-  }
-  if (pr.mergeJob && isStaleSourceError(pr.mergeJob.errorCode, pr.mergeJob.errorMessage)) {
-    return "sync-conflict";
-  }
-  if (
-    activeJob?.kind === "pr_merge" &&
-    isStaleSourceError(activeJob.errorCode, activeJob.errorMessage)
-  ) {
-    return "sync-conflict";
-  }
-  return "none";
-}
-
-export function isSapPrStaleSource(
-  pr: Pick<
-    SapPullRequest,
-    | "state"
-    | "checks"
-    | "reasons"
-    | "lastMergeJob"
-    | "mergeJob"
-    | "reconcileReport"
-    | "lastReconcile"
-  >,
-  activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
-): boolean {
-  return resolveSapPrStaleBannerState(pr, activeJob) !== "none";
-}
+export { isSapPrStaleSource, resolveSapPrStaleBannerState, type SapPrStaleBannerState };
 
 export interface SapPrStaleBannerProps {
   readonly state?: Exclude<SapPrStaleBannerState, "none"> | undefined;
@@ -381,11 +288,14 @@ function SapPrDetailBannerSlot({
   const prNumber = isSap ? detail?.number : undefined;
 
   const pr = useSapStore((state) =>
-    isSap && prNumber !== undefined ? selectSapPrByNumber(state, prNumber, { repository }) : null,
+    isSap && prNumber !== undefined
+      ? selectSapPrByNumber(state, prNumber, { environmentId, repository })
+      : null,
   );
   const activeJob = useSapStore((state) =>
     isSap && prNumber !== undefined
       ? selectActiveJobForPr(state, {
+          environmentId,
           prId: pr?.id,
           repository,
           profileId: pr?.profileId,
@@ -405,7 +315,10 @@ function SapPrDetailBannerSlot({
     if (!isSap || !repository || prNumber === undefined || !hydrationKey) return;
     if (hydratedKeyRef.current === hydrationKey) return;
     hydratedKeyRef.current = hydrationKey;
-    const current = selectSapPrByNumber(useSapStore.getState(), prNumber, { repository });
+    const current = selectSapPrByNumber(useSapStore.getState(), prNumber, {
+      environmentId,
+      repository,
+    });
     if (current && current.commits.length > 0) return;
     void loadSapPrActions().then((a) => a.hydrateSapPrDetail(environmentId, repository, prNumber));
   }, [environmentId, hydrationKey, isSap, prNumber, repository]);
@@ -616,10 +529,14 @@ function SapPrHeaderBadgeContent({
 }) {
   const gt = useGT();
   const pr = useSapStore((state) =>
-    selectSapPrByNumber(state, detail.number, { repository: detail.repository }),
+    selectSapPrByNumber(state, detail.number, {
+      environmentId: env,
+      repository: detail.repository,
+    }),
   );
   const activeJob = useSapStore((state) =>
     selectActiveJobForPr(state, {
+      environmentId: env,
       prId: pr?.id,
       repository: detail.repository,
       profileId: pr?.profileId,
@@ -717,19 +634,26 @@ function SapPrDetailCommitsSlot({
   const prNumber = isSap ? detail?.number : undefined;
 
   const pr = useSapStore((state) =>
-    isSap && prNumber !== undefined ? selectSapPrByNumber(state, prNumber, { repository }) : null,
+    isSap && prNumber !== undefined
+      ? selectSapPrByNumber(state, prNumber, { environmentId, repository })
+      : null,
   );
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const hydratedKeyRef = useRef<string | null>(null);
   const currentKey =
-    isSap && repository && prNumber !== undefined ? `${repository}#${prNumber}` : "";
+    isSap && repository && prNumber !== undefined
+      ? `${environmentId}:${repository}#${prNumber}`
+      : "";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP PR commits once per PR key on cold open of the Commits tab
   useEffect(() => {
     if (!isSap || !repository || prNumber === undefined || !currentKey) return;
     if (hydratedKeyRef.current === currentKey) return;
     hydratedKeyRef.current = currentKey;
-    const existing = selectSapPrByNumber(useSapStore.getState(), prNumber, { repository });
+    const existing = selectSapPrByNumber(useSapStore.getState(), prNumber, {
+      environmentId,
+      repository,
+    });
     if (existing && existing.commits.length > 0) return;
     let cancelled = false;
     void loadSapPrActions()
@@ -791,6 +715,7 @@ export function RowStatus({ entry }: { readonly entry: EnvironmentPullRequestEnt
     <T3SapHostProvider availability="enabled" environmentId={entry.environmentId} reuseIfPresent>
       <SapPrRowProgressPill
         className={entry.stack ? "[&_[data-slot=sap-pr-stack-layer]]:hidden" : undefined}
+        environmentId={entry.environmentId}
         prNumber={entry.number}
         repository={entry.repository}
       />
@@ -800,7 +725,10 @@ export function RowStatus({ entry }: { readonly entry: EnvironmentPullRequestEnt
 
 function SapPrRowMetaContent({ entry }: { readonly entry: EnvironmentPullRequestEntry }) {
   const pr = useSapStore((state) =>
-    selectSapPrByNumber(state, entry.number, { repository: entry.repository }),
+    selectSapPrByNumber(state, entry.number, {
+      environmentId: entry.environmentId,
+      repository: entry.repository,
+    }),
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- singleflight cold hydration of workspace SAP PRs when /pull-requests opens
@@ -858,10 +786,14 @@ function SapThreadPrRowContent({
   const repository =
     detail?.repository ?? reference?.repository ?? extractSyntheticRepoFromUrl(pr?.url);
   const sapPr = useSapStore((state) =>
-    selectSapPrByNumber(state, number, repository ? { repository } : undefined),
+    selectSapPrByNumber(state, number, {
+      environmentId,
+      ...(repository ? { repository } : {}),
+    }),
   );
   const activeJob = useSapStore((state) =>
     selectActiveJobForPr(state, {
+      environmentId,
       prId: sapPr?.id,
       repository,
       profileId: sapPr?.profileId,
@@ -1161,15 +1093,22 @@ export function ReviewHint({
   provider,
   reference,
   verdict,
+  environmentId: explicitEnvironmentId,
 }: {
   readonly provider?: string | null | undefined;
   readonly reference: Pick<PullRequestRef, "repository" | "number">;
   readonly verdict?: PullRequestReviewVerdict | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
 }): ReactNode {
+  const host = useOptionalSapHost();
+  const environmentId = explicitEnvironmentId ?? host?.environment.environmentId ?? undefined;
   const isSap = isSapPrProvider(provider);
   const pr = useSapStore((state) =>
     isSap
-      ? selectSapPrByNumber(state, reference.number, { repository: reference.repository })
+      ? selectSapPrByNumber(state, reference.number, {
+          ...(environmentId ? { environmentId } : {}),
+          repository: reference.repository,
+        })
       : null,
   );
   if (!isSap || (verdict !== "comment" && verdict !== "request-changes")) {
@@ -1225,6 +1164,7 @@ export function revealDiscussions(
 }
 
 export function showReviewSubmittedToast(input: {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly provider?: string | null | undefined;
   readonly reference: Pick<PullRequestRef, "repository" | "number">;
   readonly verdict: PullRequestReviewVerdict;
@@ -1233,6 +1173,7 @@ export function showReviewSubmittedToast(input: {
 }): boolean {
   if (!isSapPrProvider(input.provider)) return false;
   const pr = selectSapPrByNumber(useSapStore.getState(), input.reference.number, {
+    ...(input.environmentId ? { environmentId: input.environmentId } : {}),
     repository: input.reference.repository,
   });
   const toast = buildSapPrReviewToast({

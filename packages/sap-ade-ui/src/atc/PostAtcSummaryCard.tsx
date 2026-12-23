@@ -11,6 +11,7 @@ import type {
   SapPullRequest,
 } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
+import { useOptionalSapHost } from "../host/SapHostContext";
 import { SapButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
 import { AtcSummaryCard } from "./AtcSummaryCard";
@@ -38,6 +39,7 @@ export interface PostAtcSummaryCardProps {
       >
     | undefined;
   readonly entryId?: string | undefined;
+  readonly environmentId?: string | null | undefined;
   readonly workspaceId?: string | undefined;
   readonly profileId?: string | undefined;
   readonly client?: Pick<SapApiClient, "request"> | undefined;
@@ -159,6 +161,7 @@ export function PostAtcSummaryCard({
   source = "embedded",
   pr,
   entryId,
+  environmentId,
   workspaceId,
   profileId,
   client,
@@ -170,6 +173,13 @@ export function PostAtcSummaryCard({
   onOpenFinding,
   onOpenAll,
 }: PostAtcSummaryCardProps) {
+  const host = useOptionalSapHost();
+  const clientEnvironmentId =
+    client && "environmentId" in client && typeof client.environmentId === "string"
+      ? client.environmentId
+      : undefined;
+  const resolvedEnvironmentId =
+    environmentId ?? host?.environment.environmentId ?? clientEnvironmentId ?? undefined;
   const basePostAtc = postAtc ?? undefined;
   const [override, setOverride] = useState<{
     readonly base: SapPostAtcResult | undefined;
@@ -216,7 +226,12 @@ export function PostAtcSummaryCard({
         if (outcome && typeof outcome === "object") {
           const nextPostAtc = outcome.postAtc ?? outcome.pr?.postAtc;
           if (outcome.pr) {
-            useSapStore.getState().hydratePrs([outcome.pr]);
+            useSapStore
+              .getState()
+              .hydratePrs(
+                [outcome.pr],
+                resolvedEnvironmentId ? { environmentId: resolvedEnvironmentId } : undefined,
+              );
           }
           if (nextPostAtc) {
             setOverride({ base: basePostAtc, value: nextPostAtc });
@@ -249,7 +264,12 @@ export function PostAtcSummaryCard({
         const nextPr = result?.pullRequest ?? result?.pr;
         const nextPostAtc = nextPr?.postAtc;
         if (nextPr) {
-          useSapStore.getState().hydratePrs([nextPr]);
+          useSapStore
+            .getState()
+            .hydratePrs(
+              [nextPr],
+              resolvedEnvironmentId ? { environmentId: resolvedEnvironmentId } : undefined,
+            );
         }
         if (nextPostAtc) {
           setOverride({ base: basePostAtc, value: nextPostAtc });
