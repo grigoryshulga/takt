@@ -7,7 +7,7 @@ export const DEFAULT_UPSTREAM_BASE_TAG = "v0.1.17";
 // diff headers & testclasses toggle, PR header gap, checkpoint/todo/PR/feedback/preview fixes,
 // orchestrator MCP capabilities, failover retry CTA, PR renderer boundary,
 // and PR merge/action pending-state fix (exact measured count, zero RED_ZONE).
-export const UPSTREAM_LINE_BUDGET = 1029;
+export const UPSTREAM_LINE_BUDGET = 1028;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

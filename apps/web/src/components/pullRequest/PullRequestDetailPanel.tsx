@@ -200,7 +200,7 @@ import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
 import * as sapPr from "~/sapAde/sapPrSlots";
-import { settlePullRequestActionResult } from "./pullRequestActionPending";
+import { beginAction, usePendingState } from "./pullRequestActionPending";
 
 const actionFailureLabels = (
   term: ChangeRequestTermKind,
@@ -974,8 +974,8 @@ function UpstreamPullRequestDetailPanel({
     reportFailure: false,
   });
   const registry = useContext(RegistryContext);
-  const pendingActionRef = useRef<PullRequestAction | null>(null);
-  const [pendingAction, setPendingAction] = useState<PullRequestAction | null>(null);
+  const [pendingAction, setPendingAction, pendingActionRef] =
+    usePendingState<PullRequestAction | null>(null);
   const actionPending = pendingAction !== null;
   const newThread = useNewThreadHandler();
   const { environments } = useEnvironments();
@@ -1008,12 +1008,20 @@ function UpstreamPullRequestDetailPanel({
     cwd: checkoutRoot,
   });
 
-  const runFinishAction = async (
+  const finishAction = async (
     action: PullRequestAction,
     method?: PullRequestMergeMethod,
     updateMethod?: PullRequestUpdateMethod,
   ) => {
-    const previousDetail = detail;
+    const finish = beginAction(
+      registry,
+      environmentId,
+      reference,
+      action,
+      undefined,
+      detail,
+      refetchFromHost,
+    );
     onActed?.(action, "sent");
     const result = await runAction({
       environmentId,
@@ -1025,17 +1033,7 @@ function UpstreamPullRequestDetailPanel({
         ...(updateMethod ? { updateMethod } : {}),
       },
     });
-    const needsHostRefresh = pullRequestActionNeedsHostRefresh(action);
-    const outcome = await settlePullRequestActionResult({
-      registry,
-      environmentId,
-      reference,
-      action,
-      result,
-      previousDetail,
-      needsHostRefresh,
-      invalidateHost: () => refetchFromHost(),
-    });
+    const outcome = await finish.settle(result);
     if (outcome.status === "failed") {
       // Azure DevOps provides no strategy availability; explain policy failures after the attempt.
       const failure = squashAtomCommandFailure(outcome.failure);
@@ -1072,7 +1070,7 @@ function UpstreamPullRequestDetailPanel({
     if (action === "delete-branch") {
       toastManager.add({ type: "success", title: resolve(msg("Branch deleted")) });
     }
-    if (!needsHostRefresh) {
+    if (!pullRequestActionNeedsHostRefresh(action)) {
       // The action command already showed the reply in the detail or re-read it.
       activityQuery.refresh();
       nativeStackQuery.refresh();
@@ -1080,15 +1078,6 @@ function UpstreamPullRequestDetailPanel({
     onActed?.(action, "done", outcome.reply);
     return true;
   };
-  const finishAction = (
-    action: PullRequestAction,
-    method?: PullRequestMergeMethod,
-    updateMethod?: PullRequestUpdateMethod,
-  ) =>
-    runFinishAction(action, method, updateMethod).finally(() => {
-      pendingActionRef.current = null;
-      setPendingAction(null);
-    });
 
   const perform = async (
     action: PullRequestAction,
@@ -1096,27 +1085,24 @@ function UpstreamPullRequestDetailPanel({
     updateMethod?: PullRequestUpdateMethod,
   ) => {
     if (!canWriteSourceControl || pendingActionRef.current !== null) return false;
-    pendingActionRef.current = action;
     setPendingAction(action);
-    return finishAction(action, method, updateMethod);
+    return finishAction(action, method, updateMethod).finally(() => setPendingAction(null));
   };
 
   const performCommentAction = async (body: string, action: "close" | "reopen") => {
     if (!canWriteSourceControl || pendingActionRef.current !== null)
       return { commentPosted: false };
-    pendingActionRef.current = action;
     setPendingAction(action);
     const commentResult = await postComment({
       environmentId,
       input: { ...reference, body },
     });
     if (commentResult._tag === "Failure") {
-      pendingActionRef.current = null;
       setPendingAction(null);
       toastManager.add({ type: "error", title: resolve(msg("Could not post the comment")) });
       return { commentPosted: false };
     }
-    const actionSucceeded = await finishAction(action);
+    const actionSucceeded = await finishAction(action).finally(() => setPendingAction(null));
     // Refresh the posted comment even if the subsequent state change fails.
     if (!actionSucceeded) refreshDetail();
     return { commentPosted: true };

@@ -17,8 +17,8 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useMessages, msg, select, plural, part } from "gt-react";
-import { useContext, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
+import { useContext, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   sourceControlClients,
@@ -53,7 +53,7 @@ import {
   readableFailure,
 } from "./pullRequestDetail.logic";
 import { pullRequestEntryKey } from "./pullRequestList.logic";
-import { runAndSettlePullRequestAction } from "./pullRequestActionPending";
+import { beginAction, runPendingMapKey } from "./pullRequestActionPending";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
 
@@ -278,31 +278,24 @@ export function usePullRequestActionRunner({
   const pendingAction = actionKey === null ? null : (pendingActions.get(actionKey) ?? null);
   const actionPending = pendingAction !== null;
 
-  const runPerform = async (
-    ref: PullRequestRef,
-    action: PullRequestAction,
-    method?: PullRequestMergeMethod,
-  ) => {
-    const outcome = await runAndSettlePullRequestAction({
-      registry,
-      environmentId,
-      reference: ref,
-      action,
-      execute: () =>
-        runAction({
-          environmentId,
-          input: {
-            ...ref,
-            action,
-            ...mergeHeadPin(action, headSha),
-            ...(method
-              ? { mergeMethod: method }
-              : resolveMergeMethod
-                ? { resolveMergeMethod }
-                : {}),
-          },
-        }),
+  const perform = async (action: PullRequestAction, method?: PullRequestMergeMethod) => {
+    if (actionKey === null || reference === null || pendingRef.current.has(actionKey)) return;
+    pendingRef.current.set(actionKey, action);
+    setPendingActions(new Map(pendingRef.current));
+    const finish = beginAction(registry, environmentId, reference, action, () => {
+      pendingRef.current.delete(actionKey);
+      setPendingActions(new Map(pendingRef.current));
     });
+    const result = await runAction({
+      environmentId,
+      input: {
+        ...reference,
+        action,
+        ...mergeHeadPin(action, headSha),
+        ...(method ? { mergeMethod: method } : resolveMergeMethod ? { resolveMergeMethod } : {}),
+      },
+    });
+    const outcome = await finish.settle(result);
     if (outcome.status === "failed") {
       toastManager.add({
         type: "error",
@@ -312,26 +305,22 @@ export function usePullRequestActionRunner({
           actionFailureHints(changeRequestTermKind(terminology), m)[action],
         ),
       });
-      await onFailure?.(action);
+      await finish.release(() => onFailure?.(action));
       return;
     }
     toastManager.add({
       type: "success",
       title: actionSuccessLabels(changeRequestTermKind(terminology), m)[action],
     });
-    await onSuccess?.(action, outcome.reply);
-  };
-  const perform = async (action: PullRequestAction, method?: PullRequestMergeMethod) => {
-    if (actionKey === null || reference === null || pendingRef.current.has(actionKey)) return;
-    pendingRef.current.set(actionKey, action);
-    setPendingActions(new Map(pendingRef.current));
-    await runPerform(reference, action, method).finally(() => {
-      pendingRef.current.delete(actionKey);
-      setPendingActions(new Map(pendingRef.current));
-    });
+    await finish.release(() => onSuccess?.(action, outcome.reply));
   };
 
-  return { actionPending, pendingAction, perform };
+  return {
+    actionPending,
+    pendingAction,
+    perform: (action: PullRequestAction, method?: PullRequestMergeMethod) =>
+      runPendingMapKey(pendingRef, actionKey, setPendingActions, () => perform(action, method)),
+  };
 }
 
 export function usePullRequestCloseBatch(
@@ -356,36 +345,35 @@ export function usePullRequestCloseBatch(
     setClosingKeys(new Set(pending.current));
     const failures: string[] = [];
     const outcomes = await Promise.all(
-      batch.map((entry) => {
-        const entryKey = pullRequestEntryKey(entry);
-        const ref = {
-          projectId: entry.projectId,
-          host: entry.host,
-          repository: entry.repository,
-          number: entry.number,
-        };
-        return runAndSettlePullRequestAction({
-          registry,
-          environmentId: entry.environmentId,
-          reference: ref,
-          action: "close",
-          execute: () =>
-            runAction({ environmentId: entry.environmentId, input: { ...ref, action: "close" } }),
-        })
-          .then(async (outcome) => {
-            if (outcome.status === "failed") {
-              failures.push(
-                `#${entry.number}: ${readableFailure(squashAtomCommandFailure(outcome.failure), actionFailureHints(changeRequestTermKind(sourceControlClients.get(entry.provider).changeRequest), m).close)}`,
-              );
-              return;
-            }
-            await onClosed(entry, outcome.reply);
-            return true;
-          })
-          .finally(() => {
-            pending.current.delete(entryKey);
-            setClosingKeys(new Set(pending.current));
-          });
+      batch.map(async (entry) => {
+        const finish = beginAction(registry, entry.environmentId, entry, "close", () => {
+          pending.current.delete(pullRequestEntryKey(entry));
+          setClosingKeys(new Set(pending.current));
+        });
+        const outcome = await finish.exec(() =>
+          runAction({
+            environmentId: entry.environmentId,
+            input: {
+              projectId: entry.projectId,
+              host: entry.host,
+              repository: entry.repository,
+              number: entry.number,
+              action: "close",
+            },
+          }),
+        );
+        let closed: true | undefined;
+        await finish.release(() => {
+          if (outcome.status === "failed") {
+            failures.push(
+              `#${entry.number}: ${readableFailure(squashAtomCommandFailure(outcome.failure), actionFailureHints(changeRequestTermKind(sourceControlClients.get(entry.provider).changeRequest), m).close)}`,
+            );
+            return;
+          }
+          closed = true;
+          return onClosed(entry, outcome.reply);
+        });
+        return closed;
       }),
     );
     const closed = outcomes.filter(Boolean).length;

@@ -8,6 +8,7 @@ import {
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestRef,
+  type PullRequestStack,
   type PullRequestSummary,
 } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -21,12 +22,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { act, render } from "../../../test/render";
 import { ToastProvider } from "../ui/toast";
 import { settlePullRequestActionResult } from "./pullRequestActionPending";
 import { usePullRequestActionRunner, usePullRequestCloseBatch } from "./usePullRequestActions";
 
 const harness = vi.hoisted(() => ({
+  connected: false,
   runAction: vi.fn(),
   invalidate: vi.fn(),
   detailAtoms: new Map<
@@ -39,6 +42,11 @@ const harness = vi.hoisted(() => ({
   >(),
 }));
 
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  readEnvironment: () =>
+    harness.connected ? ({ connection: { phase: "connected" } } as never) : null,
+}));
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => vi.fn()) as never,
 }));
@@ -153,6 +161,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 });
 
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
+import { PullRequestStackMenu } from "./PullRequestStackMenu";
 
 const environmentId = EnvironmentId.make("environment");
 const projectId = ProjectId.make("project");
@@ -244,6 +253,7 @@ function getDetailEntry(ref: PullRequestRef = baseRef) {
 }
 
 function setup() {
+  harness.connected = false;
   harness.runAction.mockReset();
   harness.invalidate.mockReset();
   harness.invalidate.mockResolvedValue({ _tag: "Success", value: undefined });
@@ -654,5 +664,276 @@ describe("usePullRequestActionRunner and usePullRequestCloseBatch pending guard"
 
     await expect.element(button).toHaveTextContent("Close batch");
     await expect.element(button).toBeEnabled();
+  });
+});
+
+describe("PullRequestStackMenu pending guard and unknown-outcome clarification", () => {
+  const stackFixture: PullRequestStack = {
+    id: "stack-1",
+    number: 1,
+    url: "https://github.com/owner/repo/stack/1",
+    base: "main",
+    layers: [
+      {
+        number: 12,
+        title: "Layer 1",
+        headBranch: "feat/stack-1",
+        headSha: "head-12",
+        state: "open",
+        isDraft: false,
+      },
+    ],
+  };
+
+  function renderStackMenu(onActed: () => void | Promise<void>, autoMergeArmed = false) {
+    return (
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ToastProvider>
+          <PullRequestStackMenu
+            hostLabel="GitHub"
+            terminology={sourceControlClients.get(undefined).changeRequest}
+            stack={stackFixture}
+            reference={baseRef}
+            environmentId={environmentId}
+            shownHeadSha="head-12"
+            stale={false}
+            canMerge
+            canRebase
+            canAutoMerge
+            preferAutoMerge={false}
+            autoMergeArmed={autoMergeArmed}
+            canCancelAutoMerge
+            mergeMethod="merge"
+            onActed={onActed}
+          />
+        </ToastProvider>
+      </RegistryContext.Provider>
+    );
+  }
+
+  it("holds stack Merge pending until async onActed finishes and blocks duplicate submits", async () => {
+    setup();
+    const actionDeferred = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
+    const onActedDeferred = Promise.withResolvers<void>();
+    harness.runAction.mockReturnValueOnce(actionDeferred.promise);
+
+    await using screen = await render(renderStackMenu(() => onActedDeferred.promise));
+    await userEvent.click(screen.getByRole("button", { name: "Merge stack" }));
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Merge stack" }));
+
+    const mergeButton = screen.getByRole("button", { name: "Merge stack" });
+    await expect.element(mergeButton).toBeDisabled();
+    expect(harness.runAction).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      actionDeferred.resolve({ _tag: "Success", value: undefined });
+      await actionDeferred.promise;
+      await Promise.resolve();
+    });
+
+    await expect.element(mergeButton).toBeDisabled();
+    await userEvent.click(mergeButton, { force: true });
+    expect(harness.runAction).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      onActedDeferred.resolve();
+      await onActedDeferred.promise;
+    });
+
+    await expect.element(page.getByText("Stack merge request completed")).toBeVisible();
+    await expect.element(mergeButton).toBeEnabled();
+  });
+
+  it("clarifies unknown stack merge outcome via fresh detail and reports success when merged", async () => {
+    setup();
+    harness.runAction.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Cause.TimeoutError()),
+    });
+    const detailAtom = pullRequestEnvironment.detail({
+      environmentId,
+      input: { ...baseRef, allowStale: false },
+    });
+    const unmount = appAtomRegistry.mount(detailAtom);
+    try {
+      const detailEntry = getDetailEntry();
+      detailEntry.setValue(AsyncResult.success(makeDetail({ state: "open" })));
+      const onActed = vi.fn();
+
+      await using screen = await render(renderStackMenu(onActed));
+      await userEvent.click(screen.getByRole("button", { name: "Merge stack" }));
+      await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Merge stack" }));
+
+      const mergeButton = screen.getByRole("button", { name: "Merge stack" });
+      await expect.element(mergeButton).toBeDisabled();
+      await vi.waitFor(() => {
+        expect(harness.invalidate).toHaveBeenCalledTimes(1);
+        expect(detailEntry.refreshCalls).toBe(1);
+      });
+
+      await act(async () => {
+        detailEntry.setValue(
+          AsyncResult.success(makeDetail({ state: "merged", mergedAt: "2026-12-23T00:05:00Z" })),
+        );
+        await Promise.resolve();
+      });
+
+      await expect.element(page.getByText("Stack merge request completed")).toBeVisible();
+      expect(page.getByText("Could not merge the stack").query()).toBeNull();
+      expect(onActed).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("clarifies unknown stack rebase outcome from a non-top layer using target headSha", async () => {
+    setup();
+    harness.connected = true;
+    const twoLayerStack: PullRequestStack = {
+      id: "stack-2",
+      number: 1,
+      url: "https://github.com/owner/repo/stack/1",
+      base: "main",
+      layers: [
+        {
+          number: 12,
+          title: "Layer 1",
+          headBranch: "feat/stack-1",
+          headSha: "head-12",
+          state: "open",
+          isDraft: false,
+        },
+        {
+          number: 13,
+          title: "Layer 2",
+          headBranch: "feat/stack-2",
+          headSha: "head-13",
+          state: "open",
+          isDraft: false,
+        },
+      ],
+    };
+    const topKey = `${environmentId}:${baseRef.projectId}:${baseRef.repository}:13`;
+    harness.runAction.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Cause.TimeoutError()),
+    });
+    const onActed = vi.fn();
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ToastProvider>
+          <PullRequestStackMenu
+            hostLabel="GitHub"
+            terminology={sourceControlClients.get(undefined).changeRequest}
+            stack={twoLayerStack}
+            reference={baseRef}
+            environmentId={environmentId}
+            shownHeadSha="head-12"
+            stale={false}
+            canMerge
+            canRebase
+            canAutoMerge
+            preferAutoMerge={false}
+            autoMergeArmed={false}
+            canCancelAutoMerge
+            mergeMethod="merge"
+            onActed={onActed}
+          />
+        </ToastProvider>
+      </RegistryContext.Provider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /Stack 1, layer 1 of 2/ }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Rebase stack" }));
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Rebase stack" }));
+
+    await vi.waitFor(() => {
+      expect(harness.invalidate).toHaveBeenCalledTimes(1);
+      expect(harness.detailAtoms.get(topKey)).toBeDefined();
+    });
+
+    await act(async () => {
+      harness.detailAtoms
+        .get(topKey)
+        ?.setValue(
+          AsyncResult.success(
+            makeDetail({ number: 13, state: "open", headSha: "head-13-rebased" }),
+          ),
+        );
+      await Promise.resolve();
+    });
+
+    await expect.element(page.getByText("Stack rebased")).toBeVisible();
+    expect(page.getByText("Could not rebase the stack").query()).toBeNull();
+    expect(onActed).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates stack toast and releases pending even when async onActed rejects", async () => {
+    setup();
+    const onActedDeferred = Promise.withResolvers<void>();
+    harness.runAction.mockResolvedValueOnce({ _tag: "Success", value: undefined });
+    const rejected: unknown[] = [];
+    const onActed = () =>
+      onActedDeferred.promise.catch((err: unknown) => {
+        rejected.push(err);
+        throw err;
+      });
+    const handleRejection = (event: PromiseRejectionEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("unhandledrejection", handleRejection);
+    try {
+      await using screen = await render(renderStackMenu(onActed));
+      await userEvent.click(screen.getByRole("button", { name: "Merge stack" }));
+      await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Merge stack" }));
+
+      const mergeButton = screen.getByRole("button", { name: "Merge stack" });
+      await expect.element(page.getByText("Stack merge request completed")).toBeVisible();
+      await expect.element(mergeButton).toBeDisabled();
+
+      await act(async () => {
+        onActedDeferred.reject(new Error("refresh boom"));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(rejected).toHaveLength(1);
+      await expect.element(mergeButton).toBeEnabled();
+    } finally {
+      window.removeEventListener("unhandledrejection", handleRejection);
+    }
+  });
+
+  it("holds stack menu disabled during cancel auto-merge until async onActed completes", async () => {
+    setup();
+    const actionDeferred = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
+    const onActedDeferred = Promise.withResolvers<void>();
+    harness.runAction.mockReturnValueOnce(actionDeferred.promise);
+
+    await using screen = await render(renderStackMenu(() => onActedDeferred.promise, true));
+    await userEvent.click(screen.getByRole("button", { name: /Stack 1, layer 1 of 1/ }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Cancel stack auto-merge" }));
+    expect(harness.runAction).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      actionDeferred.resolve({ _tag: "Success", value: undefined });
+      await actionDeferred.promise;
+      await Promise.resolve();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Stack 1, layer 1 of 1/ }));
+    await expect
+      .element(page.getByRole("menuitem", { name: "Cancel stack auto-merge" }))
+      .toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => {
+      onActedDeferred.resolve();
+      await onActedDeferred.promise;
+    });
+
+    await expect
+      .element(page.getByRole("menuitem", { name: "Cancel stack auto-merge" }))
+      .not.toHaveAttribute("aria-disabled", "true");
   });
 });

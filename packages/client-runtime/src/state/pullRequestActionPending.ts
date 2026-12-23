@@ -16,7 +16,7 @@ export type PullRequestActionOutcomeSnapshot = Pick<
 /** Whether a host snapshot confirms the requested action has already taken effect. */
 export function didPullRequestActionApply(
   action: PullRequestAction,
-  previous: PullRequestActionOutcomeSnapshot | null,
+  previous: Partial<PullRequestActionOutcomeSnapshot> | null,
   current: PullRequestActionOutcomeSnapshot,
 ): boolean {
   switch (action) {
@@ -145,3 +145,5 @@ export function awaitPullRequestDetailsAfterAction<E>(
     { concurrency: "unbounded", discard: true },
   );
 }
+
+export { captureMountedPullRequestDetails as capture, awaitPullRequestDetailsAfterAction as wait };

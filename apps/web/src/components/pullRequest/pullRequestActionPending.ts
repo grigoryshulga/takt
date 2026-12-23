@@ -15,6 +15,7 @@ import type {
   PullRequestRef,
   PullRequestSummary,
 } from "@t3tools/contracts";
+import { useRef, useState } from "react";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -38,7 +39,18 @@ export type SettledPullRequestAction =
       readonly clarified: boolean;
     };
 
-export function mountedPullRequestDetailAtoms(
+type PreviousPullRequestSnapshot = Partial<
+  Pick<PullRequestSummary, "state" | "isDraft" | "autoMergeEnabled" | "mergeQueue" | "headSha"> & {
+    readonly workflowApprovalsRequired?: number | undefined;
+  }
+>;
+
+interface PullRequestActionSnapshot {
+  readonly details: ReadonlyArray<DetailAtom>;
+  readonly previousDetail: PreviousPullRequestSnapshot | null;
+}
+
+function mountedPullRequestDetailAtoms(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   reference: PullRequestRef,
@@ -72,6 +84,19 @@ function readLoadedPullRequestDetail(
     if (value !== undefined) return value;
   }
   return null;
+}
+
+function snapDetail(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+  previousDetail?: PreviousPullRequestSnapshot | null,
+): PullRequestActionSnapshot {
+  const details = mountedPullRequestDetailAtoms(registry, environmentId, reference);
+  return {
+    details,
+    previousDetail: readLoadedPullRequestDetail(registry, details) ?? previousDetail ?? null,
+  };
 }
 
 async function awaitPullRequestDetails(
@@ -112,7 +137,7 @@ export async function settlePullRequestActionResult({
   readonly reference: PullRequestRef;
   readonly action: PullRequestAction;
   readonly result: ActionResult;
-  readonly previousDetail: PullRequestDetail | null;
+  readonly previousDetail: PreviousPullRequestSnapshot | null;
   readonly needsHostRefresh: boolean;
   readonly mountedDetails?: ReadonlyArray<DetailAtom> | undefined;
   readonly invalidateHost?: (() => Promise<unknown>) | undefined;
@@ -165,33 +190,123 @@ export async function settlePullRequestActionResult({
     : { status: "failed", failure: result, clarified: true };
 }
 
-export async function runAndSettlePullRequestAction({
-  registry,
-  environmentId,
-  reference,
-  action,
-  execute,
-  canClarifyUnmounted,
-}: {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly environmentId: EnvironmentId;
-  readonly reference: PullRequestRef;
-  readonly action: PullRequestAction;
-  readonly execute: () => Promise<ActionResult>;
-  readonly canClarifyUnmounted?: boolean | undefined;
-}): Promise<SettledPullRequestAction> {
-  const mountedDetails = mountedPullRequestDetailAtoms(registry, environmentId, reference);
-  const previousDetail = readLoadedPullRequestDetail(registry, mountedDetails);
-  const result = await execute();
+function settleResult(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+  action: PullRequestAction,
+  result: ActionResult,
+  snap: PullRequestActionSnapshot,
+  invalidateHost?: () => Promise<unknown>,
+): Promise<SettledPullRequestAction> {
   return settlePullRequestActionResult({
     registry,
     environmentId,
     reference,
     action,
     result,
-    previousDetail,
+    previousDetail: snap.previousDetail,
     needsHostRefresh: pullRequestActionNeedsHostRefresh(action),
-    mountedDetails,
-    canClarifyUnmounted,
+    mountedDetails: snap.details,
+    invalidateHost,
   });
+}
+
+async function runWithCallbackFinally<T>(
+  callback: (() => T) | undefined,
+  release: () => void,
+): Promise<void> {
+  try {
+    await callback?.();
+  } finally {
+    release();
+  }
+}
+
+export function usePendingState<T>(initial: T) {
+  const ref = useRef(initial);
+  const [value, setValue] = useState(initial);
+  const set = (next: T) => {
+    ref.current = next;
+    setValue(next);
+  };
+  return [value, set, ref] as const;
+}
+
+export function guardPendingFlag(
+  ref: { current: boolean },
+  set: (next: boolean) => void,
+  task: () => Promise<void>,
+): void {
+  if (ref.current) return;
+  void task().catch((err) => {
+    if (ref.current) {
+      ref.current = false;
+      set(false);
+    }
+    throw err;
+  });
+}
+
+export function runPendingMapKey<V>(
+  ref: { current: Map<string, V> },
+  key: string | null,
+  set: (next: Map<string, V>) => void,
+  task: () => Promise<void>,
+): Promise<void> {
+  if (key === null || ref.current.has(key)) return Promise.resolve();
+  return task().catch((err) => {
+    if (ref.current.delete(key)) set(new Map(ref.current));
+    throw err;
+  });
+}
+
+export function beginAction(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+  action: PullRequestAction,
+  release?: () => void,
+  previousDetail?: PreviousPullRequestSnapshot | null,
+  invalidateHost?: () => Promise<unknown>,
+) {
+  const snap = snapDetail(registry, environmentId, reference, previousDetail);
+  let released = false;
+  const releaseOnce = () => {
+    if (released || !release) return;
+    released = true;
+    release();
+  };
+  const settle = async (result: ActionResult) => {
+    try {
+      return await settleResult(
+        registry,
+        environmentId,
+        reference,
+        action,
+        result,
+        snap,
+        invalidateHost,
+      );
+    } catch (err) {
+      releaseOnce();
+      throw err;
+    }
+  };
+  return {
+    settle,
+    async exec(task: () => Promise<ActionResult>) {
+      let result: ActionResult;
+      try {
+        result = await task();
+      } catch (err) {
+        releaseOnce();
+        throw err;
+      }
+      return settle(result);
+    },
+    release(callback?: () => void | Promise<void>) {
+      return runWithCallbackFinally(callback, releaseOnce);
+    },
+  };
 }
