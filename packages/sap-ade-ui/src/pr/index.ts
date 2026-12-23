@@ -1,5 +1,11 @@
 export { SapPrChatAnchorCard, type SapPrChatAnchorCardProps } from "./SapPrChatAnchorCard";
 export { SapPrMergeStatusBanner, type SapPrMergeStatusBannerProps } from "./SapPrMergeStatusBanner";
+export { SapPrStaleBanner, type SapPrStaleBannerProps } from "./SapPrStaleBanner";
+export {
+  SapPrReviewPopover,
+  formatSapPrReviewToastCopy,
+  type SapPrReviewPopoverProps,
+} from "./SapPrReviewPopover";
 export { SapPrCommitsTab, type SapPrCommitsTabProps } from "./SapPrCommitsTab";
 export {
   SapPrCodeTab,
@@ -136,6 +142,7 @@ export {
   useSapPrWorkspaceData,
   type SapPrChecksState,
   type SapPrCoordinatorDeps,
+  type SapPrForeignLockDetail,
   type SapPrLookup,
   type SapPrMetadataState,
   type SapPrOperationPrRef,

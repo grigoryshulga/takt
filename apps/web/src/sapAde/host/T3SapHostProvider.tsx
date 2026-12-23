@@ -23,6 +23,7 @@ import {
   type SapHostControls,
   type SapHostDialogProps,
   type SapHostDropdownMenuProps,
+  type SapHostPopoverProps,
   type SapHostEnvironment,
   type SapHostI18n,
   type SapHostInputProps,
@@ -67,6 +68,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { usePortalContainer } from "~/components/ui/portal-container";
 import {
   Select,
@@ -328,6 +330,39 @@ function T3DropdownMenu({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function T3Popover({
+  open,
+  onOpenChange,
+  trigger,
+  align = "end",
+  side = "bottom",
+  sideOffset = 6,
+  width = "md",
+  className,
+  "data-slot": dataSlot,
+  children,
+}: SapHostPopoverProps) {
+  return (
+    <Popover
+      {...(open === undefined ? {} : { open })}
+      {...(onOpenChange === undefined ? {} : { onOpenChange })}
+    >
+      <PopoverTrigger render={trigger} />
+      <PopoverPopup
+        align={align}
+        className={className}
+        {...(dataSlot === undefined ? {} : { "data-slot": dataSlot })}
+        padding="compact"
+        side={side}
+        sideOffset={sideOffset}
+        width={width}
+      >
+        {children}
+      </PopoverPopup>
+    </Popover>
   );
 }
 
@@ -601,6 +636,7 @@ export const T3_SAP_HOST_CONTROLS: SapHostControls = {
   Select: T3Select,
   Tooltip: T3Tooltip,
   DropdownMenu: T3DropdownMenu,
+  Popover: T3Popover,
   Tabs: T3Tabs,
   ToggleGroup: T3ToggleGroup,
   Dialog: T3Dialog,

@@ -182,6 +182,16 @@ export interface SapPrOperations {
     readonly reviewThreadId: string;
     readonly resolved: boolean;
   }) => Promise<SapPrResolveThreadResult>;
+  readonly updateInlineComment?:
+    | ((input: {
+        readonly threadId: string;
+        readonly commentId: string;
+        readonly body: string;
+      }) => Promise<void>)
+    | undefined;
+  readonly deleteInlineComment?:
+    | ((input: { readonly threadId: string; readonly commentId: string }) => Promise<void>)
+    | undefined;
   readonly update: (input: {
     readonly title?: string | undefined;
     readonly body?: string | undefined;

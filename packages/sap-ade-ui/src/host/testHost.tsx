@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { createSapApiClient } from "../core/sapApiClient";
 import { SapHostProvider } from "./SapHostContext";
 import type {
@@ -11,6 +11,7 @@ import type {
   SapHostControls,
   SapHostDialogProps,
   SapHostDropdownMenuProps,
+  SapHostPopoverProps,
   SapHostEnvironment,
   SapHostI18n,
   SapHostInputProps,
@@ -179,17 +180,45 @@ function TestDropdownMenu({
   className,
   "data-slot": dataSlot = "host-dropdown-menu",
 }: SapHostDropdownMenuProps) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className={className} data-align={align} data-side={side} data-slot={dataSlot}>
-      {trigger}
-      <div role="menu">
+    <div
+      className={className ? `relative inline-flex ${className}` : "relative inline-flex"}
+      data-align={align}
+      data-side={side}
+      data-slot={dataSlot}
+    >
+      <span
+        className="inline-flex"
+        onClick={() => setOpen((prev) => !prev)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && open) {
+            event.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        {trigger}
+      </span>
+      <div
+        className={
+          open
+            ? "absolute right-0 top-full z-50 mt-1 flex min-w-44 flex-col rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+            : "hidden"
+        }
+        hidden={!open}
+        role="menu"
+      >
         {items.map((item) => (
           <Fragment key={item.id}>
             {item.separatorBefore ? <hr role="separator" /> : null}
             <button
               data-tone={item.tone ?? "default"}
               disabled={item.disabled}
-              onClick={item.onSelect}
+              onClick={() => {
+                setOpen(false);
+                item.onSelect();
+              }}
               role="menuitem"
               type="button"
             >
@@ -199,6 +228,59 @@ function TestDropdownMenu({
           </Fragment>
         ))}
       </div>
+    </div>
+  );
+}
+
+function TestPopover({
+  open: controlledOpen,
+  onOpenChange,
+  trigger,
+  align = "end",
+  side = "bottom",
+  width = "auto",
+  className,
+  "data-slot": dataSlot = "host-popover",
+  children,
+}: SapHostPopoverProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+  return (
+    <div className="relative inline-flex" data-slot={`${dataSlot}-root`}>
+      <span
+        className="inline-flex"
+        onClick={() => setOpen(!open)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && open) {
+            event.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        {trigger}
+      </span>
+      {open ? (
+        <div
+          className={className}
+          data-align={align}
+          data-side={side}
+          data-slot={dataSlot}
+          data-width={width}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setOpen(false);
+            }
+          }}
+          role="dialog"
+        >
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -403,6 +485,7 @@ export const TEST_SAP_HOST_CONTROLS: SapHostControls = {
   Select: TestSelect,
   Tooltip: TestTooltip,
   DropdownMenu: TestDropdownMenu,
+  Popover: TestPopover,
   Tabs: TestTabs,
   ToggleGroup: TestToggleGroup,
   Dialog: TestDialog,

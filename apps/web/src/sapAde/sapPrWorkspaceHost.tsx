@@ -1,6 +1,10 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   SapCodeThemeProvider,
   SapPrWorkspace,
+  selectSapPrByNumber,
+  useSapStore,
   type SapAgentActionEvent,
   type SapPrWorkspaceTab,
 } from "@sap-ade/ui";
@@ -13,7 +17,10 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { T3SapHostProvider } from "./host/T3SapHostProvider";
 import type { SapPrWorkspaceRendererProps } from "./prRendererBoundary";
 import { dispatchSapActionToAgent } from "./sapChatBridge";
-import { useSapActiveWorkspaceId } from "./sapRuntime";
+import { dispatchSapLink, parseSapUri } from "./sapLinks";
+import { openSapPrAtcFinding } from "./sapPrActions";
+import { createSapLinkDispatchContext, useSapActiveWorkspaceId } from "./sapRuntime";
+import { readSapBoundThreadRef } from "./sapViewRightPanelBridge";
 
 function mapInitialTab(tab: SapPrWorkspaceRendererProps["initialTab"]): SapPrWorkspaceTab {
   if (tab === "summary" || tab === "code" || tab === "commits") return tab;
@@ -27,6 +34,8 @@ export function SapPrWorkspaceHost({
   initialTab,
   onTabChange,
   onBack,
+  onSelectPullRequest,
+  onActed,
 }: SapPrWorkspaceRendererProps) {
   const resolvedAppearance = useRenderedAppearance();
   const activeDiffThemeName = useDiffThemeName(resolvedAppearance);
@@ -34,23 +43,50 @@ export function SapPrWorkspaceHost({
     light: resolvedAppearance === "light" ? activeDiffThemeName : DIFF_THEME_NAMES.light,
     dark: resolvedAppearance === "dark" ? activeDiffThemeName : DIFF_THEME_NAMES.dark,
   };
-  const threadShell = useThreadShell(threadRef);
-  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const activeWorkspaceId = useSapActiveWorkspaceId(environmentId) ?? undefined;
+  const sapPr = useSapStore((state) =>
+    selectSapPrByNumber(state, resolvedReference.number, {
+      environmentId,
+      repository: resolvedReference.repository,
+    }),
+  );
+  const effectiveWorkspaceId = activeWorkspaceId ?? sapPr?.workspaceId ?? undefined;
+  const ownerThreadId = sapPr?.ownerThreadId?.trim() || undefined;
+  const boundThreadRef = effectiveWorkspaceId ? readSapBoundThreadRef(effectiveWorkspaceId) : null;
+  const effectiveThreadRef: ScopedThreadRef | null =
+    threadRef ??
+    (ownerThreadId
+      ? scopeThreadRef(environmentId, ThreadId.make(ownerThreadId))
+      : boundThreadRef && boundThreadRef.environmentId === environmentId
+        ? boundThreadRef
+        : null);
+  const threadShell = useThreadShell(effectiveThreadRef);
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
 
   const dispatchAction = async (event: SapAgentActionEvent) => {
-    if (!threadRef) {
+    if (!effectiveThreadRef) {
       return {
         status: "empty" as const,
         text: "",
         reason: "Связанный тред не найден.",
       };
     }
-    return dispatchSapActionToAgent(threadRef, event, {
-      workspaceId: activeWorkspaceId ?? null,
+    return dispatchSapActionToAgent(effectiveThreadRef, event, {
+      workspaceId: effectiveWorkspaceId ?? null,
       threadShell,
-      sendTurn: (input) => startTurn({ environmentId: threadRef.environmentId, input }),
+      sendTurn: (input) => startTurn({ environmentId: effectiveThreadRef.environmentId, input }),
     });
+  };
+
+  const openLink = async (href: string) => {
+    const parsed = parseSapUri(href);
+    if (!parsed) return;
+    const context = createSapLinkDispatchContext({
+      environmentId,
+      threadRef: effectiveThreadRef ?? undefined,
+      cwd: undefined,
+    });
+    await dispatchSapLink(parsed, context);
   };
 
   return (
@@ -58,8 +94,9 @@ export function SapPrWorkspaceHost({
       agent={{ dispatchAction }}
       availability="enabled"
       environmentId={environmentId}
+      navigation={{ openLink }}
       reuseIfPresent
-      threadRef={threadRef}
+      threadRef={effectiveThreadRef}
     >
       <SapCodeThemeProvider value={codeThemes}>
         <SapPrWorkspace
@@ -67,7 +104,41 @@ export function SapPrWorkspaceHost({
           environmentId={environmentId}
           initialTab={mapInitialTab(initialTab)}
           key={`${environmentId}:${resolvedReference.repository}#${resolvedReference.number}`}
+          onActed={(action) => {
+            if (action === "merge") {
+              onActed?.("merge", "done");
+            } else if (action === "close") {
+              onActed?.("close", "done");
+            } else {
+              onActed?.();
+            }
+          }}
           onBack={onBack}
+          onOpenAtcFinding={
+            effectiveWorkspaceId
+              ? (finding) => {
+                  void openSapPrAtcFinding({
+                    environmentId,
+                    workspaceId: effectiveWorkspaceId,
+                    profileId: sapPr?.profileId,
+                    finding,
+                    threadRef: effectiveThreadRef,
+                  });
+                }
+              : undefined
+          }
+          onOpenParentPr={
+            onSelectPullRequest
+              ? (parentPrNumber) => {
+                  onSelectPullRequest({
+                    projectId: resolvedReference.projectId,
+                    host: resolvedReference.host,
+                    repository: resolvedReference.repository,
+                    number: parentPrNumber,
+                  });
+                }
+              : undefined
+          }
           onTabChange={(tab) => {
             if (tab === "summary" || tab === "code" || tab === "commits") {
               onTabChange?.(tab);
@@ -76,8 +147,8 @@ export function SapPrWorkspaceHost({
           prNumber={resolvedReference.number}
           reference={resolvedReference}
           repository={resolvedReference.repository}
-          threadId={threadRef?.threadId}
-          workspaceId={activeWorkspaceId}
+          threadId={effectiveThreadRef?.threadId}
+          workspaceId={effectiveWorkspaceId}
         />
       </SapCodeThemeProvider>
     </T3SapHostProvider>

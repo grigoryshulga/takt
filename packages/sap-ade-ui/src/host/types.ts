@@ -228,6 +228,19 @@ export interface SapHostDropdownMenuProps {
   readonly "data-slot"?: string | undefined;
 }
 
+export interface SapHostPopoverProps {
+  readonly open?: boolean | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
+  readonly trigger: ReactElement;
+  readonly align?: "start" | "center" | "end" | undefined;
+  readonly side?: "top" | "right" | "bottom" | "left" | undefined;
+  readonly sideOffset?: number | undefined;
+  readonly width?: "auto" | "sm" | "md" | "lg" | undefined;
+  readonly className?: string | undefined;
+  readonly "data-slot"?: string | undefined;
+  readonly children: ReactNode;
+}
+
 export interface SapHostToggleGroupItem {
   readonly value: string;
   readonly label: ReactNode;
@@ -275,6 +288,7 @@ export interface SapHostControls {
   readonly Select: ComponentType<SapHostSelectProps>;
   readonly Tooltip: ComponentType<SapHostTooltipProps>;
   readonly DropdownMenu: ComponentType<SapHostDropdownMenuProps>;
+  readonly Popover?: ComponentType<SapHostPopoverProps> | undefined;
   readonly Tabs: ComponentType<SapHostTabsProps>;
   readonly ToggleGroup: ComponentType<SapHostToggleGroupProps>;
   readonly Dialog: ComponentType<SapHostDialogProps>;
