@@ -32,6 +32,8 @@ import { SapDiffSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { cn } from "../core/ui/cn";
+import { AbapOutlineHeader } from "../navigation/AbapBreadcrumbsBar";
+import { isOutlineObjectType } from "../navigation/useAbapOutline";
 import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
 import {
   PIERRE_CODE_NAV_UNSAFE_CSS,
@@ -574,6 +576,25 @@ export function CrossEnvDiffPane({
         </span>
         <span className="shrink-0">{`${targetLabel} → ${sourceLabel}`}</span>
       </div>
+
+      {result &&
+      (result.source.exists || result.target.exists) &&
+      isOutlineObjectType(objectType, filename) ? (
+        <AbapOutlineHeader
+          className="border-border/50 border-b px-3 py-1"
+          client={client}
+          containerRef={containerRef}
+          env={result.source.exists ? sourceEnv : targetEnv}
+          filename={filename}
+          objectName={objectName}
+          objectType={objectTypeCode(objectType)}
+          onJumpToLine={(line) => {
+            codeNav.scrollToLine(line);
+          }}
+          source={result.source.exists ? result.source.source : result.target.source}
+          workspaceId={workspaceId}
+        />
+      ) : null}
 
       <div
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3"

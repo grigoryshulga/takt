@@ -16,6 +16,7 @@ import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { AbapOutlineHeader } from "../navigation/AbapBreadcrumbsBar";
 import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 
 const statToneClass: Readonly<Record<FmDiagnosticsStat["tone"], string>> = {
@@ -211,6 +212,7 @@ function FmDiagnosticsBody({
   const [actionPending, setActionPending] = useState(false);
   const actionPendingRef = useRef(false);
   const mountedRef = useRef(true);
+  const sourceContainerRef = useRef<HTMLDivElement | null>(null);
   const actionErrorBanner = useScopedBanner(`${workspaceId}\0${functionName}`);
   const actionError = actionErrorBanner.value;
   const setActionError = actionErrorBanner.set;
@@ -442,7 +444,27 @@ function FmDiagnosticsBody({
         </SapAlert>
       ) : null}
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
+      {load?.activeSource ? (
+        <AbapOutlineHeader
+          client={client}
+          containerRef={sourceContainerRef}
+          filename={`${functionName.toLowerCase()}.fugr.abap`}
+          objectName={functionName}
+          objectType="FUNC"
+          onJumpToLine={(line) => {
+            sourceContainerRef.current
+              ?.querySelector<HTMLElement>(`[data-line="${line}"]`)
+              ?.scrollIntoView?.({ block: "center" });
+          }}
+          source={load.activeSource}
+          workspaceId={workspaceId}
+        />
+      ) : null}
+
+      <div
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1"
+        ref={sourceContainerRef}
+      >
         {diagnostics.buffer?.status === "unavailable" ? (
           <p className="mb-2 text-muted-foreground text-xs">
             Буфер SE37 недоступен в этой системе.
@@ -524,7 +546,7 @@ function SourceBlock({ title, source }: SourceBlockProps) {
       <h3 className="mb-1 font-medium text-xs">{title}</h3>
       <pre className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs tabular-nums">
         {lines.map((line) => (
-          <div key={line.key}>
+          <div data-line={line.number} key={line.key}>
             <span className="mr-2 inline-block w-8 text-right text-muted-foreground tabular-nums">
               {line.number}
             </span>

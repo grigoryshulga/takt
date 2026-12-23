@@ -196,40 +196,12 @@ describe("abaplintEngine (Version.v702)", () => {
     expect(formRes.location?.line).toBe(20);
   });
 
-  it("merges CLASS DEFINITION + IMPLEMENTATION in getOutline and returns rich getHoverInfo", () => {
+  it("returns rich getHoverInfo for resolved method calls", () => {
     const engine = createAbaplintEngine();
     engine.syncFiles([
       { filename: "zcl_order_validator.clas.abap", content: VALIDATOR_CLASS },
       { filename: "zcl_order_processor.clas.abap", content: PROCESSOR_CLASS },
     ]);
-
-    const outline = engine.getOutline("zcl_order_processor.clas.abap");
-    // Merged into ONE class node (not two separate DEF/IMPL nodes).
-    expect(outline).toHaveLength(1);
-    const cls = outline[0]!;
-    expect(cls.name.toUpperCase()).toBe("ZCL_ORDER_PROCESSOR");
-    expect(cls.kind).toBe("class");
-    expect(cls.definitionLine).toBe(1);
-    expect(cls.implementationLine).toBe(9);
-
-    const executeNode = cls.children.find((n) => n.name.toUpperCase() === "EXECUTE");
-    expect(executeNode?.kind).toBe("method");
-    expect(executeNode?.visibility).toBe("PUBLIC");
-    expect(executeNode?.definitionLine).toBe(4);
-    expect(executeNode?.implementationLine).toBe(10);
-    expect(executeNode?.line).toBe(10);
-
-    const validateNode = cls.children.find((n) => n.name.toUpperCase() === "VALIDATE_HEADER");
-    expect(validateNode?.visibility).toBe("PRIVATE");
-    expect(validateNode?.line).toBe(17);
-
-    const constNode = cls.children.find((n) => n.name.toUpperCase() === "GC_MAX");
-    expect(constNode?.kind).toBe("constant");
-    expect(constNode?.visibility).toBe("PUBLIC");
-
-    const attrNode = cls.children.find((n) => n.name.toUpperCase() === "MO_VALIDATOR");
-    expect(attrNode?.kind).toBe("attribute");
-    expect(attrNode?.visibility).toBe("PRIVATE");
 
     const hover = engine.getHoverInfo({
       filename: "zcl_order_processor.clas.abap",
@@ -339,7 +311,7 @@ ENDCLASS.`;
     client.dispose();
   });
 
-  it("loads prebuilt abaplintWorker.bundle.mjs with preserved class names and handles syncFiles/resolveDefinition/getOutline/getHoverInfo", async () => {
+  it("loads prebuilt abaplintWorker.bundle.mjs with preserved class names and handles syncFiles/resolveDefinition/getHoverInfo", async () => {
     const scope = globalThis as unknown as {
       onmessage?: ((event: { data: unknown }) => void) | null | undefined;
       postMessage?: ((message: unknown) => void) | undefined;
@@ -404,19 +376,8 @@ ENDCLASS.`;
       expect((defRes.result as { found: boolean; location?: { line: number } }).found).toBe(true);
       expect((defRes.result as { location?: { line: number } }).location?.line).toBe(8);
 
-      const outlineRes = send({
-        id: 3,
-        type: "getOutline",
-        filename: "zcl_order_processor.clas.abap",
-      });
-      expect(outlineRes.ok).toBe(true);
-      expect(Array.isArray(outlineRes.result)).toBe(true);
-      expect((outlineRes.result as Array<{ name: string }>)[0]?.name.toUpperCase()).toBe(
-        "ZCL_ORDER_PROCESSOR",
-      );
-
       const hoverRes = send({
-        id: 4,
+        id: 3,
         type: "getHoverInfo",
         request: {
           filename: "zcl_order_processor.clas.abap",

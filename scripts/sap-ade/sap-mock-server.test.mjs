@@ -158,6 +158,21 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       ).json();
       NodeAssert.ok(outline.methods.some((m) => m.name === "CALC_TOTAL"));
 
+      const rpcOutline = await (
+        await fetch(`${server.baseUrl}/api/sap-ade/rpc/sap.navigation.outline`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            params: { objectType: "CLAS", objectName: "ZCL_DEMO_ORDER" },
+          }),
+        })
+      ).json();
+      NodeAssert.equal(rpcOutline.ok, true);
+      NodeAssert.equal(rpcOutline.data.engine, "tree-sitter");
+      NodeAssert.equal(typeof rpcOutline.data.parseMs, "number");
+      NodeAssert.ok(rpcOutline.data.nodes.length >= 1);
+      NodeAssert.ok(rpcOutline.data.nodes[0].children.some((node) => node.name === "CALC_TOTAL"));
+
       const history = await (
         await fetch(`${server.baseUrl}/api/ide/history/CLASS/ZCL_DEMO_ORDER`)
       ).json();

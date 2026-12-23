@@ -1,7 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 174 seam RPCs (167 core + host-owned `projectSettings.{get,set}`,
+ * 175 seam RPCs (168 core + host-owned `projectSettings.{get,set}`,
  * `uiContext.{get,set}`, `sync.{exportSnapshot,importSnapshot}`, and `diagnostics.collect`),
  * classified before core dispatch.
  */
@@ -67,6 +67,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.local.rollback.preview",
   "sap.local.uncommitted",
   "sap.locks.status",
+  "sap.navigation.outline",
   "sap.navigation.resolve",
   "sap.navigation.take",
   "sap.navigation.typeMetadata",
@@ -227,6 +228,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.local.uncommitted",
   "sap.local.objectChanges",
   "sap.locks.status",
+  "sap.navigation.outline",
   "sap.navigation.resolve",
   "sap.navigation.typeMetadata",
   "sap.collisions",
@@ -274,7 +276,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 174; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 175; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";

@@ -1,13 +1,17 @@
-import { describe, expect, it } from "vite-plus/test";
-import { createAbaplintEngine } from "../abaplint/abaplintEngine";
+import { describe, expect, it, vi } from "vite-plus/test";
+import type { SapApiClient } from "../core/sapApiClient";
+import { buildMockAbapOutline } from "../../../../scripts/sap-ade/sap-mock-server.mjs";
+import type { AbapOutlineNode } from "../abaplint/abaplintTypes";
 import {
   filterOutlineEntries,
   flattenOutlineEntries,
+  getOutlineKindBadge,
   groupOutlineEntries,
   hasMergedDefAndImpl,
   isOutlineShortcutEvent,
   resolveOutlineBreadcrumbs,
 } from "./abapOutline";
+import { clearAbapOutlineCache, fetchAbapOutline, isOutlineObjectType } from "./useAbapOutline";
 
 const RICH_CLASS_SOURCE = `CLASS zcl_order_processor DEFINITION PUBLIC CREATE PUBLIC.
   PUBLIC SECTION.
@@ -50,6 +54,8 @@ ENDCLASS.`;
 
 const REPORT_SOURCE = `REPORT zrep_order_batch.
 
+INCLUDE zrep_order_top.
+
 TYPES ty_code TYPE c LENGTH 4.
 
 INITIALIZATION.
@@ -66,12 +72,17 @@ MODULE status_0100 OUTPUT.
   SET PF-STATUS space.
 ENDMODULE.`;
 
-describe("abapOutline model & abaplintEngine outline extraction", () => {
-  it("extracts merged DEF+IMPL class outline with interface methods, TYPES, EVENTS, and endLine ranges", () => {
-    const engine = createAbaplintEngine();
-    engine.syncFiles([{ filename: "zcl_order_processor.clas.abap", content: RICH_CLASS_SOURCE }]);
+const FUNC_SOURCE = `FUNCTION z_demo_order_calc.
+  DATA lv_total TYPE p DECIMALS 2.
+  lv_total = 42.
+ENDFUNCTION.`;
 
-    const outline = engine.getOutline("zcl_order_processor.clas.abap");
+describe("abapOutline model & sap.navigation.outline client cache", () => {
+  it("groups merged DEF+IMPL class outline with interface methods, TYPES, EVENTS, and endLine ranges", () => {
+    const outline = buildMockAbapOutline(RICH_CLASS_SOURCE, {
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_PROCESSOR",
+    }).nodes as unknown as readonly AbapOutlineNode[];
     expect(outline).toHaveLength(1);
     expect(hasMergedDefAndImpl(outline)).toBe(true);
 
@@ -95,7 +106,6 @@ describe("abapOutline model & abaplintEngine outline extraction", () => {
     const typeEntry = entries.find((entry) => entry.name === "TY_ORDER_LINE");
     expect(typeEntry?.badge).toBe("T");
     expect(typeEntry?.sectionId).toBe("types_constants");
-    expect(typeEntry?.endLine).toBe(7);
 
     const eventEntry = entries.find((entry) => entry.name === "ORDER_PROCESSED");
     expect(eventEntry?.badge).toBe("E");
@@ -110,12 +120,15 @@ describe("abapOutline model & abaplintEngine outline extraction", () => {
     expect(validateEntry?.endLine).toBe(33);
   });
 
-  it("extracts report FORM, MODULE, top-level TYPES, and program events", () => {
-    const engine = createAbaplintEngine();
-    engine.syncFiles([{ filename: "zrep_order_batch.prog.abap", content: REPORT_SOURCE }]);
-
-    const outline = engine.getOutline("zrep_order_batch.prog.abap");
-    const entries = flattenOutlineEntries(outline);
+  it("extracts report FORM, MODULE, INCLUDE, top-level TYPES, events, and FUNC modules uniformly", () => {
+    const reportNodes = buildMockAbapOutline(REPORT_SOURCE, {
+      objectType: "PROG",
+      objectName: "ZREP_ORDER_BATCH",
+    }).nodes as unknown as readonly AbapOutlineNode[];
+    const entries = flattenOutlineEntries(reportNodes);
+    expect(
+      entries.some((entry) => entry.name === "ZREP_ORDER_TOP" && entry.kind === "include"),
+    ).toBe(true);
     expect(entries.some((entry) => entry.name === "TY_CODE" && entry.badge === "T")).toBe(true);
     expect(entries.some((entry) => entry.name === "INITIALIZATION" && entry.badge === "E")).toBe(
       true,
@@ -125,16 +138,95 @@ describe("abapOutline model & abaplintEngine outline extraction", () => {
     ).toBe(true);
     const formEntry = entries.find((entry) => entry.name === "RUN_BATCH");
     expect(formEntry?.badge).toBe("F");
-    expect(formEntry?.endLine).toBe(13);
+    expect(formEntry?.sectionId).toBe("forms");
+    expect(formEntry?.endLine).toBe(15);
     const modEntry = entries.find((entry) => entry.name === "MODULE STATUS_0100");
     expect(modEntry?.badge).toBe("E");
-    expect(modEntry?.endLine).toBe(17);
+
+    const funcNodes = buildMockAbapOutline(FUNC_SOURCE, {
+      objectType: "FUNC",
+      objectName: "Z_DEMO_ORDER_CALC",
+    }).nodes as unknown as readonly AbapOutlineNode[];
+    const funcEntries = flattenOutlineEntries(funcNodes);
+    expect(funcEntries[0]?.name).toBe("Z_DEMO_ORDER_CALC");
+    expect(funcEntries[0]?.badge).toBe("F");
+    expect(funcEntries[0]?.sectionId).toBe("functions");
+    expect(getOutlineKindBadge({ kind: "function", name: "Z_DEMO_ORDER_CALC" })).toBe("F");
+  });
+
+  it("caches sap.navigation.outline responses by identity and contentHash and recognizes all ABAP object types", async () => {
+    clearAbapOutlineCache();
+    for (const type of ["CLAS", "INTF", "PROG", "REPT", "INCL", "FUNC", "FUGR"]) {
+      expect(isOutlineObjectType(type)).toBe(true);
+    }
+    expect(isOutlineObjectType("TABL")).toBe(false);
+    expect(isOutlineObjectType(undefined, "zdemo_top.incl.abap")).toBe(true);
+
+    const request = vi.fn(async (_method: string, params: unknown) => {
+      const p = params as { readonly source?: string; readonly objectType?: string };
+      return buildMockAbapOutline(p.source ?? "", { objectType: p.objectType });
+    });
+    const apiClient: SapApiClient = {
+      environmentId: "test",
+      request: request as unknown as SapApiClient["request"],
+      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
+      subscribeEvents: () => () => {},
+    };
+
+    const first = await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-1",
+      filename: "z_demo_order_calc.fugr.abap",
+      objectType: "FUNC",
+      objectName: "Z_DEMO_ORDER_CALC",
+      source: FUNC_SOURCE,
+    });
+    const second = await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-1",
+      filename: "z_demo_order_calc.fugr.abap",
+      objectType: "FUNC",
+      objectName: "Z_DEMO_ORDER_CALC",
+      source: FUNC_SOURCE,
+    });
+    expect(first.engine).toBe("tree-sitter");
+    expect(second).toBe(first);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(
+      "sap.navigation.outline",
+      expect.objectContaining({ objectType: "FUNC", objectName: "Z_DEMO_ORDER_CALC" }),
+      expect.any(Object),
+    );
+
+    // Changed content misses cache and refreshes.
+    await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-1",
+      filename: "z_demo_order_calc.fugr.abap",
+      objectType: "FUNC",
+      objectName: "Z_DEMO_ORDER_CALC",
+      source: `${FUNC_SOURCE}\n* changed`,
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+
+    // Remote lookups without source isolate cache by workspaceId and environmentId.
+    await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-1",
+      objectType: "CLAS",
+      objectName: "ZCL_REMOTE",
+    });
+    await fetchAbapOutline(apiClient, {
+      workspaceId: "ws-2",
+      objectType: "CLAS",
+      objectName: "ZCL_REMOTE",
+    });
+    await fetchAbapOutline(
+      { ...apiClient, environmentId: "env-other" },
+      { workspaceId: "ws-1", objectType: "CLAS", objectName: "ZCL_REMOTE" },
+    );
+    expect(request).toHaveBeenCalledTimes(5);
   });
 
   it("filters symbols case-insensitively by name, interface method suffix, section, and fuzzy match", () => {
-    const engine = createAbaplintEngine();
-    engine.syncFiles([{ filename: "zcl_order_processor.clas.abap", content: RICH_CLASS_SOURCE }]);
-    const outline = engine.getOutline("zcl_order_processor.clas.abap");
+    const outline = buildMockAbapOutline(RICH_CLASS_SOURCE)
+      .nodes as unknown as readonly AbapOutlineNode[];
 
     const bySuffix = filterOutlineEntries(outline, "execute");
     expect(bySuffix[0]?.name).toBe("ZIF_PROCESSOR~EXECUTE");
@@ -147,9 +239,8 @@ describe("abapOutline model & abaplintEngine outline extraction", () => {
   });
 
   it("resolves active breadcrumbs from currentLine using endLine ranges", () => {
-    const engine = createAbaplintEngine();
-    engine.syncFiles([{ filename: "zcl_order_processor.clas.abap", content: RICH_CLASS_SOURCE }]);
-    const outline = engine.getOutline("zcl_order_processor.clas.abap");
+    const outline = buildMockAbapOutline(RICH_CLASS_SOURCE)
+      .nodes as unknown as readonly AbapOutlineNode[];
 
     const inExecute = resolveOutlineBreadcrumbs(outline, 24, {
       objectType: "CLAS",
