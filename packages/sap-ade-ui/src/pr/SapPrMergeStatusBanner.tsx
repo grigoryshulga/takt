@@ -32,8 +32,17 @@ import {
   type RecoveryBadge,
 } from "./deriveRecoveryPresentation";
 import {
+  formatSapPrForeignLockSummary,
+  resolveSapPrForeignLockDetails,
+  resolveSapPrStaleBannerState,
+  type SapPrForeignLockSummary,
+} from "./sapPrDataModel";
+import {
   formatCheckDisplayName,
   formatSapPrEnv,
+  humanizeLimuMethodText,
+  isPreflightEtagCheck,
+  isPreflightEtagForeignLockFailure,
   resolvePrTransportCode,
   summarizePrChecks,
   visiblePrChecks,
@@ -73,19 +82,54 @@ export interface SapPrMergeStatusBannerProps {
   readonly className?: string | undefined;
 }
 
+function ForeignLockDetailsList({ summary }: { readonly summary: SapPrForeignLockSummary }) {
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs leading-relaxed"
+      data-slot="sap-pr-foreign-lock-details"
+    >
+      {summary.details.map((detail, index) => (
+        <span
+          className="inline-flex max-w-full min-w-0 flex-wrap items-baseline"
+          key={`${detail.objectName ?? ""}:${detail.method ?? ""}:${detail.transport ?? ""}`}
+        >
+          <span className="min-w-0 break-words font-mono font-medium">{detail.label}</span>
+          {detail.transport ? (
+            <span className="ml-1 shrink-0 font-mono text-muted-foreground tabular-nums">
+              {`(запрос ${detail.transport})`}
+            </span>
+          ) : null}
+          {index < summary.details.length - 1 ? (
+            <span aria-hidden className="text-muted-foreground">
+              ,
+            </span>
+          ) : null}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function foreignLockDetailHeading(summary: SapPrForeignLockSummary): string {
+  if (summary.details.every((detail) => Boolean(detail.method))) {
+    return summary.details.length === 1 ? "Заблокированный метод" : "Заблокированные методы";
+  }
+  return "Заблокированный объект";
+}
+
 function stepDisplayLabel(step: Readonly<Record<string, unknown>>, index: number): string {
   const label =
     (typeof step.label === "string" && step.label.trim()) ||
     (typeof step.title === "string" && step.title.trim()) ||
     (typeof step.summary === "string" && step.summary.trim()) ||
     (typeof step.operation === "string" && step.operation.trim());
-  if (label) return label;
+  if (label) return humanizeLimuMethodText(label);
   const kind = typeof step.kind === "string" ? step.kind.trim() : "";
   const target =
     (typeof step.target === "string" && step.target.trim()) ||
     (typeof step.objectName === "string" && step.objectName.trim()) ||
     "";
-  return [kind, target].filter(Boolean).join(" ") || `Шаг ${index + 1}`;
+  return humanizeLimuMethodText([kind, target].filter(Boolean).join(" ")) || `Шаг ${index + 1}`;
 }
 
 function recoveryBadgeClass(tone: RecoveryBadge["tone"]): string {
@@ -160,6 +204,13 @@ export function SapPrMergeStatusBanner({
     (activeJob?.phase === "resuming" || mergeJob?.phase === "resuming" || (resumeAttempt ?? 0) > 0);
 
   const recovery = deriveRecoveryPresentation(pr, activeJob);
+  const staleBannerState = recovery.hasSafetyBlock
+    ? "none"
+    : resolveSapPrStaleBannerState(pr, activeJob);
+  const foreignLockSummary =
+    staleBannerState === "foreign-lock"
+      ? formatSapPrForeignLockSummary(resolveSapPrForeignLockDetails(pr, activeJob))
+      : null;
   const {
     recordedCount,
     remainingCount,
@@ -389,11 +440,29 @@ export function SapPrMergeStatusBanner({
         key="open-retry"
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="font-medium text-foreground text-xs">{recovery.heading}</div>
+          <div className="font-medium text-foreground text-xs">
+            {humanizeLimuMethodText(recovery.heading)}
+          </div>
           {recovery.description ? (
-            <div className="text-xs text-muted-foreground">{recovery.description}</div>
+            <div className="text-xs text-muted-foreground">
+              {humanizeLimuMethodText(recovery.description)}
+            </div>
           ) : null}
         </div>
+      </div>,
+    );
+  } else if (pr.state === "open" && foreignLockSummary) {
+    // SapPrStaleBanner owns the single role="alert" lock card above this strip.
+    blocks.push(
+      <div
+        className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 border-b border-border/60 bg-muted/30 px-3 py-2 text-xs text-foreground"
+        data-banner-kind="foreign-lock"
+        key="foreign-lock"
+      >
+        <span className="shrink-0 font-medium text-muted-foreground">
+          {`${foreignLockDetailHeading(foreignLockSummary)}:`}
+        </span>
+        <ForeignLockDetailsList summary={foreignLockSummary} />
       </div>,
     );
   } else if (recovery.hasSafetyBlock) {
@@ -407,7 +476,7 @@ export function SapPrMergeStatusBanner({
         <div className="flex items-start justify-between gap-2 text-xs">
           <div className="flex min-w-0 items-start gap-1.5 font-medium text-warning-foreground">
             <AlertTriangleIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">{recovery.heading}</span>
+            <span className="min-w-0 break-words">{humanizeLimuMethodText(recovery.heading)}</span>
           </div>
           {transport ? (
             <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
@@ -437,7 +506,7 @@ export function SapPrMergeStatusBanner({
         ) : null}
 
         <div className="min-w-0 break-words text-xs text-muted-foreground leading-relaxed">
-          {recovery.description}
+          {humanizeLimuMethodText(recovery.description)}
         </div>
 
         {recovery.hint ? (
@@ -520,7 +589,7 @@ export function SapPrMergeStatusBanner({
         <div className="flex items-start justify-between gap-2 text-xs">
           <div className="flex min-w-0 items-center gap-1.5 font-medium text-warning-foreground">
             <AlertTriangleIcon aria-hidden className="size-4 shrink-0" />
-            <span className="truncate">{recovery.heading}</span>
+            <span className="truncate">{humanizeLimuMethodText(recovery.heading)}</span>
           </div>
           {transport ? (
             <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
@@ -528,6 +597,15 @@ export function SapPrMergeStatusBanner({
             </span>
           ) : null}
         </div>
+
+        {foreignLockSummary ? (
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-2xs text-foreground/90 leading-relaxed">
+            <span className="font-medium text-warning-foreground">
+              {`${foreignLockDetailHeading(foreignLockSummary)}:`}
+            </span>
+            <ForeignLockDetailsList summary={foreignLockSummary} />
+          </div>
+        ) : null}
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
           <span>{`Записано: ${recordedCount} · Осталось: ${remainingCount}`}</span>
@@ -836,38 +914,45 @@ export function SapPrMergeStatusBanner({
       </div>,
     );
   } else if (pr.state === "open" && checkSummary.failed.length > 0) {
-    const failedNames = checkSummary.failed
-      .map((check) => {
-        const name = formatCheckDisplayName(check);
-        return check.summary ? `${name} (${check.summary})` : name;
-      })
-      .join(", ");
-    blocks.push(
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-error/8 px-3 py-2 text-xs dark:bg-error/16"
-        data-banner-kind="checks-failed"
-        key="checks-failed"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-error-foreground">
-          <XCircleIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="truncate">
-            {`${checkSummary.failed.length === 1 ? "Не пройдена" : "Не пройдено"} ${checkSummary.failed.length} из ${checkSummary.total}: ${failedNames}`}
-          </span>
-        </div>
-        {onRecheck ? (
-          <SapButton
-            actionStatus={recheckAction.status}
-            onClick={() => void recheckAction.run()}
-            pending={recheckAction.pending}
-            pendingLabel="Проверяем…"
-            size="xs"
-            variant="outline"
-          >
-            Перепроверить
-          </SapButton>
-        ) : null}
-      </div>,
-    );
+    const displayedFailed = foreignLockSummary
+      ? checkSummary.failed.filter(
+          (check) => !(isPreflightEtagCheck(check) && isPreflightEtagForeignLockFailure(check)),
+        )
+      : checkSummary.failed;
+    if (displayedFailed.length > 0) {
+      const failedNames = displayedFailed
+        .map((check) => {
+          const name = formatCheckDisplayName(check);
+          return check.summary ? `${name} (${humanizeLimuMethodText(check.summary)})` : name;
+        })
+        .join(", ");
+      blocks.push(
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-error/8 px-3 py-2 text-xs dark:bg-error/16"
+          data-banner-kind="checks-failed"
+          key="checks-failed"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-error-foreground">
+            <XCircleIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {`${displayedFailed.length === 1 ? "Не пройдена" : "Не пройдено"} ${displayedFailed.length} из ${checkSummary.total}: ${failedNames}`}
+            </span>
+          </div>
+          {onRecheck ? (
+            <SapButton
+              actionStatus={recheckAction.status}
+              onClick={() => void recheckAction.run()}
+              pending={recheckAction.pending}
+              pendingLabel="Проверяем…"
+              size="xs"
+              variant="outline"
+            >
+              Перепроверить
+            </SapButton>
+          ) : null}
+        </div>,
+      );
+    }
   }
 
   if (blocks.length === 0) return null;

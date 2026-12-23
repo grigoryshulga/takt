@@ -1133,4 +1133,85 @@ describe("SAP PR flat UI components", () => {
     expect(allHtml).not.toMatch(RAW_TAILWIND_COLORS);
     expect(allHtml).not.toMatch(THICK_LEFT_BORDER);
   });
+
+  it("SapPrMergeStatusBanner: shows human-readable method details for foreign_lock without raw LIMU METH", () => {
+    const methodLockHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        pr={makePr({
+          state: "open",
+          reasons: {
+            blockedReason: "LOCKED_BY_OTHER_TRANSPORT",
+            foreignTransport: "DEVK900999",
+            lockConflicts: [{ objectType: "CLAS", objectName: "ZCL_DEMO", part: "LIMU METH RUN" }],
+          },
+        })}
+      />,
+    );
+    expect(methodLockHtml).toContain('data-banner-kind="foreign-lock"');
+    expect(methodLockHtml).toContain("Заблокированный метод:");
+    expect(methodLockHtml).not.toContain('role="alert"');
+    expect(methodLockHtml).toContain("ZCL_DEMO · RUN");
+    expect(methodLockHtml).toContain("DEVK900999");
+    expect(methodLockHtml).not.toContain("LIMU METH");
+    expect(methodLockHtml).not.toContain('data-banner-kind="open-retry"');
+    expect(methodLockHtml).not.toContain("Опубликовать в SAP");
+    expect(methodLockHtml).not.toMatch(RAW_TAILWIND_COLORS);
+    expect(methodLockHtml).not.toMatch(THICK_LEFT_BORDER);
+
+    const checkOnlyLockHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        pr={makePr({
+          state: "open",
+          checks: [
+            {
+              id: "preflight_etag",
+              kind: "preflight_etag",
+              status: "failure",
+              summary: "LIMU METH RUN blocked",
+              details: {
+                lockConflicts: [{ part: "METH RUN" }],
+              },
+            },
+          ],
+        })}
+      />,
+    );
+    expect(checkOnlyLockHtml).toContain('data-banner-kind="foreign-lock"');
+    expect(checkOnlyLockHtml).toContain("Метод RUN");
+    expect(checkOnlyLockHtml).not.toContain("LIMU METH");
+    expect(checkOnlyLockHtml).not.toContain('data-banner-kind="checks-failed"');
+
+    const needsAttentionLockHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onReconcile={() => {}}
+        pr={makePr({
+          state: "needs_attention",
+          reasons: {
+            foreignLock: true,
+            lockConflicts: [{ objectName: "ZCL_DEMO", method: "SAVE" }],
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-23T06:05:00.000Z",
+            recordedSteps: 1,
+            remainingSteps: 2,
+          },
+        })}
+      />,
+    );
+    expect(needsAttentionLockHtml).toContain('data-banner-kind="needs-attention"');
+    expect(needsAttentionLockHtml).toContain('data-slot="sap-pr-foreign-lock-details"');
+    expect(needsAttentionLockHtml).toContain("ZCL_DEMO · SAVE");
+    expect(needsAttentionLockHtml).toContain("Перепроверить SAP");
+    expect(needsAttentionLockHtml).not.toContain("LIMU METH");
+
+    const detailLessLockHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        pr={makePr({
+          state: "open",
+          reasons: { foreignLock: true },
+        })}
+      />,
+    );
+    expect(detailLessLockHtml).not.toContain('data-banner-kind="foreign-lock"');
+  });
 });

@@ -14,6 +14,8 @@ import {
   useSapStore,
 } from "../core/sapStore";
 import { TestSapHostProvider, createTestSapHost } from "../host/index";
+import { formatSapPrForeignLockSummary, resolveSapPrForeignLockDetails } from "./sapPrDataModel";
+import { humanizeLimuMethodText } from "./sapPrFormatting";
 import {
   SYNC_BASELINE_ERROR_FALLBACK,
   acceptSapPrStateCore,
@@ -865,5 +867,145 @@ describe("sapPrDataLayer (ADR-D2-06)", () => {
     expect(view.publishSteps.recordedSteps).toBe(3);
     expect(view.publishSteps.remainingSteps).toBe(2);
     expect(view.staleBannerState).toBe("none");
+  });
+
+  it("extracts human-readable method lock details from lockConflicts and check details without raw LIMU METH", () => {
+    expect(
+      resolveSapPrStaleBannerState(
+        makePr({
+          reasons: { lockConflicts: [] },
+        }),
+      ),
+    ).toBe("none");
+
+    const prWithConflicts = makePr({
+      reasons: {
+        blockedReason: "LOCKED_BY_OTHER_TRANSPORT",
+        foreignTransport: "DEVK900999",
+        lockConflicts: [
+          { objectType: "CLAS", objectName: "ZCL_DEMO", method: "RUN" },
+          { objectType: "CLAS", objectName: "ZCL_DEMO", part: "METH SAVE" },
+          { objectType: "CLAS", objectName: "ZCL_DEMO", part: "LIMU METH CHECK" },
+          { objectName: "ZCL_ORDER_PROCESSOR", part: "LIMU METH ZCL_ORDER_PROCESSOR" },
+          { method: "INIT" },
+        ],
+      },
+      checks: [
+        {
+          id: "preflight_etag",
+          kind: "preflight_etag",
+          status: "failure",
+          description: "Заблокировано: LIMU METH ZCL_DEMO RUN locked by DEVK900999",
+          details: {
+            lockConflicts: [
+              { objectName: "ZCL_DEMO", method: "RUN", transport: "DEVK900777" },
+              { part: "LIMU METH ZCL_OTHER EXEC" },
+            ],
+          },
+        },
+      ],
+    });
+
+    expect(resolveSapPrStaleBannerState(prWithConflicts)).toBe("foreign-lock");
+    const details = resolveSapPrForeignLockDetails(prWithConflicts);
+    expect(details.map((item) => item.label)).toEqual([
+      "ZCL_DEMO · RUN",
+      "ZCL_DEMO · SAVE",
+      "ZCL_DEMO · CHECK",
+      "ZCL_ORDER_PROCESSOR",
+      "Метод INIT",
+      "ZCL_OTHER · EXEC",
+    ]);
+    expect(details[0]?.transport).toBe("DEVK900999");
+    expect(details.some((item) => item.label.includes("LIMU METH"))).toBe(false);
+
+    const mixedSummary = formatSapPrForeignLockSummary(details);
+    expect(mixedSummary?.heading).toBe("Объект заблокирован другим запросом");
+
+    const methodOnlySummary = formatSapPrForeignLockSummary(
+      resolveSapPrForeignLockDetails(
+        makePr({
+          reasons: {
+            foreignLock: true,
+            lockConflicts: [{ objectName: "ZCL_DEMO", part: "LIMU METH RUN" }],
+          },
+        }),
+      ),
+    );
+    expect(methodOnlySummary?.heading).toBe("Метод заблокирован другим запросом");
+    expect(methodOnlySummary?.details[0]?.label).toBe("ZCL_DEMO · RUN");
+
+    const clearedByPassingCheck = makePr({
+      checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
+      reconcileReport: {
+        checkedAt: "2026-12-23T04:00:00.000Z",
+        conflictReason: "LOCKED_BY_OTHER_TRANSPORT",
+        summary: "LIMU METH ZCL_DEMO RUN",
+      },
+    });
+    expect(resolveSapPrForeignLockDetails(clearedByPassingCheck)).toEqual([]);
+
+    expect(humanizeLimuMethodText("limu meth ZCL_DEMO RUN")).toBe("ZCL_DEMO · RUN");
+    expect(humanizeLimuMethodText("LIMU METH locked by DEVK900999")).toBe(
+      "метод locked by DEVK900999",
+    );
+    expect(humanizeLimuMethodText("LIMU METH RUN DEVK900999")).toBe("Метод RUN DEVK900999");
+    expect(humanizeLimuMethodText("LIMU METH RUN LOCKED_BY_OTHER_TRANSPORT")).toBe(
+      "Метод RUN LOCKED_BY_OTHER_TRANSPORT",
+    );
+
+    const dedupPr = makePr({
+      reasons: {
+        foreignLock: true,
+        lockConflicts: [{ objectName: "ZCL_DEMO", method: "RUN" }, { method: "METH" }],
+      },
+      checks: [
+        {
+          id: "preflight_etag",
+          kind: "preflight_etag",
+          status: "failure",
+          summary: "LIMU METH RUN LOCKED_BY_OTHER_TRANSPORT",
+          details: { foreignTransport: "DEVK900555" },
+        },
+      ],
+    });
+    const dedupDetails = resolveSapPrForeignLockDetails(dedupPr);
+    expect(dedupDetails).toEqual([
+      {
+        objectName: "ZCL_DEMO",
+        method: "RUN",
+        transport: "DEVK900555",
+        label: "ZCL_DEMO · RUN",
+      },
+    ]);
+    expect(formatSapPrForeignLockSummary(dedupDetails)?.heading).toBe(
+      "Метод заблокирован другим запросом",
+    );
+
+    const reversedOrderDetails = resolveSapPrForeignLockDetails(
+      makePr({
+        reasons: { foreignLock: true },
+        checks: [
+          {
+            id: "preflight_etag",
+            kind: "preflight_etag",
+            status: "failure",
+            summary: "LIMU METH RUN DEVK900888",
+            details: {
+              foreignTransport: "DEVK900888",
+              lockConflicts: [{ method: "RUN" }, { objectName: "ZCL_DEMO", method: "RUN" }],
+            },
+          },
+        ],
+      }),
+    );
+    expect(reversedOrderDetails).toEqual([
+      {
+        objectName: "ZCL_DEMO",
+        method: "RUN",
+        transport: "DEVK900888",
+        label: "ZCL_DEMO · RUN",
+      },
+    ]);
   });
 });

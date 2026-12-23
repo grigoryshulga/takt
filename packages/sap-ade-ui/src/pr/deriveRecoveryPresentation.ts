@@ -742,9 +742,7 @@ export function deriveRecoveryPresentation(
   const preflightEtagCheck = (pr.checks ?? []).find(isPreflightEtagCheck);
   const isPreflightEtagForeignLock = isPreflightEtagForeignLockFailure(preflightEtagCheck);
   const isForeignLockOpenRetry =
-    pr.reasons?.foreignLock === true ||
-    pr.reasons?.lockedByOtherTransport === true ||
-    isForeignLockSignal(pr.reasons?.blockedReason) ||
+    hasForeignLockInDetails(pr.reasons) ||
     isPreflightEtagForeignLock ||
     hasForeignLockInDetails(effectiveReconcileReport?.details) ||
     (activeJob?.kind === "pr_merge" &&

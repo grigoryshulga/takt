@@ -86,7 +86,7 @@ describe("CollisionRadarBanner (v1.2.1 layout 6.3)", () => {
     expect(html).toContain("border border-destructive/35");
     expect(html).not.toMatch(/border-l-[234]/);
     expect(html).not.toContain("border-left-width");
-    expect(html).toContain("Объект занят подготовленной публикацией");
+    expect(html).toContain("Метод занят подготовленной публикацией");
     expect(html).toContain('data-slot="sap-collision-agent-notified"');
     expect(html).toContain("Агент уведомлён");
     expect(html).toContain("CLAS");

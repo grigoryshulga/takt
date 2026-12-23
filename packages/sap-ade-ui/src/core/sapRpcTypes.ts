@@ -4360,6 +4360,19 @@ export interface SapPrReconcileReport {
   readonly details?: Readonly<Record<string, unknown>> | undefined;
 }
 
+export interface SapPrLockConflict {
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly objectKey?: string | undefined;
+  readonly method?: string | undefined;
+  readonly part?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly trkorr?: string | undefined;
+  readonly owner?: string | undefined;
+  readonly message?: string | undefined;
+  readonly [key: string]: unknown;
+}
+
 export interface SapPullRequest {
   readonly schemaVersion?: number | undefined;
   readonly id: string;
@@ -4403,6 +4416,9 @@ export interface SapPullRequest {
         readonly foreignLock?: boolean | undefined;
         readonly lockedByOtherTransport?: boolean | undefined;
         readonly blockedReason?: string | undefined;
+        readonly foreignTransport?: string | undefined;
+        readonly conflictingObjects?: readonly string[] | undefined;
+        readonly lockConflicts?: readonly SapPrLockConflict[] | undefined;
         readonly [key: string]: unknown;
       }
     | undefined;

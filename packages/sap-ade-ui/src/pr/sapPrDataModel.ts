@@ -23,6 +23,7 @@ import {
 } from "../core/sapStore";
 import { deriveRecoveryPresentation, resolveStepCount } from "./deriveRecoveryPresentation";
 import {
+  extractLimuMethodTargetsFromText,
   formatSapPrEnv,
   hasFatalUnsupportedPrError,
   hasForeignLockInDetails,
@@ -30,6 +31,7 @@ import {
   isPreflightEtagCheck,
   isPreflightEtagForeignLockFailure,
   isStaleSourceError,
+  normalizeAbapMethodToken,
   resolvePrAttentionReason,
   resolvePrDiffTotals,
   resolvePrTransportCode,
@@ -38,6 +40,19 @@ import {
 } from "./sapPrFormatting";
 
 export type SapPrStaleBannerState = "none" | "foreign-lock" | "sync-conflict";
+
+export interface SapPrForeignLockDetail {
+  readonly objectName?: string | undefined;
+  readonly method?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly label: string;
+}
+
+export interface SapPrForeignLockSummary {
+  readonly heading: string;
+  readonly details: readonly SapPrForeignLockDetail[];
+  readonly hasMethod: boolean;
+}
 
 export interface SapPrLookup {
   readonly environmentId?: string | undefined;
@@ -217,11 +232,7 @@ export function resolveSapPrStaleBannerState(
     : "";
 
   // Explicit active foreign-lock flags always hard-block.
-  if (
-    pr.reasons?.foreignLock === true ||
-    pr.reasons?.lockedByOtherTransport === true ||
-    isForeignLockSignal(pr.reasons?.blockedReason)
-  ) {
+  if (hasForeignLockInDetails(pr.reasons)) {
     return "foreign-lock";
   }
 
@@ -284,6 +295,277 @@ export function isSapPrStaleSource(
   activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
 ): boolean {
   return resolveSapPrStaleBannerState(pr, activeJob) !== "none";
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseObjectKeyScope(objectKey: string | undefined): {
+  readonly objectName?: string | undefined;
+  readonly method?: string | undefined;
+} {
+  if (!objectKey) return {};
+  const [basePart = "", methodPart] = objectKey.split("|", 2);
+  const namePart = basePart.includes(":")
+    ? basePart.slice(basePart.lastIndexOf(":") + 1)
+    : basePart;
+  return {
+    objectName: nonEmptyString(namePart),
+    method: nonEmptyString(methodPart),
+  };
+}
+
+function formatForeignLockDetailLabel(
+  objectName: string | undefined,
+  method: string | undefined,
+): string | null {
+  if (objectName && method) return `${objectName} · ${method}`;
+  if (method) return `Метод ${method}`;
+  if (objectName) return objectName;
+  return null;
+}
+
+function pushForeignLockDetail(
+  target: SapPrForeignLockDetail[],
+  entry: {
+    readonly objectName?: string | undefined;
+    readonly method?: string | undefined;
+    readonly transport?: string | undefined;
+  },
+): void {
+  const objectName = nonEmptyString(entry.objectName);
+  const method = nonEmptyString(entry.method);
+  const transport = nonEmptyString(entry.transport);
+  const label = formatForeignLockDetailLabel(objectName, method);
+  if (!label) return;
+
+  const upperObj = (objectName ?? "").toUpperCase();
+  const upperMethod = (method ?? "").toUpperCase();
+
+  for (let i = 0; i < target.length; i += 1) {
+    const existing = target[i]!;
+    const existingObj = (existing.objectName ?? "").toUpperCase();
+    const existingMethod = (existing.method ?? "").toUpperCase();
+    if (existingObj === upperObj && existingMethod === upperMethod) {
+      if (!existing.transport && transport) {
+        target[i] = { ...existing, transport };
+      }
+      return;
+    }
+    if (upperMethod && existingMethod === upperMethod) {
+      // Collapse method-only duplicates into the object-qualified entry.
+      if (!upperObj && existingObj) {
+        if (!existing.transport && transport) {
+          target[i] = { ...existing, transport };
+        }
+        return;
+      }
+      if (upperObj && !existingObj) {
+        const mergedTransport = transport ?? existing.transport;
+        target[i] = {
+          objectName,
+          method,
+          ...(mergedTransport ? { transport: mergedTransport } : {}),
+          label,
+        };
+        return;
+      }
+    }
+  }
+
+  target.push({
+    ...(objectName ? { objectName } : {}),
+    ...(method ? { method } : {}),
+    ...(transport ? { transport } : {}),
+    label,
+  });
+}
+
+function collectLockConflictsFromValue(
+  value: unknown,
+  fallbackTransport: string | undefined,
+  target: SapPrForeignLockDetail[],
+): void {
+  if (!Array.isArray(value)) return;
+  for (const item of value) {
+    if (typeof item === "string") {
+      for (const parsed of extractLimuMethodTargetsFromText(item)) {
+        pushForeignLockDetail(target, { ...parsed, transport: fallbackTransport });
+      }
+      continue;
+    }
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Readonly<Record<string, unknown>>;
+    const keyScope = parseObjectKeyScope(nonEmptyString(record.objectKey));
+    const baseObjectName = nonEmptyString(record.objectName) ?? keyScope.objectName;
+    const rawMethod = nonEmptyString(record.method) ?? keyScope.method;
+    const rawPart = nonEmptyString(record.part);
+    const transport =
+      nonEmptyString(record.transport) ?? nonEmptyString(record.trkorr) ?? fallbackTransport;
+
+    if (rawMethod) {
+      const normalized = normalizeAbapMethodToken(rawMethod, baseObjectName);
+      pushForeignLockDetail(target, {
+        objectName: normalized.objectName,
+        method: normalized.method,
+        transport,
+      });
+      continue;
+    }
+    if (rawPart) {
+      const parsed = normalizeAbapMethodToken(rawPart, baseObjectName);
+      pushForeignLockDetail(target, {
+        objectName: parsed.objectName,
+        method: parsed.method,
+        transport,
+      });
+      continue;
+    }
+    const textTargets = extractLimuMethodTargetsFromText(
+      nonEmptyString(record.message),
+      baseObjectName,
+    );
+    if (textTargets.length > 0) {
+      for (const parsed of textTargets) {
+        pushForeignLockDetail(target, { ...parsed, transport });
+      }
+      continue;
+    }
+    pushForeignLockDetail(target, {
+      objectName: baseObjectName,
+      transport,
+    });
+  }
+}
+
+function resolveTransportFromDetails(
+  details: Readonly<Record<string, unknown>> | undefined,
+  fallbackTransport: string | undefined,
+): string | undefined {
+  if (!details) return fallbackTransport;
+  return (
+    nonEmptyString(details.foreignTransport) ??
+    nonEmptyString(details.transport) ??
+    nonEmptyString(details.trkorr) ??
+    fallbackTransport
+  );
+}
+
+function collectLockDetailsFromRecord(
+  details: Readonly<Record<string, unknown>> | undefined,
+  fallbackTransport: string | undefined,
+  target: SapPrForeignLockDetail[],
+): void {
+  if (!details) return;
+  const recordTransport = resolveTransportFromDetails(details, fallbackTransport);
+  collectLockConflictsFromValue(details.lockConflicts, recordTransport, target);
+  if (nonEmptyString(details.method) || nonEmptyString(details.part)) {
+    collectLockConflictsFromValue([details], recordTransport, target);
+  }
+}
+
+export function resolveSapPrForeignLockDetails(
+  pr: Pick<
+    SapPullRequest,
+    | "state"
+    | "checks"
+    | "reasons"
+    | "lastMergeJob"
+    | "mergeJob"
+    | "reconcileReport"
+    | "lastReconcile"
+  >,
+  activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
+): readonly SapPrForeignLockDetail[] {
+  if (resolveSapPrStaleBannerState(pr, activeJob) !== "foreign-lock") return [];
+
+  const target: SapPrForeignLockDetail[] = [];
+  const foreignTransport = nonEmptyString(pr.reasons?.foreignTransport);
+
+  collectLockConflictsFromValue(pr.reasons?.lockConflicts, foreignTransport, target);
+
+  for (const check of pr.checks ?? []) {
+    const status = String(check.status ?? "")
+      .trim()
+      .toLowerCase();
+    if (status === "success" || status === "skipped" || status === "neutral") continue;
+    const isFailed = status === "failure" || status === "failed" || status === "action-required";
+    const checkHasForeignLock =
+      isForeignLockSignal(check.reason) ||
+      isForeignLockSignal(check.summary) ||
+      isForeignLockSignal(check.description) ||
+      hasForeignLockInDetails(check.details);
+    if (!isFailed && !checkHasForeignLock) continue;
+    const checkTransport = resolveTransportFromDetails(check.details, foreignTransport);
+    if (checkHasForeignLock || (isFailed && isPreflightEtagCheck(check))) {
+      collectLockDetailsFromRecord(check.details, checkTransport, target);
+    }
+    if (checkHasForeignLock) {
+      for (const text of [check.summary, check.description, check.reason]) {
+        for (const parsed of extractLimuMethodTargetsFromText(text)) {
+          pushForeignLockDetail(target, { ...parsed, transport: checkTransport });
+        }
+      }
+    }
+  }
+
+  const preflightEtag = (pr.checks ?? []).find(isPreflightEtagCheck);
+  const preflightEtagStatus = preflightEtag
+    ? String(preflightEtag.status ?? "")
+        .trim()
+        .toLowerCase()
+    : "";
+  if (preflightEtagStatus !== "success") {
+    for (const report of [pr.reconcileReport, pr.lastReconcile]) {
+      if (!report) continue;
+      const reportHasForeignLock =
+        isForeignLockSignal(report.conflictReason) || hasForeignLockInDetails(report.details);
+      if (!reportHasForeignLock) continue;
+      const reportTransport = resolveTransportFromDetails(report.details, foreignTransport);
+      collectLockDetailsFromRecord(report.details, reportTransport, target);
+      for (const text of [report.conflictReason, report.summary]) {
+        for (const parsed of extractLimuMethodTargetsFromText(text)) {
+          pushForeignLockDetail(target, { ...parsed, transport: reportTransport });
+        }
+      }
+    }
+
+    for (const job of [pr.mergeJob, pr.lastMergeJob]) {
+      if (!job) continue;
+      if (!isForeignLockSignal(job.errorCode) && !isForeignLockSignal(job.errorMessage)) continue;
+      for (const parsed of extractLimuMethodTargetsFromText(job.errorMessage)) {
+        pushForeignLockDetail(target, { ...parsed, transport: foreignTransport });
+      }
+    }
+
+    if (
+      activeJob?.kind === "pr_merge" &&
+      (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage))
+    ) {
+      for (const parsed of extractLimuMethodTargetsFromText(activeJob.errorMessage)) {
+        pushForeignLockDetail(target, { ...parsed, transport: foreignTransport });
+      }
+    }
+  }
+
+  return target;
+}
+
+export function formatSapPrForeignLockSummary(
+  details: readonly SapPrForeignLockDetail[],
+): SapPrForeignLockSummary | null {
+  if (details.length === 0) return null;
+  const hasMethod = details.some((detail) => Boolean(detail.method));
+  const allHaveMethod = details.every((detail) => Boolean(detail.method));
+  const heading = allHaveMethod
+    ? details.length === 1
+      ? "Метод заблокирован другим запросом"
+      : "Методы заблокированы другим запросом"
+    : "Объект заблокирован другим запросом";
+  return { heading, details, hasMethod };
 }
 
 export function selectRebindAncestorCandidate(
