@@ -434,7 +434,12 @@ function TableSession({
         data-surface-subheader
       >
         <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1">
-          <div className="flex max-w-full min-w-0 flex-1 items-center gap-1.5">
+          <div
+            className={cn(
+              "flex max-w-full min-w-0 shrink grow items-center gap-1.5 overflow-hidden",
+              showHistoryControls ? "basis-40" : "basis-24",
+            )}
+          >
             {showHistoryControls ? (
               <>
                 <SapNavigationHistoryControls
