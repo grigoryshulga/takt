@@ -7,7 +7,7 @@ import {
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
-import { SapTabSurfaceIcon, useSapSurfaceActions } from "~/sapAde";
+import { sapPanelSurface, useSapSurfaceActions } from "~/sapAde";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -666,6 +666,7 @@ function surfaceTitle(
   terminalLabelsById: ReadonlyMap<string, string>,
   resolve: MessageResolver = mSource,
 ): string {
+  if (sapPanelSurface.is(surface)) return sapPanelSurface.title(surface);
   switch (surface.kind) {
     case "diff":
       return resolve(msg("Diff"));
@@ -696,9 +697,6 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
-    case "sap-view":
-    case "sap":
-      return surface.kind === "sap-view" ? surface.title : "SAP";
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -763,6 +761,7 @@ function SurfaceIcon({
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
 }) {
+  if (sapPanelSurface.is(surface)) return sapPanelSurface.icon(surface, environmentId);
   switch (surface.kind) {
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
@@ -814,9 +813,6 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
-    case "sap-view":
-    case "sap":
-      return <SapTabSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />

@@ -4,6 +4,7 @@ import { useSapStore } from "@sap-ade/ui/store";
 import { sapViewSurfaceId } from "@sap-ade/ui/views";
 
 import { rightPanelHostRef, useRightPanelStore, type RightPanelSurface } from "../rightPanelStore";
+import { SAP_VIEW_SURFACE_PREFIX, sapSurface } from "./rightPanelSurface";
 
 const workspaceThreadRefs = new Map<string, ScopedThreadRef>();
 const threadKeyWorkspaces = new Map<string, string>();
@@ -87,12 +88,12 @@ useRightPanelStore.subscribe((next, previous) => {
     const nextSurfaces = next.byThreadKey[threadKey]?.surfaces ?? [];
     const removedSapViews = prevState.surfaces.filter(
       (surface) =>
-        surface.kind === "sap-view" && !nextSurfaces.some((entry) => entry.id === surface.id),
+        sapSurface.isView(surface) && !nextSurfaces.some((entry) => entry.id === surface.id),
     );
     if (removedSapViews.length === 0) continue;
     const mappedWorkspaceId = threadKeyWorkspaces.get(threadKey);
     for (const removed of removedSapViews) {
-      const viewKey = removed.id.slice("sap-view:".length);
+      const viewKey = removed.id.slice(SAP_VIEW_SURFACE_PREFIX.length);
       if (!viewKey) continue;
       if (mappedWorkspaceId) {
         const stillOpenInSameWorkspace = Object.entries(next.byThreadKey).some(

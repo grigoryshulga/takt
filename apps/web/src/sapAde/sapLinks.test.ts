@@ -1358,6 +1358,7 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
           activeSurfaceId: "sap-view:class:CLAS:ZCL_ORDER_PROC",
           surfaces: [
             { id: "sap", kind: "sap" },
+            { id: "legacy-sap", kind: "sap" },
             {
               id: "sap-view:class:CLAS:ZCL_ORDER_PROC",
               kind: "sap-view",
