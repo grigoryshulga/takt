@@ -409,12 +409,16 @@ function writeStoredWorkflowSettings(settings: SapWorkflowSettings): void {
   }
 }
 
+export interface SapStoreEnvironmentScope {
+  readonly environmentId?: string | undefined;
+}
+
 export interface SapStoreState {
   readonly activeWorkspaceId: string | null;
   readonly byWorkspaceId: Readonly<Record<string, WorkspaceSapSlice>>;
-  /** Global SAP Pull Requests keyed by `sapPrStoreKey(repository, number)` (survives tab unmount). */
+  /** Global SAP Pull Requests keyed by `sapPrStoreKey(repository, number, environmentId?)` (survives tab unmount). */
   readonly sapPrByKey: Readonly<Record<string, SapPullRequest>>;
-  /** Global SAP background jobs keyed by `job.id` (survives tab unmount). */
+  /** Global SAP background jobs keyed by `sapJobStoreKey(job.id, environmentId?)` (survives tab unmount). */
   readonly jobsById: Readonly<Record<string, SapBackgroundJob>>;
   readonly agentDeliveryMode: SapAgentDeliveryMode;
   readonly autoNotifyChat: boolean;
@@ -422,12 +426,16 @@ export interface SapStoreState {
   readonly workflowSettings: SapWorkflowSettings;
   hydratePrs(
     prs: readonly SapPullRequest[],
-    scope?: { readonly workspaceId?: string | undefined; readonly repository?: string | undefined },
+    scope?: {
+      readonly environmentId?: string | undefined;
+      readonly workspaceId?: string | undefined;
+      readonly repository?: string | undefined;
+    },
   ): void;
-  hydrateJobs(jobs: readonly SapBackgroundJob[]): void;
-  applyPrEvent(event: SapPrChangedEvent): void;
-  applyJobEvent(event: SapJobChangedEvent): void;
-  applyMergeProgressEvent(event: SapPrMergeProgressEvent): void;
+  hydrateJobs(jobs: readonly SapBackgroundJob[], scope?: SapStoreEnvironmentScope): void;
+  applyPrEvent(event: SapPrChangedEvent & SapStoreEnvironmentScope): void;
+  applyJobEvent(event: SapJobChangedEvent & SapStoreEnvironmentScope): void;
+  applyMergeProgressEvent(event: SapPrMergeProgressEvent & SapStoreEnvironmentScope): void;
   setAgentDeliveryMode(mode: SapAgentDeliveryMode): void;
   setAutoNotifyChat(enabled: boolean): void;
   setUiPreferences(patch: Partial<SapUiPreferences>): void;
@@ -1084,6 +1092,7 @@ export function createSapStore() {
       workflowSettings: initialWorkflowSettings,
 
       hydratePrs(prs, scope) {
+        const scopedEnvironmentId = normalizeStoreEnvironmentId(scope?.environmentId);
         const scopedWorkspaceId = scope?.workspaceId?.trim() || undefined;
         if (prs.length === 0 && !scopedWorkspaceId) return;
         set((state) => {
@@ -1091,18 +1100,22 @@ export function createSapStore() {
           const nextByKey: Record<string, SapPullRequest> = { ...state.sapPrByKey };
           const incomingKeys = new Set<string>();
           for (const pr of prs) {
-            const key = sapPrStoreKeyForPr(pr);
+            const key = sapPrStoreKeyForPr(pr, scopedEnvironmentId);
             incomingKeys.add(key);
             const existing = nextByKey[key];
             if (existing && isTimestampStrictlyNewer(existing.updatedAt, pr.updatedAt)) {
               continue;
             }
+            const activeJobKey = existing?.activeJobId
+              ? sapJobStoreKey(existing.activeJobId, scopedEnvironmentId)
+              : undefined;
             const preserveLiveJob =
               existing &&
               !isTimestampStrictlyNewer(pr.updatedAt, existing.updatedAt) &&
               existing.activeJobId &&
               !pr.activeJobId &&
-              isActiveJobState(state.jobsById[existing.activeJobId]?.state);
+              activeJobKey !== undefined &&
+              isActiveJobState(state.jobsById[activeJobKey]?.state);
             nextByKey[key] = preserveLiveJob
               ? {
                   ...pr,
@@ -1114,7 +1127,11 @@ export function createSapStore() {
           }
           if (scopedWorkspaceId) {
             for (const [key, existing] of Object.entries(nextByKey)) {
-              if (existing.workspaceId === scopedWorkspaceId && !incomingKeys.has(key)) {
+              const keyEnvId = extractSapStoreKeyEnvironmentId(key);
+              const inScope = scopedEnvironmentId
+                ? keyEnvId === scopedEnvironmentId
+                : keyEnvId === null;
+              if (inScope && existing.workspaceId === scopedWorkspaceId && !incomingKeys.has(key)) {
                 delete nextByKey[key];
                 changed = true;
               }
@@ -1124,14 +1141,16 @@ export function createSapStore() {
         });
       },
 
-      hydrateJobs(jobs) {
+      hydrateJobs(jobs, scope) {
         if (jobs.length === 0) return;
+        const scopedEnvironmentId = normalizeStoreEnvironmentId(scope?.environmentId);
         set((state) => {
           let changed = false;
           const nextJobs: Record<string, SapBackgroundJob> = { ...state.jobsById };
           for (const job of jobs) {
             if (!job.id) continue;
-            const existing = nextJobs[job.id];
+            const jobKey = sapJobStoreKey(job.id, scopedEnvironmentId);
+            const existing = nextJobs[jobKey];
             if (existing) {
               const existingTerminal = isTerminalJobState(existing.state);
               const incomingTerminal = isTerminalJobState(job.state);
@@ -1143,7 +1162,7 @@ export function createSapStore() {
                 continue;
               }
             }
-            nextJobs[job.id] = job;
+            nextJobs[jobKey] = job;
             changed = true;
           }
           return changed ? { ...state, jobsById: nextJobs } : state;
@@ -1151,9 +1170,10 @@ export function createSapStore() {
       },
 
       applyPrEvent(event) {
+        const scopedEnvironmentId = normalizeStoreEnvironmentId(event.environmentId);
         set((state) => {
           if (event.pr) {
-            const key = sapPrStoreKeyForPr(event.pr);
+            const key = sapPrStoreKeyForPr(event.pr, scopedEnvironmentId);
             const existing = state.sapPrByKey[key];
             if (existing && isTimestampStrictlyNewer(existing.updatedAt, event.pr.updatedAt)) {
               return state;
@@ -1167,6 +1187,7 @@ export function createSapStore() {
             };
           }
           const matchedKey = findPrKeyByIdOrNumber(state.sapPrByKey, {
+            environmentId: scopedEnvironmentId,
             prId: event.prId,
             prNumber: event.prNumber,
             workspaceId: event.workspaceId,
@@ -1190,8 +1211,10 @@ export function createSapStore() {
       applyJobEvent(event) {
         const job = event.job;
         if (!job?.id) return;
+        const scopedEnvironmentId = normalizeStoreEnvironmentId(event.environmentId);
+        const jobKey = sapJobStoreKey(job.id, scopedEnvironmentId);
         set((state) => {
-          const existingJob = state.jobsById[job.id];
+          const existingJob = state.jobsById[jobKey];
           if (existingJob) {
             const existingTerminal = isTerminalJobState(existingJob.state);
             const incomingTerminal = isTerminalJobState(job.state);
@@ -1205,9 +1228,10 @@ export function createSapStore() {
           }
           const nextJobsById = {
             ...state.jobsById,
-            [job.id]: job,
+            [jobKey]: job,
           };
           const matchedPrKey = findPrKeyByIdOrNumber(state.sapPrByKey, {
+            environmentId: scopedEnvironmentId,
             prId: event.prId ?? job.prId,
             prNumber: event.prNumber ?? job.prNumber,
             workspaceId: event.workspaceId ?? job.workspaceId,
@@ -1242,6 +1266,16 @@ export function createSapStore() {
                     ? { maxResumeAttempts: job.maxResumeAttempts }
                     : {}),
                   ...(job.createdTransport ? { createdTransport: job.createdTransport } : {}),
+                  ...(existingPr.mergeJob?.jobId === job.id &&
+                  existingPr.mergeJob.pendingTransportCreate !== undefined
+                    ? { pendingTransportCreate: existingPr.mergeJob.pendingTransportCreate }
+                    : {}),
+                  ...(existingPr.mergeJob?.jobId === job.id &&
+                  existingPr.mergeJob.transportCreateAttemptedAt !== undefined
+                    ? {
+                        transportCreateAttemptedAt: existingPr.mergeJob.transportCreateAttemptedAt,
+                      }
+                    : {}),
                   startedAt: job.startedAt,
                   ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
                   ...(job.errorCode ? { errorCode: job.errorCode } : {}),
@@ -1268,8 +1302,10 @@ export function createSapStore() {
 
       applyMergeProgressEvent(event) {
         if (!event.jobId || !event.prId) return;
+        const scopedEnvironmentId = normalizeStoreEnvironmentId(event.environmentId);
+        const jobKey = sapJobStoreKey(event.jobId, scopedEnvironmentId);
         set((state) => {
-          const existingJob = state.jobsById[event.jobId];
+          const existingJob = state.jobsById[jobKey];
           if (
             existingJob &&
             isTerminalJobState(existingJob.state) &&
@@ -1311,9 +1347,10 @@ export function createSapStore() {
           };
           const nextJobsById = {
             ...state.jobsById,
-            [event.jobId]: mergedJob,
+            [jobKey]: mergedJob,
           };
           const matchedPrKey = findPrKeyByIdOrNumber(state.sapPrByKey, {
+            environmentId: scopedEnvironmentId,
             prId: event.prId,
             prNumber: event.prNumber,
             workspaceId: event.workspaceId,
@@ -2615,10 +2652,16 @@ export function selectWorkspaceSlice(
 export function selectPendingApprovalCount(
   state: SapStoreState,
   workspaceId: string | null,
+  scope?: SapStoreEnvironmentScope,
 ): number {
   if (!workspaceId) return 0;
   const slice = selectWorkspaceSlice(state, workspaceId);
-  const openPrs = selectOpenSapPrsForWorkspace(state, workspaceId, slice?.workspace?.profile.id);
+  const openPrs = selectOpenSapPrsForWorkspace(
+    state,
+    workspaceId,
+    slice?.workspace?.profile.id,
+    scope,
+  );
   if (!slice) return openPrs.length;
   const coveredPlanIds = new Set<string>();
   for (const pr of openPrs) {
@@ -2714,21 +2757,68 @@ export function selectNextNavigationLabel(
   );
 }
 
+const SAP_ENV_KEY_PREFIX = "env:";
+const SAP_ENV_KEY_SEPARATOR = "::";
+
+function normalizeStoreEnvironmentId(environmentId: string | null | undefined): string | undefined {
+  const trimmed = environmentId?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function prefixStoreKeyWithEnvironment(key: string, environmentId?: string | null): string {
+  const normalized = normalizeStoreEnvironmentId(environmentId);
+  if (!normalized) return key;
+  return `${SAP_ENV_KEY_PREFIX}${encodeURIComponent(normalized)}${SAP_ENV_KEY_SEPARATOR}${key}`;
+}
+
+export function extractSapStoreKeyEnvironmentId(key: string): string | null {
+  if (!key.startsWith(SAP_ENV_KEY_PREFIX)) return null;
+  const separatorIndex = key.indexOf(SAP_ENV_KEY_SEPARATOR, SAP_ENV_KEY_PREFIX.length);
+  if (separatorIndex === -1) return null;
+  const encoded = key.slice(SAP_ENV_KEY_PREFIX.length, separatorIndex);
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}
+
+function matchesEnvironmentScope(key: string, environmentId?: string | null): boolean {
+  const normalized = normalizeStoreEnvironmentId(environmentId);
+  if (!normalized) return true;
+  return extractSapStoreKeyEnvironmentId(key) === normalized;
+}
+
 function normalizeSapPrRepository(repositoryOrProfile: string): string {
   const trimmed = repositoryOrProfile.trim();
   if (!trimmed) return "sap-pr/default";
   return trimmed.startsWith("sap-pr/") ? trimmed : `sap-pr/${trimmed}`;
 }
 
-/** Canonical store key for an SAP Pull Request (`sap-pr/<profileId>#<number>`). */
-export function sapPrStoreKey(repositoryOrProfile: string, prNumber: number): string {
-  return `${normalizeSapPrRepository(repositoryOrProfile)}#${prNumber}`;
+/**
+ * Canonical store key for an SAP Pull Request (`sap-pr/<profileId>#<number>`, or
+ * `env:<encodedEnvId>::sap-pr/<profileId>#<number>` when scoped to a T3 environment).
+ */
+export function sapPrStoreKey(
+  repositoryOrProfile: string,
+  prNumber: number,
+  environmentId?: string | null,
+): string {
+  return prefixStoreKeyWithEnvironment(
+    `${normalizeSapPrRepository(repositoryOrProfile)}#${prNumber}`,
+    environmentId,
+  );
 }
 
 export function sapPrStoreKeyForPr(
   pr: Pick<SapPullRequest, "repository" | "profileId" | "number">,
+  environmentId?: string | null,
 ): string {
-  return sapPrStoreKey(pr.repository || pr.profileId || "default", pr.number);
+  return sapPrStoreKey(pr.repository || pr.profileId || "default", pr.number, environmentId);
+}
+
+export function sapJobStoreKey(jobId: string, environmentId?: string | null): string {
+  return prefixStoreKeyWithEnvironment(jobId, environmentId);
 }
 
 function isTimestampStrictlyNewer(
@@ -2753,6 +2843,7 @@ function isTerminalJobState(state: SapBackgroundJob["state"] | undefined): boole
 function findPrKeyByIdOrNumber(
   sapPrByKey: Readonly<Record<string, SapPullRequest>>,
   lookup: {
+    readonly environmentId?: string | undefined;
     readonly prId?: string | undefined;
     readonly prNumber?: number | undefined;
     readonly workspaceId?: string | undefined;
@@ -2761,6 +2852,7 @@ function findPrKeyByIdOrNumber(
 ): string | null {
   if (lookup.prId) {
     for (const [key, pr] of Object.entries(sapPrByKey)) {
+      if (!matchesEnvironmentScope(key, lookup.environmentId)) continue;
       if (pr.id === lookup.prId) return key;
     }
     // Never fall back to unscoped prNumber when prId is known (PR numbers are per-profile).
@@ -2768,11 +2860,68 @@ function findPrKeyByIdOrNumber(
   }
   if (typeof lookup.prNumber === "number" && Number.isFinite(lookup.prNumber)) {
     for (const [key, pr] of Object.entries(sapPrByKey)) {
+      if (!matchesEnvironmentScope(key, lookup.environmentId)) continue;
       if (pr.number !== lookup.prNumber) continue;
       if (lookup.workspaceId && pr.workspaceId !== lookup.workspaceId) continue;
       if (lookup.profileId && pr.profileId !== lookup.profileId) continue;
       return key;
     }
+  }
+  return null;
+}
+
+function findPrEntryById(
+  state: SapStoreState,
+  prId: string,
+  environmentId?: string | undefined,
+): { readonly key: string; readonly pr: SapPullRequest } | null {
+  for (const [key, pr] of Object.entries(state.sapPrByKey)) {
+    if (!matchesEnvironmentScope(key, environmentId)) continue;
+    if (pr.id === prId) return { key, pr };
+  }
+  return null;
+}
+
+function findPrEntryByNumber(
+  state: SapStoreState,
+  prNumber: number,
+  filter?: {
+    readonly environmentId?: string | undefined;
+    readonly repository?: string | undefined;
+    readonly profileId?: string | undefined;
+    readonly workspaceId?: string | undefined;
+  },
+): { readonly key: string; readonly pr: SapPullRequest } | null {
+  const normalizedEnvId = normalizeStoreEnvironmentId(filter?.environmentId);
+  const normalizedRepo = filter?.repository
+    ? normalizeSapPrRepository(filter.repository)
+    : undefined;
+  if (normalizedRepo) {
+    const directKey = sapPrStoreKey(normalizedRepo, prNumber, normalizedEnvId);
+    const direct = state.sapPrByKey[directKey];
+    if (direct && (!filter?.workspaceId || direct.workspaceId === filter.workspaceId)) {
+      return { key: directKey, pr: direct };
+    }
+  }
+  if (filter?.profileId) {
+    const profileKey = sapPrStoreKey(filter.profileId, prNumber, normalizedEnvId);
+    const byProfile = state.sapPrByKey[profileKey];
+    if (byProfile && (!filter?.workspaceId || byProfile.workspaceId === filter.workspaceId)) {
+      return { key: profileKey, pr: byProfile };
+    }
+  }
+  for (const [key, pr] of Object.entries(state.sapPrByKey)) {
+    if (!matchesEnvironmentScope(key, normalizedEnvId)) continue;
+    if (pr.number !== prNumber) continue;
+    if (filter?.workspaceId && pr.workspaceId !== filter.workspaceId) continue;
+    if (filter?.profileId && pr.profileId !== filter.profileId) continue;
+    if (
+      normalizedRepo &&
+      normalizeSapPrRepository(pr.repository || pr.profileId) !== normalizedRepo
+    ) {
+      continue;
+    }
+    return { key, pr };
   }
   return null;
 }
@@ -2784,51 +2933,23 @@ export function selectSapPrByKey(state: SapStoreState, key: string): SapPullRequ
 export function selectSapPrById(
   state: SapStoreState,
   prId: string | null | undefined,
+  scope?: SapStoreEnvironmentScope,
 ): SapPullRequest | null {
   if (!prId) return null;
-  for (const pr of Object.values(state.sapPrByKey)) {
-    if (pr.id === prId) return pr;
-  }
-  return null;
+  return findPrEntryById(state, prId, scope?.environmentId)?.pr ?? null;
 }
 
 export function selectSapPrByNumber(
   state: SapStoreState,
   prNumber: number,
   filter?: {
+    readonly environmentId?: string | undefined;
     readonly repository?: string | undefined;
     readonly profileId?: string | undefined;
     readonly workspaceId?: string | undefined;
   },
 ): SapPullRequest | null {
-  const normalizedRepo = filter?.repository
-    ? normalizeSapPrRepository(filter.repository)
-    : undefined;
-  if (normalizedRepo) {
-    const direct = state.sapPrByKey[sapPrStoreKey(normalizedRepo, prNumber)];
-    if (direct && (!filter?.workspaceId || direct.workspaceId === filter.workspaceId)) {
-      return direct;
-    }
-  }
-  if (filter?.profileId) {
-    const byProfile = state.sapPrByKey[sapPrStoreKey(filter.profileId, prNumber)];
-    if (byProfile && (!filter?.workspaceId || byProfile.workspaceId === filter.workspaceId)) {
-      return byProfile;
-    }
-  }
-  for (const pr of Object.values(state.sapPrByKey)) {
-    if (pr.number !== prNumber) continue;
-    if (filter?.workspaceId && pr.workspaceId !== filter.workspaceId) continue;
-    if (filter?.profileId && pr.profileId !== filter.profileId) continue;
-    if (
-      normalizedRepo &&
-      normalizeSapPrRepository(pr.repository || pr.profileId) !== normalizedRepo
-    ) {
-      continue;
-    }
-    return pr;
-  }
-  return null;
+  return findPrEntryByNumber(state, prNumber, filter)?.pr ?? null;
 }
 
 export function isPendingSapPrState(state: SapPrStatus | undefined): boolean {
@@ -2840,43 +2961,53 @@ export function isPendingSapPrState(state: SapPrStatus | undefined): boolean {
   );
 }
 
-/** Returns open/pending SAP PRs for a workspace (and optional profile). Wrap with `useShallow` when subscribing via `useSapStore`. */
+/** Returns open/pending SAP PRs for a workspace (and optional profile/environment). Wrap with `useShallow` when subscribing via `useSapStore`. */
 export function selectOpenSapPrsForWorkspace(
   state: SapStoreState,
   workspaceId: string | null | undefined,
   profileId?: string | null | undefined,
+  scope?: SapStoreEnvironmentScope,
 ): readonly SapPullRequest[] {
   if (!workspaceId) return [];
   const normalizedProfileId = profileId?.trim() || undefined;
-  return Object.values(state.sapPrByKey)
+  return Object.entries(state.sapPrByKey)
     .filter(
-      (pr) =>
+      ([key, pr]) =>
+        matchesEnvironmentScope(key, scope?.environmentId) &&
         pr.workspaceId === workspaceId &&
         (!normalizedProfileId || pr.profileId === normalizedProfileId) &&
         isPendingSapPrState(pr.state),
     )
+    .map(([, pr]) => pr)
     .sort((left, right) => right.number - left.number);
 }
 
-/** Returns PRs for a workspace. Wrap with `useShallow` when subscribing via `useSapStore`. */
+/** Returns PRs for a workspace (optionally scoped to a T3 environment). Wrap with `useShallow` when subscribing via `useSapStore`. */
 export function selectSapPrsForWorkspace(
   state: SapStoreState,
   workspaceId: string | null | undefined,
+  scope?: SapStoreEnvironmentScope,
 ): readonly SapPullRequest[] {
   if (!workspaceId) return [];
-  return Object.values(state.sapPrByKey)
-    .filter((pr) => pr.workspaceId === workspaceId)
+  return Object.entries(state.sapPrByKey)
+    .filter(
+      ([key, pr]) =>
+        matchesEnvironmentScope(key, scope?.environmentId) && pr.workspaceId === workspaceId,
+    )
+    .map(([, pr]) => pr)
     .sort((left, right) => right.number - left.number);
 }
 
-/** Returns jobs for a PR. Wrap with `useShallow` when subscribing via `useSapStore`. */
+/** Returns jobs for a PR (optionally scoped to a T3 environment). Wrap with `useShallow` when subscribing via `useSapStore`. */
 export function selectJobsForPr(
   state: SapStoreState,
   prId: string | null | undefined,
+  scope?: SapStoreEnvironmentScope,
 ): readonly SapBackgroundJob[] {
   if (!prId) return [];
-  return Object.values(state.jobsById)
-    .filter((job) => job.prId === prId)
+  return Object.entries(state.jobsById)
+    .filter(([key, job]) => matchesEnvironmentScope(key, scope?.environmentId) && job.prId === prId)
+    .map(([, job]) => job)
     .sort((left, right) => {
       const leftMs = Date.parse(left.updatedAt || left.startedAt);
       const rightMs = Date.parse(right.updatedAt || right.startedAt);
@@ -2891,8 +3022,9 @@ export function selectLatestJobForPr(
   state: SapStoreState,
   prId: string | null | undefined,
   kind?: SapJobKind | undefined,
+  scope?: SapStoreEnvironmentScope,
 ): SapBackgroundJob | null {
-  const jobs = selectJobsForPr(state, prId);
+  const jobs = selectJobsForPr(state, prId, scope);
   if (!kind) return jobs[0] ?? null;
   return jobs.find((job) => job.kind === kind) ?? null;
 }
@@ -2902,34 +3034,52 @@ export function selectActiveJobForPr(
   prIdOrRef:
     | string
     | {
+        readonly environmentId?: string | undefined;
         readonly prId?: string | undefined;
         readonly repository?: string | undefined;
         readonly profileId?: string | undefined;
+        readonly workspaceId?: string | undefined;
         readonly prNumber?: number | undefined;
       }
     | null
     | undefined,
 ): SapBackgroundJob | null {
   if (!prIdOrRef) return null;
-  const pr =
+  const explicitEnvId =
     typeof prIdOrRef === "string"
-      ? selectSapPrById(state, prIdOrRef)
+      ? undefined
+      : normalizeStoreEnvironmentId(prIdOrRef.environmentId);
+  const prEntry =
+    typeof prIdOrRef === "string"
+      ? findPrEntryById(state, prIdOrRef)
       : prIdOrRef.prId
-        ? selectSapPrById(state, prIdOrRef.prId)
+        ? findPrEntryById(state, prIdOrRef.prId, explicitEnvId)
         : prIdOrRef.prNumber !== undefined
-          ? selectSapPrByNumber(state, prIdOrRef.prNumber, {
+          ? findPrEntryByNumber(state, prIdOrRef.prNumber, {
+              environmentId: explicitEnvId,
               repository: prIdOrRef.repository,
               profileId: prIdOrRef.profileId,
+              workspaceId: prIdOrRef.workspaceId,
             })
           : null;
+  const pr = prEntry?.pr ?? null;
+  const effectiveEnvId =
+    explicitEnvId ??
+    (prEntry ? (extractSapStoreKeyEnvironmentId(prEntry.key) ?? undefined) : undefined);
   const prId = typeof prIdOrRef === "string" ? prIdOrRef : (prIdOrRef.prId ?? pr?.id);
   if (pr?.activeJobId) {
-    const active = state.jobsById[pr.activeJobId];
+    const active =
+      state.jobsById[sapJobStoreKey(pr.activeJobId, effectiveEnvId)] ??
+      (!effectiveEnvId ? state.jobsById[pr.activeJobId] : undefined);
     if (active && (active.state === "queued" || active.state === "running")) {
       return active;
     }
   }
   if (!prId) return null;
-  const jobs = selectJobsForPr(state, prId);
+  const jobs = selectJobsForPr(
+    state,
+    prId,
+    effectiveEnvId ? { environmentId: effectiveEnvId } : undefined,
+  );
   return jobs.find((job) => job.state === "queued" || job.state === "running") ?? null;
 }

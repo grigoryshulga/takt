@@ -440,6 +440,7 @@ export function startSapNotificationsWithAdapter(
         const job = rawJob as SapBackgroundJob;
         if (typeof job.id === "string" && job.id.length > 0) {
           useSapStore.getState().applyJobEvent({
+            environmentId,
             job,
             workspaceId: asString(event.payload.workspaceId) ?? job.workspaceId,
             prId: asString(event.payload.prId) ?? job.prId,
@@ -465,6 +466,7 @@ export function startSapNotificationsWithAdapter(
       ) {
         const record = progress as Record<string, unknown>;
         useSapStore.getState().applyMergeProgressEvent({
+          environmentId,
           jobId,
           prId,
           prNumber: asNumber(event.payload.prNumber),
@@ -504,6 +506,7 @@ export function startSapNotificationsWithAdapter(
       const reason = asString(event.payload.reason);
 
       useSapStore.getState().applyPrEvent({
+        environmentId,
         prId,
         ...(rawPr ? { pr: rawPr } : {}),
         ...(prNumber !== undefined ? { prNumber } : {}),
@@ -674,10 +677,10 @@ export function startSapNotificationsWithAdapter(
         hydratedPrEnvs.add(environmentId);
         const prs = extractSapPrList(prsRes);
         if (prs.length > 0) {
-          useSapStore.getState().hydratePrs(prs);
+          useSapStore.getState().hydratePrs(prs, { environmentId });
         }
         if (Array.isArray(jobsRes?.jobs) && jobsRes.jobs.length > 0) {
-          useSapStore.getState().hydrateJobs(jobsRes.jobs);
+          useSapStore.getState().hydrateJobs(jobsRes.jobs, { environmentId });
         }
       })
       .catch(() => {

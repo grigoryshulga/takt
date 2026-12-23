@@ -4,6 +4,7 @@ import { PostAtcBlockedNotice } from "../atc/index";
 import { isNewTransportSentinel, relativeTimeRu } from "../core/models";
 import type { SapBackgroundJob, SapPullRequest } from "../core/sapRpcTypes";
 import { selectActiveJobForPr, useSapStore } from "../core/sapStore";
+import { useOptionalSapHost } from "../host/SapHostContext";
 import { cn } from "../core/ui/cn";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -20,6 +21,7 @@ import {
 
 export interface PrPendingCardProps {
   readonly pr: SapPullRequest;
+  readonly environmentId?: string | null | undefined;
   readonly activeJob?: SapBackgroundJob | null | undefined;
   readonly onOpenPr: (pr: SapPullRequest) => Promise<void> | void;
   readonly onOpenDiff: (pr: SapPullRequest) => Promise<void> | void;
@@ -76,6 +78,7 @@ function formatPrAge(pr: Pick<SapPullRequest, "updatedAt" | "createdAt">): strin
  */
 export function PrPendingCard({
   pr,
+  environmentId,
   activeJob: activeJobProp,
   onOpenPr,
   onOpenDiff,
@@ -83,7 +86,14 @@ export function PrPendingCard({
   onOpenBlockedPr,
   className,
 }: PrPendingCardProps) {
-  const storeActiveJob = useSapStore((state) => selectActiveJobForPr(state, pr.id));
+  const host = useOptionalSapHost();
+  const resolvedEnvironmentId = environmentId ?? host?.environment.environmentId ?? undefined;
+  const storeActiveJob = useSapStore((state) =>
+    selectActiveJobForPr(state, {
+      prId: pr.id,
+      ...(resolvedEnvironmentId ? { environmentId: resolvedEnvironmentId } : {}),
+    }),
+  );
   const activeJob = activeJobProp !== undefined ? activeJobProp : storeActiveJob;
 
   const openPrAction = useAsyncAction(async () => {

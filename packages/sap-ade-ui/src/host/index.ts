@@ -47,4 +47,5 @@ export type {
   SapHostTooltipProps,
   SapHostTurnInput,
   SapHostTurnResult,
+  SapPrNativeReference,
 } from "./types";

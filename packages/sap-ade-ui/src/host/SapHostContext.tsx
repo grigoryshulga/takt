@@ -30,6 +30,9 @@ export function extractSapHostActionDeps(host: SapHostAdapter): SapHostPrActionD
   return {
     readConnection: host.environment.readConnection,
     createClient: host.environment.createClient,
+    ...(host.environment.invalidateNative !== undefined
+      ? { invalidateNative: host.environment.invalidateNative }
+      : {}),
     sendTurn: host.agent.sendTurn,
     hasOperateScope: host.environment.hasOperateScope,
   };

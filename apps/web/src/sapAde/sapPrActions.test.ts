@@ -738,6 +738,18 @@ describe("sapPrActions", () => {
     ]);
     expect(alphaDetail?.id).toBe("pr-alpha-42");
     expect(betaDetail?.id).toBe("pr-beta-42");
+    expect(
+      selectSapPrByNumber(useSapStore.getState(), 42, {
+        environmentId: envAlpha,
+        repository: "sap-pr/dev-main",
+      })?.id,
+    ).toBe("pr-alpha-42");
+    expect(
+      selectSapPrByNumber(useSapStore.getState(), 42, {
+        environmentId: envBeta,
+        repository: "sap-pr/dev-main",
+      })?.id,
+    ).toBe("pr-beta-42");
     expect(alphaRequest).toHaveBeenCalledWith("sap.pr.get", expect.any(Object), expect.any(Object));
     expect(betaRequest).toHaveBeenCalledWith("sap.pr.get", expect.any(Object), expect.any(Object));
 

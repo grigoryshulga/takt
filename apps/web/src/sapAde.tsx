@@ -485,7 +485,7 @@ export function SapTabSurfaceIcon(props: {
       <SapLogoIcon className={logoClass} />
       {workspaceId === null ? null : (
         <Suspense fallback={null}>
-          <SapBadgeSlot workspaceId={workspaceId} />
+          <SapBadgeSlot environmentId={props.environmentId ?? null} workspaceId={workspaceId} />
         </Suspense>
       )}
     </span>

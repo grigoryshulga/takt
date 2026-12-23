@@ -62,6 +62,10 @@
       "types": "./src/pr/sapPrFormatting.ts",
       "import": "./src/pr/sapPrFormatting.ts"
     },
+    "./pr-data": {
+      "types": "./src/pr/sapPrDataIndex.ts",
+      "import": "./src/pr/sapPrDataIndex.ts"
+    },
     "./atc-model": {
       "types": "./src/atc/atcModel.ts",
       "import": "./src/atc/atcModel.ts"

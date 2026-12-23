@@ -78,7 +78,11 @@ export function usePendingSapPrs({
   const abortRef = useRef<AbortController | null>(null);
 
   const allOpenPrs = useSapStore(
-    useShallow((state) => selectOpenSapPrsForWorkspace(state, workspaceId, profileId)),
+    useShallow((state) =>
+      selectOpenSapPrsForWorkspace(state, workspaceId, profileId, {
+        environmentId: client.environmentId,
+      }),
+    ),
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifecycle and aborts in-flight sap.pr.list requests on unmount
@@ -104,7 +108,10 @@ export function usePendingSapPrs({
       );
       if (controller.signal.aborted || !mountedRef.current || seqRef.current !== seq) return;
       const prs = extractSapPrList(result);
-      useSapStore.getState().hydratePrs(prs, { workspaceId });
+      useSapStore.getState().hydratePrs(prs, {
+        environmentId: client.environmentId,
+        workspaceId,
+      });
       setError("");
       setLoaded(true);
     } catch (cause) {
@@ -140,18 +147,18 @@ export function usePendingSapPrs({
       if (event.workspaceId && event.workspaceId !== workspaceId) return;
       const store = useSapStore.getState();
       if (event.topic === "sap.pr.changed") {
-        store.applyPrEvent(event);
+        store.applyPrEvent({ ...event, environmentId: client.environmentId });
         if (!event.pr) {
           void load();
         }
         return;
       }
       if (event.topic === "sap.pr.mergeProgress") {
-        store.applyMergeProgressEvent(event);
+        store.applyMergeProgressEvent({ ...event, environmentId: client.environmentId });
         return;
       }
       if (event.topic === "sap.job.changed") {
-        store.applyJobEvent(event);
+        store.applyJobEvent({ ...event, environmentId: client.environmentId });
       }
     });
   }, [client, load, workspaceId]);

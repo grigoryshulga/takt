@@ -282,7 +282,7 @@ describe("sapPrSlots native UI seams", () => {
         remainingSteps: [{ id: "4" }, { id: "5" }],
       },
     });
-    useSapStore.getState().hydratePrs([sapPr]);
+    useSapStore.getState().hydratePrs([sapPr], { environmentId });
     harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
       AsyncResult.success(makeDetail()),
     );
@@ -324,12 +324,15 @@ describe("sapPrSlots native UI seams", () => {
 
     // Transition to merged state with transport link.
     await act(async () => {
-      useSapStore.getState().hydratePrs([
-        makeSapPr({
-          state: "merged",
-          resolvedTransport: "DEVK904812",
-        }),
-      ]);
+      useSapStore.getState().hydratePrs(
+        [
+          makeSapPr({
+            state: "merged",
+            resolvedTransport: "DEVK904812",
+          }),
+        ],
+        { environmentId },
+      );
     });
     const transportBtn = page.getByText("DEVK904812");
     await expect.element(transportBtn).toBeVisible();
@@ -369,13 +372,16 @@ describe("sapPrSlots native UI seams", () => {
 
   it("renders DEV badge, transport, and live progress pill in PullRequestRow for SAP PR and keeps GitLab MR untouched", async () => {
     resetHarness();
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        state: "merging",
-        resolvedTransport: "DEVK904812",
-      }),
-    ]);
-    useSapStore.getState().hydrateJobs([makeMergeJob()]);
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          state: "merging",
+          resolvedTransport: "DEVK904812",
+        }),
+      ],
+      { environmentId },
+    );
+    useSapStore.getState().hydrateJobs([makeMergeJob()], { environmentId });
 
     const sapEntry = makeRowEntry();
     const gitlabEntry = makeRowEntry({
@@ -428,32 +434,35 @@ describe("sapPrSlots native UI seams", () => {
         }),
     );
 
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        id: "pr-3",
-        number: 3,
-        title: "Активация отчёта инвентаризации",
-        state: "needs_attention",
-        stack: {
-          base: "DEV",
-          membership: {
-            prId: "pr-3",
-            rootPrId: "pr-2",
-            depth: 2,
-            totalInChain: 2,
-            parentPrNumber: 2,
-            blockedByParent: false,
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          id: "pr-3",
+          number: 3,
+          title: "Активация отчёта инвентаризации",
+          state: "needs_attention",
+          stack: {
+            base: "DEV",
+            membership: {
+              prId: "pr-3",
+              rootPrId: "pr-2",
+              depth: 2,
+              totalInChain: 2,
+              parentPrNumber: 2,
+              blockedByParent: false,
+            },
+            layers: [],
           },
-          layers: [],
-        },
-        reconcileReport: {
-          checkedAt: "2026-12-16T08:21:00.000Z",
-          conflictReason: "ошибка активации",
-          recordedSteps: [{ id: "1" }, { id: "2" }, { id: "3" }],
-          remainingSteps: [{ id: "4" }, { id: "5" }],
-        },
-      }),
-    ]);
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:21:00.000Z",
+            conflictReason: "ошибка активации",
+            recordedSteps: [{ id: "1" }, { id: "2" }, { id: "3" }],
+            remainingSteps: [{ id: "4" }, { id: "5" }],
+          },
+        }),
+      ],
+      { environmentId },
+    );
 
     const gitlabResult = renderSapThreadPrRow({
       environmentId,
@@ -527,21 +536,24 @@ describe("sapPrSlots native UI seams", () => {
 
   it("renders static Внимание (not button) and hides Долить for needs_attention with OPERATION_UNSUPPORTED (#76)", async () => {
     resetHarness();
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        id: "pr-4",
-        number: 4,
-        title: "Создание задачи в запросе",
-        state: "needs_attention",
-        reconcileReport: {
-          checkedAt: "2026-12-16T08:21:00.000Z",
-          conflictReason: "OPERATION_UNSUPPORTED",
-          summary: "Операция не поддерживается шлюзом; создайте задачу вручную.",
-          recordedSteps: [],
-          remainingSteps: [{ id: "1" }, { id: "2" }],
-        },
-      }),
-    ]);
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          id: "pr-4",
+          number: 4,
+          title: "Создание задачи в запросе",
+          state: "needs_attention",
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:21:00.000Z",
+            conflictReason: "OPERATION_UNSUPPORTED",
+            summary: "Операция не поддерживается шлюзом; создайте задачу вручную.",
+            recordedSteps: [],
+            remainingSteps: [{ id: "1" }, { id: "2" }],
+          },
+        }),
+      ],
+      { environmentId },
+    );
 
     await using screen = await render(
       <div>
@@ -595,7 +607,7 @@ describe("sapPrSlots native UI seams", () => {
         conflictReason: "transport_create_outcome_unknown",
       },
     });
-    useSapStore.getState().hydratePrs([sapPr]);
+    useSapStore.getState().hydratePrs([sapPr], { environmentId });
     harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
       AsyncResult.success(
         makeDetail({ number: 229, title: "Потерян ответ при создании транспорта" }),
@@ -654,15 +666,18 @@ describe("sapPrSlots native UI seams", () => {
       repository: "sap-pr/dev-main",
       number: 230,
     };
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        id: "pr-230",
-        number: 230,
-        title: "Заблокированный открытый PR",
-        state: "open",
-        recoveryBlock: { active: true, reason: "pending_publication" },
-      }),
-    ]);
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          id: "pr-230",
+          number: 230,
+          title: "Заблокированный открытый PR",
+          state: "open",
+          recoveryBlock: { active: true, reason: "pending_publication" },
+        }),
+      ],
+      { environmentId },
+    );
 
     await using screen = await render(
       <div style={{ width: 380 }}>
@@ -697,30 +712,33 @@ describe("sapPrSlots native UI seams", () => {
       repository: "sap-pr/dev-main",
       number: 231,
     };
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        id: "pr-231",
-        number: 231,
-        title: "Конфликт ETag при незавершённой публикации",
-        state: "needs_attention",
-        checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
-        mergeJob: {
-          jobId: "job-231",
-          state: "failed",
-          completedSteps: 1,
-          totalSteps: 3,
-          errorCode: "RECONCILE_START_FAILED",
-        },
-        reconcileReport: {
-          checkedAt: "2026-12-23T08:00:00.000Z",
-          outcome: "needs_attention",
-          recordedSteps: 1,
-          remainingSteps: 2,
-          unknownSteps: 0,
-          conflictReason: "reconcile_start_failed",
-        },
-      }),
-    ]);
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          id: "pr-231",
+          number: 231,
+          title: "Конфликт ETag при незавершённой публикации",
+          state: "needs_attention",
+          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
+          mergeJob: {
+            jobId: "job-231",
+            state: "failed",
+            completedSteps: 1,
+            totalSteps: 3,
+            errorCode: "RECONCILE_START_FAILED",
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-23T08:00:00.000Z",
+            outcome: "needs_attention",
+            recordedSteps: 1,
+            remainingSteps: 2,
+            unknownSteps: 0,
+            conflictReason: "reconcile_start_failed",
+          },
+        }),
+      ],
+      { environmentId },
+    );
     harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
       AsyncResult.success(
         makeDetail({ number: 231, title: "Конфликт ETag при незавершённой публикации" }),
@@ -832,11 +850,14 @@ describe("sapPrSlots native UI seams", () => {
       ),
     ).toBe(false);
 
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
-      }),
-    ]);
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
+        }),
+      ],
+      { environmentId },
+    );
     harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
       AsyncResult.success(makeDetail()),
     );
@@ -900,11 +921,14 @@ describe("sapPrSlots native UI seams", () => {
 
     // Resolve RPC and simulate updated PR check -> banner disappears.
     await act(async () => {
-      useSapStore.getState().hydratePrs([
-        makeSapPr({
-          checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
-        }),
-      ]);
+      useSapStore.getState().hydratePrs(
+        [
+          makeSapPr({
+            checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "success" }],
+          }),
+        ],
+        { environmentId },
+      );
       resolveSync();
     });
     expect(document.querySelector('[data-slot="sap-pr-stale-banner"]')).toBeNull();
@@ -977,18 +1001,21 @@ describe("sapPrSlots native UI seams", () => {
       ),
     ).toBe("sync-conflict");
 
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        reasons: { blockedReason: "foreign_lock", stale: true },
-        lastMergeJob: {
-          jobId: "m-lock",
-          state: "failed",
-          completedSteps: 0,
-          totalSteps: 3,
-          errorCode: "LOCKED_BY_OTHER_TRANSPORT",
-        },
-      }),
-    ]);
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          reasons: { blockedReason: "foreign_lock", stale: true },
+          lastMergeJob: {
+            jobId: "m-lock",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: "LOCKED_BY_OTHER_TRANSPORT",
+          },
+        }),
+      ],
+      { environmentId },
+    );
     harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
       AsyncResult.success(makeDetail()),
     );
@@ -1178,11 +1205,14 @@ describe("sapPrSlots native UI seams", () => {
       number: 2,
     };
     const reviewKey = pullRequestReviewKey(reference);
-    useSapStore.getState().hydratePrs([
-      makeSapPr({
-        ownerThreadId: "thr-secret-166",
-      }),
-    ]);
+    useSapStore.getState().hydratePrs(
+      [
+        makeSapPr({
+          ownerThreadId: "thr-secret-166",
+        }),
+      ],
+      { environmentId },
+    );
     usePullRequestReviewStore.setState({
       summaries: { [reviewKey]: "Проверить sy-subrc" },
       drafts: {
@@ -1262,7 +1292,9 @@ describe("sapPrSlots native UI seams", () => {
 
       // Remove ownerThreadId -> passive hint updates accordingly
       await act(async () => {
-        useSapStore.getState().hydratePrs([makeSapPr({ ownerThreadId: undefined })]);
+        useSapStore
+          .getState()
+          .hydratePrs([makeSapPr({ ownerThreadId: undefined })], { environmentId });
       });
       await expect
         .element(page.getByText("Ревью сохранится в PR. Связанного треда агента нет."))
@@ -1270,7 +1302,9 @@ describe("sapPrSlots native UI seams", () => {
 
       // Restore ownerThreadId and test failure preserves draft & inline comments
       await act(async () => {
-        useSapStore.getState().hydratePrs([makeSapPr({ ownerThreadId: "thr-secret-166" })]);
+        useSapStore
+          .getState()
+          .hydratePrs([makeSapPr({ ownerThreadId: "thr-secret-166" })], { environmentId });
       });
       harness.submitReview.mockResolvedValueOnce(
         Exit.fail({ _tag: "PullRequestOperationError", message: "host refused" }),
@@ -1437,7 +1471,7 @@ describe("sapPrSlots native UI seams", () => {
         { kind: "activation", status: "failure", summary: "error" },
       ],
     });
-    useSapStore.getState().hydratePrs([checksPr]);
+    useSapStore.getState().hydratePrs([checksPr], { environmentId });
     harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
       AsyncResult.success(makeDetail({ state: "open" })),
     );

@@ -25,6 +25,7 @@ const getSettingsMock = vi.fn(() => ({
 }));
 
 let useSapBugReportStore: typeof import("@sap-ade/ui/bug-report-store").useSapBugReportStore;
+let sapPrStoreKey: typeof import("@sap-ade/ui/store").sapPrStoreKey;
 let useSapStore: typeof import("@sap-ade/ui/store").useSapStore;
 let useComposerDraftStore: typeof import("../composerDraftStore").useComposerDraftStore;
 let useRightPanelStore: typeof import("../rightPanelStore").useRightPanelStore;
@@ -61,7 +62,7 @@ beforeAll(async () => {
 
   [
     { useSapBugReportStore },
-    { useSapStore },
+    { sapPrStoreKey, useSapStore },
     { useComposerDraftStore },
     { useRightPanelStore },
     { notifySap },
@@ -87,7 +88,7 @@ beforeAll(async () => {
     import("./sapChatBridge"),
     import("./sapNotifications"),
   ]);
-}, 60_000);
+});
 
 afterAll(() => {
   vi.doUnmock("../components/ui/toast");
@@ -1205,7 +1206,9 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
         timestamp: 5,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#7"]?.state).toBe("merged");
+      expect(useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 7, envId)]?.state).toBe(
+        "merged",
+      );
 
       stop();
     } finally {
@@ -1531,7 +1534,9 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
         }),
       );
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#148"]?.headCommitOid).toBe("commit-1");
+      expect(
+        useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 148, envId)]?.headCommitOid,
+      ).toBe("commit-1");
 
       // Direct transition to a new commit failing the same required check still does not inject from browser
       ws.emit(
@@ -1544,7 +1549,9 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
         }),
       );
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#148"]?.headCommitOid).toBe("commit-2");
+      expect(
+        useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 148, envId)]?.headCommitOid,
+      ).toBe("commit-2");
 
       // Multi-check failure on commit-3 followed by subset flicker on one check notifies only once per check
       ws.emit({
@@ -1677,7 +1684,9 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
         timestamp: 17,
       });
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(useSapStore.getState().sapPrByKey["sap-pr/dev#148"]?.headCommitOid).toBe("commit-3");
+      expect(
+        useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 148, envId)]?.headCommitOid,
+      ).toBe("commit-3");
 
       stop();
     } finally {
@@ -1839,7 +1848,9 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
           timestamp: 1000,
         });
         for (let i = 0; i < 6; i += 1) await Promise.resolve();
-        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#1"]?.state).toBe("closed");
+        expect(
+          useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 1, envId)]?.state,
+        ).toBe("closed");
 
         // Stop Tab 1 and start an independent Tab 2 (fresh in-memory state + empty store) sharing localStorage
         stopAndClear();
@@ -1873,7 +1884,9 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
           timestamp: 1030,
         });
         for (let i = 0; i < 6; i += 1) await Promise.resolve();
-        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#1"]?.state).toBe("closed");
+        expect(
+          useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 1, envId)]?.state,
+        ).toBe("closed");
 
         // 2. Pair of checks_failed without commitOid and with different check name casing across independent tabs -> 1 message
         tab2.ws.emit({
@@ -1911,15 +1924,16 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
           timestamp: 2000,
         });
         for (let i = 0; i < 6; i += 1) await Promise.resolve();
-        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#4"]?.checks?.[0]?.status).toBe(
-          "failure",
-        );
+        expect(
+          useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 4, envId)]?.checks?.[0]
+            ?.status,
+        ).toBe("failure");
 
         // Start a brand-new Tab 3 with empty notifiedFailedPrChecks and open PR store state
         stopAndClear();
         useSapStore.setState({
           sapPrByKey: {
-            "sap-pr/dev#4": {
+            [sapPrStoreKey("sap-pr/dev", 4, envId)]: {
               id: "pr-dedup-155",
               number: 4,
               repository: "sap-pr/dev",
@@ -1972,9 +1986,10 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
           timestamp: 2030,
         });
         for (let i = 0; i < 6; i += 1) await Promise.resolve();
-        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#4"]?.checks?.[0]?.name).toBe(
-          "синтаксис и архитектура",
-        );
+        expect(
+          useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 4, envId)]?.checks?.[0]
+            ?.name,
+        ).toBe("синтаксис и архитектура");
 
         // 3. New commitOid on the same PR failing checks again still does not inject from browser
         tab3.ws.emit({
@@ -2014,9 +2029,9 @@ describe("startSapNotificationsWithAdapter (UI-only notifications; server owns a
           timestamp: 3000,
         });
         for (let i = 0; i < 6; i += 1) await Promise.resolve();
-        expect(useSapStore.getState().sapPrByKey["sap-pr/dev#4"]?.headCommitOid).toBe(
-          "commit-new-155",
-        );
+        expect(
+          useSapStore.getState().sapPrByKey[sapPrStoreKey("sap-pr/dev", 4, envId)]?.headCommitOid,
+        ).toBe("commit-new-155");
       } finally {
         stopAndClear();
         useSapStore.setState({ sapPrByKey: {} });

@@ -381,6 +381,162 @@ describe("sapStore views and badges", () => {
     expect(selectSapPrByNumber(store.getState(), 99, { workspaceId: "ws-b" })?.id).toBe("pr-99");
   });
 
+  it("isolates pending PR counts and reconciliation across environments and unscoped entries", () => {
+    const makePr = (overrides: Record<string, unknown>) => ({
+      id: "pr-1",
+      number: 1,
+      workspaceId: "ws-shared",
+      profileId: "dev-a",
+      baseEnv: "DEV" as const,
+      title: "SAP PR",
+      state: "open" as const,
+      commits: [],
+      createdAt: "2026-12-10T10:00:00.000Z",
+      updatedAt: "2026-12-10T10:05:00.000Z",
+      ...overrides,
+    });
+    const store = createSapStore();
+    store.getState().hydratePrs(
+      [
+        makePr({
+          id: "pr-unscoped",
+          number: 7,
+          workspaceId: "ws-shared",
+          profileId: "dev-a",
+          state: "open",
+        }),
+      ],
+      { workspaceId: "ws-shared" },
+    );
+    store.getState().hydratePrs(
+      [
+        makePr({
+          id: "pr-env-a",
+          number: 7,
+          workspaceId: "ws-shared",
+          profileId: "dev-a",
+          state: "open",
+        }),
+      ],
+      { environmentId: "env-a", workspaceId: "ws-shared" },
+    );
+    store.getState().hydratePrs(
+      [
+        makePr({
+          id: "pr-env-b",
+          number: 7,
+          workspaceId: "ws-shared",
+          profileId: "dev-a",
+          state: "open",
+        }),
+      ],
+      { environmentId: "env-b", workspaceId: "ws-shared" },
+    );
+
+    expect(
+      selectOpenSapPrsForWorkspace(store.getState(), "ws-shared", "dev-a", {
+        environmentId: "env-a",
+      }).map((item) => item.id),
+    ).toEqual(["pr-env-a"]);
+    expect(
+      selectPendingApprovalCount(store.getState(), "ws-shared", { environmentId: "env-a" }),
+    ).toBe(1);
+    expect(
+      selectPendingApprovalCount(store.getState(), "ws-shared", { environmentId: "env-b" }),
+    ).toBe(1);
+
+    // Scoped empty reconciliation clears only env-a without deleting env-b or unscoped entries.
+    store.getState().hydratePrs([], { environmentId: "env-a", workspaceId: "ws-shared" });
+    expect(
+      selectPendingApprovalCount(store.getState(), "ws-shared", { environmentId: "env-a" }),
+    ).toBe(0);
+    expect(
+      selectOpenSapPrsForWorkspace(store.getState(), "ws-shared", "dev-a", {
+        environmentId: "env-b",
+      }).map((item) => item.id),
+    ).toEqual(["pr-env-b"]);
+    expect(selectSapPrByNumber(store.getState(), 7, { workspaceId: "ws-shared" })?.id).toBe(
+      "pr-unscoped",
+    );
+  });
+
+  it("preserves transport-creation and recovery safety fields when applyJobEvent updates the same job", () => {
+    const store = createSapStore();
+    store.getState().hydratePrs(
+      [
+        {
+          id: "pr-safe-1",
+          number: 88,
+          workspaceId: "ws-safe",
+          profileId: "dev-a",
+          baseEnv: "DEV",
+          title: "Safety PR",
+          state: "needs_attention",
+          pendingTransportCreate: true,
+          transportCreateAttemptedAt: "2026-12-23T03:00:00.000Z",
+          recoveryBlock: {
+            active: true,
+            reason: "transport_unresolved",
+            errorCode: "reconcile_required",
+          },
+          pendingPublication: true,
+          reconcileReport: {
+            checkedAt: "2026-12-23T03:05:00.000Z",
+            outcome: "needs_attention",
+            recordedSteps: 2,
+            remainingSteps: 1,
+            unknownSteps: 1,
+          },
+          mergeJob: {
+            jobId: "job-safe-1",
+            state: "running",
+            completedSteps: 1,
+            totalSteps: 4,
+            pendingTransportCreate: true,
+            transportCreateAttemptedAt: "2026-12-23T03:00:00.000Z",
+          },
+          commits: [],
+          createdAt: "2026-12-23T02:55:00.000Z",
+          updatedAt: "2026-12-23T03:05:00.000Z",
+        },
+      ],
+      { environmentId: "env-safe" },
+    );
+
+    store.getState().applyJobEvent({
+      environmentId: "env-safe",
+      prId: "pr-safe-1",
+      prNumber: 88,
+      workspaceId: "ws-safe",
+      job: {
+        id: "job-safe-1",
+        kind: "pr_merge",
+        workspaceId: "ws-safe",
+        profileId: "dev-a",
+        prId: "pr-safe-1",
+        prNumber: 88,
+        commitOid: "abc1234",
+        state: "failed",
+        phase: "activating",
+        label: "Failed",
+        completedSteps: 2,
+        totalSteps: 4,
+        pct: 50,
+        startedAt: "2026-12-23T02:59:00.000Z",
+        updatedAt: "2026-12-23T03:06:00.000Z",
+      },
+    });
+
+    const updated = selectSapPrByNumber(store.getState(), 88, { environmentId: "env-safe" });
+    expect(updated?.pendingTransportCreate).toBe(true);
+    expect(updated?.transportCreateAttemptedAt).toBe("2026-12-23T03:00:00.000Z");
+    expect(updated?.recoveryBlock?.active).toBe(true);
+    expect(updated?.pendingPublication).toBe(true);
+    expect(updated?.reconcileReport?.unknownSteps).toBe(1);
+    expect(updated?.mergeJob?.pendingTransportCreate).toBe(true);
+    expect(updated?.mergeJob?.transportCreateAttemptedAt).toBe("2026-12-23T03:00:00.000Z");
+  });
+
   it("clears route-scoped state when the bound profile route changes", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");

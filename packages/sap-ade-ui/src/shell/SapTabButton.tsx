@@ -35,7 +35,9 @@ export function SapTabButton({
   onClick,
 }: SapTabButtonProps) {
   const client = useSapClient(connection);
-  const storePending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
+  const storePending = useSapStore((state) =>
+    selectPendingApprovalCount(state, workspaceId, { environmentId: client.environmentId }),
+  );
   const pending = pendingCount ?? storePending;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP context and open SAP PRs for the tab badge from the RPC service
@@ -59,7 +61,10 @@ export function SapTabButton({
         );
         if (!isCurrent()) return;
         if (hasSapPrListPayload(result)) {
-          useSapStore.getState().hydratePrs(extractSapPrList(result), { workspaceId });
+          useSapStore.getState().hydratePrs(extractSapPrList(result), {
+            environmentId: client.environmentId,
+            workspaceId,
+          });
         }
       })
       .catch(() => {
@@ -78,7 +83,7 @@ export function SapTabButton({
         return;
       }
       if (event.topic === "sap.pr.changed") {
-        store.applyPrEvent(event);
+        store.applyPrEvent({ ...event, environmentId: client.environmentId });
         if (!event.pr) {
           void store
             .runGuarded(workspaceId, "prs", async ({ signal, isCurrent }) => {
@@ -89,7 +94,10 @@ export function SapTabButton({
               );
               if (!isCurrent()) return;
               if (hasSapPrListPayload(result)) {
-                useSapStore.getState().hydratePrs(extractSapPrList(result), { workspaceId });
+                useSapStore.getState().hydratePrs(extractSapPrList(result), {
+                  environmentId: client.environmentId,
+                  workspaceId,
+                });
               }
             })
             .catch(() => {});
@@ -97,11 +105,11 @@ export function SapTabButton({
         return;
       }
       if (event.topic === "sap.pr.mergeProgress") {
-        store.applyMergeProgressEvent(event);
+        store.applyMergeProgressEvent({ ...event, environmentId: client.environmentId });
         return;
       }
       if (event.topic === "sap.job.changed") {
-        store.applyJobEvent(event);
+        store.applyJobEvent({ ...event, environmentId: client.environmentId });
         return;
       }
       if (
@@ -136,7 +144,13 @@ export function SapTabButton({
       >
         <SapLogoIcon className="size-3.5 shrink-0" />
         <span>SAP</span>
-        {pending > 0 ? <SapBadgeIndicator count={pending} workspaceId={workspaceId} /> : null}
+        {pending > 0 ? (
+          <SapBadgeIndicator
+            count={pending}
+            environmentId={client.environmentId}
+            workspaceId={workspaceId}
+          />
+        ) : null}
       </button>
     </SapTooltip>
   );

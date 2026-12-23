@@ -250,7 +250,10 @@ export function SapRightPanel({
         );
         if (!isCurrent()) return;
         if (hasSapPrListPayload(result)) {
-          useSapStore.getState().hydratePrs(extractSapPrList(result), { workspaceId });
+          useSapStore.getState().hydratePrs(extractSapPrList(result), {
+            environmentId: client.environmentId,
+            workspaceId,
+          });
         }
       })
       .catch(() => {
@@ -406,16 +409,16 @@ export function SapRightPanel({
           store.applyStatusPatch(workspaceId, event);
           break;
         case "sap.pr.changed":
-          store.applyPrEvent(event);
+          store.applyPrEvent({ ...event, environmentId: client.environmentId });
           if (!event.pr) {
             refreshPendingPrs();
           }
           break;
         case "sap.pr.mergeProgress":
-          store.applyMergeProgressEvent(event);
+          store.applyMergeProgressEvent({ ...event, environmentId: client.environmentId });
           break;
         case "sap.job.changed":
-          store.applyJobEvent(event);
+          store.applyJobEvent({ ...event, environmentId: client.environmentId });
           break;
         case "sap.binding.changed":
         case "sap.operations.changed":

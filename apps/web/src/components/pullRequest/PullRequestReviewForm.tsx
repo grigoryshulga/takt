@@ -159,6 +159,7 @@ export function PullRequestReviewForm({
     clearSummary(reviewKey, submittedBody);
     if (
       !sapPr.showReviewSubmittedToast({
+        environmentId,
         provider,
         reference,
         verdict: verdict.value,
@@ -214,6 +215,7 @@ export function PullRequestReviewForm({
         </p>
       ) : (
         <sapPr.ReviewHint
+          environmentId={environmentId}
           provider={provider}
           reference={reference}
           verdict={selectedVerdict?.value}
