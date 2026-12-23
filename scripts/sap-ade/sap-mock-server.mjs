@@ -32,17 +32,25 @@ export function matchesObjectMask(name, rawMask) {
   return new RegExp(`^${escaped}$`, "i").test(name);
 }
 
-export function extractAbapMethodLines(lines, methodName) {
+function findAbapMethodRange(lines, methodName) {
   const escaped = String(methodName ?? "")
     .trim()
     .replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-  if (!escaped) return [];
+  if (!escaped) return null;
   const startPattern = new RegExp(`^\\s*METHOD\\s+${escaped}\\s*\\.\\s*$`, "i");
   const endPattern = /^\s*ENDMETHOD\s*\.\s*$/i;
   const startIndex = lines.findIndex((line) => startPattern.test(line));
-  if (startIndex < 0) return [];
+  if (startIndex < 0) return null;
   const endOffset = lines.slice(startIndex).findIndex((line) => endPattern.test(line));
-  return endOffset >= 0 ? lines.slice(startIndex, startIndex + endOffset + 1) : [lines[startIndex]];
+  return {
+    startIndex,
+    endIndex: endOffset >= 0 ? startIndex + endOffset : startIndex,
+  };
+}
+
+export function extractAbapMethodLines(lines, methodName) {
+  const range = findAbapMethodRange(lines, methodName);
+  return range ? lines.slice(range.startIndex, range.endIndex + 1) : [];
 }
 
 export function normalizeSapObjectType(rawType) {
@@ -1030,11 +1038,102 @@ export async function startRuSapMockServer(options = {}) {
         });
       }
 
-      // Class method source read
+      const executeSourceWrite = ({
+        found,
+        parsedValue,
+        currentEtag,
+        nextEtag,
+        nextObjectLines,
+        responseMeta,
+        etagLabel,
+        req,
+        res,
+        matchedFault,
+        send,
+      }) => {
+        const ifMatch = String(req.headers["if-match"] ?? "").trim();
+        if (ifMatch && ifMatch !== "*" && ifMatch !== "new" && ifMatch !== currentEtag) {
+          return send(412, {
+            code: "SAP_ETAG_CONFLICT",
+            detail: `${baseSap.writeScenarios.etagConflictMessage} (${etagLabel}: expected ${ifMatch}, got ${currentEtag})`,
+            etag: currentEtag,
+          });
+        }
+        const requestedTransport =
+          typeof parsedValue.transport === "string" && parsedValue.transport.trim().length > 0
+            ? parsedValue.transport.trim().toUpperCase()
+            : String(req.headers["x-sap-transport"] ?? "")
+                .trim()
+                .toUpperCase();
+
+        const finishWrite = () => {
+          if (matchedFault?.mode === "partial_write") {
+            found.lines = nextObjectLines;
+            if (requestedTransport) addObjectToTransport(requestedTransport, found);
+            return send(200, {
+              ...responseMeta,
+              status: "WRITTEN_INACTIVE",
+              etag: nextEtag,
+              activation: {
+                name: found.name,
+                status: "ACTIVATION_FAILED",
+                errors: [
+                  {
+                    message:
+                      matchedFault.message ?? baseSap.writeScenarios.partialWriteActivationError,
+                  },
+                ],
+              },
+            });
+          }
+          const activationFault = takeMatchingActivationFault(found.name);
+          if (activationFault) {
+            return send(200, {
+              ...responseMeta,
+              status: "WRITTEN_ACTIVE",
+              etag: nextEtag,
+              activation: {
+                name: found.name,
+                status: "ACTIVATION_FAILED",
+                errors: [{ message: activationFault.message }],
+              },
+            });
+          }
+          found.lines = nextObjectLines;
+          if (requestedTransport) {
+            addObjectToTransport(requestedTransport, found);
+          }
+          return send(200, {
+            ...responseMeta,
+            status: "WRITTEN_ACTIVE",
+            etag: nextEtag,
+            activation: {
+              name: found.name,
+              status: "ACTIVATED",
+              errors: [],
+            },
+          });
+        };
+
+        const barrier = barrierQueue.takeMatching(found.name);
+        if (barrier) {
+          barrier.onEntered();
+          barrier.armTimeout();
+          res.once("close", barrier.release);
+          void barrier.gate.then(() => {
+            if (barrierQueue.isClosed() || res.writableEnded || res.destroyed) return;
+            finishWrite();
+          });
+          return;
+        }
+        return finishWrite();
+      };
+
+      // Class method source read & write
       const methodSourceMatch = /^\/api\/ide\/source\/([^/]+)\/([^/]+)\/method\/([^/]+)$/.exec(
         url.pathname,
       );
-      if (method === "GET" && methodSourceMatch) {
+      if (methodSourceMatch) {
         const reqType = decodeURIComponent(methodSourceMatch[1] ?? "").toUpperCase();
         const reqName = decodeURIComponent(methodSourceMatch[2] ?? "").toUpperCase();
         const reqMethod = decodeURIComponent(methodSourceMatch[3] ?? "").toUpperCase();
@@ -1047,14 +1146,63 @@ export async function startRuSapMockServer(options = {}) {
             detail: `Source ${reqType} ${reqName} method ${reqMethod} not found`,
           });
         }
-        const methodLines = extractAbapMethodLines(found.lines, reqMethod);
-        return send(200, {
-          type: "METHOD",
-          name: `${found.name}.${reqMethod}`,
-          method: reqMethod,
-          lines: [...methodLines],
-          etag: computeSourceEtag(methodLines),
-        });
+        if (method === "GET") {
+          const methodLines = extractAbapMethodLines(found.lines, reqMethod);
+          return send(200, {
+            type: "METHOD",
+            name: `${found.name}.${reqMethod}`,
+            method: reqMethod,
+            lines: [...methodLines],
+            etag: computeSourceEtag(methodLines),
+          });
+        }
+        if (method === "PUT") {
+          const lockState = getLock(found.type, found.name);
+          if (lockState.locked && !lockState.own) {
+            return send(423, lockState);
+          }
+          const parsed = parseJsonBody(bodyText);
+          if (!parsed.ok) return send(400, { detail: "Invalid JSON body" });
+          const nextMethodLines = Array.isArray(parsed.value.lines)
+            ? parsed.value.lines.map((line) => String(line))
+            : typeof parsed.value.source === "string"
+              ? parsed.value.source.replace(/\r?\n$/, "").split(/\r?\n/)
+              : null;
+          if (!nextMethodLines) {
+            return send(400, {
+              detail: "Expected lines array or source string in PUT /api/ide/source method body",
+            });
+          }
+          const range = findAbapMethodRange(found.lines, reqMethod);
+          if (!range) {
+            return send(404, {
+              detail: `Method ${reqMethod} not found in ${found.name}`,
+            });
+          }
+          const currentMethodLines = found.lines.slice(range.startIndex, range.endIndex + 1);
+          const nextObjectLines = [
+            ...found.lines.slice(0, range.startIndex),
+            ...nextMethodLines,
+            ...found.lines.slice(range.endIndex + 1),
+          ];
+          return executeSourceWrite({
+            found,
+            parsedValue: parsed.value,
+            currentEtag: computeSourceEtag(currentMethodLines),
+            nextEtag: computeSourceEtag(nextMethodLines),
+            nextObjectLines,
+            responseMeta: {
+              type: "METHOD",
+              name: `${found.name}.${reqMethod}`,
+              method: reqMethod,
+            },
+            etagLabel: `${found.name}.${reqMethod}`,
+            req,
+            res,
+            matchedFault,
+            send,
+          });
+        }
       }
 
       // Object history source & list
@@ -1151,88 +1299,23 @@ export async function startRuSapMockServer(options = {}) {
           if (!Array.isArray(parsed.value.lines)) {
             return send(400, { detail: "Expected lines array in PUT /api/ide/source body" });
           }
-          const currentEtag = computeSourceEtag(found.lines);
-          const ifMatch = String(req.headers["if-match"] ?? "").trim();
-          if (ifMatch && ifMatch !== "*" && ifMatch !== "new" && ifMatch !== currentEtag) {
-            return send(412, {
-              code: "SAP_ETAG_CONFLICT",
-              detail: `${baseSap.writeScenarios.etagConflictMessage} (${found.name}: expected ${ifMatch}, got ${currentEtag})`,
-              etag: currentEtag,
-            });
-          }
           const nextLines = parsed.value.lines.map((line) => String(line));
-          const nextEtag = computeSourceEtag(nextLines);
-          const requestedTransport =
-            typeof parsed.value.transport === "string" && parsed.value.transport.trim().length > 0
-              ? parsed.value.transport.trim().toUpperCase()
-              : String(req.headers["x-sap-transport"] ?? "")
-                  .trim()
-                  .toUpperCase();
-
-          const finishWrite = () => {
-            if (matchedFault?.mode === "partial_write") {
-              found.lines = nextLines;
-              if (requestedTransport) addObjectToTransport(requestedTransport, found);
-              return send(200, {
-                type: found.apiType,
-                name: found.name,
-                status: "WRITTEN_INACTIVE",
-                etag: nextEtag,
-                activation: {
-                  name: found.name,
-                  status: "ACTIVATION_FAILED",
-                  errors: [
-                    {
-                      message:
-                        matchedFault.message ?? baseSap.writeScenarios.partialWriteActivationError,
-                    },
-                  ],
-                },
-              });
-            }
-            const activationFault = takeMatchingActivationFault(found.name);
-            if (activationFault) {
-              return send(200, {
-                type: found.apiType,
-                name: found.name,
-                status: "WRITTEN_ACTIVE",
-                etag: nextEtag,
-                activation: {
-                  name: found.name,
-                  status: "ACTIVATION_FAILED",
-                  errors: [{ message: activationFault.message }],
-                },
-              });
-            }
-            found.lines = nextLines;
-            if (requestedTransport) {
-              addObjectToTransport(requestedTransport, found);
-            }
-            return send(200, {
+          return executeSourceWrite({
+            found,
+            parsedValue: parsed.value,
+            currentEtag: computeSourceEtag(found.lines),
+            nextEtag: computeSourceEtag(nextLines),
+            nextObjectLines: nextLines,
+            responseMeta: {
               type: found.apiType,
               name: found.name,
-              status: "WRITTEN_ACTIVE",
-              etag: nextEtag,
-              activation: {
-                name: found.name,
-                status: "ACTIVATED",
-                errors: [],
-              },
-            });
-          };
-
-          const barrier = barrierQueue.takeMatching(found.name);
-          if (barrier) {
-            barrier.onEntered();
-            barrier.armTimeout();
-            res.once("close", barrier.release);
-            void barrier.gate.then(() => {
-              if (barrierQueue.isClosed() || res.writableEnded || res.destroyed) return;
-              finishWrite();
-            });
-            return;
-          }
-          return finishWrite();
+            },
+            etagLabel: found.name,
+            req,
+            res,
+            matchedFault,
+            send,
+          });
         }
       }
 

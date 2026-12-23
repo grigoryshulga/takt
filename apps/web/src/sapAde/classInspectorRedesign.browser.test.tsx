@@ -374,4 +374,87 @@ describe("Unified Class View (#116)", () => {
       expect(pane.innerHTML).not.toMatch(/border-l-[234]/);
     }
   });
+
+  it("defers ClassOverviewPane ResizeObserver inline-hierarchy updates to requestAnimationFrame and cancels on unmount", async () => {
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+    const observedCallbacks: ResizeObserverCallback[] = [];
+    const queuedRafs = new Map<number, FrameRequestCallback>();
+    const cancelledRafIds: number[] = [];
+    let nextRafId = 1;
+
+    class CapturingResizeObserver implements ResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observedCallbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+
+    globalThis.ResizeObserver = CapturingResizeObserver;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      queuedRafs.set(id, cb);
+      return id;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      cancelledRafIds.push(id);
+      queuedRafs.delete(id);
+    }) as typeof cancelAnimationFrame;
+
+    try {
+      await using screen = await render(
+        <TooltipProvider>
+          <div
+            style={{ width: "1200px", height: "800px", display: "flex", flexDirection: "column" }}
+          >
+            <SapInspectorPane
+              client={stubClient()}
+              document={classDocument}
+              nav={stubNav()}
+              workspaceId="ws-raf-test"
+            />
+          </div>
+        </TooltipProvider>,
+      );
+
+      const pane = screen.container.querySelector<HTMLElement>('[data-slot="sap-inspector-pane"]')!;
+      await vi.waitFor(() => {
+        expect(observedCallbacks.length).toBeGreaterThan(0);
+        expect(pane.querySelector('[data-slot="object-tabs-row-trailing"]')).toBeTruthy();
+      });
+
+      const cb = observedCallbacks[observedCallbacks.length - 1]!;
+      cb([{ contentRect: { width: 640 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+
+      expect(queuedRafs.size).toBe(1);
+      expect(pane.querySelector('[data-slot="object-tabs-row-trailing"]')).toBeTruthy();
+
+      const pendingCbs = Array.from(queuedRafs.values());
+      queuedRafs.clear();
+      for (const frame of pendingCbs) {
+        frame(16);
+      }
+
+      await vi.waitFor(() => {
+        expect(pane.querySelector('[data-slot="object-tabs-row-trailing"]')).toBeNull();
+      });
+
+      cb(
+        [{ contentRect: { width: 1200 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+      expect(queuedRafs.size).toBe(1);
+      const [unmountRafId] = Array.from(queuedRafs.keys());
+      await screen.unmount();
+      expect(cancelledRafIds).toContain(unmountRafId);
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCancelRaf;
+    }
+  });
 });

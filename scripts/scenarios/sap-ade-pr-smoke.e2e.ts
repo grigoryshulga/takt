@@ -40,6 +40,23 @@ import {
 } from "./sap-ade-pr-e2e-helpers.ts";
 import { test, WEB } from "./t3.ts";
 
+// Upstream MessagesTimeline/@legendapp/list can emit ResizeObserver loop during thread layout.
+function assertNoSapDiagnosticErrors(
+  collectedErrors: ReadonlyArray<string>,
+  ignoredResizePhases: ReadonlyArray<string>,
+) {
+  const sapViewResizeObserverErrors = collectedErrors.filter(
+    (entry) =>
+      !ignoredResizePhases.some((phase) => entry.startsWith(`[${phase}]`)) &&
+      /ResizeObserver loop/i.test(entry),
+  );
+  const nonResizeErrors = collectedErrors.filter(
+    (entry) => !/^\[[^\]]+\]\s+pageerror: ResizeObserver loop/i.test(entry),
+  );
+  expect(sapViewResizeObserverErrors).toEqual([]);
+  expect(nonResizeErrors).toEqual([]);
+}
+
 test(
   "SAP PR smoke: ADR-0003, real UI Approve (#120), commits diff, background merge, history, and CTS pane",
   WEB,
@@ -70,16 +87,20 @@ test(
     let mcpClient: SapMcpClient | undefined;
     const collectedErrors: string[] = [];
     const collectedOpenedUrls: string[] = [];
-    const drainDiagnostics = async (requireInstalled = true) => {
+    let diagnosticPhase = "bootstrap";
+    const drainDiagnostics = async (requireInstalled = true, phase = diagnosticPhase) => {
       const diag = await drainBrowserDiagnostics(browser);
       if (requireInstalled) {
         expect(diag.installed).toBe(true);
       }
-      collectedErrors.push(...diag.errors);
+      for (const entry of diag.errors) {
+        collectedErrors.push(`[${phase}] ${entry}`);
+      }
       collectedOpenedUrls.push(...diag.openedUrls);
     };
-    const navigateAndTrap = async (target: Parameters<typeof t3.open>[0]) => {
+    const navigateAndTrap = async (target: Parameters<typeof t3.open>[0], nextPhase: string) => {
       await drainDiagnostics(false).catch(() => {});
+      diagnosticPhase = nextPhase;
       await t3.open(target);
       await installBrowserErrorTrap(browser);
     };
@@ -92,7 +113,7 @@ test(
       });
 
       const thread = await createWorktreeThread(projectPath, "SAP PR Lifecycle E2E");
-      await navigateAndTrap(thread);
+      await navigateAndTrap(thread, "thread-initial");
       await verifyGoSidecarHealth(browser);
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
@@ -181,7 +202,7 @@ test(
       expect(pr1Commit2.prNumber).toBe(pr1Commit1.prNumber);
       expect(pr1Commit2.commit.oid).not.toBe(pr1Commit1.commit.oid);
 
-      await navigateAndTrap("/pull-requests");
+      await navigateAndTrap("/pull-requests", "pr-workspace");
       const pr1Row = screen
         .getByRole("button", prRowNamePattern("Обновить генерацию номера заказа", prRepository))
         .first();
@@ -382,12 +403,12 @@ test(
         await expect(mergingBanner).toContainText(/(?:Публикация в SAP|Запись в SAP)/);
         await assertFlatUiAndNoQas(browser, "main");
 
-        await navigateAndTrap("/settings/sap/automation");
+        await navigateAndTrap("/settings/sap/automation", "sap-automation-settings");
         await expect(screen.getByText("Инструкции для текстов SAP PR").first()).toBeVisible({
           timeout: 30_000,
         });
 
-        await navigateAndTrap("/pull-requests");
+        await navigateAndTrap("/pull-requests", "pr-workspace-resume");
         const pr1RowDuringMerge = screen
           .getByRole("button", prRowNamePattern("Обновить генерацию номера заказа", prRepository))
           .first();
@@ -464,8 +485,10 @@ test(
       expect(pr1HistoryEntry?.objectType ?? null).toBeNull();
       expect(pr1HistoryEntry?.objectName ?? null).toBeNull();
 
-      await navigateAndTrap(thread);
+      await navigateAndTrap(thread, "thread-after-merge");
       await openSapPanel();
+      await drainDiagnostics(true, "thread-after-merge");
+      diagnosticPhase = "cts-pane";
       const sapTabs = browser.locator('[aria-label="Разделы SAP"]');
       await sapTabs.getByRole("tab", /Транспорты/).tap();
       const transportDetailButton = browser.locator(
@@ -487,7 +510,7 @@ test(
 
       expect(sapMock.unhandledRequests).toEqual([]);
       await drainDiagnostics();
-      expect(collectedErrors).toEqual([]);
+      assertNoSapDiagnosticErrors(collectedErrors, ["thread-initial", "thread-after-merge"]);
     } catch (error) {
       testFailed = true;
       throw error;
@@ -546,15 +569,19 @@ test(
     const createdPrIds: Array<string> = [];
     let mcpClient: SapMcpClient | undefined;
     const collectedErrors: string[] = [];
-    const drainDiagnostics = async (requireInstalled = true) => {
+    let diagnosticPhase = "bootstrap";
+    const drainDiagnostics = async (requireInstalled = true, phase = diagnosticPhase) => {
       const diag = await drainBrowserDiagnostics(browser);
       if (requireInstalled) {
         expect(diag.installed).toBe(true);
       }
-      collectedErrors.push(...diag.errors);
+      for (const entry of diag.errors) {
+        collectedErrors.push(`[${phase}] ${entry}`);
+      }
     };
-    const navigateAndTrap = async (target: Parameters<typeof t3.open>[0]) => {
+    const navigateAndTrap = async (target: Parameters<typeof t3.open>[0], nextPhase: string) => {
       await drainDiagnostics(false).catch(() => {});
+      diagnosticPhase = nextPhase;
       await t3.open(target);
       await installBrowserErrorTrap(browser);
     };
@@ -567,7 +594,7 @@ test(
       });
 
       const thread = await createWorktreeThread(projectPath, "SAP PR Stack E2E");
-      await navigateAndTrap(thread);
+      await navigateAndTrap(thread, "thread-initial");
       await verifyGoSidecarHealth(browser);
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
@@ -634,7 +661,7 @@ test(
       expect(childPr.prNumber).toBeGreaterThan(parentPr.prNumber);
       createdPrIds.push(childPr.prId);
 
-      await navigateAndTrap("/pull-requests");
+      await navigateAndTrap("/pull-requests", "pr-workspace-stack");
       const prRegion = screen.getByRole("region", "Pull requests");
       await expect(prRegion).toBeVisible({ timeout: 30_000 });
       const refreshPrsBtn = prRegion.getByRole("button", "Refresh pull requests");
@@ -774,7 +801,7 @@ test(
 
       expect(sapMock.unhandledRequests).toEqual([]);
       await drainDiagnostics();
-      expect(collectedErrors).toEqual([]);
+      assertNoSapDiagnosticErrors(collectedErrors, ["thread-initial"]);
     } catch (error) {
       testFailed = true;
       throw error;

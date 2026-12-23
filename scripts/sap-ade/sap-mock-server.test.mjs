@@ -951,3 +951,196 @@ NodeTest.describe("startRuSapMockServer negative and network fault injection", (
     },
   );
 });
+
+NodeTest.describe("startRuSapMockServer method-level source writes", () => {
+  const methodDataset = () => {
+    const baseSap = loadRuSapFixtures().sap;
+    return {
+      ...baseSap,
+      objects: [
+        ...baseSap.objects,
+        {
+          type: "CLAS",
+          apiType: "CLASS",
+          name: "ZCL_ORDER_SERVICE",
+          devclass: "ZPKG_DEMO",
+          description: "Сервис заказов",
+          lines: [
+            "CLASS zcl_order_service DEFINITION PUBLIC.",
+            "  PUBLIC SECTION.",
+            "    METHODS create_order RETURNING VALUE(rv_order_id) TYPE char10.",
+            "    METHODS get_order RETURNING VALUE(rv_order_id) TYPE char10.",
+            "ENDCLASS.",
+            "CLASS zcl_order_service IMPLEMENTATION.",
+            "  METHOD create_order.",
+            "    rv_order_id = 'ORD-0004'.",
+            "  ENDMETHOD.",
+            "  METHOD get_order.",
+            "    rv_order_id = 'ORD-0001'.",
+            "  ENDMETHOD.",
+            "ENDCLASS.",
+          ],
+        },
+      ],
+    };
+  };
+
+  NodeTest.it(
+    "updates a single class method via PUT /method/:method, validates ETag, handles partial_write, and updates barrier/transport",
+    async () => {
+      await withServer({ dataset: methodDataset }, async (server) => {
+        const before = await (
+          await fetch(
+            `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER`,
+          )
+        ).json();
+        const updatedMethodLines = [
+          "  METHOD create_order.",
+          "    rv_order_id = 'ORD-0102'.",
+          "  ENDMETHOD.",
+        ];
+
+        // Unknown object returns 404
+        const missingObj = await fetch(
+          `${server.baseUrl}/api/ide/source/CLASS/ZCL_MISSING/method/CREATE_ORDER`,
+          {
+            method: "PUT",
+            headers: jsonHeaders,
+            body: JSON.stringify({ lines: updatedMethodLines }),
+          },
+        );
+        NodeAssert.equal(missingObj.status, 404);
+
+        // Unknown method on existing class returns 404
+        const missingMethod = await fetch(
+          `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/NO_SUCH_METHOD`,
+          {
+            method: "PUT",
+            headers: jsonHeaders,
+            body: JSON.stringify({ lines: updatedMethodLines }),
+          },
+        );
+        NodeAssert.equal(missingMethod.status, 404);
+
+        // Invalid body without lines or source returns 400
+        const badBody = await fetch(
+          `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER`,
+          {
+            method: "PUT",
+            headers: jsonHeaders,
+            body: JSON.stringify({}),
+          },
+        );
+        NodeAssert.equal(badBody.status, 400);
+
+        // ETag mismatch returns 412
+        const conflict = await fetch(
+          `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER`,
+          {
+            method: "PUT",
+            headers: { ...jsonHeaders, "if-match": '"stale-etag"' },
+            body: JSON.stringify({ lines: updatedMethodLines }),
+          },
+        );
+        NodeAssert.equal(conflict.status, 412);
+
+        // Foreign SM12 lock returns 423
+        server.setLock({
+          type: "CLAS",
+          name: "ZCL_ORDER_SERVICE",
+          locked: true,
+          owner: "I.LASTOCHKIN",
+        });
+        const locked = await fetch(
+          `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER`,
+          {
+            method: "PUT",
+            headers: { ...jsonHeaders, "if-match": before.etag },
+            body: JSON.stringify({ lines: updatedMethodLines }),
+          },
+        );
+        NodeAssert.equal(locked.status, 423);
+        server.clearLocks();
+
+        // partial_write fault returns WRITTEN_INACTIVE + ACTIVATION_FAILED and persists method lines
+        const partialRes = await fetch(
+          `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER`,
+          {
+            method: "PUT",
+            headers: {
+              ...jsonHeaders,
+              "if-match": before.etag,
+              "x-mock-sap-fault": "partial_write",
+            },
+            body: JSON.stringify({ lines: updatedMethodLines }),
+          },
+        );
+        NodeAssert.equal(partialRes.status, 200);
+        const partialBody = await partialRes.json();
+        NodeAssert.equal(partialBody.status, "WRITTEN_INACTIVE");
+        NodeAssert.equal(partialBody.activation.status, "ACTIVATION_FAILED");
+        NodeAssert.notEqual(partialBody.etag, before.etag);
+
+        // Write barrier pauses and releases method write; accepts `source` string and attaches transport
+        const barrier = server.pauseNextWrite({ objectName: "ZCL_ORDER_SERVICE" });
+        const sourceText = [
+          "  METHOD create_order.",
+          "    rv_order_id = 'ORD-0201'.",
+          "  ENDMETHOD.",
+        ].join("\n");
+        const writePromise = fetch(
+          `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER`,
+          {
+            method: "PUT",
+            headers: { ...jsonHeaders, "if-match": partialBody.etag },
+            body: JSON.stringify({ source: `${sourceText}\n`, transport: "DEVK900102" }),
+          },
+        );
+        await barrier.entered;
+        barrier.release();
+        const writeRes = await writePromise;
+        NodeAssert.equal(writeRes.status, 200);
+        const writeBody = await writeRes.json();
+        NodeAssert.equal(writeBody.type, "METHOD");
+        NodeAssert.equal(writeBody.name, "ZCL_ORDER_SERVICE.CREATE_ORDER");
+        NodeAssert.equal(writeBody.method, "CREATE_ORDER");
+        NodeAssert.equal(writeBody.status, "WRITTEN_ACTIVE");
+        NodeAssert.equal(writeBody.activation.status, "ACTIVATED");
+        NodeAssert.notEqual(writeBody.etag, partialBody.etag);
+
+        const afterMethod = await (
+          await fetch(
+            `${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER`,
+          )
+        ).json();
+        NodeAssert.equal(afterMethod.etag, writeBody.etag);
+        NodeAssert.deepEqual(afterMethod.lines, [
+          "  METHOD create_order.",
+          "    rv_order_id = 'ORD-0201'.",
+          "  ENDMETHOD.",
+        ]);
+
+        // Sibling method remains intact
+        const siblingMethod = await (
+          await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/GET_ORDER`)
+        ).json();
+        NodeAssert.ok(siblingMethod.lines.some((line) => line.includes("ORD-0001")));
+        NodeAssert.ok(
+          server
+            .getTransport("DEVK900102")
+            .objects.some((item) => item.name === "ZCL_ORDER_SERVICE"),
+        );
+
+        // Request log captured the PUT method calls
+        NodeAssert.ok(
+          server.requests.some(
+            (entry) =>
+              entry.method === "PUT" &&
+              entry.pathname === "/api/ide/source/CLASS/ZCL_ORDER_SERVICE/method/CREATE_ORDER" &&
+              entry.status === 200,
+          ),
+        );
+      });
+    },
+  );
+});

@@ -617,17 +617,40 @@ function ClassOverviewBody({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const resizeRafRef = useRef<number | null>(null);
   const methodSourceControllerRef = useRef<MethodSourceController | null>(null);
 
   const attachContainerRef = useCallback((node: HTMLDivElement | null) => {
+    if (resizeRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = null;
+    }
     resizeObserverRef.current?.disconnect();
     resizeObserverRef.current = null;
     containerRef.current = node;
     if (!node || typeof ResizeObserver === "undefined") return;
-    setInlineHierarchy(node.getBoundingClientRect().width >= 920);
+    const applyWidth = (width: number) => {
+      const next = width >= 920;
+      setInlineHierarchy((prev) => (prev === next ? prev : next));
+    };
+    const initialWidth = node.getBoundingClientRect().width;
+    if (initialWidth > 0) applyWidth(initialWidth);
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry) setInlineHierarchy(entry.contentRect.width >= 920);
+      if (!entry) return;
+      const width = entry.contentRect.width;
+      if (width <= 0) return;
+      if (resizeRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(resizeRafRef.current);
+      }
+      if (typeof requestAnimationFrame === "function") {
+        resizeRafRef.current = requestAnimationFrame(() => {
+          resizeRafRef.current = null;
+          applyWidth(width);
+        });
+      } else {
+        applyWidth(width);
+      }
     });
     observer.observe(node);
     resizeObserverRef.current = observer;
