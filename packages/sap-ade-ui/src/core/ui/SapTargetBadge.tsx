@@ -19,7 +19,7 @@ const envAttrByTone: Readonly<Record<TargetTone, "dev" | "test" | "prd" | undefi
 const envBadgeClasses: Readonly<Record<TargetTone, string>> = {
   danger:
     "bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)] border-[var(--sap-env-prd)]/70",
-  neutral: "border-input bg-popover text-foreground dark:bg-input/32",
+  neutral: "",
   success: "bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)] border-transparent",
   warning: "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)] border-transparent",
 };
@@ -71,7 +71,7 @@ export function SapTargetBadge({
           {showDot ? (
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
           ) : null}
-          <span className="leading-none">
+          <span className="sap-cap-trim leading-none">
             {fullRoute ? targetTitle(profile) : targetLabel(profile)}
           </span>
         </SapBadge>

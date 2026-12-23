@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { CheckIcon, Columns3Icon, KeyRoundIcon } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { TableField } from "../core/models";
+import { SapButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
 
 export interface ColumnVisibilityItem {
@@ -144,15 +145,18 @@ export function ColumnVisibilityPopover({
   return (
     <Popover.Root onOpenChange={onOpenChange} open={open}>
       <Popover.Trigger
-        aria-label={triggerAriaLabel ?? triggerLabel}
-        className={cn(
-          "relative inline-flex h-6 shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-md border px-2 font-medium text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          open
-            ? "border-[var(--sap-cta-batch)]/60 bg-[var(--sap-env-test-surface)]/70 text-foreground"
-            : "border-input bg-popover text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32 dark:hover:bg-input/64",
-        )}
-        data-slot="columns-popover-trigger"
-        type="button"
+        render={
+          <SapButton
+            aria-label={triggerAriaLabel ?? triggerLabel}
+            className={cn(
+              open &&
+                "border-[var(--sap-cta-batch)]/60 bg-[var(--sap-env-test-surface)]/70 text-foreground dark:bg-[var(--sap-env-test-surface)]/70",
+            )}
+            data-slot="columns-popover-trigger"
+            size="xs"
+            variant="outline"
+          />
+        }
       >
         <Columns3Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span>{triggerLabel}</span>

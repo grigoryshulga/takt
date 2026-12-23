@@ -377,7 +377,7 @@ export function startSapNotificationsWithAdapter(
                     secondaryActionProps: {
                       children: `${issueLabel} ↗`,
                       className:
-                        "border-emerald-600/30 bg-emerald-600/10 font-mono text-emerald-700 hover:bg-emerald-600/18 dark:border-emerald-400/30 dark:bg-emerald-400/12 dark:text-emerald-300 dark:hover:bg-emerald-400/20",
+                        "border-success/32 bg-success/8 font-mono text-success-foreground hover:bg-success/16 dark:bg-success/16 dark:hover:bg-success/24",
                       onClick: () => {
                         toastManager.close(toastId);
                         window.open(safeUrl, "_blank", "noopener,noreferrer");

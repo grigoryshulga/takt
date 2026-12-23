@@ -73,7 +73,8 @@ function MinimalEnvBadge({ env }: { readonly env: SapMcpAppEnv }) {
         className={cn("size-1.5 shrink-0 rounded-full", ENV_DOT_CLASSES[env])}
         data-slot="sap-mcp-app-env-dot"
       />
-      <span className="leading-none">{env}</span>
+      {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css */}
+      <span className="sap-cap-trim leading-none">{env}</span>
     </SapBadge>
   );
 }
@@ -932,7 +933,8 @@ export function SapTransportStatusBatchCard({
                               BATCH_STMS_DOT_CLASSES[stage.status],
                             )}
                           />
-                          <span className="leading-none">{stage.env}</span>
+                          {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css */}
+                          <span className="sap-cap-trim leading-none">{stage.env}</span>
                         </SapBadge>
                       ))}
                     </span>

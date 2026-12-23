@@ -130,7 +130,7 @@ function TransportChip({
   return (
     <button
       aria-label={`Открыть запрос ${transport}`}
-      className="inline-flex h-4.5 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-sm border border-input bg-popover px-1.5 font-mono font-medium text-3xs leading-none text-foreground tabular-nums transition-colors hover:bg-accent dark:bg-input/32"
+      className="inline-flex h-4.5 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-sm border border-border/70 bg-popover px-1.5 font-mono font-medium text-3xs leading-none text-foreground tabular-nums transition-colors hover:bg-accent"
       data-slot="sap-transport-chip"
       onClick={(event) => {
         event.stopPropagation();

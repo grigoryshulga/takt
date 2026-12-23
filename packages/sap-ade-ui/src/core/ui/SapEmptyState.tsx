@@ -12,7 +12,7 @@ export interface SapEmptyStateProps {
 }
 
 const emptyIconCardClass =
-  "relative flex size-9 shrink-0 items-center justify-center rounded-md border bg-card not-dark:bg-clip-padding text-foreground shadow-sm/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] [&_svg:not([class*='size-'])]:size-4.5";
+  "relative flex size-9 shrink-0 items-center justify-center rounded-md border border-border/60 bg-card text-foreground shadow-xs [&_svg:not([class*='size-'])]:size-4.5";
 
 export function SapEmptyState({
   icon: Icon,

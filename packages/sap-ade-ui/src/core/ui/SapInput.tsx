@@ -3,9 +3,6 @@ import { SearchIcon } from "lucide-react";
 import { useSapHost } from "../../host/SapHostContext";
 import { cn } from "./cn";
 
-const controlClasses =
-  "w-full min-w-0 border border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 outline-none transition-[box-shadow,border-color] placeholder:text-placeholder focus-visible:border-ring focus-visible:shadow-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/32 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32 dark:aria-invalid:ring-destructive/40";
-
 export interface SapInputProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
   "className" | "size"
@@ -84,27 +81,63 @@ export interface SapTextareaProps extends Omit<
   readonly className?: string | undefined;
   readonly invalid?: boolean | undefined;
   readonly mono?: boolean | undefined;
+  readonly "data-slot"?: string | undefined;
+  readonly "data-testid"?: string | undefined;
 }
 
 export function SapTextarea({
+  "aria-invalid": ariaInvalid,
   className,
+  "data-slot": dataSlot = "sap-textarea",
+  "data-testid": dataTestId,
+  defaultValue,
   invalid = false,
   mono = false,
   rows = 4,
+  value,
   ...props
 }: SapTextareaProps) {
+  const { controls } = useSapHost();
+  const resolvedInvalid =
+    invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== "false");
+  const resolvedValue =
+    typeof value === "string" || typeof value === "number"
+      ? String(value)
+      : Array.isArray(value)
+        ? value.join(",")
+        : undefined;
+  const resolvedDefaultValue =
+    typeof defaultValue === "string" || typeof defaultValue === "number"
+      ? String(defaultValue)
+      : Array.isArray(defaultValue)
+        ? defaultValue.join(",")
+        : undefined;
+  const resolvedSpellCheck =
+    props.spellCheck === undefined
+      ? undefined
+      : props.spellCheck === true || props.spellCheck === "true";
+  const resolvedClassName = cn(mono && "font-mono text-xs", className);
+
   return (
-    <textarea
-      aria-invalid={invalid || undefined}
-      className={cn(
-        controlClasses,
-        "min-h-16 rounded-lg px-2.5 py-1.5 text-sm leading-5",
-        mono && "font-mono text-xs",
-        className,
-      )}
-      data-slot="sap-textarea"
+    <controls.Textarea
+      aria-label={props["aria-label"]}
+      autoFocus={props.autoFocus}
+      {...(resolvedClassName ? { className: resolvedClassName } : {})}
+      data-slot={dataSlot}
+      {...(dataTestId === undefined ? {} : { "data-testid": dataTestId })}
+      {...(resolvedDefaultValue === undefined ? {} : { defaultValue: resolvedDefaultValue })}
+      disabled={props.disabled}
+      id={props.id}
+      invalid={resolvedInvalid}
+      name={props.name}
+      onBlur={props.onBlur}
+      onChange={props.onChange}
+      onKeyDown={props.onKeyDown}
+      placeholder={props.placeholder}
+      readOnly={props.readOnly}
       rows={rows}
-      {...props}
+      {...(resolvedSpellCheck === undefined ? {} : { spellCheck: resolvedSpellCheck })}
+      {...(resolvedValue === undefined ? {} : { value: resolvedValue })}
     />
   );
 }
