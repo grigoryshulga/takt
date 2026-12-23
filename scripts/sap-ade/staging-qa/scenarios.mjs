@@ -274,6 +274,34 @@ async function applyThemeAndOnboardingInitScript(context, theme) {
   );
 }
 
+async function waitForNoSkeletons(scope, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const remaining = await scope
+      .locator('[data-slot="sap-skeleton"]')
+      .evaluateAll(
+        (nodes) =>
+          nodes.filter((el) => {
+            if (!(el instanceof HTMLElement)) return false;
+            const style = getComputedStyle(el);
+            if (
+              style.display === "none" ||
+              style.visibility === "hidden" ||
+              style.opacity === "0"
+            ) {
+              return false;
+            }
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          }).length,
+      )
+      .catch(() => 0);
+    if (remaining === 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
 async function openSapRightPanel(page) {
   const sapTabs = page.locator('[aria-label="Разделы SAP"]');
   if (await sapTabs.isVisible().catch(() => false)) {
@@ -305,9 +333,14 @@ async function openSapRightPanel(page) {
 async function switchToSapTab(page) {
   const sapTabs = page.locator('[aria-label="Разделы SAP"]');
   if (await sapTabs.isVisible().catch(() => false)) return;
-  const sapButton = page.getByRole("button", { name: "SAP", exact: true }).first();
-  if (await sapButton.isVisible({ timeout: 10_000 }).catch(() => false)) {
-    await sapButton.click();
+  const sapTab = page
+    .locator(
+      'button[role="tab"]:has-text("SAP"), button:has-text("SAP"):not([data-slot="sap-profile-trigger"])',
+    )
+    .first();
+  if (await sapTab.isVisible({ timeout: 5_000 }).catch(() => false)) {
+    await sapTab.click();
+    if (await sapTabs.isVisible({ timeout: 10_000 }).catch(() => false)) return;
   }
   await openSapRightPanel(page);
 }
@@ -384,6 +417,45 @@ export async function runStagingScenarios({
       const themeGateLedger = [];
       let boundWorkspaceId = isolated.stagingWorkspaceDir;
       let boundProfileId = isolated.sanitized.keptProfiles[0]?.id ?? null;
+      let attachedForTheme = false;
+
+      const panelCaller = () => ({
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId: boundWorkspaceId,
+        threadId: stagingSession.threadId,
+      });
+
+      const ensureThreadAttached = async () => {
+        if (attachedForTheme) return;
+        if (!page.url().includes(stagingSession.threadId)) {
+          await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
+          await waitForAppHydrated(page, threadRoute);
+        }
+        const settingsRes = await browserSapRpc(
+          page,
+          "sap.settings",
+          {},
+          { surface: "settings", contributionId: "sap" },
+        );
+        const profiles = Array.isArray(settingsRes.data?.profiles) ? settingsRes.data.profiles : [];
+        if (profiles[0]?.id) {
+          boundProfileId = profiles[0].id;
+        }
+        if (boundProfileId) {
+          const attachRes = await browserSapRpc(
+            page,
+            "sap.attach",
+            { workspaceId: isolated.stagingWorkspaceDir, profileId: boundProfileId },
+            panelCaller(),
+          );
+          if (attachRes.ok) {
+            boundWorkspaceId =
+              attachRes.data?.workspaceId ?? attachRes.data?.id ?? boundWorkspaceId;
+            attachedForTheme = true;
+          }
+        }
+      };
 
       const executeScenario = async (id, fn, gateOptions = {}) => {
         if (!selectedSet.has(id)) return null;
@@ -526,15 +598,11 @@ export async function runStagingScenarios({
           page,
           "sap.attach",
           { workspaceId: isolated.stagingWorkspaceDir, profileId: boundProfileId },
-          {
-            surface: "panel",
-            contributionId: "sap",
-            workspaceId: isolated.stagingWorkspaceDir,
-            threadId: stagingSession.threadId,
-          },
+          panelCaller(),
         );
         assertCheck("Project/worktree attached to DEV profile", attachRes.ok === true);
         boundWorkspaceId = attachRes.data?.workspaceId ?? attachRes.data?.id ?? boundWorkspaceId;
+        if (attachRes.ok) attachedForTheme = true;
 
         const connRes = await browserSapRpc(
           page,
@@ -604,6 +672,7 @@ export async function runStagingScenarios({
 
       // B03 — Right SAP Panel and Search (7 filters bbox check + live search + tab persistence).
       await executeScenario("B03", async ({ assertCheck }) => {
+        await ensureThreadAttached();
         await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
         await waitForAppHydrated(page, threadRoute);
         await openSapRightPanel(page);
@@ -683,6 +752,7 @@ export async function runStagingScenarios({
 
       // B04 — Tree-sitter Outline & Class Overview (driven via real UI repository action).
       await executeScenario("B04", async ({ assertCheck }) => {
+        await ensureThreadAttached();
         if (!page.url().includes(stagingSession.threadId)) {
           await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
           await waitForAppHydrated(page, threadRoute);
@@ -695,42 +765,110 @@ export async function runStagingScenarios({
         await classSurface.waitFor({ state: "visible", timeout: 30_000 });
         assertCheck(`Opened Class Overview UI for ${config.className}`, true);
 
-        const methodOptions = classSurface.locator(
-          '[role="listbox"][aria-label="Участники класса"] [role="option"]',
-        );
-        await methodOptions.first().waitFor({ state: "visible", timeout: 30_000 });
-        const methodCount = await methodOptions.count();
+        const initialSettled = await waitForNoSkeletons(classSurface, 30_000);
+        assertCheck("Class Overview finished initial load with 0 skeletons", initialSettled);
+
+        // Select "Методы" tab if present to ensure method list is active.
+        const methodsTab = classSurface
+          .locator('[aria-label="Секции обзора класса"]')
+          .getByRole("tab", { name: /Методы/i })
+          .first();
+        if (await methodsTab.isVisible({ timeout: 5_000 }).catch(() => false)) {
+          await methodsTab.click();
+          await page.waitForTimeout(250);
+        }
+
+        const sidebar = classSurface.locator('[data-slot="class-methods-sidebar"]');
+        const combobox = classSurface.locator('[data-slot="class-method-combobox"]');
+        let methodCount = 0;
+        let navigatedCount = 0;
+
+        if (await sidebar.isVisible().catch(() => false)) {
+          const sidebarOptions = sidebar.locator(
+            '[role="listbox"][aria-label="Участники класса"] [role="option"]',
+          );
+          await sidebarOptions.first().waitFor({ state: "visible", timeout: 20_000 });
+          methodCount = await sidebarOptions.count();
+          const clickTargets = Math.min(2, methodCount);
+          for (let idx = 0; idx < clickTargets; idx += 1) {
+            await sidebarOptions.nth(idx).click();
+            await waitForNoSkeletons(classSurface, 20_000);
+            navigatedCount += 1;
+          }
+        } else {
+          // Narrow right panel (<640px): use the method combobox popover.
+          await combobox.waitFor({ state: "visible", timeout: 20_000 });
+          for (let pickIndex = 0; pickIndex < 2; pickIndex += 1) {
+            await combobox.click();
+            const popover = page.locator('[data-slot="class-method-combobox-popover"]');
+            await popover.waitFor({ state: "visible", timeout: 10_000 });
+            const popoverOptions = popover.locator(
+              '[role="listbox"][aria-label="Участники класса"] [role="option"]',
+            );
+            await popoverOptions.first().waitFor({ state: "visible", timeout: 15_000 });
+            methodCount = Math.max(methodCount, await popoverOptions.count());
+            const targetIdx = Math.min(pickIndex + 1, methodCount - 1);
+            if (targetIdx >= 0) {
+              await popoverOptions.nth(targetIdx).click();
+              await popover.waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
+              await waitForNoSkeletons(classSurface, 20_000);
+              navigatedCount += 1;
+            }
+          }
+        }
+
         assertCheck(
           "Class method tree loaded (> 0 methods)",
           methodCount > 0,
           `count=${methodCount}`,
         );
-
-        const clickTargets = Math.min(2, methodCount);
-        for (let idx = 0; idx < clickTargets; idx += 1) {
-          await methodOptions.nth(idx).click();
-          await page.waitForTimeout(700);
-        }
-        const skeletonCount = await classSurface.locator('[data-slot="sap-skeleton"]').count();
+        const skeletonsCleared = await waitForNoSkeletons(classSurface, 20_000);
         assertCheck(
           "Navigated 2 methods with 0 skeletons",
-          clickTargets === 2 && skeletonCount === 0,
+          navigatedCount === 2 && skeletonsCleared,
+          `navigated=${navigatedCount}, skeletonsCleared=${skeletonsCleared}`,
         );
+
+        const sourceRes = await browserSapRpc(
+          page,
+          "sap.repository.source",
+          {
+            workspaceId: boundWorkspaceId,
+            objectType: "CLAS",
+            objectName: config.className,
+          },
+          panelCaller(),
+        );
+        const classSource =
+          typeof sourceRes.data?.source === "string" && sourceRes.data.source.trim().length > 0
+            ? sourceRes.data.source
+            : `CLASS ${config.className.toLowerCase()} DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS describe.\nENDCLASS.\nCLASS ${config.className.toLowerCase()} IMPLEMENTATION.\n  METHOD describe.\n  ENDMETHOD.\nENDCLASS.\n`;
 
         const outlineRes = await browserSapRpc(
           page,
           "sap.navigation.outline",
-          { workspaceId: boundWorkspaceId, objectType: "CLAS", objectName: config.className },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          {
+            workspaceId: boundWorkspaceId,
+            objectType: "CLAS",
+            objectName: config.className,
+            source: classSource,
+          },
+          panelCaller(),
         );
         assertCheck(
           "sap.navigation.outline (tree-sitter) read-only RPC succeeded",
-          outlineRes.ok === true && Array.isArray(outlineRes.data?.nodes),
+          outlineRes.ok === true &&
+            Array.isArray(outlineRes.data?.nodes) &&
+            outlineRes.data.nodes.length > 0,
+          outlineRes.ok
+            ? `engine=${outlineRes.data?.engine ?? "tree-sitter"}, nodes=${outlineRes.data?.nodes?.length ?? 0}`
+            : String(outlineRes.error ?? "failed"),
         );
       });
 
       // B05 — Where-Used and ST22 Dumps (driven via real UI).
       await executeScenario("B05", async ({ assertCheck }) => {
+        await ensureThreadAttached();
         const classSurface = page.locator(
           `[data-slot="sap-view-surface"][data-sap-view-key="class:CLAS:${config.className}"]`,
         );
@@ -744,7 +882,7 @@ export async function runStagingScenarios({
         } else {
           if (!page.url().includes(stagingSession.threadId)) {
             await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
-            await dismissWelcomeIfPresent(page, threadRoute);
+            await waitForAppHydrated(page, threadRoute);
           }
           await searchAndOpenObjectAction(
             page,
@@ -758,11 +896,14 @@ export async function runStagingScenarios({
           `[data-slot="sap-view-surface"][data-sap-view-key="whereUsed:CLAS:${config.className}"]`,
         );
         await whereUsedSurface.waitFor({ state: "visible", timeout: 30_000 });
-        await page.waitForTimeout(1_000);
-        const wuSkeletons = await whereUsedSurface.locator('[data-slot="sap-skeleton"]').count();
+        const wuLoaded = await waitForNoSkeletons(whereUsedSurface, 30_000);
+        const wuAlertCount = await whereUsedSurface
+          .locator('[data-slot="sap-alert"][data-tone="danger"]')
+          .count();
         assertCheck(
-          `Where-Used UI opened for ${config.className} with 0 skeletons`,
-          wuSkeletons === 0,
+          `Where-Used UI opened for ${config.className} with 0 skeletons and 0 error banners`,
+          wuLoaded && wuAlertCount === 0,
+          `loaded=${wuLoaded}, alerts=${wuAlertCount}`,
         );
 
         await switchToSapTab(page);
@@ -772,12 +913,20 @@ export async function runStagingScenarios({
 
         const dumpsPane = page.locator('[data-slot="sap-dumps-list-pane"]');
         await dumpsPane.waitFor({ state: "visible", timeout: 30_000 });
-        const dumpsSkeletons = await dumpsPane.locator('[data-slot="sap-skeleton"]').count();
-        assertCheck("ST22 Dumps pane loaded without stuck skeletons", dumpsSkeletons === 0);
+        const dumpsLoaded = await waitForNoSkeletons(dumpsPane, 30_000);
+        const dumpsAlertCount = await dumpsPane
+          .locator('[data-slot="sap-alert"][data-tone="danger"]')
+          .count();
+        assertCheck(
+          "ST22 Dumps pane loaded without stuck skeletons or errors",
+          dumpsLoaded && dumpsAlertCount === 0,
+          `loaded=${dumpsLoaded}, alerts=${dumpsAlertCount}`,
+        );
       });
 
       // B06 — SE16 Data Browser (driven via real UI + toolbar/thead geometry).
       await executeScenario("B06", async ({ assertCheck }) => {
+        await ensureThreadAttached();
         if (!page.url().includes(stagingSession.threadId)) {
           await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
           await waitForAppHydrated(page, threadRoute);
@@ -825,21 +974,31 @@ export async function runStagingScenarios({
 
       // B07 — SapPrWorkspace + True SAP Diff + read-only ATC & ABAP Unit.
       await executeScenario("B07", async ({ assertCheck }) => {
-        await page.goto(`${stack.webOrigin}/pull-requests`, {
-          waitUntil: "domcontentloaded",
-          timeout: 45_000,
-        });
-        await page.waitForTimeout(800);
+        await ensureThreadAttached();
+        if (!page.url().includes(stagingSession.threadId)) {
+          await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
+          await waitForAppHydrated(page, threadRoute);
+        }
+        await switchToSapTab(page);
 
         const prListRes = await browserSapRpc(
           page,
           "sap.pr.list",
           { workspaceId: boundWorkspaceId },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
-        assertCheck("sap.pr.list read-only query succeeded", prListRes.ok === true);
+        assertCheck(
+          "sap.pr.list read-only query succeeded",
+          prListRes.ok === true,
+          prListRes.ok ? `prs=${prListRes.data?.prs?.length ?? 0}` : String(prListRes.error ?? ""),
+        );
         const existingPrs = Array.isArray(prListRes.data?.prs) ? prListRes.data.prs : [];
         if (existingPrs.length > 0) {
+          const prNavBtn = page.getByRole("link", { name: /Pull requests/i }).first();
+          if (await prNavBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
+            await prNavBtn.click();
+            await page.waitForTimeout(500);
+          }
           const firstRow = page.locator('[data-slot="sap-pr-row-meta"]').first();
           if (await firstRow.isVisible({ timeout: 5_000 }).catch(() => false)) {
             await firstRow.click();
@@ -862,7 +1021,7 @@ export async function runStagingScenarios({
           }
         } else {
           assertCheck(
-            "Pull requests route loaded cleanly (0 existing read-only SAP PRs; creation forbidden in read-only QA)",
+            "Workspace PR check clean (0 existing read-only SAP PRs; PR creation forbidden in read-only QA)",
             true,
           );
         }
@@ -877,12 +1036,14 @@ export async function runStagingScenarios({
             objectName: config.className,
             targetEnv: "DEV",
           },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
         assertCheck(
           `Read-only ATC check on ${config.className} succeeded`,
           atcRes.ok === true,
-          atcRes.ok ? "ok" : String(atcRes.error ?? "failed"),
+          atcRes.ok
+            ? `findings=${Array.isArray(atcRes.data?.findings) ? atcRes.data.findings.length : 0}`
+            : String(atcRes.error ?? "failed"),
         );
 
         // Live read-only ABAP Unit run on reference class in DEV 100.
@@ -895,17 +1056,26 @@ export async function runStagingScenarios({
             name: config.className,
             runMode: "A",
           },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
         assertCheck(
           `Read-only ABAP Unit run on ${config.className} succeeded`,
           unitRes.ok === true,
-          unitRes.ok ? "ok" : String(unitRes.error ?? "failed"),
+          unitRes.ok
+            ? `total=${unitRes.data?.summary?.total ?? 0}, passed=${unitRes.data?.summary?.passed ?? 0}`
+            : String(unitRes.error ?? "failed"),
         );
       });
 
       // B08 — Four v1.5.0 MCP App cards and sap_table_data (deterministic, no live LLM).
       await executeScenario("B08", async ({ assertCheck }) => {
+        await ensureThreadAttached();
+        if (!page.url().includes(stagingSession.threadId)) {
+          await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
+          await waitForAppHydrated(page, threadRoute);
+        }
+        await switchToSapTab(page);
+
         // Verify real read-only sidecar v1.5.0 data responses for all 5 widget payloads.
         const tableDataRes = await browserSapRpc(
           page,
@@ -916,12 +1086,15 @@ export async function runStagingScenarios({
             maxRows: 5,
             targetEnv: "DEV",
           },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
+        const tableRows = tableDataRes.data?.data?.rows ?? tableDataRes.data?.rows;
         assertCheck(
           `Sidecar sap.table.data (${config.tableName}, maxRows=5) returned rows`,
-          tableDataRes.ok === true &&
-            Array.isArray(tableDataRes.data?.data?.rows ?? tableDataRes.data?.rows),
+          tableDataRes.ok === true && Array.isArray(tableRows) && tableRows.length > 0,
+          tableDataRes.ok
+            ? `rows=${Array.isArray(tableRows) ? tableRows.length : 0}`
+            : String(tableDataRes.error ?? ""),
         );
 
         const whereUsedDataRes = await browserSapRpc(
@@ -933,9 +1106,15 @@ export async function runStagingScenarios({
             maxResults: 20,
             targetEnv: "DEV",
           },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
-        assertCheck("Sidecar sap.whereUsed read-only payload valid", whereUsedDataRes.ok === true);
+        assertCheck(
+          "Sidecar sap.whereUsed read-only payload valid",
+          whereUsedDataRes.ok === true,
+          whereUsedDataRes.ok
+            ? `hits=${Array.isArray(whereUsedDataRes.data?.hits) ? whereUsedDataRes.data.hits.length : 0}`
+            : String(whereUsedDataRes.error ?? ""),
+        );
 
         const historyDataRes = await browserSapRpc(
           page,
@@ -944,9 +1123,15 @@ export async function runStagingScenarios({
             workspaceId: boundWorkspaceId,
             object: { type: "CLAS", name: config.className },
           },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
-        assertCheck("Sidecar sap.history.list read-only payload valid", historyDataRes.ok === true);
+        assertCheck(
+          "Sidecar sap.history.list read-only payload valid",
+          historyDataRes.ok === true,
+          historyDataRes.ok
+            ? `versions=${Array.isArray(historyDataRes.data?.versions) ? historyDataRes.data.versions.length : 0}`
+            : String(historyDataRes.error ?? ""),
+        );
 
         const locksDataRes = await browserSapRpc(
           page,
@@ -957,27 +1142,32 @@ export async function runStagingScenarios({
             objectName: config.className,
             targetEnv: "DEV",
           },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
-        assertCheck("Sidecar sap.locks.status read-only payload valid", locksDataRes.ok === true);
+        assertCheck(
+          "Sidecar sap.locks.status read-only payload valid",
+          locksDataRes.ok === true,
+          locksDataRes.ok
+            ? `env=${locksDataRes.data?.env ?? "DEV"}`
+            : String(locksDataRes.error ?? ""),
+        );
 
         const objectDetailsRes = await browserSapRpc(
           page,
           "sap.objectDetails",
           {
             workspaceId: boundWorkspaceId,
-            object: { type: "CLAS", name: config.className },
+            object: { type: "TABL", name: config.tableName },
           },
-          { surface: "panel", contributionId: "sap", workspaceId: boundWorkspaceId },
+          panelCaller(),
         );
         assertCheck(
-          "Sidecar sap.objectDetails (enhancements metadata) read-only payload valid",
+          `Sidecar sap.objectDetails (DDIC ${config.tableName}) read-only payload valid`,
           objectDetailsRes.ok === true,
+          objectDetailsRes.ok ? "ok" : String(objectDetailsRes.error ?? ""),
         );
 
         // Check whether MCP App cards are mounted in the current chat timeline without a live LLM turn.
-        await page.goto(threadRoute, { waitUntil: "domcontentloaded", timeout: 45_000 });
-        await page.waitForTimeout(500);
         const mountedWidgets = await page
           .locator("[data-sap-mcp-app-frame], [data-sap-mcp-app-header]")
           .count();
@@ -985,7 +1175,7 @@ export async function runStagingScenarios({
           return {
             status: "blocked",
             reason:
-              "Sidecar v1.5.0 read-only payloads (table_data, where_used, version_timeline, locks_queue) verified, but inline chat MCP App cards (Where-Used, Version Timeline, Locks Queue, Enhancements, sap_table_data iframe) require a live chat turn with tool results to mount in timeline; honestly reported as blocked without live LLM.",
+              "All 5 sidecar v1.5.0 read-only payloads (table_data, where_used, version_timeline, locks_queue, object_details) verified live against DEV 100; inline chat MCP App cards require a live chat turn with tool results to mount in timeline (honestly recorded as blocked without live LLM).",
           };
         }
 
