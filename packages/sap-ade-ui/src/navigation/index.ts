@@ -1,5 +1,18 @@
-export { AbapBreadcrumbsBar, type AbapBreadcrumbsBarProps } from "./AbapBreadcrumbsBar";
+export {
+  AbapBreadcrumbsBar,
+  AbapOutlineHeader,
+  type AbapBreadcrumbsBarProps,
+  type AbapOutlineHeaderProps,
+} from "./AbapBreadcrumbsBar";
 export { AbapOutlinePopover, type AbapOutlinePopoverProps } from "./AbapOutlinePopover";
+export {
+  clearAbapOutlineCache,
+  fetchAbapOutline,
+  isOutlineObjectType,
+  useAbapOutline,
+  type UseAbapOutlineInput,
+  type UseAbapOutlineResult,
+} from "./useAbapOutline";
 export {
   filterOutlineEntries,
   flattenOutlineEntries,

@@ -1,5 +1,5 @@
 import { SearchIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AbaplintOutlineNode } from "../abaplint/abaplintTypes";
 import { cn } from "../core/ui/cn";
 import {
@@ -17,6 +17,7 @@ export interface AbapOutlinePopoverProps {
   readonly activeLine?: number | undefined;
   readonly onSelectSymbol: (entry: AbapOutlineEntry) => void;
   readonly onClose: () => void;
+  readonly ignoreOutsideRef?: RefObject<HTMLElement | null> | undefined;
   readonly className?: string | undefined;
 }
 
@@ -42,6 +43,7 @@ function AbapOutlinePopoverDialog({
   activeLine,
   onSelectSymbol,
   onClose,
+  ignoreOutsideRef,
   className,
 }: AbapOutlinePopoverProps) {
   const [query, setQuery] = useState("");
@@ -77,13 +79,15 @@ function AbapOutlinePopoverDialog({
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
       if (!containerRef.current) return;
-      if (!containerRef.current.contains(event.target as Node)) {
-        onClose();
+      const target = event.target as Node;
+      if (containerRef.current.contains(target) || ignoreOutsideRef?.current?.contains(target)) {
+        return;
       }
+      onClose();
     };
     document.addEventListener("pointerdown", handlePointerDown);
     return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [onClose]);
+  }, [ignoreOutsideRef, onClose]);
 
   const selectEntry = (entry: AbapOutlineEntry) => {
     onSelectSymbol(entry);

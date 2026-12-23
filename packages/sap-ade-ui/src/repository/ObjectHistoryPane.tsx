@@ -674,8 +674,10 @@ function ObjectHistoryWorkspace({
       (parsedState?.parsed?.files ?? []).map((file) => ({
         fileDiff: file.metadata,
         path: file.entry.path,
+        object:
+          file.entry.object ?? (target ? { type: target.type, name: target.name } : undefined),
       })),
-    [parsedState],
+    [parsedState, target],
   );
 
   const requiredPaths = useMemo(
@@ -1365,13 +1367,16 @@ function ObjectHistoryWorkspace({
               />
             ) : parsedState?.parsed ? (
               <SapDiffCodeView
+                client={client}
                 expandContext={effectiveExpandContext}
                 files={renderedDiffFiles}
                 hiddenPaths={EMPTY_HIDDEN_PATHS}
                 layout={effectiveLayout}
                 lineNumbers
+                nav={nav}
                 onRendered={noop}
                 requiredPaths={requiredPaths}
+                workspaceId={workspaceId}
                 wrap={wrap}
               />
             ) : (

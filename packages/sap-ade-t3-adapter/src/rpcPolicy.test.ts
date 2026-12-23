@@ -17,15 +17,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 174 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(174);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(174);
+  it("covers exactly the 175 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(175);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(175);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(73);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(74);
     expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(101);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(174);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(175);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -155,6 +155,7 @@ describe("SAP ADE RPC policy", () => {
   it("classifies v1.2.0 navigation, lock status, cross-env diff, and hover decode RPCs as read-only and non-stateful", () => {
     const policy = createStaticSapAdeRpcPolicy();
     for (const method of [
+      "sap.navigation.outline",
       "sap.navigation.resolve",
       "sap.navigation.typeMetadata",
       "sap.locks.status",

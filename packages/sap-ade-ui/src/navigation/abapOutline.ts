@@ -1,5 +1,5 @@
 import type {
-  AbaplintOutlineNode,
+  AbapOutlineNode,
   AbaplintSymbolKind,
   AbaplintVisibility,
 } from "../abaplint/abaplintTypes";
@@ -11,6 +11,7 @@ export type AbapOutlineSectionId =
   | "private"
   | "types_constants"
   | "forms"
+  | "functions"
   | "events"
   | "interfaces"
   | "other";
@@ -74,6 +75,7 @@ const SECTION_LABELS: Readonly<Record<AbapOutlineSectionId, string>> = {
   private: "Private section",
   types_constants: "Types & constants",
   forms: "Forms",
+  functions: "Functions",
   events: "Events",
   interfaces: "Interfaces",
   other: "Other",
@@ -85,6 +87,7 @@ const COMPACT_SECTION_LABELS: Readonly<Record<AbapOutlineSectionId, string | und
   private: "Private",
   types_constants: "Types",
   forms: undefined,
+  functions: undefined,
   events: undefined,
   interfaces: undefined,
   other: undefined,
@@ -96,13 +99,14 @@ const SECTION_ORDER: readonly AbapOutlineSectionId[] = [
   "private",
   "types_constants",
   "forms",
+  "functions",
   "events",
   "interfaces",
   "other",
 ];
 
 export function getOutlineKindBadge(
-  node: Pick<AbaplintOutlineNode, "kind" | "name">,
+  node: Pick<AbapOutlineNode, "kind" | "name">,
 ): AbapOutlineKindBadge {
   if (node.kind === "method") {
     return node.name.includes("~") ? "I" : "M";
@@ -111,14 +115,15 @@ export function getOutlineKindBadge(
   if (node.kind === "attribute" || node.kind === "variable") return "A";
   if (node.kind === "type") return "T";
   if (node.kind === "constant") return "C";
-  if (node.kind === "form") return "F";
+  if (node.kind === "form" || node.kind === "function") return "F";
   if (node.kind === "event") return "E";
   return "K";
 }
 
-function resolveSectionId(node: AbaplintOutlineNode): AbapOutlineSectionId {
+function resolveSectionId(node: AbapOutlineNode): AbapOutlineSectionId {
   if (node.kind === "type" || node.kind === "constant") return "types_constants";
   if (node.kind === "form") return "forms";
+  if (node.kind === "function") return "functions";
   if (node.kind === "event") return "events";
   if (node.kind === "interface") return "interfaces";
   if (node.visibility === "PUBLIC") return "public";
@@ -128,9 +133,9 @@ function resolveSectionId(node: AbaplintOutlineNode): AbapOutlineSectionId {
 }
 
 function toOutlineEntry(
-  node: AbaplintOutlineNode,
+  node: AbapOutlineNode,
   index: number,
-  parent?: Pick<AbaplintOutlineNode, "name" | "kind"> | undefined,
+  parent?: Pick<AbapOutlineNode, "name" | "kind"> | undefined,
 ): AbapOutlineEntry {
   const sectionId = resolveSectionId(node);
   const primaryLine = node.implementationLine ?? node.line;
@@ -165,13 +170,19 @@ function toOutlineEntry(
 }
 
 export function flattenOutlineEntries(
-  nodes: readonly AbaplintOutlineNode[],
+  nodes: readonly AbapOutlineNode[],
 ): readonly AbapOutlineEntry[] {
   const entries: AbapOutlineEntry[] = [];
   let seq = 0;
 
   for (const node of nodes) {
-    if ((node.kind === "class" || node.kind === "interface") && node.children.length > 0) {
+    if (
+      (node.kind === "class" ||
+        node.kind === "interface" ||
+        node.kind === "program" ||
+        node.kind === "function") &&
+      node.children.length > 0
+    ) {
       for (const child of node.children) {
         entries.push(toOutlineEntry(child, seq, node));
         seq += 1;
@@ -212,7 +223,7 @@ export function groupOutlineEntries(
 }
 
 function isOutlineEntryList(
-  input: readonly AbaplintOutlineNode[] | readonly AbapOutlineEntry[],
+  input: readonly AbapOutlineNode[] | readonly AbapOutlineEntry[],
 ): input is readonly AbapOutlineEntry[] {
   if (input.length === 0) return false;
   return "sectionId" in input[0]!;
@@ -262,7 +273,7 @@ function scoreEntryMatch(entry: AbapOutlineEntry, normalizedQuery: string): numb
 }
 
 export function filterOutlineEntries(
-  nodesOrEntries: readonly AbaplintOutlineNode[] | readonly AbapOutlineEntry[],
+  nodesOrEntries: readonly AbapOutlineNode[] | readonly AbapOutlineEntry[],
   query: string,
 ): readonly AbapOutlineEntry[] {
   const entries = isOutlineEntryList(nodesOrEntries)
@@ -287,7 +298,7 @@ export function filterOutlineEntries(
   return scored.map((item) => item.entry);
 }
 
-export function hasMergedDefAndImpl(nodes: readonly AbaplintOutlineNode[]): boolean {
+export function hasMergedDefAndImpl(nodes: readonly AbapOutlineNode[]): boolean {
   for (const node of nodes) {
     if (
       node.definitionLine !== undefined &&
@@ -367,17 +378,17 @@ function findActiveEntryForLine(
   return nearest;
 }
 
-function inferRootObjectType(nodes: readonly AbaplintOutlineNode[]): string {
+function inferRootObjectType(nodes: readonly AbapOutlineNode[]): string {
   const first = nodes[0];
   if (!first) return "ABAP";
   if (first.kind === "class") return "CLAS";
   if (first.kind === "interface") return "INTF";
-  if (first.kind === "function") return "FUGR";
+  if (first.kind === "function") return "FUNC";
   return "PROG";
 }
 
 export function resolveOutlineBreadcrumbs(
-  nodes: readonly AbaplintOutlineNode[],
+  nodes: readonly AbapOutlineNode[],
   currentLine: number,
   rootMeta?: AbapOutlineRootMeta | undefined,
 ): readonly AbapBreadcrumbSegment[] {

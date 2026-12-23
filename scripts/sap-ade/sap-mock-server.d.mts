@@ -179,6 +179,16 @@ export function extractAbapMethodLines(
   methodName: string,
 ): ReadonlyArray<string>;
 export function normalizeSapObjectType(rawType: string): string;
+export function buildMockAbapOutline(
+  source: string,
+  options?: { readonly objectType?: string | undefined; readonly objectName?: string | undefined },
+): {
+  readonly engine: "tree-sitter";
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly parseMs: number;
+  readonly nodes: ReadonlyArray<Record<string, unknown>>;
+};
 export function parseFaultMode(raw: string | undefined): SapMockFaultMode | undefined;
 export function parseJsonBody(bodyText: string): {
   readonly ok: boolean;

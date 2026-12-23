@@ -94,7 +94,7 @@ export interface AbaplintResolveResult {
   readonly hover?: AbaplintHoverInfo | undefined;
 }
 
-export interface AbaplintOutlineNode {
+export interface AbapOutlineNode {
   readonly name: string;
   readonly kind: AbaplintSymbolKind;
   readonly visibility?: AbaplintVisibility | undefined;
@@ -109,8 +109,10 @@ export interface AbaplintOutlineNode {
   readonly implementationEndLine?: number | undefined;
   readonly signature?: string | undefined;
   readonly isLocal?: boolean | undefined;
-  readonly children: readonly AbaplintOutlineNode[];
+  readonly children: readonly AbapOutlineNode[];
 }
+
+export type AbaplintOutlineNode = AbapOutlineNode;
 
 export interface AbaplintHoverRequest {
   readonly filename: string;
@@ -132,7 +134,6 @@ export type AbaplintWorkerRequest =
       readonly type: "resolveDefinition";
       readonly request: AbaplintResolveRequest;
     }
-  | { readonly id: number; readonly type: "getOutline"; readonly filename: string }
   | { readonly id: number; readonly type: "getHoverInfo"; readonly request: AbaplintHoverRequest }
   | { readonly id: number; readonly type: "reset" };
 

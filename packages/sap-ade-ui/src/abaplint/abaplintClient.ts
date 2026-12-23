@@ -12,7 +12,6 @@ import type {
   AbaplintHoverInfo,
   AbaplintHoverRequest,
   AbaplintMissingTypeRef,
-  AbaplintOutlineNode,
   AbaplintResolveRequest,
   AbaplintResolveResult,
   AbaplintSyncResult,
@@ -71,10 +70,6 @@ export interface AbaplintClient {
     request: AbaplintResolveRequest,
     opts?: AbaplintRequestOptions,
   ): Promise<AbaplintResolveResult>;
-  getOutline(
-    filename: string,
-    opts?: AbaplintRequestOptions,
-  ): Promise<readonly AbaplintOutlineNode[]>;
   getHoverInfo(
     request: AbaplintHoverRequest,
     opts?: AbaplintRequestOptions,
@@ -152,7 +147,6 @@ type AbaplintWorkerPayload =
       readonly replaceAll?: boolean | undefined;
     }
   | { readonly type: "resolveDefinition"; readonly request: AbaplintResolveRequest }
-  | { readonly type: "getOutline"; readonly filename: string }
   | { readonly type: "getHoverInfo"; readonly request: AbaplintHoverRequest }
   | { readonly type: "reset" };
 
@@ -250,8 +244,6 @@ export function createAbaplintClient(options: AbaplintClientOptions = {}): Abapl
         return engine.syncFiles(message.files, { replaceAll: message.replaceAll }) as T;
       case "resolveDefinition":
         return engine.resolveDefinition(message.request) as T;
-      case "getOutline":
-        return engine.getOutline(message.filename) as T;
       case "getHoverInfo":
         return engine.getHoverInfo(message.request) as T;
       case "reset":
@@ -349,10 +341,6 @@ export function createAbaplintClient(options: AbaplintClientOptions = {}): Abapl
 
     resolveDefinition(request, opts) {
       return invoke<AbaplintResolveResult>({ type: "resolveDefinition", request }, opts);
-    },
-
-    getOutline(filename, opts) {
-      return invoke<readonly AbaplintOutlineNode[]>({ type: "getOutline", filename }, opts);
     },
 
     getHoverInfo(request, opts) {

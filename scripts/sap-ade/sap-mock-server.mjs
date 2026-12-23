@@ -51,13 +51,138 @@ export function normalizeSapObjectType(rawType) {
     .toUpperCase();
   if (upper === "CLASS") return "CLAS";
   if (upper === "INTERFACE") return "INTF";
-  if (upper === "REPORT" || upper === "PROGRAM") return "PROG";
+  if (upper === "REPORT" || upper === "PROGRAM" || upper === "REPT") return "PROG";
   if (upper === "INCLUDE") return "INCL";
   if (upper === "FUNCTION_GROUP") return "FUGR";
   if (upper === "FUNCTION") return "FUNC";
   if (upper === "TABLE") return "TABL";
   if (upper === "STRUCTURE") return "STRU";
   return upper;
+}
+
+const OUTLINE_EVENT_RE =
+  /^(INITIALIZATION|START-OF-SELECTION|END-OF-SELECTION|AT\s+SELECTION-SCREEN|TOP-OF-PAGE|END-OF-PAGE|LOAD-OF-PROGRAM|AT\s+LINE-SELECTION|AT\s+USER-COMMAND)\b/i;
+const OUTLINE_MEMBER_RE =
+  /^(CONSTANTS|TYPES|(?:CLASS-)?EVENTS|ALIASES|(?:CLASS-)?DATA):?\s+(?:BEGIN\s+OF\s+)?([a-z0-9_/$#~-]+)\b/i;
+
+export function buildMockAbapOutline(source, options = {}) {
+  const startedAt = performance.now();
+  const nodes = [],
+    defs = new Map();
+  let cls = null,
+    blk = null,
+    meth = null,
+    inImpl = false,
+    vis;
+  const push = (n, root) => (!root && cls ? cls.children : nodes).push(n);
+  const mk = (name, kind, line, col, x) => ({
+    name,
+    kind,
+    line,
+    col,
+    definitionLine: line,
+    children: [],
+    ...x,
+  });
+  const end = (n, ln) => {
+    if (n) n.endLine = n.implementationEndLine = ln;
+    return null;
+  };
+  String(source ?? "")
+    .split(/\r?\n/)
+    .forEach((raw, i) => {
+      const t = raw.trim();
+      if (!t || t[0] === "*" || t[0] === '"') return;
+      const ln = i + 1,
+        col = Math.max(1, raw.indexOf(t) + 1);
+      let m;
+      if ((m = /^CLASS\s+([a-z0-9_/$#-]+)\s+(DEFINITION|IMPLEMENTATION)\b/i.exec(t))) {
+        const k = m[1].toUpperCase();
+        inImpl = m[2].toUpperCase() === "IMPLEMENTATION";
+        cls = inImpl ? defs.get(k) : null;
+        if (cls) cls.implementationLine = ln;
+        else {
+          cls = mk(
+            k,
+            "class",
+            ln,
+            col,
+            inImpl ? { implementationLine: ln } : { isLocal: /^(LCL|LTC)_/.test(k) },
+          );
+          if (!inImpl) defs.set(k, cls);
+          nodes.push(cls);
+        }
+        vis = inImpl ? undefined : "PRIVATE";
+      } else if ((m = /^INTERFACE\s+([a-z0-9_/$#-]+)\b/i.exec(t))) {
+        nodes.push((cls = mk(m[1].toUpperCase(), "interface", ln, col)));
+        inImpl = false;
+        vis = "PUBLIC";
+      } else if (/^(ENDCLASS|ENDINTERFACE)\b/i.test(t)) {
+        if (cls) cls.endLine = cls[inImpl ? "implementationEndLine" : "definitionEndLine"] = ln;
+        cls = meth = vis = undefined;
+        inImpl = false;
+      } else if ((m = /^(PUBLIC|PROTECTED|PRIVATE)\s+SECTION\b/i.exec(t))) vis = m[1].toUpperCase();
+      else if (cls && !inImpl && (m = /^(?:CLASS-)?METHODS\s+([a-z0-9_/$#~-]+)\b/i.exec(t)))
+        push(mk(m[1].toUpperCase(), "method", ln, col, vis ? { visibility: vis } : undefined));
+      else if ((m = /^METHOD\s+([a-z0-9_/$#~-]+)\s*\./i.exec(t))) {
+        const nm = m[1].toUpperCase();
+        meth = (cls ? cls.children : nodes).find((c) => c.kind === "method" && c.name === nm);
+        if (meth) meth.line = meth.implementationLine = ln;
+        else
+          push(
+            (meth = mk(nm, "method", ln, col, {
+              visibility: nm.includes("~") ? "PUBLIC" : (vis ?? "PUBLIC"),
+              implementationLine: ln,
+            })),
+          );
+      } else if (/^ENDMETHOD\b/i.test(t)) meth = end(meth, ln);
+      else if ((m = /^(FORM|FUNCTION)\s+([a-z0-9_/$#-]+)\b/i.exec(t)))
+        push(
+          (blk = mk(m[2].toUpperCase(), m[1].toLowerCase(), ln, col, { implementationLine: ln })),
+          true,
+        );
+      else if (/^(ENDFORM|ENDFUNCTION)\b/i.test(t)) blk = end(blk, ln);
+      else if ((m = /^MODULE\s+([a-z0-9_/$#-]+)\b/i.exec(t)) || (m = OUTLINE_EVENT_RE.exec(t)))
+        push(
+          mk(
+            /^MODULE/i.test(t)
+              ? `MODULE ${m[1].toUpperCase()}`
+              : m[1].replace(/\s+/g, " ").toUpperCase(),
+            "event",
+            ln,
+            col,
+            { implementationLine: ln },
+          ),
+          true,
+        );
+      else if (!cls && (m = /^INCLUDE\s+([a-z0-9_/$#-]+)\s*\./i.exec(t)))
+        nodes.push(mk(m[1].toUpperCase(), "include", ln, col, { endLine: ln }));
+      else if (!inImpl && !blk && (m = OUTLINE_MEMBER_RE.exec(t))) {
+        const kw = m[1].toUpperCase(),
+          nm = m[2].toUpperCase();
+        const kind = kw.startsWith("CONST")
+          ? "constant"
+          : kw === "TYPES"
+            ? "type"
+            : kw.includes("EVENT")
+              ? "event"
+              : kw === "ALIASES"
+                ? "alias"
+                : "attribute";
+        if ((kind !== "attribute" || cls) && (kind !== "type" || nm !== "END"))
+          push(mk(nm, kind, ln, col, { endLine: ln, ...(vis ? { visibility: vis } : {}) }));
+      }
+    });
+  const byLine = (a, b) => a.line - b.line || a.name.localeCompare(b.name);
+  nodes.forEach((n) => n.children.sort(byLine));
+  nodes.sort(byLine);
+  return {
+    engine: "tree-sitter",
+    ...(options.objectType && { objectType: normalizeSapObjectType(options.objectType) }),
+    ...(options.objectName && { objectName: String(options.objectName).trim().toUpperCase() }),
+    parseMs: Number((performance.now() - startedAt).toFixed(3)),
+    nodes,
+  };
 }
 
 export function parseFaultMode(raw) {
@@ -1145,6 +1270,55 @@ export async function startRuSapMockServer(options = {}) {
         const overview = baseSap.classOverviews[name];
         if (!overview) return send(404, { detail: `Class ${name} not found` });
         return send(200, normalizeClassOverviewContract(overview));
+      }
+
+      if (
+        method === "POST" &&
+        /^\/(?:api\/sap-ade\/)?rpc\/sap\.navigation\.outline$/.test(url.pathname)
+      ) {
+        const parsed = parseJsonBody(bodyText);
+        if (!parsed.ok) return send(400, { ok: false, error: "Invalid JSON body" });
+        const p = parsed.value?.params ?? parsed.value ?? {};
+        if (p.source !== undefined && p.source !== null && typeof p.source !== "string") {
+          return send(400, { ok: false, error: "Некорректные параметры запроса outline." });
+        }
+        const reqType = p.objectType ? normalizeSapObjectType(p.objectType) : undefined;
+        const reqName = p.objectName ? String(p.objectName).trim().toUpperCase() : undefined;
+        const opts = { objectType: reqType, objectName: reqName };
+        if (typeof p.source === "string") {
+          return send(200, { ok: true, data: buildMockAbapOutline(p.source, opts) });
+        }
+        const reqFilename = typeof p.filename === "string" ? p.filename.trim() : "";
+        const reqWorkspaceId = typeof p.workspaceId === "string" ? p.workspaceId.trim() : "";
+        if (!reqFilename) {
+          return send(400, {
+            ok: false,
+            error: "Укажите source или пару filename и workspaceId для построения outline.",
+          });
+        }
+        if (!reqWorkspaceId) {
+          return send(400, {
+            ok: false,
+            error: "Укажите workspaceId для чтения локального файла.",
+          });
+        }
+        const base = reqFilename.split(/[\\/]/).pop() ?? "";
+        const match =
+          /^([a-z0-9_/$#-]+)(?:\.(clas|intf|prog|rept|incl|fugr|func)(?:\.[a-z0-9_]+)?)?\.abap$/i.exec(
+            base,
+          );
+        const lookupName = reqName ?? match?.[1]?.toUpperCase();
+        const lookupType = reqType ?? (match?.[2] ? normalizeSapObjectType(match[2]) : undefined);
+        const found = objects.find(
+          (o) => o.name === lookupName && (!lookupType || o.type === lookupType) && o.lines,
+        );
+        if (!found) {
+          return send(404, { ok: false, error: `Файл outline не найден: "${reqFilename}".` });
+        }
+        return send(200, {
+          ok: true,
+          data: buildMockAbapOutline(found.lines.join("\n"), opts),
+        });
       }
 
       const outlineMatch = /^\/api\/ide\/outline\/([^/]+)\/([^/]+)$/.exec(url.pathname);

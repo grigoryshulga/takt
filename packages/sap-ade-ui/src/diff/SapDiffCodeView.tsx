@@ -11,9 +11,12 @@ import { useSapStore } from "../core/sapStore";
 import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
+import { AbapOutlineHeader } from "../navigation/AbapBreadcrumbsBar";
+import { isOutlineObjectType } from "../navigation/useAbapOutline";
 import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
 import {
   PIERRE_CODE_NAV_UNSAFE_CSS,
+  highlightLineInPierreContainer,
   usePierreCodeNavigation,
   type PierreNavigableFileContext,
 } from "../navigation/usePierreCodeNavigation";
@@ -775,6 +778,20 @@ export function SapDiffCodeView({
     [diffThemes, layout, lineNumbers, themeType, wrap],
   );
 
+  const primaryOutlineEntry = useMemo(() => {
+    const idx = files.findIndex(
+      (entry) =>
+        !hiddenPaths.has(entry.path) && isOutlineObjectType(entry.object?.type, entry.path),
+    );
+    if (idx < 0) return null;
+    const entry = files[idx]!;
+    const lines =
+      entry.fileDiff.additionLines.length > 0
+        ? entry.fileDiff.additionLines
+        : entry.fileDiff.deletionLines;
+    return { index: idx, file: entry, source: lines.join("\n") };
+  }, [files, hiddenPaths]);
+
   const effectiveEnableComments = !readOnly && (enableComments || Boolean(onStartComment));
 
   return (
@@ -786,6 +803,26 @@ export function SapDiffCodeView({
       }}
       ref={containerRef}
     >
+      {client && primaryOutlineEntry ? (
+        <AbapOutlineHeader
+          className="sticky top-0 z-20"
+          client={client}
+          containerRef={containerRef}
+          env={targetEnv}
+          filename={primaryOutlineEntry.file.path}
+          objectName={primaryOutlineEntry.file.object?.name}
+          objectType={primaryOutlineEntry.file.object?.type}
+          onJumpToLine={(line) => {
+            const section =
+              containerRef.current?.querySelector<HTMLElement>(
+                `#sap-diff-file-${primaryOutlineEntry.index}`,
+              ) ?? containerRef.current;
+            highlightLineInPierreContainer(section, line);
+          }}
+          source={primaryOutlineEntry.source}
+          workspaceId={workspaceId}
+        />
+      ) : null}
       {codeNav.statusMessage ? (
         <div
           className="shrink-0 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1 text-2xs text-muted-foreground"

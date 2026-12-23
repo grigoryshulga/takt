@@ -10,6 +10,7 @@ import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
+import { AbapOutlineHeader } from "../navigation/AbapBreadcrumbsBar";
 import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
 import {
   PIERRE_CODE_NAV_UNSAFE_CSS,
@@ -236,6 +237,23 @@ export function MethodSourcePreview({
 
       {state.status === "ready" ? (
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {client ? (
+            <AbapOutlineHeader
+              className="border-border/50 border-b px-2 py-1"
+              client={client}
+              containerRef={codeContainerRef}
+              env={targetEnv}
+              fallbackSymbol={methodName}
+              filename={fileName}
+              objectName={objectName}
+              objectType={objectType}
+              onJumpToLine={(line) => {
+                codeNav.scrollToLine(line);
+              }}
+              source={readyCode}
+              workspaceId={workspaceId}
+            />
+          ) : null}
           <div
             className="min-h-0 min-w-0 flex-1 overflow-auto bg-code font-mono text-2xs tabular-nums"
             data-slot="method-source-code"

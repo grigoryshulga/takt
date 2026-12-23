@@ -1,3 +1,4 @@
+import type { AbapOutlineNode } from "../abaplint/abaplintTypes";
 import type {
   AbapUnitResult,
   AttachableWorktree,
@@ -2458,6 +2459,22 @@ export interface SapTransportsInspectResult {
   readonly postAtc?: SapPostAtcResult | undefined;
 }
 
+export interface SapNavigationOutlineRequest {
+  readonly workspaceId?: string | undefined;
+  readonly source?: string | undefined;
+  readonly filename?: string | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+}
+
+export interface SapNavigationOutlineResponse {
+  readonly engine: "tree-sitter";
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly parseMs?: number | undefined;
+  readonly nodes: readonly AbapOutlineNode[];
+}
+
 export type SapNavigationResolveSource = "definition" | "ddic" | "none";
 
 export interface SapNavigationResolveParams {
@@ -2797,6 +2814,10 @@ export interface SapRpcMethodMap {
   readonly "sap.create": {
     readonly input: SapCreateWorkspaceRequest;
     readonly output: SapCreateWorkspaceResult;
+  };
+  readonly "sap.navigation.outline": {
+    readonly input: SapNavigationOutlineRequest;
+    readonly output: SapNavigationOutlineResponse;
   };
   readonly "sap.navigation.resolve": {
     readonly input: SapNavigationResolveParams;
@@ -3425,6 +3446,7 @@ export const SAP_RPC_METHODS = [
   "sap.settingsDetach",
   "sap.create",
   "sap.locks.status",
+  "sap.navigation.outline",
   "sap.navigation.resolve",
   "sap.navigation.take",
   "sap.navigation.typeMetadata",

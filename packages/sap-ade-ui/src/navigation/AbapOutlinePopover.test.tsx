@@ -3,9 +3,10 @@ import { TestSapHostProvider } from "../host/testHost";
 
 import { describe, expect, it } from "vite-plus/test";
 import type { AbaplintOutlineNode } from "../abaplint/abaplintTypes";
-import { AbapBreadcrumbsBar } from "./AbapBreadcrumbsBar";
+import { AbapBreadcrumbsBar, AbapOutlineHeader } from "./AbapBreadcrumbsBar";
 import { AbapOutlinePopover } from "./AbapOutlinePopover";
 import { resolveOutlineBreadcrumbs } from "./abapOutline";
+import type { SapApiClient } from "../core/sapApiClient";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
@@ -139,5 +140,49 @@ describe("AbapOutlinePopover & AbapBreadcrumbsBar", () => {
     expect(html).toContain("⌘⇧O");
     expect(html).toContain("DEV");
     expect(html).not.toMatch(/\b100\b|\b800\b|border-l-[234]|emerald|amber|rose|\bQAS\b/);
+  });
+
+  it("renders AbapOutlineHeader uniformly for CLAS, INTF, PROG, INCL, FUNC and hides fallback 'Outline' label when fallbackSymbol is supplied", () => {
+    const stubClient: SapApiClient = {
+      environmentId: "test",
+      request: (() =>
+        Promise.resolve({ engine: "tree-sitter", nodes: [] })) as SapApiClient["request"],
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+    };
+    for (const [objectType, objectName] of [
+      ["CLAS", "ZCL_DEMO_ORDER"],
+      ["INTF", "ZIF_DEMO_ORDER"],
+      ["PROG", "ZDEMO_ORDER_REPORT"],
+      ["INCL", "ZDEMO_ORDER_TOP"],
+      ["FUNC", "Z_DEMO_ORDER_CALC"],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <AbapOutlineHeader
+          client={stubClient}
+          env="DEV"
+          objectName={objectName}
+          objectType={objectType}
+          source={`* ${objectName}`}
+        />,
+      );
+      expect(html).toContain('data-slot="abap-outline-header"');
+      expect(html).toContain(objectType);
+      expect(html).toContain(objectName);
+      expect(html).not.toMatch(/border-l-[234]|\bQAS\b/);
+    }
+
+    const withFallback = renderToStaticMarkup(
+      <AbapOutlineHeader
+        client={stubClient}
+        env="DEV"
+        fallbackSymbol="CALCULATE_ITEM"
+        objectName="ZCL_DEMO_ORDER"
+        objectType="CLAS"
+        source="METHOD calculate_item.\nENDMETHOD."
+      />,
+    );
+    expect(withFallback).toContain("CALCULATE_ITEM");
+    expect(withFallback).not.toContain("Outline");
   });
 });

@@ -12,6 +12,7 @@ export {
 } from "./abaplintClient";
 export {
   computeAbapContentHash,
+  type AbapOutlineNode,
   type AbaplintHoverInfo,
   type AbaplintHoverRequest,
   type AbaplintMissingTypeRef,

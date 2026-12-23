@@ -30,9 +30,6 @@ workerScope.onmessage = (event: MessageEvent<AbaplintWorkerRequest>) => {
       case "resolveDefinition":
         result = activeEngine.resolveDefinition(message.request);
         break;
-      case "getOutline":
-        result = activeEngine.getOutline(message.filename);
-        break;
       case "getHoverInfo":
         result = activeEngine.getHoverInfo(message.request);
         break;
