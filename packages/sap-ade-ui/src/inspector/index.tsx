@@ -8,6 +8,21 @@ export {
   type NormalizedAbapUnitResult,
 } from "./AbapUnitPane";
 export {
+  abapUnitRunModes,
+  buildCreateUnitTestsActionEvent,
+  buildUnitFixActionEvent,
+  filterUnitClasses,
+  formatCleanRunBannerText,
+  formatUnitDurationMs,
+  formatUnitDurationRu,
+  isFailedUnitTest,
+  normalizeAbapUnitStatus,
+  normalizedMethodToLegacyTest,
+  pluralizeUnitTests,
+  summarizeUnitClass,
+  type AbapUnitFilterMode,
+} from "./abapUnitModel";
+export {
   ClassDescriptionsEditor,
   DescriptionsDirtyBar,
   DescriptionsPreviewBody,

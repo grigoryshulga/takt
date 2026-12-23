@@ -2,6 +2,15 @@ export { SapPrChatAnchorCard, type SapPrChatAnchorCardProps } from "./SapPrChatA
 export { SapPrMergeStatusBanner, type SapPrMergeStatusBannerProps } from "./SapPrMergeStatusBanner";
 export { SapPrCommitsTab, type SapPrCommitsTabProps } from "./SapPrCommitsTab";
 export {
+  SapPrCodeTab,
+  formatSapPrTestClassesToggleLabel,
+  resolvePrReviewerLabel,
+  type SapPrCodeJumpTarget,
+  type SapPrCodeTabProps,
+} from "./SapPrCodeTab";
+export { SapPrTestsTab, type SapPrTestsTabProps, type SapPrUnitRunProgress } from "./SapPrTestsTab";
+export { SapPrWorkspace, type SapPrWorkspaceProps, type SapPrWorkspaceTab } from "./SapPrWorkspace";
+export {
   SapPrHeaderProgressBadge,
   SapPrRowProgressPill,
   type SapPrHeaderProgressBadgeProps,

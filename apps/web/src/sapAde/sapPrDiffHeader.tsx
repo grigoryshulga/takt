@@ -44,7 +44,9 @@ export const SAP_PR_DIFF_HEADER_CSS = `
 `;
 
 export function sapPrHiddenTestToggleLabel(hideTestFiles: boolean, testFileCount: number): string {
-  return hideTestFiles ? `Показать testclasses (${testFileCount})` : "Скрыть testclasses";
+  return hideTestFiles
+    ? `Показать тест-классы (${testFileCount})`
+    : `Скрыть тест-классы (${testFileCount})`;
 }
 
 export function sapPrHiddenTestsEmptyLabel(hiddenTestFileCount: number): string {

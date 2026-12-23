@@ -11,26 +11,12 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import {
-  extractUnitTestLine,
-  extractUnitTestMethod,
-  formatFailedUnitTestsChatMessage,
-} from "../core/chatBridge";
+import { extractUnitTestMethod, formatFailedUnitTestsChatMessage } from "../core/chatBridge";
 import type { SapApiClient } from "../core/sapApiClient";
-import type {
-  SapUnitRunResult,
-  SapUnitSummary,
-  SapUnitTestClass,
-  SapUnitTestMethod,
-  SapUnitTestStatus,
-} from "../core/sapRpcTypes";
+import type { SapUnitRunResult } from "../core/sapRpcTypes";
 import {
-  assertionPair,
   objectTypeCode,
   unitVerdict,
-  type AbapUnitAssertion,
-  type AbapUnitResult,
-  type AbapUnitTest,
   type InspectorViewDocument,
   type UnitVerdict,
 } from "../core/models";
@@ -44,53 +30,33 @@ import { SapSelect } from "../core/ui/SapSelect";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard, downloadTextFile } from "../core/ui/fileActions";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
+import {
+  abapUnitRunModes,
+  formatUnitDurationMs,
+  isFailedUnitTest,
+  normalizeAbapUnitResult,
+  normalizedMethodToLegacyTest,
+  pluralizeUnitTests,
+  unitObjectRpcType,
+  type AbapUnitOpenSourceTarget,
+  type NormalizedAbapUnitClass,
+  type NormalizedAbapUnitMethod,
+  type NormalizedAbapUnitResult,
+} from "./abapUnitModel";
 
-export const abapUnitRunModes = [
-  { value: "A", label: "Все тесты (A)" },
-  { value: "S", label: "Короткие (S)" },
-  { value: "D", label: "С опасными (D)" },
-  { value: "C", label: "С критическими (C)" },
-] as const;
-
-export interface AbapUnitOpenSourceTarget {
-  readonly method?: string | undefined;
-  readonly line?: number | undefined;
-  readonly objectType?: string | undefined;
-  readonly objectName?: string | undefined;
-}
-
-export interface NormalizedAbapUnitMethod {
-  readonly key: string;
-  readonly className: string;
-  readonly name: string;
-  readonly status: SapUnitTestStatus;
-  readonly durationMs?: number | undefined;
-  readonly message?: string | undefined;
-  readonly detail?: string | undefined;
-  readonly expected?: string | undefined;
-  readonly actual?: string | undefined;
-  readonly objectType?: string | undefined;
-  readonly objectName?: string | undefined;
-  readonly line?: number | undefined;
-  readonly assertions: readonly AbapUnitAssertion[];
-  readonly rawTest?: AbapUnitTest | undefined;
-}
-
-export interface NormalizedAbapUnitClass {
-  readonly name: string;
-  readonly methods: readonly NormalizedAbapUnitMethod[];
-}
-
-export interface NormalizedAbapUnitResult {
-  readonly summary: SapUnitSummary;
-  readonly testClasses: readonly NormalizedAbapUnitClass[];
-  readonly allMethods: readonly NormalizedAbapUnitMethod[];
-  readonly failedMethods: readonly NormalizedAbapUnitMethod[];
-  readonly testsFound: boolean;
-  readonly warning: string | null;
-  readonly message: string | null;
-  readonly details: readonly string[];
-}
+export {
+  abapUnitRunModes,
+  formatUnitDurationMs,
+  isFailedUnitTest,
+  normalizeAbapUnitResult,
+  normalizedMethodToLegacyTest,
+  pluralizeUnitTests,
+  unitObjectRpcType,
+  type AbapUnitOpenSourceTarget,
+  type NormalizedAbapUnitClass,
+  type NormalizedAbapUnitMethod,
+  type NormalizedAbapUnitResult,
+};
 
 export interface AbapUnitPaneProps {
   readonly workspaceId: string;
@@ -109,327 +75,12 @@ function errorText(cause: unknown): string {
     : "Не удалось запустить ABAP Unit.";
 }
 
-function unitType(objectType: string): string {
-  const value = objectType.toUpperCase();
-  if (value === "CLAS" || value === "CLASS" || value === "INTF") return "CLASS";
-  if (value === "PROG") return "REPORT";
-  return value;
-}
-
 const verdictVariants = {
   quiet: "outline",
   pass: "success",
   fail: "error",
   warn: "warning",
 } as const;
-
-function normalizeStatus(raw: string | undefined | null): SapUnitTestStatus {
-  const upper = String(raw ?? "")
-    .trim()
-    .toUpperCase();
-  if (upper === "FAILED" || upper === "ERROR" || upper === "FAIL") return "failed";
-  if (upper === "SKIPPED" || upper === "IGNORED" || upper === "SKIP") return "skipped";
-  return "passed";
-}
-
-export function isFailedUnitTest(test: AbapUnitTest): boolean {
-  return normalizeStatus(test.status) === "failed";
-}
-
-export function pluralizeUnitTests(count: number): string {
-  const abs = Math.abs(count);
-  const mod100 = abs % 100;
-  const mod10 = abs % 10;
-  if (mod100 >= 11 && mod100 <= 19) return `${count} тестов`;
-  if (mod10 === 1) return `${count} тест`;
-  if (mod10 >= 2 && mod10 <= 4) return `${count} теста`;
-  return `${count} тестов`;
-}
-
-export function formatUnitDurationMs(durationMs: number | undefined): string {
-  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return "";
-  if (durationMs >= 1000) {
-    return `${(durationMs / 1000).toFixed(2)} s`;
-  }
-  return `${Math.round(durationMs)} ms`;
-}
-
-function parseLineFromText(text: string | undefined): number | undefined {
-  if (!text) return undefined;
-  const match =
-    /(?:line|строка)\s*[:=#]?\s*(\d{1,6})/i.exec(text) ?? /:(\d{1,6})(?:\b|$)/.exec(text);
-  if (!match?.[1]) return undefined;
-  const parsed = Number.parseInt(match[1], 10);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function extractPairFromMethod(
-  method: Pick<SapUnitTestMethod, "expected" | "actual" | "message" | "detail">,
-  assertions?: readonly AbapUnitAssertion[],
-): { readonly expected?: string | undefined; readonly actual?: string | undefined } {
-  if (method.expected !== undefined || method.actual !== undefined) {
-    return {
-      ...(method.expected !== undefined ? { expected: String(method.expected) } : {}),
-      ...(method.actual !== undefined ? { actual: String(method.actual) } : {}),
-    };
-  }
-  for (const text of [method.message, method.detail]) {
-    const pair = assertionPair(text);
-    if (pair) return { expected: pair.expected, actual: pair.received };
-  }
-  for (const assertion of assertions ?? []) {
-    const pair = assertionPair(assertion.message);
-    if (pair) return { expected: pair.expected, actual: pair.received };
-    if (assertion.expected !== undefined || assertion.actual !== undefined) {
-      return {
-        expected: String(assertion.expected ?? ""),
-        actual: String(assertion.actual ?? ""),
-      };
-    }
-  }
-  return {};
-}
-
-function splitLegacyTestName(
-  test: AbapUnitTest,
-  fallbackClassName: string,
-): { readonly className: string; readonly methodName: string } {
-  if (test.className?.trim()) {
-    const cleanClass = test.className.trim();
-    const raw = test.name.trim();
-    const prefix = `${cleanClass}=>`;
-    const methodName = raw.toUpperCase().startsWith(prefix.toUpperCase())
-      ? raw.slice(prefix.length).trim() || raw
-      : raw;
-    return { className: cleanClass, methodName };
-  }
-  const raw = test.name.trim();
-  const arrowIndex = raw.indexOf("=>");
-  if (arrowIndex > 0) {
-    const cls = raw.slice(0, arrowIndex).trim();
-    const mth = raw.slice(arrowIndex + 2).trim();
-    if (cls && mth) return { className: cls, methodName: mth };
-  }
-  return { className: fallbackClassName, methodName: raw || test.name };
-}
-
-function normalizeStructuredMethod(
-  className: string,
-  method: SapUnitTestMethod,
-  occurrence: number,
-  fallbackObjectType?: string,
-  fallbackObjectName?: string,
-): NormalizedAbapUnitMethod {
-  const status = normalizeStatus(method.status);
-  const pair = extractPairFromMethod(method);
-  const line =
-    typeof method.line === "number" && Number.isFinite(method.line) && method.line > 0
-      ? method.line
-      : (parseLineFromText(method.message) ?? parseLineFromText(method.detail));
-  const objectType = method.objectType?.trim()
-    ? objectTypeCode(method.objectType)
-    : fallbackObjectType
-      ? objectTypeCode(fallbackObjectType)
-      : undefined;
-  const objectName = method.objectName?.trim()
-    ? method.objectName.trim().toUpperCase()
-    : fallbackObjectName?.trim()
-      ? fallbackObjectName.trim().toUpperCase()
-      : undefined;
-
-  return {
-    key: `${className}:${method.name}:${occurrence}`,
-    className,
-    name: method.name,
-    status,
-    ...(typeof method.durationMs === "number" && Number.isFinite(method.durationMs)
-      ? { durationMs: method.durationMs }
-      : {}),
-    ...(method.message?.trim() ? { message: method.message.trim() } : {}),
-    ...(method.detail?.trim() ? { detail: method.detail.trim() } : {}),
-    ...(pair.expected !== undefined ? { expected: pair.expected } : {}),
-    ...(pair.actual !== undefined ? { actual: pair.actual } : {}),
-    ...(objectType ? { objectType } : {}),
-    ...(objectName ? { objectName } : {}),
-    ...(line !== undefined ? { line } : {}),
-    assertions: [],
-  };
-}
-
-function normalizeLegacyTest(
-  test: AbapUnitTest,
-  className: string,
-  methodName: string,
-  occurrence: number,
-  fallbackObjectType?: string,
-  fallbackObjectName?: string,
-): NormalizedAbapUnitMethod {
-  const status = normalizeStatus(test.status);
-  const assertions = test.assertions ?? [];
-  const pair = extractPairFromMethod({ message: test.message }, assertions);
-  const line = extractUnitTestLine(test);
-  const firstAssertionMsg = assertions.find((item) => item.message?.trim())?.message?.trim();
-  const detail =
-    firstAssertionMsg && firstAssertionMsg !== test.message?.trim() ? firstAssertionMsg : undefined;
-  const objectType = fallbackObjectType ? objectTypeCode(fallbackObjectType) : undefined;
-  const objectName = fallbackObjectName?.trim()
-    ? fallbackObjectName.trim().toUpperCase()
-    : undefined;
-
-  return {
-    key: `${className}:${methodName}:${occurrence}`,
-    className,
-    name: methodName,
-    status,
-    ...(test.message?.trim() ? { message: test.message.trim() } : {}),
-    ...(detail ? { detail } : {}),
-    ...(pair.expected !== undefined ? { expected: pair.expected } : {}),
-    ...(pair.actual !== undefined ? { actual: pair.actual } : {}),
-    ...(objectType ? { objectType } : {}),
-    ...(objectName ? { objectName } : {}),
-    ...(line !== undefined ? { line } : {}),
-    assertions,
-    rawTest: test,
-  };
-}
-
-export function normalizeAbapUnitResult(
-  result: SapUnitRunResult | AbapUnitResult | null | undefined,
-  options?: {
-    readonly objectType?: string | undefined;
-    readonly objectName?: string | undefined;
-  },
-): NormalizedAbapUnitResult {
-  const structured = result as SapUnitRunResult | null | undefined;
-  const fallbackObjectType = options?.objectType ?? structured?.type;
-  const fallbackObjectName = options?.objectName ?? structured?.name;
-  const fallbackClassName = fallbackObjectName?.trim()
-    ? fallbackObjectName.trim().toUpperCase()
-    : "ABAP_UNIT";
-
-  const testClasses: NormalizedAbapUnitClass[] = [];
-  const keyCounts = new Map<string, number>();
-
-  const nextOccurrence = (base: string): number => {
-    const count = keyCounts.get(base) ?? 0;
-    keyCounts.set(base, count + 1);
-    return count;
-  };
-
-  if (Array.isArray(structured?.testClasses) && structured.testClasses.length > 0) {
-    for (const tc of structured.testClasses as readonly SapUnitTestClass[]) {
-      const clsName = tc.name?.trim() || fallbackClassName;
-      const methods = (tc.methods ?? []).map((method) =>
-        normalizeStructuredMethod(
-          clsName,
-          method,
-          nextOccurrence(`${clsName}:${method.name}`),
-          fallbackObjectType,
-          fallbackObjectName,
-        ),
-      );
-      if (methods.length > 0) {
-        testClasses.push({ name: clsName, methods });
-      }
-    }
-  } else if (Array.isArray(result?.tests) && result.tests.length > 0) {
-    const grouped = new Map<string, NormalizedAbapUnitMethod[]>();
-    for (const test of result.tests) {
-      const { className, methodName } = splitLegacyTestName(test, fallbackClassName);
-      const normalized = normalizeLegacyTest(
-        test,
-        className,
-        methodName,
-        nextOccurrence(`${className}:${methodName}`),
-        fallbackObjectType,
-        fallbackObjectName,
-      );
-      const bucket = grouped.get(className);
-      if (bucket) {
-        bucket.push(normalized);
-      } else {
-        grouped.set(className, [normalized]);
-      }
-    }
-    for (const [name, methods] of grouped.entries()) {
-      testClasses.push({ name, methods });
-    }
-  }
-
-  const allMethods = testClasses.flatMap((tc) => tc.methods);
-  const failedMethods = allMethods.filter((method) => method.status === "failed");
-  const passedCount = allMethods.filter((method) => method.status === "passed").length;
-  const skippedCount = allMethods.filter((method) => method.status === "skipped").length;
-  const summedDuration = allMethods.reduce((acc, item) => acc + (item.durationMs ?? 0), 0);
-
-  const rawSummary = structured?.summary;
-  const summary: SapUnitSummary =
-    rawSummary && typeof rawSummary.total === "number"
-      ? {
-          total: Math.max(0, rawSummary.total),
-          passed: Math.max(0, rawSummary.passed),
-          failed: Math.max(0, rawSummary.failed),
-          skipped: Math.max(0, rawSummary.skipped),
-          durationMs:
-            typeof rawSummary.durationMs === "number" && Number.isFinite(rawSummary.durationMs)
-              ? Math.max(0, rawSummary.durationMs)
-              : summedDuration,
-        }
-      : {
-          total: allMethods.length,
-          passed: passedCount,
-          failed:
-            failedMethods.length > 0
-              ? failedMethods.length
-              : Math.max(0, result?.failureCount ?? 0),
-          skipped: skippedCount,
-          durationMs: summedDuration,
-        };
-
-  const testsFound =
-    result?.testsFound !== undefined && result.testsFound !== null
-      ? result.testsFound
-      : summary.total > 0 || allMethods.length > 0;
-
-  return {
-    summary,
-    testClasses,
-    allMethods,
-    failedMethods,
-    testsFound,
-    warning: structured?.warning?.trim() ? structured.warning.trim() : null,
-    message: structured?.message?.trim() ? structured.message.trim() : null,
-    details: (structured?.details ?? []).map((item) => item.trim()).filter(Boolean),
-  };
-}
-
-export function normalizedMethodToLegacyTest(method: NormalizedAbapUnitMethod): AbapUnitTest {
-  if (method.rawTest) return method.rawTest;
-  const hasExpectedActual = method.expected !== undefined || method.actual !== undefined;
-  const assertions: AbapUnitAssertion[] =
-    method.assertions.length > 0
-      ? [...method.assertions]
-      : hasExpectedActual
-        ? [
-            {
-              kind: "ASSERT",
-              message: `Expected: ${method.expected ?? ""}, Actual: ${method.actual ?? ""}`,
-              expected: method.expected,
-              actual: method.actual,
-              ...(method.line !== undefined ? { line: method.line } : {}),
-            },
-          ]
-        : [];
-  return {
-    name: method.className ? `${method.className}=>${method.name}` : method.name,
-    status: method.status.toUpperCase(),
-    className: method.className,
-    method: method.name,
-    ...(method.message || method.detail ? { message: method.message ?? method.detail } : {}),
-    ...(method.line !== undefined ? { line: method.line } : {}),
-    ...(assertions.length > 0 ? { assertions } : {}),
-  };
-}
 
 function methodPlainText(method: NormalizedAbapUnitMethod): string {
   const lines: string[] = [
@@ -484,16 +135,22 @@ async function runUnit(
     },
   };
   const runMode = mode === "S" || mode === "D" || mode === "C" ? mode : "A";
+  const rpcType = unitObjectRpcType(objectType);
+  if (!rpcType) {
+    throw new Error(
+      `ABAP Unit не поддерживается для ${objectType.trim().toUpperCase() || objectType}.`,
+    );
+  }
   if (viewId) {
     return client.request(
       "sap.view.unitRun",
-      { viewId, type: unitType(objectType), name: objectName, runMode },
+      { viewId, type: rpcType, name: objectName, runMode },
       requestOptions,
     );
   }
   return client.request(
     "sap.unit.run",
-    { workspaceId, type: unitType(objectType), name: objectName, runMode },
+    { workspaceId, type: rpcType, name: objectName, runMode },
     requestOptions,
   );
 }
