@@ -254,6 +254,56 @@ export interface SapNavigationTypeMetadataResult {
   readonly items: readonly SapNavigationTypeMetadataItem[];
 }
 
+export type SapNavigationOutlineKind =
+  | "class"
+  | "interface"
+  | "method"
+  | "attribute"
+  | "constant"
+  | "type"
+  | "event"
+  | "alias"
+  | "form"
+  | "variable"
+  | "include"
+  | "function"
+  | "program"
+  | "unknown";
+
+export type SapNavigationOutlineVisibility = "PUBLIC" | "PROTECTED" | "PRIVATE";
+
+export interface SapNavigationOutlineParams {
+  readonly workspaceId?: string;
+  readonly source?: string;
+  readonly filename?: string;
+  readonly objectType?: string;
+  readonly objectName?: string;
+}
+
+export interface SapNavigationOutlineNode {
+  readonly name: string;
+  readonly kind: SapNavigationOutlineKind;
+  readonly visibility?: SapNavigationOutlineVisibility;
+  readonly line: number;
+  readonly col: number;
+  readonly endLine: number;
+  readonly definitionLine?: number;
+  readonly definitionEndLine?: number;
+  readonly implementationLine?: number;
+  readonly implementationEndLine?: number;
+  readonly signature?: string;
+  readonly isLocal: boolean;
+  readonly children: readonly SapNavigationOutlineNode[];
+}
+
+export interface SapNavigationOutlineResult {
+  readonly engine: "tree-sitter";
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly parseMs: number;
+  readonly nodes: readonly SapNavigationOutlineNode[];
+}
+
 export type SapLockOwnership = "none" | "own_sap_gui" | "foreign";
 
 export interface SapLocksStatusParams extends TargetEnvParam {
@@ -2883,6 +2933,7 @@ export interface SapPrMergeApprovalGrant {
   readonly prId: string;
   readonly commitOid: string;
   readonly contentHash: string;
+  readonly effectiveTargetDigest?: string;
   readonly profileId: string;
   readonly approvedBy?: SapPrActor | string;
   readonly approvedAt: string;
@@ -2911,37 +2962,11 @@ export interface SapPrMergeJob {
   readonly finishedAt?: string;
   readonly errorCode?: string;
   readonly errorMessage?: string;
+  readonly pushReportId?: string;
 }
 
 /** Alias aligned with `takt-core` `SapPrMergeJobSummary`. */
 export type SapPrMergeJobSummary = SapPrMergeJob;
-
-/** Reason why an SAP PR publication is locked pending explicit SAP verification. */
-export type SapPrRecoveryBlockReason =
-  | "unknown_mutation"
-  | "partial_write"
-  | "reconcile_required"
-  | "cts_missing"
-  | "cts_unknown"
-  | "conflict"
-  | "transport_unresolved"
-  | "pending_publication"
-  | (string & {});
-
-/** Persisted marker protecting an unresolved SAP PR publication from bypass. */
-export interface SapPrRecoveryBlock {
-  readonly active: boolean;
-  readonly reason?: SapPrRecoveryBlockReason;
-  readonly errorCode?: string;
-  readonly summary?: string;
-  readonly commitOid?: string;
-  readonly transport?: string;
-  readonly jobId?: string;
-  readonly recordedSteps?: number;
-  readonly remainingSteps?: number;
-  readonly unknownSteps?: number;
-  readonly blockedAt?: string;
-}
 
 /** Reconciliation report comparing local SAP PR commit against live SAP system state. */
 export interface SapPrReconcileReport {
@@ -2980,7 +3005,7 @@ export interface SapPullRequest {
   readonly baseEnv: SapPrBaseEnv;
   readonly title: string;
   readonly body?: string;
-  readonly state: SapPrState;
+  readonly state: SapPrStatus;
   readonly isDraft?: boolean;
   readonly dependsOn?: string;
   readonly dependsOnPrId?: string | null;
@@ -2990,8 +3015,6 @@ export interface SapPullRequest {
   readonly resolvedTransport?: string;
   readonly pendingTransportCreate?: boolean;
   readonly transportCreateAttemptedAt?: string;
-  readonly recoveryBlock?: SapPrRecoveryBlock;
-  readonly pendingPublication?: boolean | SapPrRecoveryBlock;
   readonly baseBaseline?: Readonly<Record<string, string>>;
   readonly headCommitOid?: string;
   readonly commits: readonly SapPrCommit[];
@@ -3398,6 +3421,7 @@ export interface SapPrReconcileResult {
 
 /** Input parameters for human-only `sap.pr.resumeMerge` (ADR-0003). */
 export interface SapPrResumeMergeParams extends SapPrGetParams {
+  readonly transport?: string;
   readonly expectedHeadSha?: string;
   readonly expectedHeadCommitOid?: string;
   readonly headCommitOid?: string;

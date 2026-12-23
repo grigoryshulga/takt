@@ -557,9 +557,9 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
               expect(uris).toContain("skill://takt/takt-workflow");
               expect(uris).toContain("skill://takt/takt-abap-coding");
               expect(uris).toContain("skill://takt/takt-investigation");
-              expect(uris).toHaveLength(23);
+              expect(uris).toHaveLength(27);
               expect(uris.filter((uri) => uri.startsWith("skill://takt/"))).toHaveLength(16);
-              expect(uris.filter((uri) => uri.startsWith("ui://sap-ade/"))).toHaveLength(7);
+              expect(uris.filter((uri) => uri.startsWith("ui://sap-ade/"))).toHaveLength(11);
               expect(uris.some((uri) => uri.startsWith("skill://sap-ade/"))).toBe(false);
 
               const templatesResp = await postMcp(
@@ -882,6 +882,10 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
               );
               expect(taskResultBody.result._meta).toEqual({
                 "io.modelcontextprotocol/related-task": { taskId },
+                ui: {
+                  env: "DEV",
+                  resourceUri: "ui://sap-ade/where-used",
+                },
               });
               expect(taskResultBody.result.structuredContent?.hitCount).toBe(1);
 

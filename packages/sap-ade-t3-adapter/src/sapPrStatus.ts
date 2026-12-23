@@ -1,5 +1,24 @@
 import type { SapBackgroundJob, SapPullRequest } from "@sap-ade/core/ports";
 
+export interface SapPrRecoveryBlock {
+  readonly active: boolean;
+  readonly reason?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly commitOid?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly jobId?: string | undefined;
+  readonly recordedSteps?: number | undefined;
+  readonly remainingSteps?: number | undefined;
+  readonly unknownSteps?: number | undefined;
+  readonly blockedAt?: string | undefined;
+}
+
+export type SapPullRequestStatusInput = SapPullRequest & {
+  readonly recoveryBlock?: SapPrRecoveryBlock | null | undefined;
+  readonly pendingPublication?: boolean | SapPrRecoveryBlock | null | undefined;
+};
+
 export interface SapPrStatusError {
   readonly code: string;
   readonly message: string;
@@ -95,7 +114,7 @@ const normalizeAtcSummary = (
 const isAtcCheck = (check: NormalizedCheckEntry): boolean =>
   check.kind === "atc" || check.kind === "atc_gate" || check.kind.toLowerCase().includes("atc");
 
-const hasActiveRecoveryBlockOf = (pr: SapPullRequest): boolean => {
+const hasActiveRecoveryBlockOf = (pr: SapPullRequestStatusInput): boolean => {
   if (pr.state === "merged" || pr.state === "closed") return false;
   if (pr.recoveryBlock?.active === true) return true;
   if (pr.pendingPublication === true) return true;
@@ -176,7 +195,7 @@ const isIndeterminateReasonCode = (
   });
 
 const hasIndeterminateWriteStateOf = (
-  pr: SapPullRequest,
+  pr: SapPullRequestStatusInput,
   jobs: readonly SapBackgroundJob[],
 ): boolean => {
   const includeTransportUnresolved = !pr.resolvedTransport?.trim();
@@ -206,7 +225,7 @@ const hasIndeterminateWriteStateOf = (
 };
 
 const hasRecordedWritesOf = (
-  pr: SapPullRequest,
+  pr: SapPullRequestStatusInput,
   jobs: readonly SapBackgroundJob[],
 ): boolean | null => {
   const reconcile = pr.reconcileReport ?? pr.lastReconcile;
@@ -519,7 +538,7 @@ const dependsOnOf = (
 };
 
 export function summarizeSapPrStatus(
-  pr: SapPullRequest | null,
+  pr: SapPullRequestStatusInput | null,
   binding: SapPrStatusBinding | null,
   jobs: readonly SapBackgroundJob[],
   fallbackAtcGateMode: string | null,
