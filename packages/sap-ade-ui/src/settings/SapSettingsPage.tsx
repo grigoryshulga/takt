@@ -28,7 +28,6 @@ import {
   targetTone,
   validateProfileDraft,
   type BranchCatalog,
-  type CredentialFiles,
   type CredentialMode,
   type FieldErrors,
   type Login,
@@ -103,15 +102,14 @@ export { buildAtcProfileSyncPayload };
 
 function createEditor(
   profile: SettingsProfile | undefined,
-  snapshot: Snapshot | null,
+  _snapshot: Snapshot | null,
 ): SettingsEditor {
-  const keyringAvailable = snapshot?.keyringAvailable ?? false;
   return {
-    credentialMode: profile?.credentialMode ?? (keyringAvailable ? "stored" : "files"),
+    credentialMode: profile?.credentialMode ?? "stored",
     draft: profile ? { ...profile } : { ...blankDraft },
     files: profileFiles(profile),
     fromOutside: false,
-    manual: false,
+    manual: !profile,
     original: profile,
     systems: null,
     tested: false,
@@ -121,10 +119,9 @@ function createEditor(
 function createEnvEditor(
   profile: SettingsProfile,
   env: Exclude<SapEnvironment, "DEV">,
-  snapshot: Snapshot | null,
+  _snapshot: Snapshot | null,
 ): EnvironmentEditorState {
   const existing = resolveProfileEnvironment(profile, env);
-  const keyringAvailable = snapshot?.keyringAvailable ?? false;
   return {
     profileId: profile.id,
     profileLabel: profile.label,
@@ -133,7 +130,7 @@ function createEnvEditor(
     system: existing?.system ?? "",
     client: existing?.client ?? "",
     baseUrl: existing?.baseUrl ?? profile.baseUrl ?? defaultGateway,
-    credentialMode: existing?.credentialMode ?? (keyringAvailable ? "stored" : "files"),
+    credentialMode: existing?.credentialMode ?? "stored",
     files: {
       userFile: existing?.userFile ?? "",
       passwordFile: existing?.passwordFile ?? "",
@@ -1395,7 +1392,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     setFieldErrors({});
     setError("");
     setMessage("");
-    if (!gatewayError(next.draft.baseUrl)) applyCatalog(next.draft.baseUrl);
   };
 
   const closeEditor = () => {
@@ -1431,8 +1427,10 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     if (editor.credentialMode === "stored" && !storedAllowed) {
       setError(
         policy === "file-fallback" && isPrdDraft
-          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code, 1Password или файлы реквизитов."
-          : "Хранилище паролей недоступно. Выберите файлы реквизитов.",
+          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Настройте системный Keyring или 1Password (op://)."
+          : policy === "file-fallback"
+            ? "Хранилище ОС недоступно. Разрешите хранение в файле 0600 для не-PRD профилей или настройте системный Keyring."
+            : "Сохранение паролей в хранилище заблокировано. Настройте системный Keyring или 1Password (op://).",
       );
       return;
     }
@@ -1804,7 +1802,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       case "landscape":
         return {
           title: "Профили и ландшафт",
-          description: "Профили подключений SAP и их контуры.",
+          description:
+            "Системы SAP и контуры DEV, TEST, PRD. Учётные данные хранятся в системном Keyring.",
         };
       case "checks":
         return {
@@ -2042,7 +2041,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto bg-background text-foreground"
       data-settings-page-scroll
     >
-      <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 px-5 pt-6 pb-12 sm:px-6">
+      <div className="mx-auto flex w-full max-w-[768px] flex-col gap-6 px-5 pt-6 pb-12 sm:px-6">
         <SapSettingsScopeBar
           disabled={Boolean(pending) || mixedBusyField !== null}
           environments={scopeEnvironments}
@@ -2053,9 +2052,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           selectedProjectId={selectedProjectId}
         />
 
-        {!isDetailView || editor ? (
+        {!isDetailView && !editor && !envEditor ? (
           <div
-            className="flex flex-wrap items-start justify-between gap-3 px-1"
+            className="flex flex-wrap items-center justify-between gap-3 px-1"
             data-slot="sap-settings-header"
           >
             <div className="min-w-0 flex-1 space-y-0.5">
@@ -2067,7 +2066,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               ) : null}
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {section === undefined && profiles.length > 0 && !editor && !envEditor ? (
+              {section === undefined && profiles.length > 0 ? (
                 <div className="w-44 shrink-0">
                   <SapSelect
                     ariaLabel="Профиль ландшафта SAP"
@@ -2079,19 +2078,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                   />
                 </div>
               ) : null}
-              {section === "landscape" && !editor && !envEditor ? (
+              {section === "landscape" ? (
                 <>
-                  <SapButton
-                    disabled={Boolean(pending) || !snapshot}
-                    onClick={refresh}
-                    pending={Boolean(pending)}
-                    pendingLabel="Обновляем…"
-                    size="sm"
-                    variant="outline"
-                  >
-                    <RefreshCwIcon aria-hidden className="size-3.5" />
-                    Обновить
-                  </SapButton>
                   {(snapshot?.legacyCount ?? 0) > 0 ? (
                     <SapButton
                       disabled={Boolean(pending)}
@@ -2111,15 +2099,13 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                       variant="default"
                     >
                       <PlusIcon aria-hidden className="size-3.5" />
-                      Добавить профиль
+                      <span className="hidden sm:inline">Добавить профиль</span>
+                      <span className="sm:hidden">Добавить</span>
                     </SapButton>
                   ) : null}
                 </>
               ) : null}
-              {section === undefined &&
-              !editor &&
-              !envEditor &&
-              (snapshot?.legacyCount ?? 0) > 0 ? (
+              {section === undefined && (snapshot?.legacyCount ?? 0) > 0 ? (
                 <SapButton
                   disabled={Boolean(pending)}
                   onClick={() => setImportConfirm(true)}
@@ -2130,7 +2116,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                   Импорт JSON
                 </SapButton>
               ) : null}
-              {section === undefined && !editor && !envEditor ? (
+              {section === undefined ? (
                 <SapButton
                   disabled={Boolean(pending) || !snapshot}
                   onClick={beginCreate}
@@ -2220,9 +2206,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
             onDelete={() => editor.original && setDeleteTarget(editor.original)}
             onDraftChange={changeDraft}
             onDuplicate={duplicate}
-            onFilesChange={(files: CredentialFiles) =>
-              setEditor((current) => (current ? { ...current, files, tested: false } : current))
-            }
             onLoadBranches={loadBranches}
             onLoadCatalog={loadCatalog}
             onLoginChange={(next) => {
@@ -2277,6 +2260,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         ) : section === "landscape" ? (
           isDetailView ? (
             <SapProfileDetailScreen
+              branchSearch={branchSearch}
+              branches={branches}
               client={client}
               credentialPolicy={policy}
               defaultGit={snapshot.defaultGit}
@@ -2286,6 +2271,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               mixedLandscape={mixedFields.landscape}
               onApplyMixedToAll={handleApplyMixedToAll}
               onBack={() => navigateSection("landscape")}
+              onBranchSearchChange={setBranchSearch}
               onDeleteContour={(env) => {
                 if (!detailProfile) return;
                 setDeleteEnvTarget({
@@ -2296,24 +2282,23 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               }}
               onDeleteProfile={setDeleteTarget}
               onDuplicate={duplicateProfile}
-              onEditParams={beginEdit}
               onError={setError}
               onFeedback={setMessage}
+              onLoadBranches={loadBranches}
+              onProjectSearchChange={setProjectSearch}
               onResetMixed={handleResetMixed}
               onSelectScopeEnvironment={handleSelectEnvironmentScope}
               onSetDefault={setDefault}
               onSnapshot={setSnapshot}
-              onToggleProdCapability={(key, enabled) => {
-                if (detailProfile) toggleProdCapability(detailProfile, key, enabled);
-              }}
               profile={detailProfile}
+              projectSearch={projectSearch}
               savingEnv={savingEnv}
               snapshot={snapshot}
               storedAllowed={storedAllowed}
             />
           ) : (
             <div className="flex min-w-0 flex-col gap-4">
-              {secretBanner}
+              {policy !== "allowed" ? secretBanner : null}
               <ProfileListCard
                 defaultGit={snapshot.defaultGit}
                 disabled={Boolean(pending)}

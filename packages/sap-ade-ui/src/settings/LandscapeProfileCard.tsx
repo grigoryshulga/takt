@@ -65,10 +65,10 @@ function formatEnvMeta(envConfig: PublicLandscapeEnvironment | null): string {
   if (!envConfig) return "Не настроен";
   const host = formatHostDisplay(envConfig.baseUrl);
   const user = envConfig.user?.trim() ?? "";
-  if (host && user) return `${host} · ${user}`;
+  if (host && user) return `${host} (${user})`;
   if (host) return host;
   if (user) return user;
-  return envConfig.credentialMode === "files" ? "Файлы реквизитов" : "Подключение настроено";
+  return "Подключение настроено";
 }
 
 export interface LandscapeProfileCardProps {
