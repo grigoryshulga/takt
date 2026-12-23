@@ -61,20 +61,20 @@ test(
       const addProfileBtn = screen.getByRole("button", /^Добавить(?: профиль)?$/).first();
       await expect(addProfileBtn).toBeVisible({ timeout: 90_000 });
       await addProfileBtn.tap();
-      await browser.locator('input[aria-label="URL шлюза SAP"]').fill(sapMock.baseUrl);
-      await screen.getByRole("button", /^(?:Загрузить|Обновить) каталог$/).tap();
+      await browser.locator('input[aria-label="URL системы"]').fill(sapMock.baseUrl);
+      await screen.getByRole("button", "Выбрать из каталога", { exact: true }).tap();
 
-      const systemSelect = browser.locator('select[aria-label="Система и клиент"]');
+      const systemSelect = browser.locator('select[aria-label="Система и мандант"]');
       await expect(systemSelect).toContainText(sapMock.label);
       await expect(systemSelect).toHaveValue(`${sapMock.systemId}:${sapMock.client}`);
       await browser.locator('input[aria-label="Название профиля"]').fill(sapMock.label);
       await expect(browser.locator('input[aria-label="Название профиля"]')).toHaveValue(
         sapMock.label,
       );
-      await browser.locator('input[aria-label="Логин"]').fill("DEVUSER");
+      await browser.locator('input[aria-label="Пользователь"]').fill("DEVUSER");
       await browser.locator('input[aria-label="Пароль"]').fill("secret");
 
-      const saveBtn = screen.getByRole("button", "Проверить и сохранить", { exact: true });
+      const saveBtn = screen.getByRole("button", "Создать профиль", { exact: true });
       for (let attempt = 0; attempt < 6; attempt += 1) {
         await saveBtn.tap();
         try {
