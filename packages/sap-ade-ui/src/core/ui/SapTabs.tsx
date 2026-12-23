@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { useSapHost } from "../../host/SapHostContext";
 import { cn } from "./cn";
 
@@ -96,18 +95,5 @@ export function SapTabs({
       size={size}
       value={value}
     />
-  );
-}
-
-export interface SapTabPanelProps {
-  readonly children: ReactNode;
-  readonly className?: string | undefined;
-}
-
-export function SapTabPanel({ children, className }: SapTabPanelProps) {
-  return (
-    <div className={cn("min-h-0 min-w-0 flex-1", className)} role="tabpanel">
-      {children}
-    </div>
   );
 }

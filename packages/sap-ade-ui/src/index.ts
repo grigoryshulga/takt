@@ -7,8 +7,6 @@ export {
 } from "./shell/SapRightPanel";
 export { SapViewSurfacePane, type SapViewSurfacePaneProps } from "./shell/SapViewSurfacePane";
 
-export { SapTabButton, type SapTabButtonProps } from "./shell/SapTabButton";
-
 export { SapBadgeIndicator, type SapBadgeIndicatorProps } from "./shell/SapBadgeIndicator";
 
 export { loadVerifiedProfiles, matchSapProfileQuery } from "./core/ui/SapReadProfileSwitcher";
@@ -29,7 +27,6 @@ export {
 export {
   SapEnvSwitcher,
   evaluateSapEnvAvailability,
-  extractProfileLandscapeEnvironments,
   useLandscapeEnvironments,
   type SapEnvOptionAvailability,
   type SapEnvSwitcherOptionId,
@@ -107,11 +104,9 @@ export {
   type SapSkeletonProps,
 } from "./core/ui/SapSkeleton";
 export {
-  SapTabPanel,
   SapTabs,
   type SapTabBadgeTone,
   type SapTabItem,
-  type SapTabPanelProps,
   type SapTabsProps,
 } from "./core/ui/SapTabs";
 export { SapTargetBadge, type SapTargetBadgeProps } from "./core/ui/SapTargetBadge";
@@ -394,8 +389,6 @@ export {
   groupSapPrList,
   hasFatalUnsupportedPrError,
   hasForeignLockInDetails,
-  isAttemptOutdatedForHead,
-  isEmptySapPrDraft,
   isForeignLockSignal,
   isLegacyAtcPrCheck,
   isPreflightEtagCheck,

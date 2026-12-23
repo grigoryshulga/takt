@@ -1564,15 +1564,12 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --terminal-selection-background: var(--app-theme-terminal-selection-background);
 }
 
-/* Harmonize industrial mineral status and SAP landscape tokens (DEV/TEST/PRD) with Takt Classic. */
+/* Harmonize industrial mineral status tokens with Takt Classic. */
 html[data-theme-id="takt-classic"] {
   --success: #236451;
   --success-foreground: #1c5343;
   --info: #2b536e;
   --info-foreground: #2b536e;
-  --sap-env-dev: var(--app-theme-update, #2b536e);
-  --sap-env-dev-fg: var(--app-theme-update-foreground, light-dark(#2b536e, #55bdb1));
-  --sap-env-dev-surface: light-dark(#dde6ec, #122624);
 
   @variant dark {
     --success: #238f83;

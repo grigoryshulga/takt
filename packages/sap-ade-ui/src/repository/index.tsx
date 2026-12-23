@@ -20,10 +20,8 @@ export {
   type LocalDdicXmlPreviewConfig,
   type ObjectDefinitionViewProps,
 } from "./ObjectDefinitionView";
-export { ObjectHistoryModal } from "./ObjectHistoryModal";
 export { ObjectHistoryPane } from "./ObjectHistoryPane";
-export { SapRepositoryPane, SapRepositoryPane as SapRepositoryLane } from "./SapRepositoryPane";
-export { SapRepositoryPane as SapRepositoryView } from "./SapRepositoryPane";
+export { SapRepositoryPane } from "./SapRepositoryPane";
 export {
   detectLocalDdicKind,
   parseDdicXml,

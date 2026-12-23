@@ -8,8 +8,6 @@ export {
   type CrossEnvDiffPaneProps,
 } from "./CrossEnvDiffPane";
 export { SapDiffPane } from "./SapDiffPane";
-export { SapDiffPane as SapDiffLane } from "./SapDiffPane";
-export { SapDiffPane as SapDiffView } from "./SapDiffPane";
 export {
   SapDiffToolbar,
   type SapDiffCompareBase,
@@ -42,4 +40,4 @@ export {
   clearDiffDiagnosticsOverlay,
   type ApplyDiffDiagnosticsOverlayInput,
 } from "./diffDiagnosticsOverlay";
-export type { SapDiffPaneProps, SapDiffViewProps } from "../core/laneContracts";
+export type { SapDiffPaneProps } from "../core/laneContracts";
