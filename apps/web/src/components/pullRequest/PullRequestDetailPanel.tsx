@@ -199,7 +199,7 @@ import { guideRunKey, useGuideRunStore } from "./guide/guideRunStore";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
-import * as sapPr from "~/sapAde/sapPrSlots";
+import { PullRequestRendererBoundary } from "~/sapAde/prRendererBoundary";
 import { beginAction, usePendingState } from "./pullRequestActionPending";
 
 const actionFailureLabels = (
@@ -322,7 +322,6 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg }> 
   { value: "summary", label: msg({ context: "pull request tab" })`Summary` },
   { value: "guide", label: msg({ context: "pull request tab" })`Guide` },
   { value: "timeline", label: msg({ context: "pull request tab" })`Timeline` },
-  { value: "commits", label: sapPr.COMMITS_TAB_LABEL },
   { value: "code", label: msg({ context: "pull request tab" })`Code` },
   { value: "artifacts", label: msg({ context: "pull request tab" })`Artifacts` },
 ];
@@ -550,7 +549,7 @@ function UpstreamPullRequestDetailPanel({
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || codeTabAvailable) &&
     (value !== "guide" || reviewGuidesEnabled) &&
-    (value !== "commits" || sapPr.hasCommitsTab(detail)) &&
+    value !== "commits" &&
     (value !== "artifacts" || !!artifactsUrl);
   // An unavailable tab falls back without overwriting the saved selection.
   const tab =
@@ -1843,7 +1842,7 @@ function UpstreamPullRequestDetailPanel({
           openOnHostText={openOnHostText}
           onBack={onBack}
         />
-        <div className="mr-4 flex h-7 shrink-0 select-none items-center justify-end gap-1.5">
+        <div className="mr-4 flex h-7 shrink-0 select-none items-center justify-end gap-1">
           {detail ? (
             <>
               {detail.visibility === "private" ? <PullRequestPrivateBadge /> : null}
@@ -1913,7 +1912,6 @@ function UpstreamPullRequestDetailPanel({
                   onApproved={refreshDetail}
                 />
               ) : null}
-              <sapPr.HeaderBadge env={environmentId} detail={detail} thread={threadRef} />
               <PullRequestPrimaryAction
                 mergeBlockedReason={mergeBlockedReason}
                 pullRequestKey={pullRequestKey}
@@ -2248,7 +2246,6 @@ function UpstreamPullRequestDetailPanel({
             </Alert>
           </div>
         ) : null}
-        {sapPr.banner(environmentId, detail, threadRef, refreshDetail, onSelectPullRequest)}
         {detail ? (
           <PullRequestDetailTabBar
             tabs={visibleTabs}
@@ -2547,9 +2544,6 @@ function UpstreamPullRequestDetailPanel({
                 )}
               </div>
             ) : null}
-            {mountedTabs.has("commits")
-              ? sapPr.commits(environmentId, detail, tab, selectedCodeCommitOid, openCommit)
-              : null}
             {mountedTabs.has("code") ? (
               <div className={cn("absolute inset-0", tab !== "code" && "invisible")}>
                 <Suspense
@@ -2614,9 +2608,6 @@ function UpstreamPullRequestDetailPanel({
             onCommentAction={performCommentAction}
             onCommented={refreshDetail}
             onReviewSubmitted={refreshDetail}
-            onRevealDiscussions={() =>
-              sapPr.revealDiscussions(selectTab, () => scrollerByTab.current.summary)
-            }
             openReviewRequest={openReviewRequest}
           />
         </div>
@@ -2628,7 +2619,5 @@ function UpstreamPullRequestDetailPanel({
 export function PullRequestDetailPanel(
   props: ComponentProps<typeof UpstreamPullRequestDetailPanel>,
 ) {
-  return (
-    <sapPr.PullRequestRendererBoundary {...props} UpstreamPanel={UpstreamPullRequestDetailPanel} />
-  );
+  return <PullRequestRendererBoundary {...props} UpstreamPanel={UpstreamPullRequestDetailPanel} />;
 }

@@ -28,7 +28,6 @@ import {
 } from "./PullRequestMarkdownTextarea";
 
 import { ApprovalNote } from "./pullRequestPresentation";
-import * as sapPr from "~/sapAde/sapPrSlots";
 
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
@@ -60,7 +59,6 @@ export function PullRequestReviewForm({
   environmentId,
   active,
   reference,
-  provider,
   headSha,
   completionScope,
   verdicts,
@@ -71,13 +69,11 @@ export function PullRequestReviewForm({
   onPendingChange,
   onSubmitted,
   onRefused,
-  onRevealDiscussions,
 }: {
   environmentId: EnvironmentId;
   /** False while the form stays mounted but hidden; dictation is cancelled then. */
   active: boolean;
   reference: PullRequestRef;
-  provider?: string | undefined;
   /** The head on screen, which the review is pinned to. */
   headSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
@@ -89,7 +85,6 @@ export function PullRequestReviewForm({
   onPendingChange: (pending: boolean) => void;
   onSubmitted: () => void;
   onRefused: () => void;
-  onRevealDiscussions?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -157,18 +152,7 @@ export function PullRequestReviewForm({
       submittedComments.map((comment) => comment.id),
     );
     clearSummary(reviewKey, submittedBody);
-    if (
-      !sapPr.showReviewSubmittedToast({
-        environmentId,
-        provider,
-        reference,
-        verdict: verdict.value,
-        inlineCount: submittedComments.length,
-        onRevealDiscussions,
-      })
-    ) {
-      toastManager.add({ type: "success", title: messages(verdict.sent()) });
-    }
+    toastManager.add({ type: "success", title: messages(verdict.sent()) });
     onSubmitted();
   };
 
@@ -213,14 +197,7 @@ export function PullRequestReviewForm({
         <p className="mt-2 text-muted-foreground text-xs">
           <ApprovalNote />
         </p>
-      ) : (
-        <sapPr.ReviewHint
-          environmentId={environmentId}
-          provider={provider}
-          reference={reference}
-          verdict={selectedVerdict?.value}
-        />
-      )}
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={pending} />
         {offered.length > 1 ? (
