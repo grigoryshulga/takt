@@ -41,6 +41,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import {
+  type ComponentProps,
   lazy,
   Suspense,
   use,
@@ -402,7 +403,7 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
 // restored position and its scroll compensation would move the view.
 const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
-export function PullRequestDetailPanel({
+function UpstreamPullRequestDetailPanel({
   environmentId,
   shortcutsEnabled,
   getShortcutContext,
@@ -2608,5 +2609,13 @@ export function PullRequestDetailPanel({
         </div>
       ) : null}
     </div>
+  );
+}
+
+export function PullRequestDetailPanel(
+  props: ComponentProps<typeof UpstreamPullRequestDetailPanel>,
+) {
+  return (
+    <sapPr.PullRequestRendererBoundary {...props} UpstreamPanel={UpstreamPullRequestDetailPanel} />
   );
 }

@@ -48,25 +48,18 @@ import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-r
 import { cn } from "../lib/utils";
 import type { PullRequestDetailTab } from "../rightPanelStore";
 import { T3SapHostProvider } from "./host/T3SapHostProvider";
+import {
+  isSapPrHost,
+  isSapPrProvider,
+  isSapPrUrl,
+  PullRequestRendererBoundary,
+  SAP_PR_HOST,
+} from "./prRendererBoundary";
 
 const loadSapPrActions = () => import("./sapPrActions");
 
-const SAP_PR_PROVIDER = "sap-ade";
-const SAP_PR_HOST = "sap-pr.local";
-
 export const COMMITS_TAB_LABEL = "Commits";
-
-function isSapPrProvider(provider: string | null | undefined): boolean {
-  return provider === SAP_PR_PROVIDER;
-}
-
-function isSapPrHost(host: string | null | undefined): boolean {
-  return typeof host === "string" && host.toLowerCase() === SAP_PR_HOST;
-}
-
-function isSapPrUrl(url: string | null | undefined): boolean {
-  return typeof url === "string" && /^https?:\/\/sap-pr\.local\//i.test(url.trim());
-}
+export { PullRequestRendererBoundary };
 
 function resolveCanonicalSapEnv(raw: string | null | undefined): "DEV" | "TEST" | "PRD" {
   const normalized = normalizeSapEnvironment(raw ?? "DEV");
