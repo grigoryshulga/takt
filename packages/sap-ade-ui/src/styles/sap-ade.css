@@ -50,24 +50,6 @@ html[data-theme-id="takt-classic"] {
   --sap-cta-batch-fg: light-dark(#141412, #0b0e0e);
 }
 
-[data-sap-env="dev"] {
-  --sap-env-tone: var(--sap-env-dev);
-  --sap-env-tone-fg: var(--sap-env-dev-fg);
-  --sap-env-tone-surface: var(--sap-env-dev-surface);
-}
-
-[data-sap-env="test"] {
-  --sap-env-tone: var(--sap-env-test);
-  --sap-env-tone-fg: var(--sap-env-test-fg);
-  --sap-env-tone-surface: var(--sap-env-test-surface);
-}
-
-[data-sap-env="prd"] {
-  --sap-env-tone: var(--sap-env-prd);
-  --sap-env-tone-fg: var(--sap-env-prd-fg);
-  --sap-env-tone-surface: var(--sap-env-prd-surface);
-}
-
 /* Trim cap/alphabetic em-box on label spans so uppercase/numeric pills center optically. */
 .sap-cap-trim {
   text-box: trim-both cap alphabetic;
@@ -81,12 +63,6 @@ html[data-theme-id="takt-classic"] {
 .sap-panel-surface {
   background: var(--background);
   color: var(--foreground);
-}
-
-.sap-code-surface {
-  background: var(--code-background, color-mix(in srgb, var(--card) 90%, var(--background)));
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
 }
 
 .sap-progress-track {
@@ -113,8 +89,7 @@ html[data-theme-id="takt-classic"] {
   background: var(--warning);
 }
 
-.sap-progress-fill[data-progress-tone="danger"],
-.sap-progress-fill[data-progress-tone="error"] {
+.sap-progress-fill[data-progress-tone="danger"] {
   background: var(--error);
 }
 

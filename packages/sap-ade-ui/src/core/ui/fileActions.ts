@@ -49,11 +49,3 @@ export function downloadCsvFile(filename: string, csv: string): boolean {
     text: csv,
   });
 }
-
-export function downloadMarkdownFile(filename: string, markdown: string): boolean {
-  return downloadTextFile({
-    filename,
-    mime: "text/markdown;charset=utf-8",
-    text: markdown,
-  });
-}

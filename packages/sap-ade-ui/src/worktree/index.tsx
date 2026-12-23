@@ -141,9 +141,6 @@ export function SapWorktreePane(props: SapWorktreePaneProps): ReactElement {
   return <SapWorktreeContent key={props.workspaceId} {...props} />;
 }
 
-export const SapWorktreeLane = SapWorktreePane;
-export const SapWorktreeView = SapWorktreePane;
-
 export {
   TransportDetailPane,
   buildObjectSapUri,

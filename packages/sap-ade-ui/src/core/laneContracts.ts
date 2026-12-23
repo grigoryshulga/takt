@@ -154,15 +154,6 @@ export interface SapTablePaneProps {
   readonly visible?: boolean | undefined;
 }
 
-export interface ObjectHistoryModalProps {
-  readonly workspaceId: string;
-  readonly target: { readonly type: string; readonly name: string } | null;
-  readonly profile?: TargetProfile | undefined;
-  readonly client: SapApiClient;
-  readonly nav: SapLaneNavigation;
-  readonly onClose: () => void;
-}
-
 export interface ObjectHistoryPaneProps {
   readonly workspaceId: string;
   readonly target: { readonly type: string; readonly name: string } | null;
@@ -196,9 +187,3 @@ export interface SapSettingsPageProps {
     | undefined;
   readonly initialEnvironmentStates?: readonly SapEnvironmentSettingsState[] | undefined;
 }
-
-export type SapWorktreeLaneProps = SapWorktreePaneProps;
-export type SapRepositoryLaneProps = SapRepositoryPaneProps;
-export type SapDiffViewProps = SapDiffPaneProps;
-export type SapInspectorViewProps = SapInspectorPaneProps;
-export type SapTableViewProps = SapTablePaneProps;
