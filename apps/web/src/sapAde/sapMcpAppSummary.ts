@@ -1,7 +1,12 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Russian SAP ADE MCP App header summaries are domain copy outside T3Code's English i18n catalog */
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 
-import type { SapMcpAppMetadata } from "./sapMcpApps";
+import {
+  extractSapToolResultMetaEnv,
+  parseSapEnhancementsPayload,
+  unwrapSapToolInputRecord,
+  type SapMcpAppMetadata,
+} from "./sapMcpApps";
 
 export type SapMcpAppEnv = "DEV" | "TEST" | "PRD";
 
@@ -46,6 +51,7 @@ interface SummaryContext {
   readonly meta: SapMcpAppMetadata;
   readonly data: Record<string, unknown> | undefined;
   readonly args: Record<string, unknown> | undefined;
+  readonly toolResult: McpAppCallToolResult | undefined;
   readonly env: SapMcpAppEnv | undefined;
   readonly isLoading: boolean;
   readonly hasError: boolean;
@@ -106,7 +112,11 @@ export function normalizeSapMcpAppEnv(raw: unknown): SapMcpAppEnv | undefined {
   if (tokens.some((t) => t === "PRD" || t === "PROD" || t === "PRODUCTION")) {
     return "PRD";
   }
-  if (tokens.some((t) => t === "TEST" || t === "TST" || t === "STAGING")) {
+  if (
+    tokens.some(
+      (t) => t === "TEST" || t === "TST" || t === "STAGING" || t === "QAS" || /^QA\d*$/.test(t),
+    )
+  ) {
     return "TEST";
   }
   if (tokens.some((t) => t === "DEV" || t === "DEVELOPMENT")) {
@@ -186,10 +196,12 @@ function resolveEnv(
   data: Record<string, unknown> | undefined,
   args: Record<string, unknown> | undefined,
   fallbackEnv: SapMcpAppEnv | undefined,
+  metaUiEnv?: unknown,
 ): SapMcpAppEnv | undefined {
   const scope = data && isRecord(data.scope) ? data.scope : undefined;
   const metadata = data && isRecord(data.metadata) ? data.metadata : undefined;
   const candidates: unknown[] = [
+    metaUiEnv,
     data?.env,
     data?.targetEnv,
     data?.environment,
@@ -201,6 +213,7 @@ function resolveEnv(
     args?.targetEnv,
     args?.env,
     args?.environment,
+    args?.profileId,
     args?.profile,
   ];
   for (const candidate of candidates) {
@@ -667,14 +680,179 @@ function extractPublishBatchSummary(ctx: SummaryContext): SapMcpAppSummary {
   });
 }
 
+function extractWhereUsedSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data, args } = ctx;
+  const objectName = (
+    asNonEmptyString(data?.objectName) ??
+    asNonEmptyString(data?.name) ??
+    asNonEmptyString(args?.objectName) ??
+    asNonEmptyString(args?.name)
+  )?.toUpperCase();
+  const title = objectName ? `Где используется ${objectName}` : "Где используется";
+  const count =
+    asNonNegInt(data?.hitCount) ??
+    asNonNegInt(data?.totalCount) ??
+    (Array.isArray(data?.hits) ? data.hits.length : undefined) ??
+    (Array.isArray(data?.items) ? data.items.length : undefined);
+  const subtitle =
+    count !== undefined
+      ? `${formatIntRu(count)} ${pluralizeRu(count, "использование", "использования", "использований")}`
+      : undefined;
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
+  return buildSummary(ctx, {
+    title,
+    subtitle,
+    tone: "neutral",
+    status: { kind: "ready", label: "Готово" },
+  });
+}
+
+function extractEnhancementsSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data, args, toolResult } = ctx;
+  const parsed = toolResult ? parseSapEnhancementsPayload(toolResult, args) : null;
+  const spotName = (
+    parsed?.spotName && parsed.spotName !== "ENHANCEMENT_SPOT"
+      ? parsed.spotName
+      : (asNonEmptyString(data?.spotName) ??
+        asNonEmptyString(data?.enhancementSpot) ??
+        asNonEmptyString(data?.spot) ??
+        asNonEmptyString(data?.enhancementName) ??
+        asNonEmptyString(data?.objectName) ??
+        asNonEmptyString(args?.spot) ??
+        asNonEmptyString(args?.spotName) ??
+        asNonEmptyString(args?.enhancementName) ??
+        asNonEmptyString(args?.objectName) ??
+        asNonEmptyString(args?.name))
+  )?.toUpperCase();
+  const title = spotName ? `Точки расширения и BAdI ${spotName}` : "Точки расширения и BAdI";
+  const badiCount = parsed
+    ? parsed.badis.length
+    : Array.isArray(data?.badis) && data.badis.length > 0
+      ? data.badis.length
+      : Array.isArray(data?.badiDefinitions)
+        ? data.badiDefinitions.length
+        : undefined;
+  const subtitle = badiCount !== undefined ? `${formatIntRu(badiCount)} BAdI` : undefined;
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
+  return buildSummary(ctx, {
+    title,
+    subtitle,
+    tone: "neutral",
+    status: { kind: "ready", label: "Готово" },
+  });
+}
+
+function extractVersionTimelineSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data, args } = ctx;
+  const objectName = (
+    asNonEmptyString(data?.objectName) ??
+    asNonEmptyString(data?.name) ??
+    asNonEmptyString(args?.objectName) ??
+    asNonEmptyString(args?.name)
+  )?.toUpperCase();
+  const title = objectName ? `История версий ${objectName}` : "История версий";
+  const versionsArr = Array.isArray(data?.versions) ? data.versions : undefined;
+  const momentsArr = Array.isArray(data?.moments) ? data.moments : undefined;
+  const hasVersions = versionsArr !== undefined && versionsArr.length > 0;
+  const hasMoments = momentsArr !== undefined && momentsArr.length > 0;
+  const count = hasVersions
+    ? versionsArr.length
+    : hasMoments
+      ? momentsArr.length
+      : Array.isArray(data?.history)
+        ? data.history.length
+        : Array.isArray(data?.items)
+          ? data.items.length
+          : versionsArr !== undefined
+            ? 0
+            : momentsArr !== undefined
+              ? 0
+              : undefined;
+  const isMoments =
+    !hasVersions && (hasMoments || (versionsArr === undefined && momentsArr !== undefined));
+  const subtitle =
+    count !== undefined
+      ? isMoments
+        ? `${formatIntRu(count)} ${pluralizeRu(count, "момент", "момента", "моментов")}`
+        : `${formatIntRu(count)} ${pluralizeRu(count, "версия", "версии", "версий")}`
+      : undefined;
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
+  return buildSummary(ctx, {
+    title,
+    subtitle,
+    tone: "neutral",
+    status: { kind: "ready", label: "Готово" },
+  });
+}
+
+function extractLocksQueueSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data, args } = ctx;
+  const locks = data && isRecord(data.locks) ? data.locks : undefined;
+  const occupancy = data && isRecord(data.occupancy) ? data.occupancy : undefined;
+  const singleTrkorr = asNonEmptyString(data?.trkorr ?? data?.transport)?.toUpperCase();
+  const objectName = (
+    asNonEmptyString(data?.objectName) ??
+    asNonEmptyString(locks?.name) ??
+    asNonEmptyString(occupancy?.name) ??
+    asNonEmptyString(data?.name) ??
+    asNonEmptyString(args?.objectName) ??
+    asNonEmptyString(args?.name) ??
+    singleTrkorr
+  )?.toUpperCase();
+  const title = objectName ? `Блокировки и очередь ${objectName}` : "Блокировки и очередь";
+  const locked = locks?.locked === true || data?.locked === true;
+  const queueCandidates = [
+    data?.transports,
+    data?.queue,
+    data?.requests,
+    data?.items,
+    occupancy?.entries,
+    occupancy?.transports,
+    occupancy?.requests,
+  ];
+  const nonEmptyQueue = queueCandidates.find((list) => Array.isArray(list) && list.length > 0);
+  const count = Array.isArray(nonEmptyQueue)
+    ? nonEmptyQueue.length
+    : singleTrkorr
+      ? 1
+      : queueCandidates.some((list) => Array.isArray(list))
+        ? 0
+        : undefined;
+  const subtitle =
+    count !== undefined
+      ? `${formatIntRu(count)} ${pluralizeRu(count, "запрос", "запроса", "запросов")}`
+      : undefined;
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
+  if (locked) {
+    return buildSummary(ctx, {
+      title,
+      subtitle,
+      tone: "warning",
+      status: { kind: "warning", label: "Заблокирован" },
+    });
+  }
+  return buildSummary(ctx, {
+    title,
+    subtitle,
+    tone: "neutral",
+    status: { kind: "ready", label: "Свободен" },
+  });
+}
+
 export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): SapMcpAppSummary {
-  const args = isRecord(input.toolInput) ? input.toolInput : undefined;
+  const args = unwrapSapToolInputRecord(input.toolInput);
   const data = extractResultPayload(input.toolResult);
+  const metaUiEnv = extractSapToolResultMetaEnv(input.toolResult);
   const ctx: SummaryContext = {
     meta: input.meta,
     data,
     args,
-    env: resolveEnv(data, args, input.fallbackEnv),
+    toolResult: input.toolResult,
+    env: resolveEnv(data, args, input.fallbackEnv, metaUiEnv),
     isLoading: input.isLoading === true,
     hasError:
       input.isAssetError === true ||
@@ -694,6 +872,14 @@ export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): Sa
       return extractAtcReportSummary(ctx);
     case "publish-batch":
       return extractPublishBatchSummary(ctx);
+    case "where-used":
+      return extractWhereUsedSummary(ctx);
+    case "enhancements":
+      return extractEnhancementsSummary(ctx);
+    case "version-timeline":
+      return extractVersionTimelineSummary(ctx);
+    case "locks-queue":
+      return extractLocksQueueSummary(ctx);
     default: {
       const title =
         asNonEmptyString(data?.title) ?? asNonEmptyString(args?.title) ?? input.meta.title;

@@ -350,4 +350,181 @@ describe("sapMcpAppSummary", () => {
       status: { kind: "error", label: "Ошибка" },
     });
   });
+
+  it("summarizes the 4 v1.5.0 native MCP Apps and silently normalizes QAS to TEST", () => {
+    expect(normalizeSapMcpAppEnv("QAS")).toBe("TEST");
+    expect(normalizeSapMcpAppEnv("QA1")).toBe("TEST");
+
+    const whereUsed = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/where-used", server: "sap-ade" }),
+      toolResult: {
+        content: [],
+        structuredContent: { objectName: "ZCL_ORDER_VALIDATOR", env: "DEV", hitCount: 5 },
+      },
+    });
+    expect(whereUsed.title).toBe("Где используется ZCL_ORDER_VALIDATOR");
+    expect(whereUsed.subtitle).toBe("5 использований");
+    expect(whereUsed.env).toBe("DEV");
+
+    const enhancements = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/enhancements", server: "sap-ade" }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          spotName: "ES_ORDER_PROCESSING",
+          env: "QAS",
+          badis: [{ name: "BADI_ORDER_VALIDATE" }, { name: "BADI_ORDER_POST_SAVE" }],
+        },
+      },
+    });
+    expect(enhancements.title).toBe("Точки расширения и BAdI ES_ORDER_PROCESSING");
+    expect(enhancements.subtitle).toBe("2 BAdI");
+    expect(enhancements.env).toBe("TEST");
+
+    const versions = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({
+        resourceUri: "ui://sap-ade/version-timeline",
+        server: "sap-ade",
+      }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          objectName: "ZCL_ORDER_VALIDATOR",
+          env: "DEV",
+          versions: [{ version: 4 }, { version: 3 }, { version: 2 }, { version: 1 }],
+        },
+      },
+    });
+    expect(versions.title).toBe("История версий ZCL_ORDER_VALIDATOR");
+    expect(versions.subtitle).toBe("4 версии");
+
+    const locked = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/locks-queue", server: "sap-ade" }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          objectName: "ZCL_ORDER_VALIDATOR",
+          env: "DEV",
+          locks: { locked: true },
+          transports: [{ trkorr: "DEVK904182" }],
+        },
+      },
+    });
+    expect(locked.tone).toBe("warning");
+    expect(locked.status).toEqual({ kind: "warning", label: "Заблокирован" });
+    expect(locked.subtitle).toBe("1 запрос");
+  });
+
+  it("handles takt-core!193 real formats: moments[], occupancy.entries/transports, single trkorr, _meta.ui.env, sap_operation_read unwrap, and mixed enhancements", () => {
+    const historyMeta = getSapMcpAppMetadata({
+      resourceUri: "ui://sap-ade/version-timeline",
+      server: "sap-ade",
+    });
+    const historySummary = extractSapMcpAppSummary({
+      meta: historyMeta,
+      toolInput: {
+        name: "sap_list_object_history",
+        targetEnv: "TEST",
+        arguments: { type: "CLASS", name: "ZCL_HIST" },
+      },
+      toolResult: {
+        content: [],
+        _meta: { ui: { resourceUri: "ui://sap-ade/version-timeline", env: "PRD" } },
+        structuredContent: {
+          env: "DEV",
+          versions: [],
+          moments: [
+            { at: "20261222100000", trkorr: "DEVK900302" },
+            { at: "20261220100000", trkorr: "DEVK900301" },
+          ],
+        },
+      } as never,
+    });
+    expect(historySummary.title).toBe("История версий ZCL_HIST");
+    expect(historySummary.subtitle).toBe("2 момента");
+    expect(historySummary.env).toBe("PRD");
+
+    const locksMeta = getSapMcpAppMetadata({
+      resourceUri: "ui://sap-ade/locks-queue",
+      server: "sap-ade",
+    });
+    const locksByEntries = extractSapMcpAppSummary({
+      meta: locksMeta,
+      toolInput: {
+        name: "sap_object_status",
+        targetEnv: "TEST",
+        arguments: { type: "CLASS", name: "ZCL_LOCKED" },
+      },
+      toolResult: {
+        content: [],
+        structuredContent: {
+          locks: { name: "ZCL_LOCKED", locked: true },
+          occupancy: {
+            entries: [{ trkorr: "DEVK900111" }, { trkorr: "DEVK900112" }],
+          },
+        },
+      },
+    });
+    expect(locksByEntries.title).toBe("Блокировки и очередь ZCL_LOCKED");
+    expect(locksByEntries.subtitle).toBe("2 запроса");
+    expect(locksByEntries.env).toBe("TEST");
+    expect(locksByEntries.title).not.toContain("SAP_OBJECT_STATUS");
+
+    const locksByTransports = extractSapMcpAppSummary({
+      meta: locksMeta,
+      toolInput: { name: "sap_object_status", targetEnv: "TEST" },
+      toolResult: {
+        content: [],
+        structuredContent: {
+          occupancy: {
+            entries: [],
+            transports: [{ trkorr: "DEVK900222", modifiable: false }],
+          },
+        },
+      },
+    });
+    expect(locksByTransports.title).toBe("Блокировки и очередь");
+    expect(locksByTransports.subtitle).toBe("1 запрос");
+    expect(locksByTransports.env).toBe("TEST");
+
+    const singleTransport = extractSapMcpAppSummary({
+      meta: locksMeta,
+      toolResult: {
+        content: [],
+        structuredContent: {
+          trkorr: "DEVK900999",
+          modifiable: false,
+        },
+      },
+    });
+    expect(singleTransport.title).toBe("Блокировки и очередь DEVK900999");
+    expect(singleTransport.subtitle).toBe("1 запрос");
+
+    const enhSummary = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/enhancements", server: "sap-ade" }),
+      toolInput: {
+        name: "sap_read_enhancement_implementation",
+        targetEnv: "TEST",
+        arguments: { enhancementName: "ZENH_MIXED" },
+      },
+      toolResult: {
+        content: [],
+        structuredContent: {
+          badis: [],
+          hooks: [{ name: "ZHOOK_1", active: true }],
+          spots: [
+            {
+              name: "ZES_EXTRA",
+              badis: [
+                { name: "ZBADI_EXTRA", implementations: [{ name: "ZIMPL_E", active: true }] },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(enhSummary.title).toBe("Точки расширения и BAdI ZENH_MIXED");
+    expect(enhSummary.subtitle).toBe("2 BAdI");
+    expect(enhSummary.env).toBe("TEST");
+  });
 });

@@ -23,6 +23,10 @@ export type SapMcpAppKind =
   | "abap-unit"
   | "st22-dump"
   | "sap-pr-card"
+  | "where-used"
+  | "enhancements"
+  | "version-timeline"
+  | "locks-queue"
   | "generic";
 
 export interface SapMcpAppMetadata {
@@ -70,11 +74,31 @@ const SAP_MCP_APP_CATALOG: Readonly<
     title: "SAP Pull Request",
     kind: "sap-pr-card",
   },
+  "ui://sap-ade/where-used": {
+    title: "Где используется",
+    kind: "where-used",
+  },
+  "ui://sap-ade/enhancements": {
+    title: "Точки расширения и BAdI",
+    kind: "enhancements",
+  },
+  "ui://sap-ade/version-timeline": {
+    title: "История версий",
+    kind: "version-timeline",
+  },
+  "ui://sap-ade/locks-queue": {
+    title: "Блокировки и очередь",
+    kind: "locks-queue",
+  },
 });
 
 export const SAP_PR_CARD_RESOURCE_URI = "ui://sap-ade/sap-pr-card" as const;
 export const SAP_ABAP_UNIT_RESOURCE_URI = "ui://sap-ade/abap-unit" as const;
 export const SAP_ST22_DUMP_RESOURCE_URI = "ui://sap-ade/st22-dump" as const;
+export const SAP_WHERE_USED_RESOURCE_URI = "ui://sap-ade/where-used" as const;
+export const SAP_ENHANCEMENTS_RESOURCE_URI = "ui://sap-ade/enhancements" as const;
+export const SAP_VERSION_TIMELINE_RESOURCE_URI = "ui://sap-ade/version-timeline" as const;
+export const SAP_LOCKS_QUEUE_RESOURCE_URI = "ui://sap-ade/locks-queue" as const;
 
 function hasSapResourceUri(
   app: Pick<McpAppReference, "resourceUri"> | null | undefined,
@@ -101,6 +125,30 @@ export function isSapSt22DumpMcpApp(
   app: Pick<McpAppReference, "resourceUri"> | null | undefined,
 ): boolean {
   return hasSapResourceUri(app, SAP_ST22_DUMP_RESOURCE_URI);
+}
+
+export function isSapWhereUsedMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  return hasSapResourceUri(app, SAP_WHERE_USED_RESOURCE_URI);
+}
+
+export function isSapEnhancementsMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  return hasSapResourceUri(app, SAP_ENHANCEMENTS_RESOURCE_URI);
+}
+
+export function isSapVersionTimelineMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  return hasSapResourceUri(app, SAP_VERSION_TIMELINE_RESOURCE_URI);
+}
+
+export function isSapLocksQueueMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  return hasSapResourceUri(app, SAP_LOCKS_QUEUE_RESOURCE_URI);
 }
 
 export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -1177,4 +1225,1057 @@ export function parseSapTransportStatusBatchPayload(
   }
 
   return items.length > 0 ? { items } : null;
+}
+
+export interface SapWhereUsedItem {
+  readonly id: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly member?: string | undefined;
+  readonly line?: number | undefined;
+  readonly snippet: string;
+  readonly href?: string | undefined;
+}
+
+export interface SapWhereUsedPayload {
+  readonly objectName: string;
+  readonly objectType?: string | undefined;
+  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly items: ReadonlyArray<SapWhereUsedItem>;
+  readonly totalCount: number;
+  readonly truncated?: boolean | undefined;
+  readonly openHref?: string | undefined;
+}
+
+export interface SapEnhancementImplItem {
+  readonly id: string;
+  readonly name: string;
+  readonly packageName?: string | undefined;
+  readonly description?: string | undefined;
+  readonly active: boolean;
+  readonly objectType: string;
+  readonly className?: string | undefined;
+  readonly href?: string | undefined;
+}
+
+export interface SapBadiNode {
+  readonly id: string;
+  readonly name: string;
+  readonly packageName?: string | undefined;
+  readonly description?: string | undefined;
+  readonly implementations: ReadonlyArray<SapEnhancementImplItem>;
+}
+
+export interface SapEnhancementsPayload {
+  readonly spotName: string;
+  readonly objectType?: string | undefined;
+  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly badis: ReadonlyArray<SapBadiNode>;
+  readonly truncated?: boolean | undefined;
+  readonly openHref?: string | undefined;
+}
+
+export type SapObjectVersionStatus = "active" | "in_request" | "historical";
+
+export interface SapObjectVersionItem {
+  readonly id: string;
+  readonly label: string;
+  readonly versno?: string | undefined;
+  readonly partType?: string | undefined;
+  readonly canCompare?: boolean | undefined;
+  readonly status: SapObjectVersionStatus;
+  readonly statusLabel: string;
+  readonly trkorr?: string | undefined;
+  readonly author?: string | undefined;
+  readonly added?: number | undefined;
+  readonly deleted?: number | undefined;
+  readonly timestamp?: string | undefined;
+  readonly diffHref?: string | undefined;
+}
+
+export interface SapVersionTimelinePayload {
+  readonly objectName: string;
+  readonly objectType?: string | undefined;
+  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly versions: ReadonlyArray<SapObjectVersionItem>;
+  readonly truncated?: boolean | undefined;
+}
+
+export interface SapLockQueueTransport {
+  readonly trkorr: string;
+  readonly typeLabel: string;
+  readonly status: "open" | "released";
+  readonly statusLabel: string;
+  readonly owner: string;
+  readonly objectCount?: number | undefined;
+  readonly isLocking: boolean;
+  readonly stages: ReadonlyArray<SapTransportStatusStage>;
+}
+
+export interface SapLocksQueuePayload {
+  readonly objectName: string;
+  readonly objectType?: string | undefined;
+  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly locked: boolean;
+  readonly lockOwner?: string | undefined;
+  readonly lockTrkorr?: string | undefined;
+  readonly lockObjectCount?: number | undefined;
+  readonly transports: ReadonlyArray<SapLockQueueTransport>;
+  readonly truncated?: boolean | undefined;
+}
+
+const WRAPPER_ENV_KEYS = [
+  "targetEnv",
+  "env",
+  "environment",
+  "profileId",
+  "profile",
+  "system",
+] as const;
+
+function stripSapToolName(record: Record<string, unknown>): Record<string, unknown> {
+  if (typeof record.name === "string" && /^sap_[a-z0-9_]+$/.test(record.name.trim())) {
+    const rest = { ...record };
+    delete rest.name;
+    return rest;
+  }
+  return record;
+}
+
+export function unwrapSapToolInputRecord(toolInput: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(toolInput)) return undefined;
+  let current: Record<string, unknown> = toolInput;
+  const inheritedEnv: Record<string, unknown> = {};
+
+  for (let depth = 0; depth < 3; depth += 1) {
+    for (const key of WRAPPER_ENV_KEYS) {
+      if (
+        (inheritedEnv[key] === undefined ||
+          inheritedEnv[key] === null ||
+          inheritedEnv[key] === "") &&
+        current[key] !== undefined &&
+        current[key] !== null &&
+        current[key] !== ""
+      ) {
+        inheritedEnv[key] = current[key];
+      }
+    }
+    const inner = isRecord(current.Arguments)
+      ? current.Arguments
+      : isRecord(current.arguments)
+        ? current.arguments
+        : isRecord(current.args)
+          ? current.args
+          : undefined;
+    if (!inner) break;
+    current = inner;
+  }
+
+  const sanitized = stripSapToolName(current);
+  const merged: Record<string, unknown> = { ...sanitized };
+  for (const key of WRAPPER_ENV_KEYS) {
+    if (
+      (merged[key] === undefined || merged[key] === null || merged[key] === "") &&
+      inheritedEnv[key] !== undefined
+    ) {
+      merged[key] = inheritedEnv[key];
+    }
+  }
+  return merged;
+}
+
+export function extractSapToolResultMetaEnv(toolResult: unknown): unknown {
+  if (!isRecord(toolResult)) return undefined;
+  const meta = isRecord(toolResult._meta) ? toolResult._meta : undefined;
+  const ui = meta && isRecord(meta.ui) ? meta.ui : undefined;
+  return ui?.env;
+}
+
+function unwrapToolInputRecord(toolInput: unknown): Record<string, unknown> | undefined {
+  return unwrapSapToolInputRecord(toolInput);
+}
+
+function extractMergedToolPayload(toolResult: unknown): Record<string, unknown> | undefined {
+  const raw = extractToolPayloadRecord(toolResult);
+  if (!raw) return undefined;
+  if (raw.spilled === true && isRecord(raw.metadata)) {
+    return { ...raw.metadata, ...raw };
+  }
+  return raw;
+}
+
+function asSafeSapHref(value: unknown): string | undefined {
+  const text = asNonEmptyText(value);
+  return text && /^sap:\/\//i.test(text) ? text : undefined;
+}
+
+function asPositiveInt(value: unknown): number | undefined {
+  const num = asFiniteNumberValue(value);
+  if (num === undefined || num <= 0) return undefined;
+  const int = Math.trunc(num);
+  return Number.isSafeInteger(int) ? int : undefined;
+}
+
+function asNonNegInt(value: unknown): number | undefined {
+  const num = asFiniteNumberValue(value);
+  if (num === undefined || num < 0) return undefined;
+  const int = Math.trunc(num);
+  return Number.isSafeInteger(int) ? int : undefined;
+}
+
+function resolveCanonicalEnvFromRecords(
+  data: Record<string, unknown>,
+  args: Record<string, unknown> | undefined,
+  toolResult?: unknown,
+): "DEV" | "TEST" | "PRD" | undefined {
+  const scope = isRecord(data.scope) ? data.scope : undefined;
+  const metadata = isRecord(data.metadata) ? data.metadata : undefined;
+  const candidates: unknown[] = [
+    extractSapToolResultMetaEnv(toolResult),
+    data.env,
+    data.targetEnv,
+    data.environment,
+    data.system,
+    scope?.env,
+    scope?.environment,
+    scope?.system,
+    metadata?.env,
+    metadata?.targetEnv,
+    args?.targetEnv,
+    args?.env,
+    args?.environment,
+    args?.profileId,
+    args?.profile,
+    args?.system,
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeTransportEnv(candidate);
+    if (normalized) return normalized;
+  }
+  return undefined;
+}
+
+function extractTargetLineSnippet(
+  snippetRaw: string,
+  lineNumber: number | undefined,
+  startLine: number | undefined,
+): string {
+  const lines = snippetRaw.replace(/\r\n/g, "\n").split("\n");
+  if (lineNumber !== undefined && startLine !== undefined) {
+    const idx = lineNumber - startLine;
+    if (idx >= 0 && idx < lines.length) {
+      const targetLine = lines[idx]?.trim();
+      if (targetLine) return targetLine;
+    }
+  }
+  const firstNonEmpty = lines.map((line) => line.trim()).find((line) => line.length > 0);
+  return firstNonEmpty ?? snippetRaw.trim();
+}
+
+function normalizeWhereUsedObjectType(raw: unknown, fallback = "CLAS"): string {
+  const text = asNonEmptyText(raw)?.toUpperCase();
+  if (!text) return fallback;
+  if (text === "CLASS") return "CLAS";
+  if (text === "INTERFACE") return "INTF";
+  if (text === "REPORT" || text === "PROGRAM") return "PROG";
+  if (text === "FUNCTION" || text === "FUNC" || text === "FM") return "FUGR";
+  if (text === "TABLE") return "TABL";
+  if (text === "STRUCTURE") return "STRU";
+  return text;
+}
+
+export function parseSapWhereUsedPayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapWhereUsedPayload | null {
+  const data = extractMergedToolPayload(toolResult);
+  if (!data) return null;
+  const args = unwrapToolInputRecord(toolInput);
+  const metadata = isRecord(data.metadata) ? data.metadata : undefined;
+  const rawList = Array.isArray(data.hits)
+    ? data.hits
+    : Array.isArray(data.items)
+      ? data.items
+      : Array.isArray(data.usages)
+        ? data.usages
+        : Array.isArray(data.references)
+          ? data.references
+          : Array.isArray(data.results)
+            ? data.results
+            : Array.isArray(data.entries)
+              ? data.entries
+              : Array.isArray(metadata?.hits)
+                ? metadata.hits
+                : null;
+  if (!rawList) return null;
+
+  const objectName = (
+    asNonEmptyText(data.objectName) ??
+    asNonEmptyText(data.target) ??
+    asNonEmptyText(data.name) ??
+    asNonEmptyText(args?.objectName) ??
+    asNonEmptyText(args?.name) ??
+    "OBJECT"
+  ).toUpperCase();
+  const objectType = asNonEmptyText(data.objectType) ?? asNonEmptyText(args?.objectType);
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
+  const items: SapWhereUsedItem[] = [];
+
+  for (const [entryIndex, entry] of rawList.entries()) {
+    if (!isRecord(entry)) continue;
+    const entryType = normalizeWhereUsedObjectType(entry.objectType ?? entry.type);
+    const entryName = (
+      asNonEmptyText(entry.objectName) ??
+      asNonEmptyText(entry.name) ??
+      asNonEmptyText(entry.include) ??
+      ""
+    ).toUpperCase();
+    if (!entryName) continue;
+    const entryMember =
+      asNonEmptyText(entry.member) ??
+      asNonEmptyText(entry.methodName) ??
+      asNonEmptyText(entry.method) ??
+      asNonEmptyText(entry.block) ??
+      asNonEmptyText(entry.field) ??
+      asNonEmptyText(entry.functionModule) ??
+      (asNonEmptyText(entry.include) && asNonEmptyText(entry.include)?.toUpperCase() !== entryName
+        ? asNonEmptyText(entry.include)
+        : undefined);
+    const entryHref = asSafeSapHref(entry.href ?? entry.sapUri);
+    const snippets = Array.isArray(entry.snippets) ? entry.snippets : null;
+
+    if (snippets && snippets.length > 0) {
+      for (const [snippetIndex, rawSnippet] of snippets.entries()) {
+        if (typeof rawSnippet === "string") {
+          items.push({
+            id: `${entryType}:${entryName}:${entryIndex}:${snippetIndex}`,
+            objectType: entryType,
+            objectName: entryName,
+            member: entryMember,
+            snippet: extractTargetLineSnippet(rawSnippet, undefined, undefined),
+            href: entryHref,
+          });
+          continue;
+        }
+        if (!isRecord(rawSnippet)) continue;
+        const matchLine = asNonEmptyText(rawSnippet.matchLine);
+        const line = asPositiveInt(rawSnippet.lineNumber ?? rawSnippet.line);
+        const startLine = asPositiveInt(rawSnippet.snippetStartLine ?? rawSnippet.startLine);
+        const snippetText =
+          matchLine ??
+          asNonEmptyText(rawSnippet.snippet) ??
+          asNonEmptyText(rawSnippet.code) ??
+          asNonEmptyText(rawSnippet.text) ??
+          asNonEmptyText(rawSnippet.context) ??
+          "";
+        items.push({
+          id: `${entryType}:${entryName}:${line ?? entryIndex}:${snippetIndex}`,
+          objectType: entryType,
+          objectName: entryName,
+          member:
+            asNonEmptyText(rawSnippet.member) ??
+            asNonEmptyText(rawSnippet.methodName) ??
+            entryMember,
+          line,
+          snippet: matchLine ?? extractTargetLineSnippet(snippetText, line, startLine),
+          href: asSafeSapHref(rawSnippet.href ?? rawSnippet.sapUri) ?? entryHref,
+        });
+      }
+      continue;
+    }
+
+    const line = asPositiveInt(entry.line ?? entry.lineNumber);
+    const snippetRaw =
+      asNonEmptyText(entry.snippet) ??
+      asNonEmptyText(entry.code) ??
+      asNonEmptyText(entry.text) ??
+      asNonEmptyText(entry.context) ??
+      "";
+    items.push({
+      id: `${entryType}:${entryName}:${line ?? "n"}:${entryIndex}`,
+      objectType: entryType,
+      objectName: entryName,
+      member: entryMember,
+      line,
+      snippet: extractTargetLineSnippet(snippetRaw, line, asPositiveInt(entry.snippetStartLine)),
+      href: entryHref,
+    });
+  }
+
+  const rawTotal = asNonNegInt(data.hitCount ?? data.totalCount ?? data.total);
+  const totalCount = rawTotal !== undefined ? Math.max(rawTotal, items.length) : items.length;
+  return {
+    objectName,
+    objectType: objectType ? normalizeWhereUsedObjectType(objectType) : undefined,
+    env,
+    items,
+    totalCount,
+    truncated: data.truncated === true || data.spilled === true,
+    openHref: asSafeSapHref(data.openHref ?? data.sapUri),
+  };
+}
+
+function parseEnhancementActive(entry: Record<string, unknown>): boolean {
+  if (typeof entry.active === "boolean") return entry.active;
+  if (typeof entry.isActive === "boolean") return entry.isActive;
+  if (typeof entry.enabled === "boolean") return entry.enabled;
+  const rawStatus = asNonEmptyText(entry.status ?? entry.state)?.toLowerCase();
+  if (!rawStatus) return true;
+  if (
+    rawStatus === "inactive" ||
+    rawStatus === "disabled" ||
+    rawStatus === "off" ||
+    rawStatus === "отключена" ||
+    rawStatus === "неактивна"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parseEnhancementImpl(
+  entry: Record<string, unknown>,
+  fallbackIndex: number,
+  badiName: string,
+): SapEnhancementImplItem | null {
+  const name = (
+    asNonEmptyText(entry.name) ??
+    asNonEmptyText(entry.implementation) ??
+    asNonEmptyText(entry.implementationName) ??
+    asNonEmptyText(entry.enhancementName) ??
+    asNonEmptyText(entry.enhancementImplementation) ??
+    asNonEmptyText(entry.badiImpl) ??
+    asNonEmptyText(entry.implName) ??
+    ""
+  ).toUpperCase();
+  if (!name) return null;
+  const className = asNonEmptyText(entry.className ?? entry.implementingClass)?.toUpperCase();
+  return {
+    id: `${badiName}:${name}:${fallbackIndex}`,
+    name,
+    packageName: asNonEmptyText(
+      entry.packageName ?? entry.package ?? entry.devclass,
+    )?.toUpperCase(),
+    description: asNonEmptyText(entry.description ?? entry.title ?? entry.shortText),
+    active: parseEnhancementActive(entry),
+    objectType: (asNonEmptyText(entry.objectType ?? entry.type) ?? "ENHO").toUpperCase(),
+    className,
+    href: asSafeSapHref(entry.href ?? entry.sapUri),
+  };
+}
+
+export function parseSapEnhancementsPayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapEnhancementsPayload | null {
+  const data = extractMergedToolPayload(toolResult);
+  if (!data) return null;
+  const args = unwrapToolInputRecord(toolInput);
+  const metadata = isRecord(data.metadata) ? data.metadata : undefined;
+  const allSpots = [
+    ...(Array.isArray(data.spots) ? data.spots : []),
+    ...(Array.isArray(data.enhancementSpots) ? data.enhancementSpots : []),
+  ];
+  const singleSpotRecord = allSpots.length === 1 && isRecord(allSpots[0]) ? allSpots[0] : undefined;
+  const spotName = (
+    asNonEmptyText(data.spotName) ??
+    asNonEmptyText(data.enhancementSpot) ??
+    asNonEmptyText(data.spot) ??
+    asNonEmptyText(data.enhancementName) ??
+    asNonEmptyText(data.objectName) ??
+    asNonEmptyText(data.name) ??
+    asNonEmptyText(args?.spot) ??
+    asNonEmptyText(args?.spotName) ??
+    asNonEmptyText(args?.enhancementName) ??
+    asNonEmptyText(args?.objectName) ??
+    asNonEmptyText(args?.name) ??
+    asNonEmptyText(singleSpotRecord?.spotName) ??
+    asNonEmptyText(singleSpotRecord?.name) ??
+    "ENHANCEMENT_SPOT"
+  ).toUpperCase();
+  const objectType = asNonEmptyText(data.objectType ?? args?.objectType)?.toUpperCase();
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
+
+  const nodesByName = new Map<
+    string,
+    {
+      name: string;
+      packageName?: string | undefined;
+      description?: string | undefined;
+      implementations: SapEnhancementImplItem[];
+      implKeys: Set<string>;
+    }
+  >();
+  const seenHookKeys = new Set<string>();
+  let nextImplIndex = 0;
+
+  const ensureNode = (rawName: string, packageName?: string, description?: string) => {
+    const key = rawName.toUpperCase();
+    let node = nodesByName.get(key);
+    if (!node) {
+      node = {
+        name: key,
+        packageName,
+        description,
+        implementations: [],
+        implKeys: new Set<string>(),
+      };
+      nodesByName.set(key, node);
+    } else {
+      if (!node.packageName && packageName) node.packageName = packageName;
+      if (!node.description && description) node.description = description;
+    }
+    return node;
+  };
+
+  const appendImpl = (node: ReturnType<typeof ensureNode>, rawImpl: unknown, isHook = false) => {
+    if (!isRecord(rawImpl)) return;
+    const parsed = parseEnhancementImpl(rawImpl, nextImplIndex, node.name);
+    if (!parsed) return;
+    const dedupKey = `${parsed.name}|${parsed.className ?? ""}|${parsed.objectType}`;
+    if (node.implKeys.has(dedupKey)) return;
+    if (isHook && seenHookKeys.has(dedupKey)) return;
+    node.implKeys.add(dedupKey);
+    if (isHook) seenHookKeys.add(dedupKey);
+    nextImplIndex += 1;
+    node.implementations.push(parsed);
+  };
+
+  const appendBadiNodes = (
+    rawList: unknown,
+    fallbackPkg?: string,
+    fallbackDesc?: string,
+  ): boolean => {
+    if (!Array.isArray(rawList)) return false;
+    for (const [badiIdx, rawBadi] of rawList.entries()) {
+      if (!isRecord(rawBadi)) continue;
+      const badiName = (
+        asNonEmptyText(rawBadi.name) ??
+        asNonEmptyText(rawBadi.badiName) ??
+        asNonEmptyText(rawBadi.definition) ??
+        `BADI_${nodesByName.size + badiIdx + 1}`
+      ).toUpperCase();
+      const node = ensureNode(
+        badiName,
+        asNonEmptyText(rawBadi.packageName ?? rawBadi.package ?? rawBadi.devclass)?.toUpperCase() ??
+          fallbackPkg,
+        asNonEmptyText(rawBadi.description ?? rawBadi.title ?? rawBadi.shortText) ?? fallbackDesc,
+      );
+      const rawImpls = Array.isArray(rawBadi.implementations)
+        ? rawBadi.implementations
+        : Array.isArray(rawBadi.impls)
+          ? rawBadi.impls
+          : Array.isArray(rawBadi.items)
+            ? rawBadi.items
+            : [];
+      for (const rawImpl of rawImpls) {
+        appendImpl(node, rawImpl);
+      }
+    }
+    return true;
+  };
+
+  const appendGroupedFlatList = (rawList: unknown, isHook = false): boolean => {
+    if (!Array.isArray(rawList)) return false;
+    for (const rawItem of rawList) {
+      if (!isRecord(rawItem)) continue;
+      const groupName = (
+        asNonEmptyText(rawItem.badiName) ??
+        asNonEmptyText(rawItem.badi) ??
+        asNonEmptyText(rawItem.definition) ??
+        spotName
+      ).toUpperCase();
+      const parsed = parseEnhancementImpl(rawItem, nextImplIndex, groupName);
+      if (!parsed) continue;
+      const dedupKey = `${parsed.name}|${parsed.className ?? ""}|${parsed.objectType}`;
+      if (isHook && seenHookKeys.has(dedupKey)) continue;
+      const existingNode = nodesByName.get(groupName);
+      if (existingNode?.implKeys.has(dedupKey)) continue;
+      const node = ensureNode(
+        groupName,
+        asNonEmptyText(
+          rawItem.badiPackage ?? rawItem.spotPackage ?? rawItem.packageName,
+        )?.toUpperCase(),
+        asNonEmptyText(rawItem.badiDescription ?? rawItem.spotDescription),
+      );
+      node.implKeys.add(dedupKey);
+      if (isHook) seenHookKeys.add(dedupKey);
+      nextImplIndex += 1;
+      node.implementations.push(parsed);
+    }
+    return true;
+  };
+
+  let hasAnySourceArray = false;
+  if (appendBadiNodes(data.badis)) hasAnySourceArray = true;
+  if (appendBadiNodes(data.badiDefinitions)) hasAnySourceArray = true;
+  if (appendBadiNodes(data.definitions)) hasAnySourceArray = true;
+  if (appendBadiNodes(metadata?.badis)) hasAnySourceArray = true;
+
+  if (Array.isArray(data.spots) || Array.isArray(data.enhancementSpots)) {
+    hasAnySourceArray = true;
+    for (const [spotIdx, rawSpot] of allSpots.entries()) {
+      if (!isRecord(rawSpot)) continue;
+      const spotNodeName = (
+        asNonEmptyText(rawSpot.spotName) ??
+        asNonEmptyText(rawSpot.name) ??
+        `SPOT_${spotIdx + 1}`
+      ).toUpperCase();
+      const spotPkg = asNonEmptyText(
+        rawSpot.packageName ?? rawSpot.package ?? rawSpot.devclass,
+      )?.toUpperCase();
+      const spotDesc = asNonEmptyText(rawSpot.description ?? rawSpot.title);
+      const beforeSize = nodesByName.size;
+      const nestedAdded =
+        (Array.isArray(rawSpot.badis) && rawSpot.badis.length > 0) ||
+        (Array.isArray(rawSpot.badiDefinitions) && rawSpot.badiDefinitions.length > 0);
+      appendBadiNodes(rawSpot.badis, spotPkg, spotDesc);
+      appendBadiNodes(rawSpot.badiDefinitions, spotPkg, spotDesc);
+
+      const spotImpls = Array.isArray(rawSpot.implementations)
+        ? rawSpot.implementations
+        : Array.isArray(rawSpot.impls)
+          ? rawSpot.impls
+          : [];
+      const spotHooks = Array.isArray(rawSpot.hooks) ? rawSpot.hooks : [];
+      if (spotImpls.length > 0 || spotHooks.length > 0) {
+        const spotNode = ensureNode(spotNodeName, spotPkg, spotDesc);
+        for (const rawImpl of spotImpls) appendImpl(spotNode, rawImpl);
+        for (const rawHook of spotHooks) appendImpl(spotNode, rawHook, true);
+      } else if (!nestedAdded && nodesByName.size === beforeSize) {
+        ensureNode(spotNodeName, spotPkg, spotDesc);
+      }
+    }
+  }
+
+  if (appendGroupedFlatList(data.implementations)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.badiImplementations)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.enhancements)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.items)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.hooks, true)) hasAnySourceArray = true;
+
+  if (
+    nodesByName.size === 0 &&
+    (asNonEmptyText(data.implementation) ||
+      asNonEmptyText(data.enhancementName) ||
+      (asNonEmptyText(data.name) &&
+        ("active" in data ||
+          "isActive" in data ||
+          "enabled" in data ||
+          "status" in data ||
+          "state" in data ||
+          "badi" in data ||
+          "badiName" in data ||
+          "spotName" in data ||
+          "enhancementSpot" in data ||
+          "enhancementName" in data ||
+          "className" in data ||
+          "implementingClass" in data)))
+  ) {
+    const badiName = (
+      asNonEmptyText(data.badiName) ??
+      asNonEmptyText(data.badi) ??
+      spotName
+    ).toUpperCase();
+    const singleImpl = parseEnhancementImpl(data, 0, badiName);
+    if (singleImpl) {
+      const node = ensureNode(badiName, singleImpl.packageName, singleImpl.description);
+      node.implementations.push(singleImpl);
+    }
+  } else if (!hasAnySourceArray && nodesByName.size === 0) {
+    return null;
+  }
+
+  const badis: SapBadiNode[] = [...nodesByName.values()].map((node, idx) => ({
+    id: `${node.name}:${idx}`,
+    name: node.name,
+    packageName: node.packageName,
+    description: node.description,
+    implementations: node.implementations,
+  }));
+
+  return {
+    spotName,
+    objectType,
+    env,
+    badis,
+    truncated: data.truncated === true || data.spilled === true,
+    openHref: asSafeSapHref(data.openHref ?? data.sapUri),
+  };
+}
+
+function extractRawVersno(raw: Record<string, unknown>): string | undefined {
+  const candidates: unknown[] = [
+    raw.versno,
+    raw.VERSNO,
+    raw.version,
+    raw.versionNumber,
+    raw.revision,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0) return trimmed;
+    } else if (typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0) {
+      return String(Math.trunc(candidate));
+    }
+  }
+  return undefined;
+}
+
+function formatVersionLabel(
+  raw: Record<string, unknown>,
+  versno: string | undefined,
+  isMoments: boolean,
+): string {
+  const rawLabel = asNonEmptyText(raw.label) ?? asNonEmptyText(raw.versionLabel);
+  if (rawLabel) {
+    if (/^\d+$/.test(rawLabel)) {
+      return `v${rawLabel.padStart(4, "0")}`;
+    }
+    if (/^v\d+$/i.test(rawLabel)) {
+      return `v${rawLabel.slice(1).padStart(4, "0")}`;
+    }
+    return rawLabel;
+  }
+  if (versno !== undefined) {
+    if (/^\d+$/.test(versno)) {
+      return `v${versno.padStart(4, "0")}`;
+    }
+    if (/^v\d+$/i.test(versno)) {
+      return `v${versno.slice(1).padStart(4, "0")}`;
+    }
+    return versno;
+  }
+  return isMoments ? "Момент" : "-";
+}
+
+function formatCompactTimestamp(raw: unknown): string | undefined {
+  const text = asNonEmptyText(raw);
+  if (!text) return undefined;
+  const isoMatch = /^\d{4}-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(text);
+  if (isoMatch) {
+    return `${isoMatch[2]}.${isoMatch[1]} ${isoMatch[3]}:${isoMatch[4]}`;
+  }
+  const abapTsMatch = /^\d{4}(\d{2})(\d{2})(\d{2})(\d{2})\d{2}$/.exec(text);
+  if (abapTsMatch) {
+    return `${abapTsMatch[2]}.${abapTsMatch[1]} ${abapTsMatch[3]}:${abapTsMatch[4]}`;
+  }
+  return text;
+}
+
+function formatVersionTimestamp(raw: Record<string, unknown>): string | undefined {
+  const dateText = asNonEmptyText(raw.datum ?? raw.DATUM ?? raw.date);
+  const timeText = asNonEmptyText(raw.zeit ?? raw.ZEIT ?? raw.time);
+  if (dateText) {
+    const abapDateMatch = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(dateText);
+    if (abapDateMatch) {
+      const timeMatch = timeText ? /^(\d{2}):?(\d{2})(?::?(\d{2}))?$/.exec(timeText) : null;
+      if (timeMatch) {
+        return `${abapDateMatch[3]}.${abapDateMatch[2]} ${timeMatch[1]}:${timeMatch[2]}`;
+      }
+      if (!timeText) {
+        return `${abapDateMatch[3]}.${abapDateMatch[2]}.${abapDateMatch[1]}`;
+      }
+    }
+    return timeText ? `${dateText} ${timeText}` : dateText;
+  }
+  return formatCompactTimestamp(
+    raw.at ?? raw.timestamp ?? raw.changedAt ?? raw.createdAt ?? raw.modifiedAt,
+  );
+}
+
+function parseVersionStatus(raw: Record<string, unknown>): {
+  readonly status: SapObjectVersionStatus;
+  readonly statusLabel: string;
+} {
+  if (raw.active === true || raw.isActive === true) {
+    return { status: "active", statusLabel: "Активная" };
+  }
+  if (raw.inRequest === true || raw.isInRequest === true || raw.modifiable === true) {
+    return { status: "in_request", statusLabel: "В запросе" };
+  }
+  const text = asNonEmptyText(raw.status ?? raw.state)?.toLowerCase();
+  if (text === "active" || text === "a" || text === "активная" || text === "act") {
+    return { status: "active", statusLabel: "Активная" };
+  }
+  if (
+    text === "in_request" ||
+    text === "in-request" ||
+    text === "modifiable" ||
+    text === "open" ||
+    text === "draft" ||
+    text === "d" ||
+    text === "в запросе" ||
+    text === "открыт" ||
+    (raw.released === false &&
+      Boolean(asNonEmptyText(raw.trkorr ?? raw.transport ?? raw.korrnum ?? raw.KORRNUM)))
+  ) {
+    return { status: "in_request", statusLabel: "В запросе" };
+  }
+  return { status: "historical", statusLabel: "Историческая" };
+}
+
+export function parseSapVersionTimelinePayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapVersionTimelinePayload | null {
+  const data = extractMergedToolPayload(toolResult);
+  if (!data) return null;
+  const args = unwrapToolInputRecord(toolInput);
+  const metadata = isRecord(data.metadata) ? data.metadata : undefined;
+  const rawVersions = Array.isArray(data.versions) ? data.versions : undefined;
+  const rawMoments = Array.isArray(data.moments) ? data.moments : undefined;
+  const hasVersionsArr = rawVersions !== undefined && rawVersions.length > 0;
+  const hasMomentsArr = rawMoments !== undefined && rawMoments.length > 0;
+  const isMoments = !hasVersionsArr && hasMomentsArr;
+  const metaVersions = Array.isArray(metadata?.versions) ? metadata.versions : undefined;
+  const metaMoments = Array.isArray(metadata?.moments) ? metadata.moments : undefined;
+  const rawList: ReadonlyArray<unknown> | null = hasVersionsArr
+    ? rawVersions
+    : hasMomentsArr
+      ? rawMoments
+      : Array.isArray(data.history)
+        ? data.history
+        : Array.isArray(data.revisions)
+          ? data.revisions
+          : Array.isArray(data.entries)
+            ? data.entries
+            : Array.isArray(data.items)
+              ? data.items
+              : (metaVersions ?? metaMoments ?? rawVersions ?? rawMoments ?? null);
+  if (!rawList) return null;
+
+  const objectName = (
+    asNonEmptyText(data.objectName) ??
+    asNonEmptyText(data.name) ??
+    asNonEmptyText(args?.objectName) ??
+    asNonEmptyText(args?.name) ??
+    "OBJECT"
+  ).toUpperCase();
+  const objectType = (
+    asNonEmptyText(data.objectType) ??
+    asNonEmptyText(data.type) ??
+    asNonEmptyText(args?.objectType) ??
+    asNonEmptyText(args?.type) ??
+    "CLAS"
+  ).toUpperCase();
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
+
+  const versions: SapObjectVersionItem[] = [];
+  for (const [idx, raw] of rawList.entries()) {
+    if (!isRecord(raw)) continue;
+    const versno = extractRawVersno(raw);
+    const label = formatVersionLabel(raw, versno, isMoments);
+    const partType = asNonEmptyText(raw.partType)?.toUpperCase();
+    const trkorr = asNonEmptyText(
+      raw.trkorr ?? raw.transport ?? raw.korrnum ?? raw.KORRNUM ?? raw.request,
+    )?.toUpperCase();
+    const { status, statusLabel } = parseVersionStatus(raw);
+    const delta = isRecord(raw.delta) ? raw.delta : undefined;
+    const added = asNonNegInt(raw.added ?? raw.additions ?? raw.linesAdded ?? delta?.added);
+    const deleted = asNonNegInt(raw.deleted ?? raw.deletions ?? raw.linesDeleted ?? delta?.deleted);
+    const rawAt = asNonEmptyText(raw.at);
+    const id =
+      asNonEmptyText(raw.id) ??
+      asNonEmptyText(raw.versionId) ??
+      `${label}:${partType ?? ""}:${trkorr ?? rawAt ?? idx}:${idx}`;
+    versions.push({
+      id,
+      label,
+      ...(versno !== undefined ? { versno } : {}),
+      ...(partType ? { partType } : {}),
+      canCompare: !isMoments && versno !== undefined,
+      status,
+      statusLabel,
+      trkorr,
+      author:
+        asNonEmptyText(raw.author) ??
+        asNonEmptyText(raw.AUTHOR) ??
+        asNonEmptyText(raw.owner) ??
+        asNonEmptyText(raw.changedBy) ??
+        asNonEmptyText(raw.user),
+      added,
+      deleted,
+      timestamp: formatVersionTimestamp(raw),
+      diffHref: asSafeSapHref(raw.diffHref ?? raw.href ?? raw.sapUri),
+    });
+  }
+
+  return {
+    objectName,
+    objectType,
+    env,
+    versions,
+    truncated: data.truncated === true || data.spilled === true,
+  };
+}
+
+function normalizeTransportTypeLabel(raw: Record<string, unknown>): string {
+  const explicit = asNonEmptyText(raw.requestTypeLabel ?? raw.typeLabel);
+  if (explicit) return explicit;
+  const rawType = asNonEmptyText(raw.type ?? raw.requestType)?.toLowerCase();
+  if (rawType === "customizing" || rawType === "w" || rawType === "q") return "Customizing";
+  if (rawType === "transport_of_copies" || rawType === "t" || rawType === "toc") return "Копия";
+  return "Workbench";
+}
+
+function normalizeTransportLockStatus(raw: Record<string, unknown>): {
+  readonly status: "open" | "released";
+  readonly statusLabel: string;
+} {
+  const code = asNonEmptyText(raw.statusCode)?.toUpperCase();
+  const text = asNonEmptyText(raw.status ?? raw.state)?.toLowerCase();
+  if (
+    code === "R" ||
+    raw.modifiable === false ||
+    text === "released" ||
+    text === "деблокирован" ||
+    text === "exported" ||
+    raw.exported === true
+  ) {
+    return { status: "released", statusLabel: "Деблокирован" };
+  }
+  return { status: "open", statusLabel: "Открыт" };
+}
+
+export function parseSapLocksQueuePayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapLocksQueuePayload | null {
+  const data = extractMergedToolPayload(toolResult);
+  if (!data) return null;
+  const args = unwrapToolInputRecord(toolInput);
+  const locks = isRecord(data.locks) ? data.locks : undefined;
+  const occupancy = isRecord(data.occupancy) ? data.occupancy : undefined;
+
+  const hasLockShape = locks !== undefined || typeof data.locked === "boolean";
+  const hasOccupancyShape = occupancy !== undefined;
+  const hasQueueArray =
+    Array.isArray(data.transports) ||
+    Array.isArray(data.queue) ||
+    Array.isArray(data.requests) ||
+    Array.isArray(data.items);
+  const singleTrkorr = asNonEmptyText(data.trkorr ?? data.transport)?.toUpperCase();
+  const hasInspectShape =
+    Boolean(singleTrkorr) &&
+    (Array.isArray(data.route) ||
+      Array.isArray(data.objects) ||
+      Array.isArray(data.tasks) ||
+      isRecord(data.stms) ||
+      typeof data.modifiable === "boolean" ||
+      asNonEmptyText(data.statusCode) !== undefined);
+
+  if (!hasLockShape && !hasOccupancyShape && !hasQueueArray && !hasInspectShape) {
+    return null;
+  }
+
+  const objectName = (
+    asNonEmptyText(data.objectName) ??
+    asNonEmptyText(locks?.name) ??
+    asNonEmptyText(occupancy?.name) ??
+    asNonEmptyText(data.name) ??
+    asNonEmptyText(args?.objectName) ??
+    asNonEmptyText(args?.name) ??
+    singleTrkorr ??
+    "OBJECT"
+  ).toUpperCase();
+  const objectType = (
+    asNonEmptyText(data.objectType) ??
+    asNonEmptyText(locks?.type) ??
+    asNonEmptyText(occupancy?.type) ??
+    asNonEmptyText(args?.objectType) ??
+    asNonEmptyText(args?.type) ??
+    "CLAS"
+  ).toUpperCase();
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
+
+  const rawEntries: Record<string, unknown>[] = [];
+  const queueCandidates = [
+    data.transports,
+    data.queue,
+    data.requests,
+    data.items,
+    occupancy?.entries,
+    occupancy?.transports,
+    occupancy?.requests,
+  ];
+  const primaryList =
+    queueCandidates.find((list) => Array.isArray(list) && list.length > 0) ??
+    queueCandidates.find((list) => Array.isArray(list)) ??
+    null;
+  if (Array.isArray(primaryList) && primaryList.length > 0) {
+    for (const item of primaryList) {
+      if (isRecord(item)) rawEntries.push(item);
+    }
+  } else if (hasInspectShape && singleTrkorr) {
+    rawEntries.push(data);
+  }
+
+  const lockTrkorr = asNonEmptyText(
+    data.lockTrkorr ?? locks?.trkorr ?? locks?.request ?? locks?.transport,
+  )?.toUpperCase();
+  const inspectedHasLockFlag =
+    hasInspectShape &&
+    Array.isArray(data.objects) &&
+    data.objects.some((obj) => isRecord(obj) && obj.lockFlag === true);
+  const locked =
+    locks?.locked === true ||
+    data.locked === true ||
+    inspectedHasLockFlag ||
+    rawEntries.some((entry) => entry.isLocking === true || entry.lockFlag === true);
+  const lockOwner =
+    asNonEmptyText(locks?.owner ?? data.lockOwner ?? data.owner) ??
+    (hasInspectShape ? asNonEmptyText(data.owner) : undefined);
+
+  const seenTrkorr = new Set<string>();
+  const transports: SapLockQueueTransport[] = [];
+  for (const entry of rawEntries) {
+    const trkorr = (
+      asNonEmptyText(entry.trkorr) ??
+      asNonEmptyText(entry.transport) ??
+      asNonEmptyText(entry.request) ??
+      asNonEmptyText(entry.number)
+    )?.toUpperCase();
+    if (!trkorr || seenTrkorr.has(trkorr)) continue;
+    seenTrkorr.add(trkorr);
+    const { status, statusLabel } = normalizeTransportLockStatus(entry);
+    const objectCount = asNonNegInt(
+      entry.objectCount ?? (Array.isArray(entry.objects) ? entry.objects.length : undefined),
+    );
+    const isLocking =
+      entry.isLocking === true ||
+      entry.lockFlag === true ||
+      (lockTrkorr !== undefined && trkorr === lockTrkorr) ||
+      (locked && lockTrkorr === undefined && status === "open" && transports.length === 0);
+    const stages = extractItemStages(entry);
+    transports.push({
+      trkorr,
+      typeLabel: normalizeTransportTypeLabel(entry),
+      status,
+      statusLabel,
+      owner: asNonEmptyText(entry.owner ?? entry.author ?? entry.user) ?? "",
+      objectCount,
+      isLocking,
+      stages,
+    });
+  }
+
+  const lockingTransport = transports.find((entry) => entry.isLocking);
+  const resolvedLockTrkorr = lockTrkorr ?? lockingTransport?.trkorr;
+  const resolvedLockOwner = lockOwner ?? lockingTransport?.owner;
+  const lockObjectCount =
+    asNonNegInt(data.lockObjectCount ?? locks?.objectCount) ?? lockingTransport?.objectCount;
+
+  return {
+    objectName,
+    objectType,
+    env,
+    locked,
+    lockOwner: resolvedLockOwner || undefined,
+    lockTrkorr: resolvedLockTrkorr,
+    lockObjectCount,
+    transports,
+    truncated: data.truncated === true || data.spilled === true,
+  };
 }
