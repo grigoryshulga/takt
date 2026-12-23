@@ -1,0 +1,2 @@
+# Local developer configuration for Layer B staging QA (never commit credentials or local overrides).
+staging-qa.local.json
