@@ -1280,6 +1280,9 @@ export type SapObjectVersionStatus = "active" | "in_request" | "historical";
 export interface SapObjectVersionItem {
   readonly id: string;
   readonly label: string;
+  readonly versno?: string | undefined;
+  readonly partType?: string | undefined;
+  readonly canCompare?: boolean | undefined;
   readonly status: SapObjectVersionStatus;
   readonly statusLabel: string;
   readonly trkorr?: string | undefined;
@@ -1321,11 +1324,75 @@ export interface SapLocksQueuePayload {
   readonly truncated?: boolean | undefined;
 }
 
-function unwrapToolInputRecord(toolInput: unknown): Record<string, unknown> | undefined {
+const WRAPPER_ENV_KEYS = [
+  "targetEnv",
+  "env",
+  "environment",
+  "profileId",
+  "profile",
+  "system",
+] as const;
+
+function stripSapToolName(record: Record<string, unknown>): Record<string, unknown> {
+  if (typeof record.name === "string" && /^sap_[a-z0-9_]+$/.test(record.name.trim())) {
+    const rest = { ...record };
+    delete rest.name;
+    return rest;
+  }
+  return record;
+}
+
+export function unwrapSapToolInputRecord(toolInput: unknown): Record<string, unknown> | undefined {
   if (!isRecord(toolInput)) return undefined;
-  if (isRecord(toolInput.Arguments)) return toolInput.Arguments;
-  if (isRecord(toolInput.arguments)) return toolInput.arguments;
-  return toolInput;
+  let current: Record<string, unknown> = toolInput;
+  const inheritedEnv: Record<string, unknown> = {};
+
+  for (let depth = 0; depth < 3; depth += 1) {
+    for (const key of WRAPPER_ENV_KEYS) {
+      if (
+        (inheritedEnv[key] === undefined ||
+          inheritedEnv[key] === null ||
+          inheritedEnv[key] === "") &&
+        current[key] !== undefined &&
+        current[key] !== null &&
+        current[key] !== ""
+      ) {
+        inheritedEnv[key] = current[key];
+      }
+    }
+    const inner = isRecord(current.Arguments)
+      ? current.Arguments
+      : isRecord(current.arguments)
+        ? current.arguments
+        : isRecord(current.args)
+          ? current.args
+          : undefined;
+    if (!inner) break;
+    current = inner;
+  }
+
+  const sanitized = stripSapToolName(current);
+  const merged: Record<string, unknown> = { ...sanitized };
+  for (const key of WRAPPER_ENV_KEYS) {
+    if (
+      (merged[key] === undefined || merged[key] === null || merged[key] === "") &&
+      inheritedEnv[key] !== undefined
+    ) {
+      merged[key] = inheritedEnv[key];
+    }
+  }
+  return merged;
+}
+
+export function extractSapToolResultMetaEnv(toolResult: unknown): unknown {
+  if (!isRecord(toolResult)) return undefined;
+  const meta = isRecord(toolResult._meta) ? toolResult._meta : undefined;
+  const ui = meta && isRecord(meta.ui) ? meta.ui : undefined;
+  return ui?.env;
+}
+
+function unwrapToolInputRecord(toolInput: unknown): Record<string, unknown> | undefined {
+  return unwrapSapToolInputRecord(toolInput);
 }
 
 function extractMergedToolPayload(toolResult: unknown): Record<string, unknown> | undefined {
@@ -1359,10 +1426,12 @@ function asNonNegInt(value: unknown): number | undefined {
 function resolveCanonicalEnvFromRecords(
   data: Record<string, unknown>,
   args: Record<string, unknown> | undefined,
+  toolResult?: unknown,
 ): "DEV" | "TEST" | "PRD" | undefined {
   const scope = isRecord(data.scope) ? data.scope : undefined;
   const metadata = isRecord(data.metadata) ? data.metadata : undefined;
   const candidates: unknown[] = [
+    extractSapToolResultMetaEnv(toolResult),
     data.env,
     data.targetEnv,
     data.environment,
@@ -1375,6 +1444,8 @@ function resolveCanonicalEnvFromRecords(
     args?.targetEnv,
     args?.env,
     args?.environment,
+    args?.profileId,
+    args?.profile,
     args?.system,
   ];
   for (const candidate of candidates) {
@@ -1447,7 +1518,7 @@ export function parseSapWhereUsedPayload(
     "OBJECT"
   ).toUpperCase();
   const objectType = asNonEmptyText(data.objectType) ?? asNonEmptyText(args?.objectType);
-  const env = resolveCanonicalEnvFromRecords(data, args);
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
   const items: SapWhereUsedItem[] = [];
 
   for (const [entryIndex, entry] of rawList.entries()) {
@@ -1462,6 +1533,7 @@ export function parseSapWhereUsedPayload(
     if (!entryName) continue;
     const entryMember =
       asNonEmptyText(entry.member) ??
+      asNonEmptyText(entry.methodName) ??
       asNonEmptyText(entry.method) ??
       asNonEmptyText(entry.block) ??
       asNonEmptyText(entry.field) ??
@@ -1486,9 +1558,11 @@ export function parseSapWhereUsedPayload(
           continue;
         }
         if (!isRecord(rawSnippet)) continue;
+        const matchLine = asNonEmptyText(rawSnippet.matchLine);
         const line = asPositiveInt(rawSnippet.lineNumber ?? rawSnippet.line);
         const startLine = asPositiveInt(rawSnippet.snippetStartLine ?? rawSnippet.startLine);
         const snippetText =
+          matchLine ??
           asNonEmptyText(rawSnippet.snippet) ??
           asNonEmptyText(rawSnippet.code) ??
           asNonEmptyText(rawSnippet.text) ??
@@ -1498,9 +1572,12 @@ export function parseSapWhereUsedPayload(
           id: `${entryType}:${entryName}:${line ?? entryIndex}:${snippetIndex}`,
           objectType: entryType,
           objectName: entryName,
-          member: asNonEmptyText(rawSnippet.member) ?? entryMember,
+          member:
+            asNonEmptyText(rawSnippet.member) ??
+            asNonEmptyText(rawSnippet.methodName) ??
+            entryMember,
           line,
-          snippet: extractTargetLineSnippet(snippetText, line, startLine),
+          snippet: matchLine ?? extractTargetLineSnippet(snippetText, line, startLine),
           href: asSafeSapHref(rawSnippet.href ?? rawSnippet.sapUri) ?? entryHref,
         });
       }
@@ -1565,7 +1642,9 @@ function parseEnhancementImpl(
     asNonEmptyText(entry.name) ??
     asNonEmptyText(entry.implementation) ??
     asNonEmptyText(entry.implementationName) ??
+    asNonEmptyText(entry.enhancementName) ??
     asNonEmptyText(entry.enhancementImplementation) ??
+    asNonEmptyText(entry.badiImpl) ??
     asNonEmptyText(entry.implName) ??
     ""
   ).toUpperCase();
@@ -1593,41 +1672,95 @@ export function parseSapEnhancementsPayload(
   if (!data) return null;
   const args = unwrapToolInputRecord(toolInput);
   const metadata = isRecord(data.metadata) ? data.metadata : undefined;
+  const allSpots = [
+    ...(Array.isArray(data.spots) ? data.spots : []),
+    ...(Array.isArray(data.enhancementSpots) ? data.enhancementSpots : []),
+  ];
+  const singleSpotRecord = allSpots.length === 1 && isRecord(allSpots[0]) ? allSpots[0] : undefined;
   const spotName = (
     asNonEmptyText(data.spotName) ??
     asNonEmptyText(data.enhancementSpot) ??
     asNonEmptyText(data.spot) ??
+    asNonEmptyText(data.enhancementName) ??
     asNonEmptyText(data.objectName) ??
     asNonEmptyText(data.name) ??
     asNonEmptyText(args?.spot) ??
     asNonEmptyText(args?.spotName) ??
+    asNonEmptyText(args?.enhancementName) ??
     asNonEmptyText(args?.objectName) ??
     asNonEmptyText(args?.name) ??
+    asNonEmptyText(singleSpotRecord?.spotName) ??
+    asNonEmptyText(singleSpotRecord?.name) ??
     "ENHANCEMENT_SPOT"
   ).toUpperCase();
   const objectType = asNonEmptyText(data.objectType ?? args?.objectType)?.toUpperCase();
-  const env = resolveCanonicalEnvFromRecords(data, args);
-  const badis: SapBadiNode[] = [];
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
 
-  const rawBadis = Array.isArray(data.badis)
-    ? data.badis
-    : Array.isArray(data.badiDefinitions)
-      ? data.badiDefinitions
-      : Array.isArray(data.definitions)
-        ? data.definitions
-        : Array.isArray(metadata?.badis)
-          ? metadata.badis
-          : null;
+  const nodesByName = new Map<
+    string,
+    {
+      name: string;
+      packageName?: string | undefined;
+      description?: string | undefined;
+      implementations: SapEnhancementImplItem[];
+      implKeys: Set<string>;
+    }
+  >();
+  const seenHookKeys = new Set<string>();
+  let nextImplIndex = 0;
 
-  if (rawBadis && rawBadis.length > 0) {
-    for (const [badiIdx, rawBadi] of rawBadis.entries()) {
+  const ensureNode = (rawName: string, packageName?: string, description?: string) => {
+    const key = rawName.toUpperCase();
+    let node = nodesByName.get(key);
+    if (!node) {
+      node = {
+        name: key,
+        packageName,
+        description,
+        implementations: [],
+        implKeys: new Set<string>(),
+      };
+      nodesByName.set(key, node);
+    } else {
+      if (!node.packageName && packageName) node.packageName = packageName;
+      if (!node.description && description) node.description = description;
+    }
+    return node;
+  };
+
+  const appendImpl = (node: ReturnType<typeof ensureNode>, rawImpl: unknown, isHook = false) => {
+    if (!isRecord(rawImpl)) return;
+    const parsed = parseEnhancementImpl(rawImpl, nextImplIndex, node.name);
+    if (!parsed) return;
+    const dedupKey = `${parsed.name}|${parsed.className ?? ""}|${parsed.objectType}`;
+    if (node.implKeys.has(dedupKey)) return;
+    if (isHook && seenHookKeys.has(dedupKey)) return;
+    node.implKeys.add(dedupKey);
+    if (isHook) seenHookKeys.add(dedupKey);
+    nextImplIndex += 1;
+    node.implementations.push(parsed);
+  };
+
+  const appendBadiNodes = (
+    rawList: unknown,
+    fallbackPkg?: string,
+    fallbackDesc?: string,
+  ): boolean => {
+    if (!Array.isArray(rawList)) return false;
+    for (const [badiIdx, rawBadi] of rawList.entries()) {
       if (!isRecord(rawBadi)) continue;
       const badiName = (
         asNonEmptyText(rawBadi.name) ??
         asNonEmptyText(rawBadi.badiName) ??
         asNonEmptyText(rawBadi.definition) ??
-        `BADI_${badiIdx + 1}`
+        `BADI_${nodesByName.size + badiIdx + 1}`
       ).toUpperCase();
+      const node = ensureNode(
+        badiName,
+        asNonEmptyText(rawBadi.packageName ?? rawBadi.package ?? rawBadi.devclass)?.toUpperCase() ??
+          fallbackPkg,
+        asNonEmptyText(rawBadi.description ?? rawBadi.title ?? rawBadi.shortText) ?? fallbackDesc,
+      );
       const rawImpls = Array.isArray(rawBadi.implementations)
         ? rawBadi.implementations
         : Array.isArray(rawBadi.impls)
@@ -1635,122 +1768,96 @@ export function parseSapEnhancementsPayload(
           : Array.isArray(rawBadi.items)
             ? rawBadi.items
             : [];
-      const implementations: SapEnhancementImplItem[] = [];
-      for (const [implIdx, rawImpl] of rawImpls.entries()) {
-        if (!isRecord(rawImpl)) continue;
-        const parsed = parseEnhancementImpl(rawImpl, implIdx, badiName);
-        if (parsed) implementations.push(parsed);
+      for (const rawImpl of rawImpls) {
+        appendImpl(node, rawImpl);
       }
-      badis.push({
-        id: `${badiName}:${badiIdx}`,
-        name: badiName,
-        packageName: asNonEmptyText(
-          rawBadi.packageName ?? rawBadi.package ?? rawBadi.devclass,
-        )?.toUpperCase(),
-        description: asNonEmptyText(rawBadi.description ?? rawBadi.title ?? rawBadi.shortText),
-        implementations,
-      });
     }
-  } else if (Array.isArray(data.spots) && data.spots.length > 0) {
-    for (const [spotIdx, rawSpot] of data.spots.entries()) {
+    return true;
+  };
+
+  const appendGroupedFlatList = (rawList: unknown, isHook = false): boolean => {
+    if (!Array.isArray(rawList)) return false;
+    for (const rawItem of rawList) {
+      if (!isRecord(rawItem)) continue;
+      const groupName = (
+        asNonEmptyText(rawItem.badiName) ??
+        asNonEmptyText(rawItem.badi) ??
+        asNonEmptyText(rawItem.definition) ??
+        spotName
+      ).toUpperCase();
+      const parsed = parseEnhancementImpl(rawItem, nextImplIndex, groupName);
+      if (!parsed) continue;
+      const dedupKey = `${parsed.name}|${parsed.className ?? ""}|${parsed.objectType}`;
+      if (isHook && seenHookKeys.has(dedupKey)) continue;
+      const existingNode = nodesByName.get(groupName);
+      if (existingNode?.implKeys.has(dedupKey)) continue;
+      const node = ensureNode(
+        groupName,
+        asNonEmptyText(
+          rawItem.badiPackage ?? rawItem.spotPackage ?? rawItem.packageName,
+        )?.toUpperCase(),
+        asNonEmptyText(rawItem.badiDescription ?? rawItem.spotDescription),
+      );
+      node.implKeys.add(dedupKey);
+      if (isHook) seenHookKeys.add(dedupKey);
+      nextImplIndex += 1;
+      node.implementations.push(parsed);
+    }
+    return true;
+  };
+
+  let hasAnySourceArray = false;
+  if (appendBadiNodes(data.badis)) hasAnySourceArray = true;
+  if (appendBadiNodes(data.badiDefinitions)) hasAnySourceArray = true;
+  if (appendBadiNodes(data.definitions)) hasAnySourceArray = true;
+  if (appendBadiNodes(metadata?.badis)) hasAnySourceArray = true;
+
+  if (Array.isArray(data.spots) || Array.isArray(data.enhancementSpots)) {
+    hasAnySourceArray = true;
+    for (const [spotIdx, rawSpot] of allSpots.entries()) {
       if (!isRecord(rawSpot)) continue;
-      const nestedBadis = Array.isArray(rawSpot.badis)
-        ? rawSpot.badis
-        : Array.isArray(rawSpot.badiDefinitions)
-          ? rawSpot.badiDefinitions
-          : null;
-      if (nestedBadis && nestedBadis.length > 0) {
-        for (const [badiIdx, rawBadi] of nestedBadis.entries()) {
-          if (!isRecord(rawBadi)) continue;
-          const badiName = (
-            asNonEmptyText(rawBadi.name) ??
-            asNonEmptyText(rawBadi.badiName) ??
-            `BADI_${spotIdx}_${badiIdx}`
-          ).toUpperCase();
-          const rawImpls = Array.isArray(rawBadi.implementations) ? rawBadi.implementations : [];
-          const implementations: SapEnhancementImplItem[] = [];
-          for (const [implIdx, rawImpl] of rawImpls.entries()) {
-            if (!isRecord(rawImpl)) continue;
-            const parsed = parseEnhancementImpl(rawImpl, implIdx, badiName);
-            if (parsed) implementations.push(parsed);
-          }
-          badis.push({
-            id: `${badiName}:${spotIdx}:${badiIdx}`,
-            name: badiName,
-            packageName: asNonEmptyText(
-              rawBadi.packageName ?? rawBadi.package ?? rawSpot.packageName,
-            )?.toUpperCase(),
-            description: asNonEmptyText(rawBadi.description ?? rawSpot.description),
-            implementations,
-          });
-        }
-        continue;
-      }
       const spotNodeName = (
-        asNonEmptyText(rawSpot.name) ??
         asNonEmptyText(rawSpot.spotName) ??
+        asNonEmptyText(rawSpot.name) ??
         `SPOT_${spotIdx + 1}`
       ).toUpperCase();
-      const rawImpls = Array.isArray(rawSpot.implementations) ? rawSpot.implementations : [];
-      const implementations: SapEnhancementImplItem[] = [];
-      for (const [implIdx, rawImpl] of rawImpls.entries()) {
-        if (!isRecord(rawImpl)) continue;
-        const parsed = parseEnhancementImpl(rawImpl, implIdx, spotNodeName);
-        if (parsed) implementations.push(parsed);
+      const spotPkg = asNonEmptyText(
+        rawSpot.packageName ?? rawSpot.package ?? rawSpot.devclass,
+      )?.toUpperCase();
+      const spotDesc = asNonEmptyText(rawSpot.description ?? rawSpot.title);
+      const beforeSize = nodesByName.size;
+      const nestedAdded =
+        (Array.isArray(rawSpot.badis) && rawSpot.badis.length > 0) ||
+        (Array.isArray(rawSpot.badiDefinitions) && rawSpot.badiDefinitions.length > 0);
+      appendBadiNodes(rawSpot.badis, spotPkg, spotDesc);
+      appendBadiNodes(rawSpot.badiDefinitions, spotPkg, spotDesc);
+
+      const spotImpls = Array.isArray(rawSpot.implementations)
+        ? rawSpot.implementations
+        : Array.isArray(rawSpot.impls)
+          ? rawSpot.impls
+          : [];
+      const spotHooks = Array.isArray(rawSpot.hooks) ? rawSpot.hooks : [];
+      if (spotImpls.length > 0 || spotHooks.length > 0) {
+        const spotNode = ensureNode(spotNodeName, spotPkg, spotDesc);
+        for (const rawImpl of spotImpls) appendImpl(spotNode, rawImpl);
+        for (const rawHook of spotHooks) appendImpl(spotNode, rawHook, true);
+      } else if (!nestedAdded && nodesByName.size === beforeSize) {
+        ensureNode(spotNodeName, spotPkg, spotDesc);
       }
-      badis.push({
-        id: `${spotNodeName}:${spotIdx}`,
-        name: spotNodeName,
-        packageName: asNonEmptyText(rawSpot.packageName ?? rawSpot.package)?.toUpperCase(),
-        description: asNonEmptyText(rawSpot.description ?? rawSpot.title),
-        implementations,
-      });
     }
-  } else {
-    const flatList = Array.isArray(data.implementations)
-      ? data.implementations
-      : Array.isArray(data.badiImplementations)
-        ? data.badiImplementations
-        : Array.isArray(data.enhancements)
-          ? data.enhancements
-          : Array.isArray(data.items)
-            ? data.items
-            : null;
-    if (flatList) {
-      const grouped = new Map<
-        string,
-        { badi: Record<string, unknown>; impls: SapEnhancementImplItem[] }
-      >();
-      for (const [idx, rawItem] of flatList.entries()) {
-        if (!isRecord(rawItem)) continue;
-        const badiName = (
-          asNonEmptyText(rawItem.badiName) ??
-          asNonEmptyText(rawItem.badi) ??
-          asNonEmptyText(rawItem.definition) ??
-          spotName
-        ).toUpperCase();
-        const impl = parseEnhancementImpl(rawItem, idx, badiName);
-        if (!impl) continue;
-        const existing = grouped.get(badiName);
-        if (existing) {
-          existing.impls.push(impl);
-        } else {
-          grouped.set(badiName, { badi: rawItem, impls: [impl] });
-        }
-      }
-      for (const [badiName, group] of grouped) {
-        badis.push({
-          id: badiName,
-          name: badiName,
-          packageName: asNonEmptyText(
-            group.badi.badiPackage ?? group.badi.spotPackage ?? group.badi.packageName,
-          )?.toUpperCase(),
-          description: asNonEmptyText(group.badi.badiDescription ?? group.badi.spotDescription),
-          implementations: group.impls,
-        });
-      }
-    } else if (
-      asNonEmptyText(data.implementation) ||
+  }
+
+  if (appendGroupedFlatList(data.implementations)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.badiImplementations)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.enhancements)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.items)) hasAnySourceArray = true;
+  if (appendGroupedFlatList(data.hooks, true)) hasAnySourceArray = true;
+
+  if (
+    nodesByName.size === 0 &&
+    (asNonEmptyText(data.implementation) ||
+      asNonEmptyText(data.enhancementName) ||
       (asNonEmptyText(data.name) &&
         ("active" in data ||
           "isActive" in data ||
@@ -1761,28 +1868,31 @@ export function parseSapEnhancementsPayload(
           "badiName" in data ||
           "spotName" in data ||
           "enhancementSpot" in data ||
+          "enhancementName" in data ||
           "className" in data ||
-          "implementingClass" in data))
-    ) {
-      const badiName = (
-        asNonEmptyText(data.badiName) ??
-        asNonEmptyText(data.badi) ??
-        spotName
-      ).toUpperCase();
-      const singleImpl = parseEnhancementImpl(data, 0, badiName);
-      if (singleImpl) {
-        badis.push({
-          id: badiName,
-          name: badiName,
-          packageName: singleImpl.packageName,
-          description: singleImpl.description,
-          implementations: [singleImpl],
-        });
-      }
-    } else if (rawBadis === null && !Array.isArray(data.spots)) {
-      return null;
+          "implementingClass" in data)))
+  ) {
+    const badiName = (
+      asNonEmptyText(data.badiName) ??
+      asNonEmptyText(data.badi) ??
+      spotName
+    ).toUpperCase();
+    const singleImpl = parseEnhancementImpl(data, 0, badiName);
+    if (singleImpl) {
+      const node = ensureNode(badiName, singleImpl.packageName, singleImpl.description);
+      node.implementations.push(singleImpl);
     }
+  } else if (!hasAnySourceArray && nodesByName.size === 0) {
+    return null;
   }
+
+  const badis: SapBadiNode[] = [...nodesByName.values()].map((node, idx) => ({
+    id: `${node.name}:${idx}`,
+    name: node.name,
+    packageName: node.packageName,
+    description: node.description,
+    implementations: node.implementations,
+  }));
 
   return {
     spotName,
@@ -1794,12 +1904,31 @@ export function parseSapEnhancementsPayload(
   };
 }
 
-function formatVersionLabel(raw: Record<string, unknown>, index: number): string {
-  const rawLabel =
-    asNonEmptyText(raw.label) ??
-    asNonEmptyText(raw.versionLabel) ??
-    asNonEmptyText(raw.version) ??
-    asNonEmptyText(raw.versionNumber);
+function extractRawVersno(raw: Record<string, unknown>): string | undefined {
+  const candidates: unknown[] = [
+    raw.versno,
+    raw.VERSNO,
+    raw.version,
+    raw.versionNumber,
+    raw.revision,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0) return trimmed;
+    } else if (typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0) {
+      return String(Math.trunc(candidate));
+    }
+  }
+  return undefined;
+}
+
+function formatVersionLabel(
+  raw: Record<string, unknown>,
+  versno: string | undefined,
+  isMoments: boolean,
+): string {
+  const rawLabel = asNonEmptyText(raw.label) ?? asNonEmptyText(raw.versionLabel);
   if (rawLabel) {
     if (/^\d+$/.test(rawLabel)) {
       return `v${rawLabel.padStart(4, "0")}`;
@@ -1809,11 +1938,16 @@ function formatVersionLabel(raw: Record<string, unknown>, index: number): string
     }
     return rawLabel;
   }
-  const num = asPositiveInt(raw.version ?? raw.versionNumber ?? raw.revision);
-  if (num !== undefined) {
-    return `v${String(num).padStart(4, "0")}`;
+  if (versno !== undefined) {
+    if (/^\d+$/.test(versno)) {
+      return `v${versno.padStart(4, "0")}`;
+    }
+    if (/^v\d+$/i.test(versno)) {
+      return `v${versno.slice(1).padStart(4, "0")}`;
+    }
+    return versno;
   }
-  return `v${String(index + 1).padStart(4, "0")}`;
+  return isMoments ? "Момент" : "-";
 }
 
 function formatCompactTimestamp(raw: unknown): string | undefined {
@@ -1823,7 +1957,32 @@ function formatCompactTimestamp(raw: unknown): string | undefined {
   if (isoMatch) {
     return `${isoMatch[2]}.${isoMatch[1]} ${isoMatch[3]}:${isoMatch[4]}`;
   }
+  const abapTsMatch = /^\d{4}(\d{2})(\d{2})(\d{2})(\d{2})\d{2}$/.exec(text);
+  if (abapTsMatch) {
+    return `${abapTsMatch[2]}.${abapTsMatch[1]} ${abapTsMatch[3]}:${abapTsMatch[4]}`;
+  }
   return text;
+}
+
+function formatVersionTimestamp(raw: Record<string, unknown>): string | undefined {
+  const dateText = asNonEmptyText(raw.datum ?? raw.DATUM ?? raw.date);
+  const timeText = asNonEmptyText(raw.zeit ?? raw.ZEIT ?? raw.time);
+  if (dateText) {
+    const abapDateMatch = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(dateText);
+    if (abapDateMatch) {
+      const timeMatch = timeText ? /^(\d{2}):?(\d{2})(?::?(\d{2}))?$/.exec(timeText) : null;
+      if (timeMatch) {
+        return `${abapDateMatch[3]}.${abapDateMatch[2]} ${timeMatch[1]}:${timeMatch[2]}`;
+      }
+      if (!timeText) {
+        return `${abapDateMatch[3]}.${abapDateMatch[2]}.${abapDateMatch[1]}`;
+      }
+    }
+    return timeText ? `${dateText} ${timeText}` : dateText;
+  }
+  return formatCompactTimestamp(
+    raw.at ?? raw.timestamp ?? raw.changedAt ?? raw.createdAt ?? raw.modifiedAt,
+  );
 }
 
 function parseVersionStatus(raw: Record<string, unknown>): {
@@ -1848,7 +2007,9 @@ function parseVersionStatus(raw: Record<string, unknown>): {
     text === "draft" ||
     text === "d" ||
     text === "в запросе" ||
-    text === "открыт"
+    text === "открыт" ||
+    (raw.released === false &&
+      Boolean(asNonEmptyText(raw.trkorr ?? raw.transport ?? raw.korrnum ?? raw.KORRNUM)))
   ) {
     return { status: "in_request", statusLabel: "В запросе" };
   }
@@ -1863,19 +2024,26 @@ export function parseSapVersionTimelinePayload(
   if (!data) return null;
   const args = unwrapToolInputRecord(toolInput);
   const metadata = isRecord(data.metadata) ? data.metadata : undefined;
-  const rawList = Array.isArray(data.versions)
-    ? data.versions
-    : Array.isArray(data.history)
-      ? data.history
-      : Array.isArray(data.revisions)
-        ? data.revisions
-        : Array.isArray(data.entries)
-          ? data.entries
-          : Array.isArray(data.items)
-            ? data.items
-            : Array.isArray(metadata?.versions)
-              ? metadata.versions
-              : null;
+  const rawVersions = Array.isArray(data.versions) ? data.versions : undefined;
+  const rawMoments = Array.isArray(data.moments) ? data.moments : undefined;
+  const hasVersionsArr = rawVersions !== undefined && rawVersions.length > 0;
+  const hasMomentsArr = rawMoments !== undefined && rawMoments.length > 0;
+  const isMoments = !hasVersionsArr && hasMomentsArr;
+  const metaVersions = Array.isArray(metadata?.versions) ? metadata.versions : undefined;
+  const metaMoments = Array.isArray(metadata?.moments) ? metadata.moments : undefined;
+  const rawList: ReadonlyArray<unknown> | null = hasVersionsArr
+    ? rawVersions
+    : hasMomentsArr
+      ? rawMoments
+      : Array.isArray(data.history)
+        ? data.history
+        : Array.isArray(data.revisions)
+          ? data.revisions
+          : Array.isArray(data.entries)
+            ? data.entries
+            : Array.isArray(data.items)
+              ? data.items
+              : (metaVersions ?? metaMoments ?? rawVersions ?? rawMoments ?? null);
   if (!rawList) return null;
 
   const objectName = (
@@ -1892,36 +2060,44 @@ export function parseSapVersionTimelinePayload(
     asNonEmptyText(args?.type) ??
     "CLAS"
   ).toUpperCase();
-  const env = resolveCanonicalEnvFromRecords(data, args);
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
 
   const versions: SapObjectVersionItem[] = [];
   for (const [idx, raw] of rawList.entries()) {
     if (!isRecord(raw)) continue;
-    const label = formatVersionLabel(raw, idx);
+    const versno = extractRawVersno(raw);
+    const label = formatVersionLabel(raw, versno, isMoments);
+    const partType = asNonEmptyText(raw.partType)?.toUpperCase();
+    const trkorr = asNonEmptyText(
+      raw.trkorr ?? raw.transport ?? raw.korrnum ?? raw.KORRNUM ?? raw.request,
+    )?.toUpperCase();
     const { status, statusLabel } = parseVersionStatus(raw);
     const delta = isRecord(raw.delta) ? raw.delta : undefined;
     const added = asNonNegInt(raw.added ?? raw.additions ?? raw.linesAdded ?? delta?.added);
     const deleted = asNonNegInt(raw.deleted ?? raw.deletions ?? raw.linesDeleted ?? delta?.deleted);
+    const rawAt = asNonEmptyText(raw.at);
     const id =
       asNonEmptyText(raw.id) ??
       asNonEmptyText(raw.versionId) ??
-      `${label}:${asNonEmptyText(raw.trkorr ?? raw.transport) ?? idx}`;
+      `${label}:${partType ?? ""}:${trkorr ?? rawAt ?? idx}:${idx}`;
     versions.push({
       id,
       label,
+      ...(versno !== undefined ? { versno } : {}),
+      ...(partType ? { partType } : {}),
+      canCompare: !isMoments && versno !== undefined,
       status,
       statusLabel,
-      trkorr: asNonEmptyText(raw.trkorr ?? raw.transport ?? raw.request)?.toUpperCase(),
+      trkorr,
       author:
         asNonEmptyText(raw.author) ??
+        asNonEmptyText(raw.AUTHOR) ??
         asNonEmptyText(raw.owner) ??
         asNonEmptyText(raw.changedBy) ??
         asNonEmptyText(raw.user),
       added,
       deleted,
-      timestamp: formatCompactTimestamp(
-        raw.timestamp ?? raw.changedAt ?? raw.createdAt ?? raw.date ?? raw.modifiedAt,
-      ),
+      timestamp: formatVersionTimestamp(raw),
       diffHref: asSafeSapHref(raw.diffHref ?? raw.href ?? raw.sapUri),
     });
   }
@@ -1952,6 +2128,7 @@ function normalizeTransportLockStatus(raw: Record<string, unknown>): {
   const text = asNonEmptyText(raw.status ?? raw.state)?.toLowerCase();
   if (
     code === "R" ||
+    raw.modifiable === false ||
     text === "released" ||
     text === "деблокирован" ||
     text === "exported" ||
@@ -1985,7 +2162,9 @@ export function parseSapLocksQueuePayload(
     (Array.isArray(data.route) ||
       Array.isArray(data.objects) ||
       Array.isArray(data.tasks) ||
-      isRecord(data.stms));
+      isRecord(data.stms) ||
+      typeof data.modifiable === "boolean" ||
+      asNonEmptyText(data.statusCode) !== undefined);
 
   if (!hasLockShape && !hasOccupancyShape && !hasQueueArray && !hasInspectShape) {
     return null;
@@ -2009,21 +2188,23 @@ export function parseSapLocksQueuePayload(
     asNonEmptyText(args?.type) ??
     "CLAS"
   ).toUpperCase();
-  const env = resolveCanonicalEnvFromRecords(data, args);
+  const env = resolveCanonicalEnvFromRecords(data, args, toolResult);
 
   const rawEntries: Record<string, unknown>[] = [];
-  const primaryList = Array.isArray(data.transports)
-    ? data.transports
-    : Array.isArray(data.queue)
-      ? data.queue
-      : Array.isArray(data.requests)
-        ? data.requests
-        : Array.isArray(data.items)
-          ? data.items
-          : Array.isArray(occupancy?.entries)
-            ? occupancy.entries
-            : null;
-  if (primaryList) {
+  const queueCandidates = [
+    data.transports,
+    data.queue,
+    data.requests,
+    data.items,
+    occupancy?.entries,
+    occupancy?.transports,
+    occupancy?.requests,
+  ];
+  const primaryList =
+    queueCandidates.find((list) => Array.isArray(list) && list.length > 0) ??
+    queueCandidates.find((list) => Array.isArray(list)) ??
+    null;
+  if (Array.isArray(primaryList) && primaryList.length > 0) {
     for (const item of primaryList) {
       if (isRecord(item)) rawEntries.push(item);
     }

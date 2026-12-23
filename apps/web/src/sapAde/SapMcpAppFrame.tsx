@@ -58,6 +58,7 @@ import {
   buildSapMcpAppStyleVariables,
   canAutoSaveSapDownload,
   decodeSapDownloadResource,
+  extractSapToolResultMetaEnv,
   getSapMcpAppMetadata,
   isSapAbapUnitMcpApp,
   isSapEnhancementsMcpApp,
@@ -77,6 +78,7 @@ import {
   parseSapVersionTimelinePayload,
   parseSapWhereUsedPayload,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
+  unwrapSapToolInputRecord,
   type SapObjectVersionItem,
 } from "~/sapAde/sapMcpApps";
 import {
@@ -314,10 +316,7 @@ function parseFallbackSapPr(
 }
 
 function unwrapToolArgs(toolArgs: unknown): Record<string, unknown> | undefined {
-  if (!isPlainObject(toolArgs)) return undefined;
-  if (isPlainObject(toolArgs.Arguments)) return toolArgs.Arguments;
-  if (isPlainObject(toolArgs.arguments)) return toolArgs.arguments;
-  return toolArgs;
+  return unwrapSapToolInputRecord(toolArgs);
 }
 
 function isSapPrDryRun(toolResult: McpAppCallToolResult | undefined, toolArgs: unknown): boolean {
@@ -663,7 +662,10 @@ function useNativeFrameState(props: SapMcpAppFrameProps) {
     sapMcpAppCollapseStore.set(collapseKey, !expanded);
   };
   const args = unwrapToolArgs(toolCall?.arguments);
-  const argEnv = normalizeSapMcpAppEnv(args?.targetEnv ?? args?.env ?? args?.environment);
+  const metaEnv = normalizeSapMcpAppEnv(extractSapToolResultMetaEnv(toolCall?.result));
+  const argEnv = normalizeSapMcpAppEnv(
+    args?.targetEnv ?? args?.env ?? args?.environment ?? args?.profileId ?? args?.profile,
+  );
   const resultEnv = (() => {
     const res = toolCall?.result;
     if (!isPlainObject(res)) return undefined;
@@ -672,7 +674,7 @@ function useNativeFrameState(props: SapMcpAppFrameProps) {
       structured?.env ?? structured?.targetEnv ?? structured?.environment,
     );
   })();
-  const resolvedEnv = resultEnv ?? argEnv ?? fallbackEnv;
+  const resolvedEnv = metaEnv ?? resultEnv ?? argEnv ?? fallbackEnv;
   const onOpenSettings = host.navigation.openSettings
     ? () =>
         host.navigation.openSettings?.({ section: "landscape", environmentId: props.environmentId })
@@ -756,6 +758,7 @@ function SapEnhancementsNativeFrame(props: SapMcpAppFrameProps) {
     return (
       asNonEmptyString(args?.spot) ??
       asNonEmptyString(args?.spotName) ??
+      asNonEmptyString(args?.enhancementName) ??
       asNonEmptyString(args?.objectName) ??
       asNonEmptyString(args?.name)
     )?.toUpperCase();
@@ -862,6 +865,8 @@ function SapVersionTimelineNativeFrame(props: SapMcpAppFrameProps) {
   if (!payload) return <SapMcpAppIframeFrame {...props} />;
   const dispatchHref = dispatchSapHrefForProps(props);
   const handleOpenDiff = (from: SapObjectVersionItem, to: SapObjectVersionItem) => {
+    if (from.canCompare === false || to.canCompare === false) return;
+    if (from.partType && to.partType && from.partType !== to.partType) return;
     const directHref = to.diffHref ?? from.diffHref;
     if (directHref && /^sap:\/\//i.test(directHref)) {
       dispatchHref(directHref);
@@ -870,12 +875,13 @@ function SapVersionTimelineNativeFrame(props: SapMcpAppFrameProps) {
     if (props.onSendMessage) {
       const effectiveEnv = payload.env ?? resolvedEnv;
       const envPrefix = effectiveEnv ? `[${effectiveEnv}] ` : "";
+      const partPart = from.partType && from.partType === to.partType ? ` (${from.partType})` : "";
       const trPart =
         from.trkorr || to.trkorr
           ? ` (${[from.trkorr, to.trkorr].filter(Boolean).join(" → ")})`
           : "";
       void props.onSendMessage(
-        `${envPrefix}Открой diff ${payload.objectName} между версиями ${from.label} и ${to.label}${trPart}.`,
+        `${envPrefix}Открой diff ${payload.objectName}${partPart} между версиями ${from.label} и ${to.label}${trPart}.`,
       );
       return;
     }

@@ -652,4 +652,182 @@ describe("sapMcpApps v1.5.0 native cards", () => {
       screen.container.querySelector('[data-slot="sap-locks-selected-summary"]')?.textContent,
     ).toContain("DEVK904012");
   });
+
+  it("disables comparison for non-comparable history moments and incompatible class parts", async () => {
+    await using screen = await render(
+      <div className="flex w-[720px] flex-col gap-3" data-theme-id="takt-classic">
+        <SapMcpAppVersionTimelineCard
+          onOpenDiff={() => {}}
+          payload={{
+            objectName: "ZCL_HIST",
+            objectType: "CLAS",
+            env: "TEST",
+            versions: [
+              {
+                id: "m-1",
+                label: "Момент",
+                canCompare: false,
+                status: "historical",
+                statusLabel: "Историческая",
+                trkorr: "DEVK900302",
+                author: "Разработчик Б",
+                timestamp: "22.12 10:00",
+              },
+              {
+                id: "m-2",
+                label: "Момент",
+                canCompare: false,
+                status: "historical",
+                statusLabel: "Историческая",
+                trkorr: "DEVK900301",
+                author: "Разработчик А",
+                timestamp: "20.12 10:00",
+              },
+            ],
+          }}
+        />
+        <SapMcpAppVersionTimelineCard
+          onOpenDiff={() => {}}
+          payload={{
+            objectName: "ZCL_PARTS",
+            objectType: "CLAS",
+            env: "DEV",
+            versions: [
+              {
+                id: "cpub-2",
+                label: "v0002",
+                versno: "0002",
+                partType: "CPUB",
+                canCompare: true,
+                status: "historical",
+                statusLabel: "Историческая",
+                trkorr: "DEVK900902",
+                timestamp: "22.12 16:40",
+              },
+              {
+                id: "cpub-1",
+                label: "v0001",
+                versno: "0001",
+                partType: "CPUB",
+                canCompare: true,
+                status: "historical",
+                statusLabel: "Историческая",
+                trkorr: "DEVK900901",
+                timestamp: "20.12 10:15",
+              },
+              {
+                id: "cpri-1",
+                label: "v0001",
+                versno: "0001",
+                partType: "CPRI",
+                canCompare: true,
+                status: "historical",
+                statusLabel: "Историческая",
+                trkorr: "DEVK900900",
+                timestamp: "18.12 09:00",
+              },
+            ],
+          }}
+        />
+      </div>,
+    );
+
+    const cards = screen.container.querySelectorAll<HTMLElement>(
+      '[data-sap-mcp-app-kind="version-timeline"]',
+    );
+    const momentsCard = cards[0]!;
+    const partsCard = cards[1]!;
+    assertDesignVetoes(momentsCard);
+    assertDesignVetoes(partsCard);
+    expect(momentsCard.querySelectorAll("[title]")).toHaveLength(0);
+    expect(partsCard.querySelectorAll("[title]")).toHaveLength(0);
+
+    const momentCheckboxes = momentsCard.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="sap-version-row"] button, [data-slot="sap-version-row"] input[type="checkbox"]',
+    );
+    expect(momentCheckboxes.length).toBe(2);
+    for (const checkbox of momentCheckboxes) {
+      expect(checkbox.disabled || checkbox.getAttribute("aria-disabled") === "true").toBe(true);
+    }
+    expect(
+      momentsCard.querySelector<HTMLButtonElement>('[data-slot="sap-version-open-diff"]')?.disabled,
+    ).toBe(true);
+    expect(
+      momentsCard.querySelector<HTMLButtonElement>('[data-slot="sap-version-compare-active"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      momentsCard.querySelector('[data-slot="sap-version-comparison-summary"]')?.textContent,
+    ).toContain("моментов истории");
+
+    expect(
+      partsCard.querySelector('[data-slot="sap-version-comparison-summary"]')?.textContent,
+    ).toContain("v0001 → v0002");
+    expect(
+      partsCard.querySelector<HTMLButtonElement>('[data-slot="sap-version-open-diff"]')?.disabled,
+    ).toBe(false);
+    expect(partsCard.textContent).not.toContain("+0");
+    expect(partsCard.textContent).not.toContain("-0");
+
+    const cpub1Check = partsCard.querySelector<HTMLElement>(
+      '[data-version-id="cpub-1"] [role="checkbox"], [data-version-id="cpub-1"] input[type="checkbox"]',
+    )!;
+    const cpri1Check = partsCard.querySelector<HTMLElement>(
+      '[data-version-id="cpri-1"] [role="checkbox"], [data-version-id="cpri-1"] input[type="checkbox"]',
+    )!;
+    await userEvent.click(cpub1Check);
+    await userEvent.click(cpri1Check);
+    expect(
+      partsCard.querySelector<HTMLButtonElement>('[data-slot="sap-version-open-diff"]')?.disabled,
+    ).toBe(true);
+    expect(
+      partsCard.querySelector('[data-slot="sap-version-comparison-summary"]')?.textContent,
+    ).toContain("CPRI и CPUB");
+
+    // Hovering disabled Compare with Active on mismatched active CPUB + CPRI explains part incompatibility (not history moments).
+    await screen.rerender(
+      <div className="flex w-[720px] flex-col gap-3" data-theme-id="takt-classic">
+        <SapMcpAppVersionTimelineCard
+          onOpenDiff={() => {}}
+          payload={{
+            objectName: "ZCL_PARTS_ACTIVE",
+            objectType: "CLAS",
+            env: "DEV",
+            versions: [
+              {
+                id: "cpub-active",
+                label: "v0002",
+                versno: "0002",
+                partType: "CPUB",
+                canCompare: true,
+                status: "active",
+                statusLabel: "Активная",
+                timestamp: "22.12 16:40",
+              },
+              {
+                id: "cpri-old",
+                label: "v0001",
+                versno: "0001",
+                partType: "CPRI",
+                canCompare: true,
+                status: "historical",
+                statusLabel: "Историческая",
+                timestamp: "18.12 09:00",
+              },
+            ],
+          }}
+        />
+      </div>,
+    );
+    const activePartsCard = screen.container.querySelector<HTMLElement>(
+      '[data-sap-mcp-app-kind="version-timeline"]',
+    )!;
+    expect(activePartsCard.querySelectorAll("[title]")).toHaveLength(0);
+    const compareActiveBtn = activePartsCard.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-version-compare-active"]',
+    )!;
+    expect(compareActiveBtn.disabled).toBe(true);
+    await userEvent.hover(compareActiveBtn.parentElement!);
+    await expect.element(page.getByText("Нет совместимой версии для части CPUB")).toBeVisible();
+  });
 });

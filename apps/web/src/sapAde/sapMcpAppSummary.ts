@@ -1,7 +1,12 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Russian SAP ADE MCP App header summaries are domain copy outside T3Code's English i18n catalog */
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 
-import type { SapMcpAppMetadata } from "./sapMcpApps";
+import {
+  extractSapToolResultMetaEnv,
+  parseSapEnhancementsPayload,
+  unwrapSapToolInputRecord,
+  type SapMcpAppMetadata,
+} from "./sapMcpApps";
 
 export type SapMcpAppEnv = "DEV" | "TEST" | "PRD";
 
@@ -46,6 +51,7 @@ interface SummaryContext {
   readonly meta: SapMcpAppMetadata;
   readonly data: Record<string, unknown> | undefined;
   readonly args: Record<string, unknown> | undefined;
+  readonly toolResult: McpAppCallToolResult | undefined;
   readonly env: SapMcpAppEnv | undefined;
   readonly isLoading: boolean;
   readonly hasError: boolean;
@@ -190,10 +196,12 @@ function resolveEnv(
   data: Record<string, unknown> | undefined,
   args: Record<string, unknown> | undefined,
   fallbackEnv: SapMcpAppEnv | undefined,
+  metaUiEnv?: unknown,
 ): SapMcpAppEnv | undefined {
   const scope = data && isRecord(data.scope) ? data.scope : undefined;
   const metadata = data && isRecord(data.metadata) ? data.metadata : undefined;
   const candidates: unknown[] = [
+    metaUiEnv,
     data?.env,
     data?.targetEnv,
     data?.environment,
@@ -205,6 +213,7 @@ function resolveEnv(
     args?.targetEnv,
     args?.env,
     args?.environment,
+    args?.profileId,
     args?.profile,
   ];
   for (const candidate of candidates) {
@@ -700,20 +709,30 @@ function extractWhereUsedSummary(ctx: SummaryContext): SapMcpAppSummary {
 }
 
 function extractEnhancementsSummary(ctx: SummaryContext): SapMcpAppSummary {
-  const { data, args } = ctx;
+  const { data, args, toolResult } = ctx;
+  const parsed = toolResult ? parseSapEnhancementsPayload(toolResult, args) : null;
   const spotName = (
-    asNonEmptyString(data?.spotName) ??
-    asNonEmptyString(data?.enhancementSpot) ??
-    asNonEmptyString(data?.objectName) ??
-    asNonEmptyString(args?.spot) ??
-    asNonEmptyString(args?.name)
+    parsed?.spotName && parsed.spotName !== "ENHANCEMENT_SPOT"
+      ? parsed.spotName
+      : (asNonEmptyString(data?.spotName) ??
+        asNonEmptyString(data?.enhancementSpot) ??
+        asNonEmptyString(data?.spot) ??
+        asNonEmptyString(data?.enhancementName) ??
+        asNonEmptyString(data?.objectName) ??
+        asNonEmptyString(args?.spot) ??
+        asNonEmptyString(args?.spotName) ??
+        asNonEmptyString(args?.enhancementName) ??
+        asNonEmptyString(args?.objectName) ??
+        asNonEmptyString(args?.name))
   )?.toUpperCase();
   const title = spotName ? `Точки расширения и BAdI ${spotName}` : "Точки расширения и BAdI";
-  const badiCount = Array.isArray(data?.badis)
-    ? data.badis.length
-    : Array.isArray(data?.badiDefinitions)
-      ? data.badiDefinitions.length
-      : undefined;
+  const badiCount = parsed
+    ? parsed.badis.length
+    : Array.isArray(data?.badis) && data.badis.length > 0
+      ? data.badis.length
+      : Array.isArray(data?.badiDefinitions)
+        ? data.badiDefinitions.length
+        : undefined;
   const subtitle = badiCount !== undefined ? `${formatIntRu(badiCount)} BAdI` : undefined;
   const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
   if (pendingOrError) return pendingOrError;
@@ -734,16 +753,30 @@ function extractVersionTimelineSummary(ctx: SummaryContext): SapMcpAppSummary {
     asNonEmptyString(args?.name)
   )?.toUpperCase();
   const title = objectName ? `История версий ${objectName}` : "История версий";
-  const count = Array.isArray(data?.versions)
-    ? data.versions.length
-    : Array.isArray(data?.history)
-      ? data.history.length
-      : Array.isArray(data?.items)
-        ? data.items.length
-        : undefined;
+  const versionsArr = Array.isArray(data?.versions) ? data.versions : undefined;
+  const momentsArr = Array.isArray(data?.moments) ? data.moments : undefined;
+  const hasVersions = versionsArr !== undefined && versionsArr.length > 0;
+  const hasMoments = momentsArr !== undefined && momentsArr.length > 0;
+  const count = hasVersions
+    ? versionsArr.length
+    : hasMoments
+      ? momentsArr.length
+      : Array.isArray(data?.history)
+        ? data.history.length
+        : Array.isArray(data?.items)
+          ? data.items.length
+          : versionsArr !== undefined
+            ? 0
+            : momentsArr !== undefined
+              ? 0
+              : undefined;
+  const isMoments =
+    !hasVersions && (hasMoments || (versionsArr === undefined && momentsArr !== undefined));
   const subtitle =
     count !== undefined
-      ? `${formatIntRu(count)} ${pluralizeRu(count, "версия", "версии", "версий")}`
+      ? isMoments
+        ? `${formatIntRu(count)} ${pluralizeRu(count, "момент", "момента", "моментов")}`
+        : `${formatIntRu(count)} ${pluralizeRu(count, "версия", "версии", "версий")}`
       : undefined;
   const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
   if (pendingOrError) return pendingOrError;
@@ -757,21 +790,36 @@ function extractVersionTimelineSummary(ctx: SummaryContext): SapMcpAppSummary {
 
 function extractLocksQueueSummary(ctx: SummaryContext): SapMcpAppSummary {
   const { data, args } = ctx;
+  const locks = data && isRecord(data.locks) ? data.locks : undefined;
+  const occupancy = data && isRecord(data.occupancy) ? data.occupancy : undefined;
+  const singleTrkorr = asNonEmptyString(data?.trkorr ?? data?.transport)?.toUpperCase();
   const objectName = (
     asNonEmptyString(data?.objectName) ??
+    asNonEmptyString(locks?.name) ??
+    asNonEmptyString(occupancy?.name) ??
     asNonEmptyString(data?.name) ??
     asNonEmptyString(args?.objectName) ??
-    asNonEmptyString(args?.name)
+    asNonEmptyString(args?.name) ??
+    singleTrkorr
   )?.toUpperCase();
   const title = objectName ? `Блокировки и очередь ${objectName}` : "Блокировки и очередь";
-  const locks = data && isRecord(data.locks) ? data.locks : undefined;
   const locked = locks?.locked === true || data?.locked === true;
-  const count = Array.isArray(data?.transports)
-    ? data.transports.length
-    : Array.isArray(data?.queue)
-      ? data.queue.length
-      : Array.isArray(data?.requests)
-        ? data.requests.length
+  const queueCandidates = [
+    data?.transports,
+    data?.queue,
+    data?.requests,
+    data?.items,
+    occupancy?.entries,
+    occupancy?.transports,
+    occupancy?.requests,
+  ];
+  const nonEmptyQueue = queueCandidates.find((list) => Array.isArray(list) && list.length > 0);
+  const count = Array.isArray(nonEmptyQueue)
+    ? nonEmptyQueue.length
+    : singleTrkorr
+      ? 1
+      : queueCandidates.some((list) => Array.isArray(list))
+        ? 0
         : undefined;
   const subtitle =
     count !== undefined
@@ -796,13 +844,15 @@ function extractLocksQueueSummary(ctx: SummaryContext): SapMcpAppSummary {
 }
 
 export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): SapMcpAppSummary {
-  const args = isRecord(input.toolInput) ? input.toolInput : undefined;
+  const args = unwrapSapToolInputRecord(input.toolInput);
   const data = extractResultPayload(input.toolResult);
+  const metaUiEnv = extractSapToolResultMetaEnv(input.toolResult);
   const ctx: SummaryContext = {
     meta: input.meta,
     data,
     args,
-    env: resolveEnv(data, args, input.fallbackEnv),
+    toolResult: input.toolResult,
+    env: resolveEnv(data, args, input.fallbackEnv, metaUiEnv),
     isLoading: input.isLoading === true,
     hasError:
       input.isAssetError === true ||

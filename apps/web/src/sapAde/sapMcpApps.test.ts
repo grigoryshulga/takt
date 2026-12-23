@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildSapMcpAppStyleVariables,
   canAutoSaveSapDownload,
+  extractSapToolResultMetaEnv,
   formatSapTableCsv,
   getSapMcpAppMetadata,
   isSafeSapExportMimeType,
@@ -34,6 +35,7 @@ import {
   SAP_MCP_APP_EXPORT_GRACE_MS,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
   SAP_MCP_APP_XLSX_MIME_TYPE,
+  unwrapSapToolInputRecord,
 } from "./sapMcpApps";
 
 const REQUIRED_STYLE_TOKENS = [
@@ -823,5 +825,327 @@ describe("sapMcpApps", () => {
     expect(locksFromInspect?.locked).toBe(true);
     expect(locksFromInspect?.transports[0]?.typeLabel).toBe("Customizing");
     expect(parseSapLocksQueuePayload({ structuredContent: { hello: "world" } })).toBeNull();
+  });
+
+  it("handles takt-core!193 real formats: moments[], lowercase VRSD, where_used methodName/matchLine, modifiable:false, occupancy.transports, _meta.ui.env, sap_operation_read unwrap, and mixed enhancements", () => {
+    expect(
+      extractSapToolResultMetaEnv({
+        _meta: { ui: { resourceUri: "ui://sap-ade/version-timeline", env: "PRD" } },
+      }),
+    ).toBe("PRD");
+
+    expect(
+      unwrapSapToolInputRecord({
+        Arguments: {
+          name: "sap_object_status",
+          targetEnv: "TEST",
+          profileId: "erp-test",
+          arguments: { type: "CLASS", name: "ZCL_DEMO" },
+        },
+      }),
+    ).toEqual({
+      type: "CLASS",
+      name: "ZCL_DEMO",
+      targetEnv: "TEST",
+      profileId: "erp-test",
+    });
+    expect(
+      unwrapSapToolInputRecord({
+        name: "sap_list_object_history",
+        targetEnv: "TEST",
+      }),
+    ).toEqual({ targetEnv: "TEST" });
+    expect(
+      unwrapSapToolInputRecord({
+        name: "sap_operation_read",
+        targetEnv: "TEST",
+        arguments: { name: "sap_object_status" },
+      }),
+    ).toEqual({ targetEnv: "TEST" });
+    expect(
+      unwrapSapToolInputRecord({
+        name: "SAP_WAPI_START_WORKFLOW",
+        targetEnv: "DEV",
+      }),
+    ).toEqual({ name: "SAP_WAPI_START_WORKFLOW", targetEnv: "DEV" });
+
+    // [P0] moments[] from sap_list_object_history with outer targetEnv and sap_* tool name
+    const moments = parseSapVersionTimelinePayload(
+      {
+        _meta: { ui: { resourceUri: "ui://sap-ade/version-timeline", env: "PRD" } },
+        structuredContent: {
+          total: 2,
+          env: "DEV",
+          moments: [
+            {
+              at: "20261222100000",
+              trkorr: "DEVK900302",
+              text: "Second",
+              author: "Разработчик Б",
+              parts: ["CPUB"],
+              wholeObject: false,
+            },
+            {
+              at: "20261220100000",
+              trkorr: "DEVK900301",
+              text: "First",
+              author: "Разработчик А",
+              parts: ["CPUB"],
+              wholeObject: true,
+            },
+          ],
+        },
+      },
+      {
+        name: "sap_list_object_history",
+        targetEnv: "TEST",
+        arguments: { type: "CLASS", name: "ZCL_HIST" },
+      },
+    );
+    expect(moments?.objectName).toBe("ZCL_HIST");
+    expect(moments?.env).toBe("PRD");
+    expect(moments?.versions).toHaveLength(2);
+    expect(moments?.versions[0]).toMatchObject({
+      label: "Момент",
+      canCompare: false,
+      trkorr: "DEVK900302",
+      timestamp: "22.12 10:00",
+      author: "Разработчик Б",
+    });
+    expect(moments?.versions[0]?.versno).toBeUndefined();
+    expect(moments?.versions[0]?.id).not.toBe(moments?.versions[1]?.id);
+
+    // [P1] lowercase VRSD fields, null deltas, versno "0000", and class parts with repeated versno
+    const vrsd = parseSapVersionTimelinePayload(
+      {
+        structuredContent: {
+          objectType: "CLAS",
+          objectName: "ZCL_PARTS",
+          source: "vrsd_class_parts",
+          versions: [
+            {
+              versno: "0000",
+              korrnum: "DEVK900902",
+              datum: "20261222",
+              zeit: "164000",
+              author: "Разработчик Б",
+              partType: "CPUB",
+              additions: null,
+              deletions: null,
+            },
+            {
+              versno: "0001",
+              korrnum: "DEVK900901",
+              datum: "20261220",
+              zeit: "101500",
+              author: "Разработчик А",
+              partType: "CPUB",
+              released: false,
+            },
+            {
+              versno: "0001",
+              korrnum: "DEVK900900",
+              datum: "20261218",
+              zeit: "090000",
+              author: "Разработчик А",
+              partType: "CPRI",
+            },
+          ],
+        },
+      },
+      {
+        name: "sap_get_object_versions",
+        targetEnv: "TEST",
+        arguments: { objectName: "ZCL_PARTS" },
+      },
+    );
+    expect(vrsd?.env).toBe("TEST");
+    expect(vrsd?.versions[0]).toMatchObject({
+      label: "v0000",
+      versno: "0000",
+      partType: "CPUB",
+      canCompare: true,
+      trkorr: "DEVK900902",
+      timestamp: "22.12 16:40",
+      added: undefined,
+      deleted: undefined,
+    });
+    expect(vrsd?.versions[1]?.status).toBe("in_request");
+    expect(vrsd?.versions[1]?.id).not.toBe(vrsd?.versions[2]?.id);
+
+    // [P1] sap_where_used entry.methodName and rawSnippet.matchLine
+    const whereUsedReal = parseSapWhereUsedPayload(
+      {
+        _meta: { ui: { env: "TEST" } },
+        structuredContent: {
+          objectName: "ZCL_TARGET",
+          hits: [
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_CALLER",
+              methodName: "EXECUTE_STEP",
+              snippets: [
+                {
+                  lineNumber: 55,
+                  snippetStartLine: 53,
+                  snippet: "line 53\nline 54\nline 55\n",
+                  matchLine: "  zcl_target=>run( iv_id = lv_id ).  ",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { name: "sap_where_used", targetEnv: "DEV", arguments: { name: "ZCL_TARGET" } },
+    );
+    expect(whereUsedReal?.env).toBe("TEST");
+    expect(whereUsedReal?.items[0]).toMatchObject({
+      member: "EXECUTE_STEP",
+      line: 55,
+      snippet: "zcl_target=>run( iv_id = lv_id ).",
+    });
+
+    // [P1] modifiable: false -> released, occupancy.transports when occupancy.entries is empty, single trkorr
+    const locksReal = parseSapLocksQueuePayload(
+      {
+        structuredContent: {
+          locks: { type: "CLAS", name: "ZCL_DEMO", locked: false },
+          occupancy: {
+            entries: [],
+            transports: [
+              {
+                trkorr: "DEVK900777",
+                modifiable: true,
+                owner: "USER_A",
+              },
+              {
+                trkorr: "DEVK900666",
+                modifiable: false,
+                owner: "USER_B",
+              },
+            ],
+          },
+        },
+      },
+      {
+        name: "sap_object_status",
+        targetEnv: "TEST",
+        arguments: { type: "CLASS", name: "ZCL_DEMO" },
+      },
+    );
+    expect(locksReal?.objectName).toBe("ZCL_DEMO");
+    expect(locksReal?.env).toBe("TEST");
+    expect(locksReal?.transports.map((t) => [t.trkorr, t.status, t.statusLabel])).toEqual([
+      ["DEVK900777", "open", "Открыт"],
+      ["DEVK900666", "released", "Деблокирован"],
+    ]);
+
+    const singleInspect = parseSapLocksQueuePayload({
+      structuredContent: {
+        trkorr: "DEVK900888",
+        modifiable: false,
+        owner: "USER_C",
+      },
+    });
+    expect(singleInspect?.transports[0]).toMatchObject({
+      trkorr: "DEVK900888",
+      status: "released",
+      statusLabel: "Деблокирован",
+    });
+
+    // [P1] mixed badis[] + spots[] + enhancementSpots[] + hooks[] with dedup + enhancementName
+    const mixedEnh = parseSapEnhancementsPayload(
+      {
+        structuredContent: {
+          objectName: "ZCL_HOOKED",
+          badis: [
+            {
+              name: "ZBADI_MAIN",
+              implementations: [{ name: "ZIMPL_M", active: true }],
+            },
+          ],
+          spots: [
+            {
+              name: "ZES_EXTRA",
+              badis: [
+                {
+                  name: "ZBADI_MAIN",
+                  implementations: [
+                    { name: "ZIMPL_M", active: true },
+                    { name: "ZIMPL_M2", active: false },
+                  ],
+                },
+                {
+                  name: "ZBADI_EXTRA",
+                  implementations: [{ name: "ZIMPL_E", active: true }],
+                },
+              ],
+              hooks: [{ name: "ZHOOK_SHARED", active: true }],
+            },
+          ],
+          enhancementSpots: [
+            {
+              name: "ZES_SECOND",
+              implementations: [{ name: "ZIMPL_S2", active: true }],
+            },
+          ],
+          hooks: [
+            { name: "ZHOOK_SHARED", active: true },
+            { name: "ZHOOK_ONLY_TOP", active: true },
+          ],
+        },
+      },
+      {
+        name: "sap_get_object_enhancements",
+        targetEnv: "TEST",
+        arguments: { objectName: "ZCL_HOOKED" },
+      },
+    );
+    expect(mixedEnh?.env).toBe("TEST");
+    const mainBadi = mixedEnh?.badis.find((b) => b.name === "ZBADI_MAIN");
+    expect(mainBadi?.implementations.map((i) => i.name)).toEqual(["ZIMPL_M", "ZIMPL_M2"]);
+    expect(mixedEnh?.badis.map((b) => b.name)).toEqual([
+      "ZBADI_MAIN",
+      "ZBADI_EXTRA",
+      "ZES_EXTRA",
+      "ZES_SECOND",
+      "ZCL_HOOKED",
+    ]);
+    const allImplNames = mixedEnh?.badis.flatMap((b) => b.implementations.map((i) => i.name)) ?? [];
+    expect(allImplNames.filter((n) => n === "ZHOOK_SHARED")).toHaveLength(1);
+    expect(allImplNames).toContain("ZHOOK_ONLY_TOP");
+    expect(allImplNames).toContain("ZIMPL_S2");
+
+    const byEnhancementName = parseSapEnhancementsPayload(
+      {
+        structuredContent: {
+          enhancementName: "ZENH_DEMO",
+          active: false,
+        },
+      },
+      { enhancementName: "ZENH_DEMO", targetEnv: "PRD" },
+    );
+    expect(byEnhancementName?.spotName).toBe("ZENH_DEMO");
+    expect(byEnhancementName?.env).toBe("PRD");
+    expect(byEnhancementName?.badis[0]?.implementations[0]).toMatchObject({
+      name: "ZENH_DEMO",
+      active: false,
+    });
+
+    // Duplicate-only top-level data.hooks must not create a phantom empty node.
+    const dedupOnlyHooks = parseSapEnhancementsPayload({
+      structuredContent: {
+        objectName: "ZCL_NO_PHANTOM",
+        spots: [
+          {
+            name: "ZES_ONLY",
+            hooks: [{ name: "ZHOOK_DUP", active: true }],
+          },
+        ],
+        hooks: [{ name: "ZHOOK_DUP", active: true }],
+      },
+    });
+    expect(dedupOnlyHooks?.badis.map((b) => b.name)).toEqual(["ZES_ONLY"]);
+    expect(dedupOnlyHooks?.badis[0]?.implementations.map((i) => i.name)).toEqual(["ZHOOK_DUP"]);
   });
 });
