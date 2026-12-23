@@ -799,7 +799,7 @@ sap-ade:web-test:
         fi
       fi
       # shellcheck disable=SC2086
-      pnpm --filter @t3tools/web exec vp test run --project unit --no-isolate $web_changed_args src/sapAde src/components/desktopUpdate.sapAde.test.ts src/components/issue/sapTransportIssueUrl.test.ts src/components/chat/ModelFailoverRetryAction.test.ts
+      pnpm --filter @t3tools/web exec vp test run --project unit --no-isolate $web_changed_args src/sapAde src/components/desktopUpdate.sapAde.test.ts src/components/issue/sapTransportIssueUrl.test.ts
       if [ "$run_browser" -eq 1 ]; then
         # shellcheck disable=SC2086
         pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde src/components/pullRequest/pullRequestActionPending.browser.test.tsx

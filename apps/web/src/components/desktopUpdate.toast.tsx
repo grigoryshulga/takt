@@ -2,7 +2,11 @@ import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 import { type M, getMessages, msg, T } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 
-import { getDesktopUpdateReleaseUrlForState } from "./desktopUpdate.logic";
+import {
+  getDesktopUpdateDownloadedVersion,
+  getDesktopUpdateReleaseUrl,
+} from "./desktopUpdate.logic";
+import { resolveSapReleaseUrlForState } from "../sapAde/desktopUpdateReleaseNotes";
 import { toastManager } from "./ui/toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
@@ -50,7 +54,9 @@ export function showDesktopUpdateDownloadedToast(
   state: DesktopUpdateState,
   m: M,
 ): void {
-  const releaseUrl = getDesktopUpdateReleaseUrlForState(state);
+  const releaseUrl =
+    resolveSapReleaseUrlForState(state) ??
+    getDesktopUpdateReleaseUrl(getDesktopUpdateDownloadedVersion(state));
   toastManager.add({
     type: "success",
     title: m(msg("Update downloaded")),

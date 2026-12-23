@@ -6,8 +6,8 @@ import {
   getDesktopUpdateCardTitle,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseHistoryUrl,
-  getDesktopUpdateReleaseUrl,
 } from "../desktopUpdate.logic";
+import { resolveSapReleaseNoteUrl } from "../../sapAde/desktopUpdateReleaseNotes";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
@@ -85,8 +85,7 @@ export function SidebarUpdateReleaseNotes({
       </div>
       <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1 pt-3 pb-1">
         {state.releaseNotes.map((releaseNote, index) => {
-          const { version: noteVersion, releaseTag } = releaseNote;
-          const releaseUrl = getDesktopUpdateReleaseUrl(noteVersion, undefined, releaseTag);
+          const releaseUrl = resolveSapReleaseNoteUrl(releaseNote);
           const omittedItemCount = Math.max(0, releaseNote.totalItems - releaseNote.items.length);
           const linkLabel =
             releaseNote.stats ??

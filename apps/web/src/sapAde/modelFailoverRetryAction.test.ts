@@ -5,7 +5,7 @@ import {
   isFailedPreconditionError,
   listFailoverModelCandidates,
   resolveFailoverTargetMessage,
-} from "./ModelFailoverRetryAction";
+} from "./modelFailoverRetryAction";
 
 describe("ModelFailoverRetryAction helpers", () => {
   it("detects FAILED_PRECONDITION errors by code or message", () => {
