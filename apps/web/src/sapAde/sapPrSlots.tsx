@@ -448,7 +448,10 @@ function SapPrDetailBannerSlot({
     number: detail.number,
   };
 
-  const staleBannerState = resolveSapPrStaleBannerState(pr, activeJob);
+  const recovery = deriveRecoveryPresentation(pr, activeJob);
+  const staleBannerState = recovery.hasSafetyBlock
+    ? "none"
+    : resolveSapPrStaleBannerState(pr, activeJob);
 
   return (
     <div className="col-span-2 min-w-0">

@@ -487,5 +487,48 @@ describe("Golden wire snapshots & SAP PR coexistence contracts (#160, #146)", ()
       [],
     );
     expect(withCreatingTransportPhase.pr?.hasRecordedWrites).toBeNull();
+
+    for (const code of [
+      "RECONCILE_START_FAILED",
+      "reconcile_required",
+      "SAP_PR_PENDING_PUBLICATION",
+    ]) {
+      const viaConflict = summarizeSapPrStatus(
+        {
+          ...basePr,
+          reconcileReport: {
+            checkedAt: "2026-12-23T08:00:00Z",
+            recordedSteps: 0,
+            remainingSteps: 2,
+            unknownSteps: 0,
+            conflictReason: code,
+          },
+        },
+        binding,
+        [],
+        "warn",
+        [],
+      );
+      expect(viaConflict.pr?.hasRecordedWrites, `conflict:${code}`).toBeNull();
+
+      const viaJob = summarizeSapPrStatus(
+        {
+          ...basePr,
+          state: "open",
+          mergeJob: {
+            jobId: `j-${code}`,
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 3,
+            errorCode: code,
+          },
+        },
+        binding,
+        [],
+        "warn",
+        [],
+      );
+      expect(viaJob.pr?.hasRecordedWrites, `job:${code}`).toBeNull();
+    }
   });
 });

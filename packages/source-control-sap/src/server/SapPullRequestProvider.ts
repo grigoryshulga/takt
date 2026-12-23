@@ -229,6 +229,15 @@ function isReconcileOrCtsBlockedReasonCode(raw: string | null | undefined): bool
   return splitRecoveryReasonCodes(raw).some(
     (lower) =>
       lower === "reconcile_unknown" ||
+      lower === "reconcile_start_failed" ||
+      lower.startsWith("reconcile_start_failed ") ||
+      lower.startsWith("reconcile_start_failed:") ||
+      lower === "reconcile_required" ||
+      lower.startsWith("reconcile_required ") ||
+      lower.startsWith("reconcile_required:") ||
+      lower === "sap_pr_pending_publication" ||
+      lower.startsWith("sap_pr_pending_publication ") ||
+      lower.startsWith("sap_pr_pending_publication:") ||
       lower === "cts_missing" ||
       lower.startsWith("cts_missing ") ||
       lower === "cts_transport_mismatch" ||
@@ -268,6 +277,9 @@ function hasSapPrSafetyBlock(pr: SapPullRequestRecord): boolean {
     ) {
       return true;
     }
+  }
+  if (isReconcileOrCtsBlockedReasonCode(pr.mergeJob?.errorCode)) {
+    return true;
   }
   if (!hasResolvedTransport) {
     if (

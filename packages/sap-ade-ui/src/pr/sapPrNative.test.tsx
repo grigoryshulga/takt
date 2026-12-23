@@ -503,5 +503,27 @@ describe("Native SAP PR UI components (Figma 72a/72b/73/74)", () => {
     );
     expect(conflictCardHtml).toContain("Конфликт публикации");
     expect(conflictCardHtml).not.toContain("Продолжить остаток");
+
+    for (const reason of [
+      "RECONCILE_START_FAILED",
+      "RECONCILE_REQUIRED",
+      "SAP_PR_PENDING_PUBLICATION",
+    ]) {
+      const html = renderToStaticMarkup(
+        <SapPrRecoveryCard
+          conflictReason={reason}
+          environment="DEV"
+          onReconcile={() => {}}
+          onResume={() => {}}
+          recordedCount={1}
+          remainingCount={2}
+          sourceSystem="ERP-DEV"
+          steps={[{ id: "s1", label: "Активация", status: "remaining" }]}
+        />,
+      );
+      expect(html, reason).toContain('data-recovery-blocked="true"');
+      expect(html, reason).toContain("Сверить с SAP");
+      expect(html, reason).not.toContain("Продолжить остаток");
+    }
   });
 });

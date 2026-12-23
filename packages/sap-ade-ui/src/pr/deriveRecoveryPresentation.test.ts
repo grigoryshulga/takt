@@ -513,4 +513,84 @@ describe("deriveRecoveryPresentation", () => {
     expect(result.remainingCount).toBe(0);
     expect(result.canResume).toBe(false);
   });
+
+  it("blocks resume and auto-retry on v1.4.9 payloads without recoveryBlock for reconcile_start_failed, reconcile_required, and sap_pr_pending_publication (#229)", () => {
+    for (const code of [
+      "reconcile_start_failed",
+      "RECONCILE_START_FAILED",
+      "reconcile_start_failed: timeout",
+      "reconcile_required",
+      "RECONCILE_REQUIRED",
+      "sap_pr_pending_publication",
+      "SAP_PR_PENDING_PUBLICATION",
+    ]) {
+      const viaReconcile = deriveRecoveryPresentation(
+        makePr({
+          state: "needs_attention",
+          mergeJob: {
+            jobId: "j-v149",
+            commitOid: "head-oid-111",
+            state: "failed",
+            completedSteps: 1,
+            totalSteps: 3,
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-23T08:00:00.000Z",
+            outcome: "needs_attention",
+            recordedSteps: 1,
+            remainingSteps: 2,
+            unknownSteps: 0,
+            conflictReason: code,
+          },
+        }),
+      );
+      expect(viaReconcile.kind, code).toBe("recovery_blocked");
+      expect(viaReconcile.hasSafetyBlock, code).toBe(true);
+      expect(viaReconcile.canResume, code).toBe(false);
+      expect(viaReconcile.canAutoRetry, code).toBe(false);
+      expect(viaReconcile.primaryAction, code).toBe("reconcile");
+      expect(viaReconcile.reconcileLabel, code).toBe("Сверить с SAP");
+
+      const viaMergeJob = deriveRecoveryPresentation(
+        makePr({
+          state: "needs_attention",
+          mergeJob: {
+            jobId: "j-v149-mj",
+            commitOid: "head-oid-111",
+            state: "failed",
+            completedSteps: 1,
+            totalSteps: 3,
+            errorCode: code,
+          },
+        }),
+      );
+      expect(viaMergeJob.kind, `mergeJob:${code}`).toBe("recovery_blocked");
+      expect(viaMergeJob.hasSafetyBlock, `mergeJob:${code}`).toBe(true);
+      expect(viaMergeJob.canResume, `mergeJob:${code}`).toBe(false);
+      expect(viaMergeJob.primaryAction, `mergeJob:${code}`).toBe("reconcile");
+    }
+
+    const viaActiveJob = deriveRecoveryPresentation(
+      makePr({
+        state: "needs_attention",
+        reconcileReport: {
+          checkedAt: "2026-12-23T08:00:00.000Z",
+          outcome: "needs_attention",
+          recordedSteps: 1,
+          remainingSteps: 2,
+          unknownSteps: 0,
+        },
+      }),
+      makeJob({
+        state: "failed",
+        completedSteps: 1,
+        totalSteps: 3,
+        errorCode: "RECONCILE_START_FAILED",
+      }),
+    );
+    expect(viaActiveJob.kind).toBe("recovery_blocked");
+    expect(viaActiveJob.hasSafetyBlock).toBe(true);
+    expect(viaActiveJob.canResume).toBe(false);
+    expect(viaActiveJob.primaryAction).toBe("reconcile");
+  });
 });

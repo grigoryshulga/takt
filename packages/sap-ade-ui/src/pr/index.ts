@@ -22,6 +22,7 @@ export {
   getActiveRecoveryBlock,
   isAttemptOutdatedForHead,
   isReconcileUnknownReason,
+  isRecoveryRequiredReason,
   isTransportUnresolvedReason,
   resolveCtsBlockKind,
   resolveStepCount,

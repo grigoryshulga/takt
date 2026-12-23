@@ -8,6 +8,7 @@ import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   TRANSPORT_UNRESOLVED_HINT,
   isReconcileUnknownReason,
+  isRecoveryRequiredReason,
   isTransportUnresolvedReason,
   resolveCtsBlockKind,
 } from "./deriveRecoveryPresentation";
@@ -120,12 +121,18 @@ export function SapPrRecoveryCard({
     outcome === "unknown" ||
     isReconcileUnknownReason(conflictReason) ||
     isReconcileUnknownReason(activeBlock?.errorCode);
+  const hasRecoveryRequired =
+    isRecoveryRequiredReason(conflictReason) || isRecoveryRequiredReason(activeBlock?.errorCode);
   const hasConflict =
     outcome === "conflict" ||
     activeBlock?.reason === "conflict" ||
     steps.some((step) => step.status === "conflict");
   const hasSafetyBlock =
-    hasUnknown || activeBlock !== null || isTransportUnresolved || ctsBlockKind !== null;
+    hasUnknown ||
+    activeBlock !== null ||
+    hasRecoveryRequired ||
+    isTransportUnresolved ||
+    ctsBlockKind !== null;
   const canResume =
     Boolean(onResume) &&
     !fatalUnsupported &&

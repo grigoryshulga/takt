@@ -1061,6 +1061,33 @@ describe("SapPullRequestProvider", () => {
           isDraft: false,
           recoveryBlock: { active: true, reason: "reconcile_required" },
         });
+        const v149ReconcileStartFailed = makeRecord({
+          id: "pr-235",
+          number: 235,
+          state: "open",
+          isDraft: false,
+          reconcileReport: { conflictReason: "RECONCILE_START_FAILED" },
+        });
+        const v149PendingPubMergeJob = makeRecord({
+          id: "pr-236",
+          number: 236,
+          state: "open",
+          isDraft: false,
+          mergeJob: {
+            jobId: "job-pending-pub",
+            state: "failed",
+            completedSteps: 1,
+            totalSteps: 3,
+            errorCode: "SAP_PR_PENDING_PUBLICATION",
+          },
+        });
+        const v149ReconcileRequired = makeRecord({
+          id: "pr-237",
+          number: 237,
+          state: "open",
+          isDraft: false,
+          reconcileReport: { conflictReason: "reconcile_required: restart" },
+        });
         const { bridge, spies } = makeStubBridge([
           blocked,
           pendingCreate,
@@ -1068,10 +1095,13 @@ describe("SapPullRequestProvider", () => {
           transportJobErr,
           mergingCreating,
           reconcilingBlocked,
+          v149ReconcileStartFailed,
+          v149PendingPubMergeJob,
+          v149ReconcileRequired,
         ]);
         const provider = makeSapPullRequestProvider({ getBridge: () => bridge });
 
-        for (const num of [229, 230, 231, 232]) {
+        for (const num of [229, 230, 231, 232, 235, 236, 237]) {
           const detail = yield* provider.getChangeRequest({ ...BASE_REF, number: num });
           const perms = yield* provider.getViewerPermissions({ ...BASE_REF, number: num });
           expect(detail.mergeability, `PR #${num}`).toBe("conflicting");

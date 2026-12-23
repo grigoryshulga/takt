@@ -689,6 +689,61 @@ describe("sapPrSlots native UI seams", () => {
     expect(screen.container.querySelector('[data-slot="sap-thread-pr-resume"]')).toBeNull();
   });
 
+  it("suppresses SapPrStaleBanner when recovery.hasSafetyBlock is true (I-05, #229)", async () => {
+    resetHarness();
+    const reference: PullRequestRef = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 231,
+    };
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        id: "pr-231",
+        number: 231,
+        title: "Конфликт ETag при незавершённой публикации",
+        state: "needs_attention",
+        checks: [{ id: "preflight_etag", kind: "preflight_etag", status: "failure" }],
+        mergeJob: {
+          jobId: "job-231",
+          state: "failed",
+          completedSteps: 1,
+          totalSteps: 3,
+          errorCode: "RECONCILE_START_FAILED",
+        },
+        reconcileReport: {
+          checkedAt: "2026-12-23T08:00:00.000Z",
+          outcome: "needs_attention",
+          recordedSteps: 1,
+          remainingSteps: 2,
+          unknownSteps: 0,
+          conflictReason: "reconcile_start_failed",
+        },
+      }),
+    ]);
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(
+        makeDetail({ number: 231, title: "Конфликт ETag при незавершённой публикации" }),
+      ),
+    );
+
+    await using screen = await render(
+      <div style={{ width: 400 }}>
+        <PullRequestDetailPanel
+          environmentId={environmentId}
+          getShortcutContext={() => ({}) as never}
+          reference={reference}
+          shortcutsEnabled={false}
+        />
+      </div>,
+    );
+
+    expect(document.querySelector('[data-slot="sap-pr-stale-banner"]')).toBeNull();
+    expect(document.querySelector('[data-banner-kind="recovery-blocked"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Синхронизировать с SAP");
+    await expect.element(screen.getByRole("button", { name: "Сверить с SAP" })).toBeVisible();
+  });
+
   it("renders SapPrStaleBanner for stale PRs with 2-click confirm, cancel, loading state, and Takt tokens", async () => {
     resetHarness();
     let resolveSync!: () => void;

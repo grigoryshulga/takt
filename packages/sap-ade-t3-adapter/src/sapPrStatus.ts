@@ -123,15 +123,82 @@ const hasPendingTransportCreateSignalOf = (
   );
 };
 
+const TRANSPORT_UNRESOLVED_REASON_CODES = new Set([
+  "transport_lookup_failed",
+  "ambiguous_created_transport",
+  "transport_adopt_failed",
+  "transport_create_outcome_unknown",
+  "transport_unresolved",
+]);
+
+const splitRecoveryReasonCodes = (raw: string | null | undefined): readonly string[] => {
+  if (!raw) return [];
+  return raw
+    .split(";")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0);
+};
+
+const isIndeterminateReasonCode = (
+  raw: string | null | undefined,
+  includeTransportUnresolved: boolean,
+): boolean =>
+  splitRecoveryReasonCodes(raw).some((lower) => {
+    if (
+      lower === "reconcile_unknown" ||
+      lower === "reconcile_start_failed" ||
+      lower.startsWith("reconcile_start_failed ") ||
+      lower.startsWith("reconcile_start_failed:") ||
+      lower === "reconcile_required" ||
+      lower.startsWith("reconcile_required ") ||
+      lower.startsWith("reconcile_required:") ||
+      lower === "sap_pr_pending_publication" ||
+      lower.startsWith("sap_pr_pending_publication ") ||
+      lower.startsWith("sap_pr_pending_publication:") ||
+      lower === "cts_missing" ||
+      lower.startsWith("cts_missing ") ||
+      lower === "cts_transport_mismatch" ||
+      lower.startsWith("cts_transport_mismatch ") ||
+      lower === "cts_unknown" ||
+      lower.startsWith("cts_unknown ") ||
+      lower === "cts_transport_unverified" ||
+      lower.startsWith("cts_transport_unverified ") ||
+      lower === "cts_transport_missing" ||
+      lower.startsWith("cts_transport_missing ") ||
+      lower === "cts_not_required_rejected" ||
+      lower.startsWith("cts_not_required_rejected ") ||
+      lower === "cts_unverified" ||
+      lower.startsWith("cts_unverified ")
+    ) {
+      return true;
+    }
+    return includeTransportUnresolved && TRANSPORT_UNRESOLVED_REASON_CODES.has(lower);
+  });
+
 const hasIndeterminateWriteStateOf = (
   pr: SapPullRequest,
   jobs: readonly SapBackgroundJob[],
 ): boolean => {
+  const includeTransportUnresolved = !pr.resolvedTransport?.trim();
   const reconcile = pr.reconcileReport ?? pr.lastReconcile;
   if (
     reconcile !== undefined &&
     ((typeof reconcile.unknownSteps === "number" && reconcile.unknownSteps > 0) ||
-      reconcile.outcome === "unknown")
+      reconcile.outcome === "unknown" ||
+      isIndeterminateReasonCode(reconcile.conflictReason, includeTransportUnresolved))
+  ) {
+    return true;
+  }
+  const lastMerge = pr.lastMergeJob ?? pr.mergeJob;
+  if (isIndeterminateReasonCode(lastMerge?.errorCode, includeTransportUnresolved)) {
+    return true;
+  }
+  if (
+    jobs.some(
+      (job) =>
+        job.kind === "pr_merge" &&
+        isIndeterminateReasonCode(job.errorCode, includeTransportUnresolved),
+    )
   ) {
     return true;
   }

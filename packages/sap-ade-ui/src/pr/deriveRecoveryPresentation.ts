@@ -77,8 +77,14 @@ const TRANSPORT_UNRESOLVED_CODES = new Set([
   "transport_unresolved",
 ]);
 
+const RECOVERY_REQUIRED_CODES = [
+  "reconcile_start_failed",
+  "reconcile_required",
+  "sap_pr_pending_publication",
+] as const;
+
 const INTERNAL_RECOVERY_CODE_PATTERN =
-  /^(transport_lookup_failed|ambiguous_created_transport|transport_adopt_failed|transport_create_outcome_unknown|transport_unresolved|reconcile_unknown|cts_missing|cts_unknown|cts_unverified|sap_pr_pending_publication|unknown_mutation|partial_write|reconcile_required|pending_publication)$/i;
+  /^(transport_lookup_failed|ambiguous_created_transport|transport_adopt_failed|transport_create_outcome_unknown|transport_unresolved|reconcile_unknown|reconcile_start_failed|cts_missing|cts_unknown|cts_unverified|sap_pr_pending_publication|unknown_mutation|partial_write|reconcile_required|pending_publication)$/i;
 
 export function resolveStepCount(
   value: SapPrReconcileReport["recordedSteps"] | number | null | undefined,
@@ -112,6 +118,15 @@ export function isTransportUnresolvedReason(raw: string | undefined): boolean {
 
 export function isReconcileUnknownReason(raw: string | undefined): boolean {
   return splitReasonCodes(raw).some((token) => token.toLowerCase() === "reconcile_unknown");
+}
+
+export function isRecoveryRequiredReason(raw: string | undefined): boolean {
+  return splitReasonCodes(raw).some((token) => {
+    const lower = token.toLowerCase();
+    return RECOVERY_REQUIRED_CODES.some(
+      (code) => lower === code || lower.startsWith(`${code} `) || lower.startsWith(`${code}:`),
+    );
+  });
 }
 
 export function resolveCtsBlockKind(raw: string | undefined): "cts_missing" | "cts_unknown" | null {
@@ -437,7 +452,9 @@ export function deriveRecoveryPresentation(
 
   const ctsBlockFromReason =
     resolveCtsBlockKind(safetyReconcile?.conflictReason) ??
-    resolveCtsBlockKind(activeRecoveryBlock?.errorCode);
+    resolveCtsBlockKind(activeRecoveryBlock?.errorCode) ??
+    resolveCtsBlockKind(effectiveMergeJob?.errorCode) ??
+    resolveCtsBlockKind(effectiveFailedActiveJob?.errorCode);
   const ctsBlockKind =
     activeRecoveryBlock?.reason === "cts_missing"
       ? "cts_missing"
@@ -450,7 +467,15 @@ export function deriveRecoveryPresentation(
     activeRecoveryBlock?.reason === "unknown_mutation" ||
     safetyReconcile?.outcome === "unknown" ||
     isReconcileUnknownReason(safetyReconcile?.conflictReason) ||
-    isReconcileUnknownReason(activeRecoveryBlock?.errorCode);
+    isReconcileUnknownReason(activeRecoveryBlock?.errorCode) ||
+    isReconcileUnknownReason(effectiveMergeJob?.errorCode) ||
+    isReconcileUnknownReason(effectiveFailedActiveJob?.errorCode);
+
+  const hasRecoveryRequiredSignal =
+    isRecoveryRequiredReason(safetyReconcile?.conflictReason) ||
+    isRecoveryRequiredReason(activeRecoveryBlock?.errorCode) ||
+    isRecoveryRequiredReason(effectiveMergeJob?.errorCode) ||
+    isRecoveryRequiredReason(effectiveFailedActiveJob?.errorCode);
 
   const safeDetail =
     humanizeDetail(safetyReconcile?.summary) ??
@@ -559,11 +584,29 @@ export function deriveRecoveryPresentation(
     };
   }
 
-  if (activeRecoveryBlock !== null) {
+  if (activeRecoveryBlock !== null || hasRecoveryRequiredSignal) {
     const heading =
-      activeRecoveryBlock.reason === "reconcile_required"
+      activeRecoveryBlock?.reason === "reconcile_required" ||
+      (!activeRecoveryBlock &&
+        [
+          safetyReconcile?.conflictReason,
+          effectiveMergeJob?.errorCode,
+          effectiveFailedActiveJob?.errorCode,
+        ].some((raw) =>
+          splitReasonCodes(raw).some((tok) => {
+            const lower = tok.toLowerCase();
+            return (
+              lower === "reconcile_start_failed" ||
+              lower.startsWith("reconcile_start_failed ") ||
+              lower.startsWith("reconcile_start_failed:") ||
+              lower === "reconcile_required" ||
+              lower.startsWith("reconcile_required ") ||
+              lower.startsWith("reconcile_required:")
+            );
+          }),
+        ))
         ? "Требуется сверка с SAP"
-        : activeRecoveryBlock.reason === "conflict"
+        : activeRecoveryBlock?.reason === "conflict"
           ? "Конфликт публикации"
           : "Публикация заблокирована до сверки";
     return {
