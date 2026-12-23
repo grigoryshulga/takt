@@ -445,6 +445,7 @@ sap-ade:test:
         - packages/sap-ade-core/**/*
         - packages/sap-ade-t3-adapter/**/*
         - packages/sap-ade-ui/**/*
+        - packages/issue-tracker-jira/**/*
         - packages/issue-tracker-sap-transport/**/*
         - packages/source-control-sap/**/*
         - packages/shared/**/*
@@ -461,6 +462,7 @@ sap-ade:test:
         - packages/sap-ade-core/**/*
         - packages/sap-ade-t3-adapter/**/*
         - packages/sap-ade-ui/**/*
+        - packages/issue-tracker-jira/**/*
         - packages/issue-tracker-sap-transport/**/*
         - packages/source-control-sap/**/*
         - packages/shared/**/*
@@ -486,6 +488,7 @@ sap-ade:test:
           --filter '!@t3tools/web' \
           --filter @t3tools/desktop... \
           --filter @t3tools/shared... \
+          --filter @t3tools/issue-tracker-jira... \
           --filter @t3tools/issue-tracker-sap-transport... \
           --filter @t3tools/source-control-sap... \
           --filter @sap-ade/core... \
@@ -505,6 +508,7 @@ sap-ade:test:
       run_ui=0
       run_server_seam=0
       run_issue_tracker=0
+      run_jira_tracker=0
       run_source_control=0
       run_desktop=0
       run_docs_fmt=0
@@ -527,10 +531,11 @@ sap-ade:test:
           printf '%s\n' "$changed_files" | grep -q '^packages/sap-ade-ui/' && run_ui=1 || true
           printf '%s\n' "$changed_files" | grep -q '^apps/server/' && run_server_seam=1 || true
           printf '%s\n' "$changed_files" | grep -q '^packages/issue-tracker-sap-transport/' && run_issue_tracker=1 || true
+          printf '%s\n' "$changed_files" | grep -q '^packages/issue-tracker-jira/' && run_jira_tracker=1 || true
           printf '%s\n' "$changed_files" | grep -q '^packages/source-control-sap/' && run_source_control=1 || true
           printf '%s\n' "$changed_files" | grep -q '^apps/desktop/' && run_desktop=1 || true
           printf '%s\n' "$changed_files" | grep -q '^docs/sap-ade/' && run_docs_fmt=1 || true
-          echo "Scoping sap-ade:test against ${base_sha} (core=${run_core} adapter=${run_adapter} ui=${run_ui} server=${run_server_seam} issue_tracker=${run_issue_tracker} source_control=${run_source_control} desktop=${run_desktop} docs=${run_docs_fmt})"
+          echo "Scoping sap-ade:test against ${base_sha} (core=${run_core} adapter=${run_adapter} ui=${run_ui} server=${run_server_seam} issue_tracker=${run_issue_tracker} jira_tracker=${run_jira_tracker} source_control=${run_source_control} desktop=${run_desktop} docs=${run_docs_fmt})"
         fi
       fi
       if [ "$run_full" -eq 1 ]; then
@@ -539,6 +544,7 @@ sap-ade:test:
         run_ui=1
         run_server_seam=1
         run_issue_tracker=1
+        run_jira_tracker=1
         run_source_control=1
         run_desktop=1
         run_docs_fmt=1
@@ -572,9 +578,16 @@ sap-ade:test:
         fmt_paths="$fmt_paths packages/sap-ade-ui"
         knip_workspaces="$knip_workspaces --workspace packages/sap-ade-ui"
       fi
+      if [ "$run_jira_tracker" -eq 1 ]; then
+        lint_paths="$lint_paths packages/issue-tracker-jira"
+        fmt_paths="$fmt_paths packages/issue-tracker-jira"
+      fi
       if [ -n "$typecheck_filters" ]; then
         # shellcheck disable=SC2086
         vp run --parallel $typecheck_filters typecheck
+      fi
+      if [ "$run_jira_tracker" -eq 1 ]; then
+        effect-tsgo tsrs --noEmit -p packages/issue-tracker-jira/tsconfig.json
       fi
       if [ -n "$lint_paths" ]; then
         # Only the Effect build of Oxlint knows the effecttsgo plugin, so lint runs through effect-tsgo.
@@ -612,9 +625,13 @@ sap-ade:test:
       fi
       if [ "$run_issue_tracker" -eq 1 ]; then
         seam_tests="$seam_tests packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts"
-        if [ "$run_full" -ne 1 ] && [ "$run_server_seam" -ne 1 ] && [ "$run_core" -ne 1 ] && [ "$run_adapter" -ne 1 ]; then
-          seam_tests="$seam_tests apps/server/src/issue/IssueService.sapCoexistence.test.ts"
-        fi
+      fi
+      if [ "$run_full" -eq 1 ] || [ "$run_jira_tracker" -eq 1 ] || [ "$run_server_seam" -eq 1 ]; then
+        seam_tests="$seam_tests packages/issue-tracker-jira/src/server/JiraIssueTracker.test.ts packages/issue-tracker-jira/src/server/JiraDataCenter.test.ts packages/issue-tracker-jira/src/server/jiraAttachments.test.ts"
+      fi
+      if { [ "$run_issue_tracker" -eq 1 ] || [ "$run_jira_tracker" -eq 1 ]; } \
+         && [ "$run_full" -ne 1 ] && [ "$run_server_seam" -ne 1 ] && [ "$run_core" -ne 1 ] && [ "$run_adapter" -ne 1 ]; then
+        seam_tests="$seam_tests apps/server/src/issue/IssueService.sapCoexistence.test.ts"
       fi
       if [ "$run_source_control" -eq 1 ]; then
         seam_tests="$seam_tests packages/source-control-sap/src/server/SapPullRequestProvider.test.ts"
