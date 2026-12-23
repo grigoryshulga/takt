@@ -272,24 +272,141 @@ describe("foundation primitives", () => {
     expect(compactEmptyHtml).not.toContain('data-slot="sap-empty-media"');
 
     const toggleTabsHtml = renderToStaticMarkup(
-      <SapTabs
-        ariaLabel="Быстрый фильтр по пользователю"
-        dataSlot="sap-dumps-user-toggle"
-        items={[
-          { id: "all", label: "Все" },
-          { id: "mine", label: "Мои", ariaLabel: "Мои (DEVUSER)" },
-        ]}
-        onValueChange={() => {}}
-        selectionMode="toggle"
-        size="sm"
-        value="all"
-      />,
+      <TestSapHostProvider>
+        <SapTabs
+          ariaLabel="Быстрый фильтр по пользователю"
+          dataSlot="sap-dumps-user-toggle"
+          items={[
+            { id: "all", label: "Все" },
+            { id: "mine", label: "Мои", ariaLabel: "Мои (DEVUSER)" },
+          ]}
+          onValueChange={() => {}}
+          selectionMode="toggle"
+          size="sm"
+          value="all"
+        />
+      </TestSapHostProvider>,
     );
     expect(toggleTabsHtml).toContain('data-slot="sap-dumps-user-toggle"');
     expect(toggleTabsHtml).toContain('role="group"');
     expect(toggleTabsHtml).toContain('aria-pressed="true"');
     expect(toggleTabsHtml).toContain('aria-label="Мои (DEVUSER)"');
-    expect(toggleTabsHtml).toContain("bg-muted/85");
+    expect(toggleTabsHtml).not.toContain("bg-muted/85");
+  });
+
+  it("delegates SapTabs, SapModal, and SapConfirmDialog to the host adapter and requires SapHostProvider", () => {
+    expect(() =>
+      renderRaw(
+        <SapTabs
+          ariaLabel="Вкладки"
+          items={[{ id: "one", label: "Первая" }]}
+          onValueChange={() => {}}
+          value="one"
+        />,
+      ),
+    ).toThrow(/useSapHost must be used within a SapHostProvider/);
+
+    expect(() =>
+      renderRaw(
+        <SapModal onOpenChange={() => {}} open title="Окно">
+          Тело
+        </SapModal>,
+      ),
+    ).toThrow(/useSapHost must be used within a SapHostProvider/);
+
+    expect(() =>
+      renderRaw(
+        <SapConfirmDialog
+          confirmLabel="Да"
+          description="Подтвердить?"
+          onConfirm={() => {}}
+          onOpenChange={() => {}}
+          open
+          title="Проверка"
+        />,
+      ),
+    ).toThrow(/useSapHost must be used within a SapHostProvider/);
+
+    const tabsHtml = renderToStaticMarkup(
+      <TestSapHostProvider>
+        <SapTabs
+          ariaLabel="Режим"
+          items={[
+            { id: "a", label: "Альфа", badge: 3, badgeTone: "warning" },
+            { id: "b", label: "Бета", tooltip: "Подсказка", disabled: true },
+          ]}
+          onValueChange={() => {}}
+          size="sm"
+          value="a"
+        />
+      </TestSapHostProvider>,
+    );
+    expect(tabsHtml).toContain('data-slot="sap-tabs"');
+    expect(tabsHtml).toContain('role="tablist"');
+    expect(tabsHtml).toContain('role="tab"');
+    expect(tabsHtml).toContain('aria-selected="true"');
+    expect(tabsHtml).not.toContain("aria-pressed");
+    expect(tabsHtml).toContain(">3<");
+    expect(tabsHtml).toContain("disabled");
+
+    const modalHtml = renderToStaticMarkup(
+      <TestSapHostProvider>
+        <SapModal
+          badge={<span>DEV</span>}
+          bodyClassName="custom-body"
+          closeDisabled
+          flushBody
+          footer={<span>Готово</span>}
+          maxWidth="xl"
+          onOpenChange={() => {}}
+          open
+          subtitle="Подзаголовок"
+          title="Публикация"
+        >
+          <div>Контент</div>
+        </SapModal>
+      </TestSapHostProvider>,
+    );
+    expect(modalHtml).toContain('data-slot="sap-modal"');
+    expect(modalHtml).toContain('data-slot="host-dialog-title">Публикация<');
+    expect(modalHtml).toContain('data-slot="host-dialog-badge"><span>DEV</span><');
+    expect(modalHtml).toContain("Подзаголовок");
+    expect(modalHtml).toContain('data-flush="true"');
+    expect(modalHtml).toContain("custom-body");
+    expect(modalHtml).toContain("sm:max-w-[60rem]");
+    expect(modalHtml).toContain("disabled");
+    expect(modalHtml).toContain("Готово");
+
+    const emptySubtitleModalHtml = renderToStaticMarkup(
+      <TestSapHostProvider>
+        <SapModal onOpenChange={() => {}} open subtitle="" title="Без подзаголовка">
+          <div>Контент</div>
+        </SapModal>
+      </TestSapHostProvider>,
+    );
+    expect(emptySubtitleModalHtml).not.toContain('data-slot="host-dialog-footer"');
+
+    const confirmHtml = renderToStaticMarkup(
+      <TestSapHostProvider>
+        <SapConfirmDialog
+          busy
+          cancelLabel="Назад"
+          confirmLabel="Удалить"
+          description="Удалить запись?"
+          onConfirm={() => {}}
+          onOpenChange={() => {}}
+          open
+          title="Подтверждение"
+          tone="danger"
+        />
+      </TestSapHostProvider>,
+    );
+    expect(confirmHtml).toContain('data-slot="sap-confirm-dialog"');
+    expect(confirmHtml).toContain('role="alertdialog"');
+    expect(confirmHtml).toContain('data-tone="danger"');
+    expect(confirmHtml).toContain('aria-busy="true"');
+    expect(confirmHtml).toContain("Назад");
+    expect(confirmHtml).toContain("Удалить");
   });
 
   it("SapAlert renders dismiss control when onDismiss is provided and forbids auto-dismiss for danger tone", () => {

@@ -333,7 +333,9 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
 
     // Block 4: j/k hunk navigation advances 1/2 -> 2/2 -> 1/2
-    const diffRoot = screen.container.querySelector<HTMLElement>("[tabindex='0']");
+    const diffRoot =
+      screen.container.querySelector<HTMLElement>('[data-slot="sap-diff-toolbar"]')
+        ?.parentElement ?? null;
     expect(diffRoot).not.toBeNull();
     diffRoot!.focus();
     await userEvent.keyboard("j");

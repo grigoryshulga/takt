@@ -17,6 +17,7 @@ import type {
   SapHostNavigation,
   SapHostSelectProps,
   SapHostSwitchProps,
+  SapHostTabsProps,
   SapHostTextareaProps,
   SapHostToast,
   SapHostToggleGroupProps,
@@ -202,6 +203,55 @@ function TestDropdownMenu({
   );
 }
 
+function TestTabs({
+  value,
+  onValueChange,
+  items,
+  size = "default",
+  disabled = false,
+  className,
+  "aria-label": ariaLabel,
+  "data-slot": dataSlot = "host-tabs",
+  "data-testid": dataTestId,
+}: SapHostTabsProps) {
+  return (
+    <div
+      aria-label={ariaLabel}
+      className={className}
+      data-size={size}
+      data-slot={dataSlot}
+      data-testid={dataTestId}
+      role="tablist"
+    >
+      {items.map((item) => {
+        const selected = item.value === value;
+        const tab = (
+          <button
+            aria-label={item["aria-label"]}
+            aria-selected={selected}
+            data-active={selected}
+            data-testid={item["data-testid"]}
+            disabled={disabled || item.disabled}
+            key={item.value}
+            onClick={() => onValueChange(item.value)}
+            role="tab"
+            type="button"
+          >
+            {item.label}
+          </button>
+        );
+        return item.tooltip ? (
+          <TestTooltip key={item.value} label={item.tooltip}>
+            {tab}
+          </TestTooltip>
+        ) : (
+          tab
+        );
+      })}
+    </div>
+  );
+}
+
 function TestToggleGroup({
   value,
   onValueChange,
@@ -228,7 +278,7 @@ function TestToggleGroup({
     >
       {items.map((item) => {
         const pressed = item.value === value;
-        return (
+        const button = (
           <button
             aria-label={item["aria-label"]}
             aria-pressed={pressed}
@@ -240,6 +290,13 @@ function TestToggleGroup({
           >
             {item.label}
           </button>
+        );
+        return item.tooltip ? (
+          <TestTooltip key={item.value} label={item.tooltip}>
+            {button}
+          </TestTooltip>
+        ) : (
+          button
         );
       })}
     </div>
@@ -260,17 +317,26 @@ function TestDialog({
   open,
   onOpenChange,
   title,
+  headerBadge,
   description,
   footer,
   className,
+  bodyClassName,
+  flushBody = false,
   closeDisabled = false,
+  "data-slot": dataSlot = "host-dialog",
   children,
 }: SapHostDialogProps) {
   if (!open) return null;
   return (
-    <div aria-modal="true" className={className} data-slot="host-dialog" role="dialog">
+    <div aria-modal="true" className={className} data-slot={dataSlot} role="dialog">
       <div data-slot="host-dialog-header">
-        <div>{title}</div>
+        <div>
+          <div data-slot="host-dialog-title">{title}</div>
+          {headerBadge !== undefined ? (
+            <span data-slot="host-dialog-badge">{headerBadge}</span>
+          ) : null}
+        </div>
         {description !== undefined ? <div>{description}</div> : null}
         <button
           aria-label="Закрыть"
@@ -281,7 +347,13 @@ function TestDialog({
           ×
         </button>
       </div>
-      <div data-slot="host-dialog-body">{children}</div>
+      <div
+        className={bodyClassName}
+        data-flush={flushBody ? "true" : undefined}
+        data-slot="host-dialog-body"
+      >
+        {children}
+      </div>
       {footer !== undefined ? <div data-slot="host-dialog-footer">{footer}</div> : null}
     </div>
   );
@@ -297,6 +369,7 @@ function TestConfirmDialog({
   tone = "primary",
   busy = false,
   className,
+  "data-slot": dataSlot = "host-confirm-dialog",
   onConfirm,
 }: SapHostConfirmDialogProps) {
   if (!open) return null;
@@ -304,7 +377,7 @@ function TestConfirmDialog({
     <div
       aria-modal="true"
       className={className}
-      data-slot="host-confirm-dialog"
+      data-slot={dataSlot}
       data-tone={tone}
       role="alertdialog"
     >
@@ -313,7 +386,7 @@ function TestConfirmDialog({
       <button disabled={busy} onClick={() => onOpenChange(false)} type="button">
         {cancelLabel}
       </button>
-      <button disabled={busy} onClick={onConfirm} type="button">
+      <button aria-busy={busy || undefined} disabled={busy} onClick={onConfirm} type="button">
         {confirmLabel}
       </button>
     </div>
@@ -330,6 +403,7 @@ export const TEST_SAP_HOST_CONTROLS: SapHostControls = {
   Select: TestSelect,
   Tooltip: TestTooltip,
   DropdownMenu: TestDropdownMenu,
+  Tabs: TestTabs,
   ToggleGroup: TestToggleGroup,
   Dialog: TestDialog,
   ConfirmDialog: TestConfirmDialog,

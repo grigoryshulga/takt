@@ -37,6 +37,8 @@ export type {
   SapHostSelectOption,
   SapHostSelectProps,
   SapHostSwitchProps,
+  SapHostTabsItem,
+  SapHostTabsProps,
   SapHostTextareaProps,
   SapHostToast,
   SapHostToastAction,

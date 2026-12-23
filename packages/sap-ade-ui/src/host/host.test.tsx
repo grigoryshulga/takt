@@ -134,6 +134,7 @@ describe("packages/sap-ade-ui host adapter", () => {
         Select,
         Tooltip,
         DropdownMenu,
+        Tabs,
         ToggleGroup,
         Dialog,
         ConfirmDialog,
@@ -168,6 +169,15 @@ describe("packages/sap-ade-ui host adapter", () => {
               },
             ]}
             trigger={<Button size="icon-xs">⋯</Button>}
+          />
+          <Tabs
+            aria-label="Режим таблицы"
+            items={[
+              { value: "data", label: "Данные" },
+              { value: "struct", label: "Структура" },
+            ]}
+            onValueChange={() => {}}
+            value="data"
           />
           <ToggleGroup
             aria-label="Вкладки PR"
@@ -211,6 +221,9 @@ describe("packages/sap-ade-ui host adapter", () => {
     expect(html).toContain('data-slot="host-switch"');
     expect(html).toContain('data-slot="host-select"');
     expect(html).toContain('data-slot="host-dropdown-menu"');
+    expect(html).toContain('data-slot="host-tabs"');
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('role="tab"');
     expect(html).toContain('data-slot="host-toggle-group"');
     expect(html).toContain('data-slot="host-dialog"');
     expect(html).toContain('data-slot="host-confirm-dialog"');
