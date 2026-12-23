@@ -16,12 +16,12 @@ import { useRef, useState } from "react";
 import { RefreshCwIcon } from "lucide-react";
 
 import { newMessageId } from "~/lib/utils";
-import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
+import { serverEnvironment } from "../state/server";
+import { useEnvironmentScope } from "../state/session";
+import { threadEnvironment, useEnvironmentThread } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { Button } from "../components/ui/button";
+import { toastManager } from "../components/ui/toast";
 
 const FAILED_PRECONDITION_PATTERN = /FAILED_PRECONDITION/i;
 

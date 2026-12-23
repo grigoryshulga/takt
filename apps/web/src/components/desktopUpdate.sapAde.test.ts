@@ -6,9 +6,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  getDesktopUpdateReleaseUrl,
-  getDesktopUpdateReleaseUrlForState,
-} from "./desktopUpdate.logic";
+  resolveSapReleaseNoteUrl,
+  resolveSapReleaseTagUrl,
+  resolveSapReleaseUrlForState,
+} from "../sapAde/desktopUpdateReleaseNotes";
 import { showDesktopUpdateDownloadedToast } from "./desktopUpdate.toast";
 import { SidebarUpdateReleaseNotes } from "./sidebar/SidebarUpdateReleaseNotes";
 import { toastManager } from "./ui/toast";
@@ -63,23 +64,23 @@ afterEach(() => {
 
 describe("desktopUpdate releaseTag URL resolution (SAP ADE #83)", () => {
   it("uses composite releaseTag without adding a v prefix and falls back to v<version>", () => {
-    expect(
-      getDesktopUpdateReleaseUrl("1.3.1", "grigoryshulga/takt", "sap-ade-v1.3.1-t3.0.1.16"),
-    ).toBe("https://github.com/grigoryshulga/takt/releases/tag/sap-ade-v1.3.1-t3.0.1.16");
+    expect(resolveSapReleaseTagUrl("1.3.1", "grigoryshulga/takt", "sap-ade-v1.3.1-t3.0.1.16")).toBe(
+      "https://github.com/grigoryshulga/takt/releases/tag/sap-ade-v1.3.1-t3.0.1.16",
+    );
 
     expect(
-      getDesktopUpdateReleaseUrl(
+      resolveSapReleaseTagUrl(
         "1.3.1",
         "grigoryshulga/takt",
         "  refs/tags/sap-ade-v1.3.1-t3.0.1.16  ",
       ),
     ).toBe("https://github.com/grigoryshulga/takt/releases/tag/sap-ade-v1.3.1-t3.0.1.16");
 
-    expect(getDesktopUpdateReleaseUrl("1.3.1", "grigoryshulga/takt")).toBe(
+    expect(resolveSapReleaseTagUrl("1.3.1", "grigoryshulga/takt")).toBe(
       "https://github.com/grigoryshulga/takt/releases/tag/v1.3.1",
     );
 
-    expect(getDesktopUpdateReleaseUrl(null, "grigoryshulga/takt")).toBeNull();
+    expect(resolveSapReleaseTagUrl(null, "grigoryshulga/takt")).toBeNull();
   });
 
   it("falls back to v<version> when releaseTag is invalid", () => {
@@ -94,7 +95,7 @@ describe("desktopUpdate releaseTag URL resolution (SAP ADE #83)", () => {
       "/leading",
       "bad\\slash",
     ]) {
-      expect(getDesktopUpdateReleaseUrl("1.3.1", "grigoryshulga/takt", invalidTag)).toBe(
+      expect(resolveSapReleaseTagUrl("1.3.1", "grigoryshulga/takt", invalidTag)).toBe(
         "https://github.com/grigoryshulga/takt/releases/tag/v1.3.1",
       );
     }
@@ -102,7 +103,7 @@ describe("desktopUpdate releaseTag URL resolution (SAP ADE #83)", () => {
 
   it("resolves URL from releaseNotes, falls back to state.releaseTag, and guards version mismatch", () => {
     expect(
-      getDesktopUpdateReleaseUrlForState(
+      resolveSapReleaseUrlForState(
         {
           availableVersion: "1.3.1",
           downloadedVersion: "1.3.1",
@@ -120,7 +121,7 @@ describe("desktopUpdate releaseTag URL resolution (SAP ADE #83)", () => {
     ).toBe("https://github.com/grigoryshulga/takt/releases/tag/sap-ade-v1.3.1-t3.0.1.16");
 
     expect(
-      getDesktopUpdateReleaseUrlForState(
+      resolveSapReleaseUrlForState(
         {
           availableVersion: "1.3.1",
           downloadedVersion: "1.3.1",
@@ -134,7 +135,7 @@ describe("desktopUpdate releaseTag URL resolution (SAP ADE #83)", () => {
     // When downloadedVersion differs from availableVersion, state.releaseTag belongs to availableVersion
     // and must not be reused for downloadedVersion.
     expect(
-      getDesktopUpdateReleaseUrlForState(
+      resolveSapReleaseUrlForState(
         {
           availableVersion: "1.3.2",
           downloadedVersion: "1.3.1",
@@ -144,6 +145,13 @@ describe("desktopUpdate releaseTag URL resolution (SAP ADE #83)", () => {
         "grigoryshulga/takt",
       ),
     ).toBe("https://github.com/grigoryshulga/takt/releases/tag/v1.3.1");
+
+    expect(
+      resolveSapReleaseNoteUrl(
+        { version: "1.3.1", releaseTag: "sap-ade-v1.3.1-t3.0.1.16" },
+        "grigoryshulga/takt",
+      ),
+    ).toBe("https://github.com/grigoryshulga/takt/releases/tag/sap-ade-v1.3.1-t3.0.1.16");
   });
 
   it("opens the composite releaseTag URL from showDesktopUpdateDownloadedToast", async () => {
