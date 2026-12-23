@@ -282,7 +282,9 @@ export async function startRuSapMockServer(options = {}) {
   let activationFaults = [];
   let requests = [];
   let unhandledRequests = [];
+  let clientPushes = [];
   let createdSeq = 200;
+  let pushSeq = 0;
 
   const barrierQueue = createSapWriteBarrierQueue();
 
@@ -314,7 +316,9 @@ export async function startRuSapMockServer(options = {}) {
     activationFaults = [];
     requests = [];
     unhandledRequests = [];
+    clientPushes = [];
     createdSeq = 200;
+    pushSeq = 0;
 
     if (initialFaultMode) {
       faultRules.push({
@@ -1531,6 +1535,23 @@ export async function startRuSapMockServer(options = {}) {
         return send(200, baseSap.abapUnit);
       }
 
+      // Client push outcome reports (sap-mcp v1.37.5 ClientReportAccepted contract)
+      if (method === "POST" && url.pathname === "/api/ide/client/pushes") {
+        const parsed = parseJsonBody(bodyText);
+        if (!parsed.ok) return send(400, { detail: "Invalid JSON body" });
+        pushSeq += 1;
+        const id = `push-${pushSeq}`;
+        clientPushes.push({
+          id,
+          payload: parsed.value,
+          userAgent,
+          clientName: String(req.headers["x-client-name"] ?? ""),
+          clientVersion: String(req.headers["x-client-version"] ?? ""),
+          sapSystem,
+        });
+        return send(200, { id });
+      }
+
       // Stateless SAP MCP passthrough endpoint (/mcp/{systemId})
       if (method === "POST" && /^\/mcp\/[^/]+$/.test(url.pathname)) {
         const parsed = parseJsonBody(bodyText);
@@ -1651,6 +1672,9 @@ export async function startRuSapMockServer(options = {}) {
     },
     get unhandledRequests() {
       return unhandledRequests;
+    },
+    get clientPushes() {
+      return clientPushes;
     },
     pauseNextWrite: barrierQueue.pauseNextWrite,
     failNextActivationOnce,
