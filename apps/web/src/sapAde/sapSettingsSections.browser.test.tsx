@@ -1,6 +1,6 @@
 import { SapSettingsPage } from "@sap-ade/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { T3SapHostProvider } from "./host/T3SapHostProvider";
 import { render as renderRaw, stubGlobal } from "../../test/render";
@@ -156,10 +156,14 @@ const initialEnvironmentStates = [
   },
 ];
 
-function stubSettingsBackend() {
+function stubSettingsBackend(options?: { readonly failTestEnv?: string }) {
   const calls: Array<{ readonly method: string; readonly params: Record<string, unknown> }> = [];
+  let currentSnapshot = snapshot;
   const fetchStub = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (!url.includes("/api/sap-ade/")) {
+      return new Response(JSON.stringify({}), { status: 404 });
+    }
     if (url.endsWith("/api/sap-ade/health")) {
       return new Response(
         JSON.stringify({
@@ -178,7 +182,7 @@ function stubSettingsBackend() {
     const params = body.params ?? {};
     calls.push({ method, params });
     if (method === "sap.settings") {
-      return new Response(JSON.stringify({ ok: true, data: snapshot }), {
+      return new Response(JSON.stringify({ ok: true, data: currentSnapshot }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -211,6 +215,16 @@ function stubSettingsBackend() {
       );
     }
     if (method === "sap.settingsTest") {
+      if (options?.failTestEnv && params.env === options.failTestEnv) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            code: "connection_failed",
+            error: "ECONNREFUSED https://sap-dev.internal.example:44300",
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        );
+      }
       return new Response(
         JSON.stringify({ ok: true, data: { connected: true, user: "ABAP_DEV" } }),
         {
@@ -218,6 +232,22 @@ function stubSettingsBackend() {
           headers: { "content-type": "application/json" },
         },
       );
+    }
+    if (method === "sap.settingsSaveProfile") {
+      const incoming = params.profile as Record<string, unknown> | undefined;
+      currentSnapshot = {
+        ...currentSnapshot,
+        revision: Number(params.revision ?? currentSnapshot.revision) + 1,
+        profiles: currentSnapshot.profiles.map((item) =>
+          item.id === incoming?.id
+            ? { ...item, label: String(incoming?.label ?? item.label) }
+            : item,
+        ),
+      };
+      return new Response(JSON.stringify({ ok: true, data: currentSnapshot }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
     }
     return new Response(JSON.stringify({ ok: true, data: snapshot }), {
       status: 200,
@@ -228,7 +258,8 @@ function stubSettingsBackend() {
 }
 
 describe("SAP settings sections S1-S5 browser behavior", () => {
-  it("renders S1 profile detail subpage at 380px in Dark mode with expandable TEST, masked secret replace, and zero overflow", async () => {
+  it("renders simplified profile detail at 390px in Dark mode with expandable TEST, replace/cancel secret, zero legacy controls, and zero overflow", async () => {
+    await page.viewport(390, 844);
     document.documentElement.dataset.themeId = "takt-classic";
     document.documentElement.classList.add("dark");
     const backend = stubSettingsBackend();
@@ -236,7 +267,7 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
     using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
     try {
       await using screen = await render(
-        <div className="w-[380px] max-w-[380px] overflow-x-auto bg-background text-foreground">
+        <div className="w-[390px] max-w-[390px] overflow-x-auto bg-background text-foreground">
           <SapSettingsPage
             connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
             initialEnvironmentStates={initialEnvironmentStates}
@@ -249,14 +280,28 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
 
       await expect.element(screen.getByRole("heading", { name: "SAP ERP" })).toBeVisible();
       expect(screen.container.querySelectorAll('[data-slot="sap-secret-masked"]').length).toBe(2);
+      expect(screen.container.querySelector('[data-slot="sap-contour-tools"]')).toBeNull();
+      expect(screen.container.textContent).not.toContain("Файлы реквизитов");
+      expect(screen.container.textContent).not.toContain("Хранилище");
+      expect(screen.container.textContent).not.toContain("Проверить подключение");
 
       // Expand TEST contour
       await userEvent.click(screen.getByRole("button", { name: "Развернуть контур TEST" }));
       await expect.element(screen.getByLabelText("URL системы TEST")).toBeVisible();
 
-      // Toggle Replace secret input on DEV
+      // Toggle Replace -> Cancel secret input on DEV
       await userEvent.click(screen.getByRole("button", { name: "Заменить" }).first());
       await expect.element(screen.getByLabelText("Пароль DEV")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
+      expect(screen.container.querySelectorAll('[data-slot="sap-secret-masked"]').length).toBe(3);
+
+      // Editing username while password is masked unlocks replace mode; Cancel restores username and mask
+      const devUserInput = screen.getByLabelText("Пользователь DEV");
+      await userEvent.fill(devUserInput, "OTHER_USER");
+      await expect.element(screen.getByLabelText("Пароль DEV")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
+      await expect.element(devUserInput).toHaveValue("ABAP_DEV");
+      expect(screen.container.querySelectorAll('[data-slot="sap-secret-masked"]').length).toBe(3);
 
       const wrapper = screen.container.firstElementChild as HTMLElement;
       expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth + 1);
@@ -268,6 +313,96 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
       backend.fetchStub[Symbol.dispose]();
       document.documentElement.classList.remove("dark");
       delete document.documentElement.dataset.themeId;
+    }
+  });
+
+  it("saves profile metadata from collapsed Advanced section via unified header Save and shows retry on contour test error", async () => {
+    await page.viewport(1440, 900);
+    document.documentElement.dataset.themeId = "takt-classic";
+    document.documentElement.classList.remove("dark");
+    const backend = stubSettingsBackend({ failTestEnv: "DEV" });
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <div className="w-[1440px] max-w-[1440px] bg-background text-foreground">
+          <SapSettingsPage
+            connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+            initialEnvironmentStates={initialEnvironmentStates}
+            profileId="prof-erp"
+            section="landscape"
+          />
+        </div>,
+      );
+
+      // Test DEV triggers error state and Повторить button
+      const testButtons = screen.getByRole("button", { name: "Проверить" });
+      await userEvent.click(testButtons.first());
+      await expect
+        .element(screen.getByText(/ECONNREFUSED https:\/\/sap-dev\.internal\.example:44300/))
+        .toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Повторить" })).toBeVisible();
+
+      // Expand Дополнительно, rename profile, and save via unified header Сохранить button
+      await userEvent.click(screen.getByRole("button", { name: /Дополнительно/ }));
+      const labelInput = screen.getByLabelText("Название профиля");
+      await userEvent.clear(labelInput);
+      await userEvent.fill(labelInput, "SAP ERP Core");
+      await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+
+      expect(
+        backend.calls.map((c) => `${c.method}:${JSON.stringify(c.params.profile ?? "")}`),
+      ).toContainEqual(expect.stringContaining("SAP ERP Core"));
+      const h1Text = screen.container.querySelector("h1")?.textContent;
+      const alerts = [...screen.container.querySelectorAll('[data-slot="sap-alert"]')].map(
+        (el) => el.textContent,
+      );
+      expect({ h1Text, alerts }).toEqual({ h1Text: "SAP ERP Core", alerts: ["Профиль сохранён."] });
+      await expect.element(screen.getByRole("heading", { name: "SAP ERP Core" })).toBeVisible();
+      expect(
+        backend.calls.some(
+          (call) =>
+            call.method === "sap.settingsSaveProfile" &&
+            (call.params.profile as Record<string, unknown> | undefined)?.label === "SAP ERP Core",
+        ),
+      ).toBe(true);
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
+      delete document.documentElement.dataset.themeId;
+    }
+  });
+
+  it("opens the simplified New Profile screen from the profile list without file selectors", async () => {
+    await page.viewport(1440, 900);
+    const backend = stubSettingsBackend();
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <div className="w-[1440px] max-w-[1440px] bg-background text-foreground">
+          <SapSettingsPage
+            connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+            initialEnvironmentStates={initialEnvironmentStates}
+            section="landscape"
+          />
+        </div>,
+      );
+
+      await expect
+        .element(screen.getByRole("heading", { name: "Профили и ландшафт" }))
+        .toBeVisible();
+      expect(screen.container.querySelector('[data-slot="sap-secret-status"]')).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Добавить профиль" }));
+      await expect
+        .element(screen.getByRole("heading", { name: "Новый профиль SAP" }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "Выбрать из каталога" }))
+        .toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Создать профиль" })).toBeVisible();
+      expect(screen.container.textContent).not.toContain("Файлы реквизитов");
+      expect(screen.container.textContent).not.toContain("Хранилище учётных");
+      expect(screen.container.querySelectorAll("h1").length).toBe(1);
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
     }
   });
 });

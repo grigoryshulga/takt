@@ -117,8 +117,8 @@ export function SecretProtectionBanner({
         className="rounded-xl bg-error-surface/50"
         description={
           <p className="text-error-foreground/90">
-            Сохранение паролей в хранилище заблокировано. Используйте файлы реквизитов или
-            1Password.
+            Сохранение паролей в хранилище заблокировано. Настройте системный Keyring или 1Password
+            (op://).
           </p>
         }
         title={<span className="text-error-foreground">Защита реквизитов недоступна</span>}

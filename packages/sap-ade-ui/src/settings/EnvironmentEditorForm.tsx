@@ -1,4 +1,5 @@
 import { ArrowLeftIcon } from "lucide-react";
+import { useState } from "react";
 import {
   defaultEnvCapabilities,
   formatEnvLabel,
@@ -13,25 +14,19 @@ import {
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCheckbox } from "../core/ui/SapCheckbox";
+import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapField, SapInput } from "../core/ui/SapInput";
-import { SapSelect } from "../core/ui/SapSelect";
 import type { CredentialStoragePolicy } from "./SecretProtectionBanner";
-import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
-
-const credentialModes = [
-  { label: "Хранилище T3Code", value: "stored" },
-  { label: "Файлы реквизитов", value: "files" },
-] as const;
+import { SapSettingsSection } from "./SettingsLayout";
 
 const PROD_CAPABILITY_OPTIONS: readonly {
   readonly key: SapLandscapeCapabilityKey;
   readonly label: string;
 }[] = [
-  { key: "st22Dumps", label: "ST22 дампы" },
-  { key: "stmsStatus", label: "STMS статусы" },
-  { key: "se16Read", label: "SE16 таблицы" },
-  { key: "readSource", label: "Исходный код" },
+  { key: "se16Read", label: "Чтение таблиц (SE16)" },
+  { key: "st22Dumps", label: "Просмотр дампов (ST22)" },
+  { key: "stmsStatus", label: "Статусы переносов (STMS)" },
+  { key: "readSource", label: "Чтение исходного кода" },
 ];
 
 export interface EnvironmentEditorState {
@@ -90,9 +85,17 @@ export function EnvironmentEditorForm({
 }: EnvironmentEditorFormProps) {
   const envLabel = formatEnvLabel(editor.env);
   const isProd = editor.env === "PRD";
+  const hasSavedSecret =
+    editor.existing?.credentialMode === "stored" || editor.existing?.credentialMode === "files";
+  const [replacingSecret, setReplacingSecret] = useState(!hasSavedSecret);
   const prdFileFallbackBlocked = credentialPolicy === "file-fallback" && isProd;
   const effectiveStoredAllowed = storedAllowed && !prdFileFallbackBlocked;
-  const saveNeedsStorage = !effectiveStoredAllowed && editor.credentialMode === "stored";
+  const editingCredentials = replacingSecret || !hasSavedSecret;
+  const willWriteStored =
+    editingCredentials ||
+    (editor.credentialMode === "stored" && !hasSavedSecret) ||
+    editor.login.password.length > 0;
+  const saveNeedsStorage = !effectiveStoredAllowed && willWriteStored;
   const cannotSave = disabled || testBusy || saveNeedsStorage;
 
   return (
@@ -108,43 +111,49 @@ export function EnvironmentEditorForm({
           Назад
         </SapButton>
       }
-      title={`Контур ${envLabel} · ${editor.profileLabel}`}
+      title={`Контур ${envLabel} (${editor.profileLabel})`}
       titleAction={
         <SapBadge variant={isProd ? "error" : "warning"}>
           {isProd ? "Ограничено" : "Только чтение"}
         </SapBadge>
       }
     >
-      <div className="space-y-3 px-3 py-3.5 sm:px-4">
-        <div className="font-medium text-foreground text-sm">Подключение контура {envLabel}</div>
-        <SapField error={fieldErrors.baseUrl} label="URL шлюза SAP">
-          <SapInput
-            aria-label="URL шлюза SAP"
-            disabled={disabled}
-            invalid={Boolean(fieldErrors.baseUrl)}
-            onChange={(event) =>
-              onChange({ ...editor, baseUrl: event.currentTarget.value, tested: false })
-            }
-            placeholder={isProd ? "https://sap-prd.local" : "https://sap-test.local"}
-            value={editor.baseUrl}
-          />
-        </SapField>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_8rem]">
-          <SapField error={fieldErrors.system} label="ID системы">
+      <div className="space-y-2.5 px-3 py-3.5 sm:px-4">
+        <div className="grid grid-cols-[minmax(0,1fr)_5.75rem] gap-2 sm:grid-cols-[minmax(0,1fr)_6.875rem_5rem] sm:gap-2.5">
+          <SapField
+            className="col-span-2 sm:col-span-1"
+            error={fieldErrors.baseUrl}
+            label="URL системы"
+          >
             <SapInput
-              aria-label="ID системы"
+              aria-label="URL системы"
+              className="font-mono text-xs"
+              disabled={disabled}
+              invalid={Boolean(fieldErrors.baseUrl)}
+              onChange={(event) =>
+                onChange({ ...editor, baseUrl: event.currentTarget.value, tested: false })
+              }
+              placeholder={isProd ? "https://sap-prd.example.com" : "https://sap-test.example.com"}
+              value={editor.baseUrl}
+            />
+          </SapField>
+          <SapField error={fieldErrors.system} label="Система">
+            <SapInput
+              aria-label="Система"
+              className="font-mono text-xs"
               disabled={disabled}
               invalid={Boolean(fieldErrors.system)}
               onChange={(event) =>
                 onChange({ ...editor, system: event.currentTarget.value, tested: false })
               }
-              placeholder={isProd ? "erp-prd" : "erp-test"}
+              placeholder={isProd ? "S4P" : "S4T"}
               value={editor.system}
             />
           </SapField>
-          <SapField error={fieldErrors.client} label="Клиент">
+          <SapField error={fieldErrors.client} label="Мандант">
             <SapInput
-              aria-label="Клиент"
+              aria-label="Мандант"
+              className="font-mono text-xs tabular-nums"
               disabled={disabled}
               invalid={Boolean(fieldErrors.client)}
               maxLength={3}
@@ -156,142 +165,135 @@ export function EnvironmentEditorForm({
             />
           </SapField>
         </div>
-      </div>
 
-      <SapSettingsRow
-        control={
-          <div className="w-full @min-[32rem]/sap-settings-row:w-72">
-            <SapSelect
-              ariaLabel="Источник реквизитов"
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+          <SapField error={fieldErrors.user} label="Пользователь">
+            <SapInput
+              aria-label="Пользователь"
+              autoComplete="username"
+              className="font-mono text-xs"
               disabled={disabled}
-              onValueChange={(value) =>
-                onChange({
-                  ...editor,
-                  credentialMode: value === "files" ? "files" : "stored",
-                  tested: false,
-                })
-              }
-              options={credentialModes.map((mode) => ({
-                ...mode,
-                disabled: mode.value === "stored" && !effectiveStoredAllowed,
-              }))}
-              value={editor.credentialMode}
-            />
-          </div>
-        }
-        title="Источник реквизитов"
-      />
-
-      <div className="space-y-3 px-3 py-3.5 sm:px-4">
-        <div className="font-medium text-foreground text-sm">Реквизиты входа</div>
-        {editor.credentialMode === "files" ? (
-          <div className="flex min-w-0 flex-col gap-2.5">
-            <SapField error={fieldErrors.userFile} label="Файл логина">
-              <SapInput
-                aria-label="Файл логина"
-                disabled={disabled}
-                invalid={Boolean(fieldErrors.userFile)}
-                onChange={(event) =>
-                  onChange({
-                    ...editor,
-                    files: { ...editor.files, userFile: event.currentTarget.value },
-                    tested: false,
-                  })
-                }
-                placeholder="/home/user/.sap/user"
-                value={editor.files.userFile}
-              />
-            </SapField>
-            <SapField error={fieldErrors.passwordFile} label="Файл пароля">
-              <SapInput
-                aria-label="Файл пароля"
-                disabled={disabled}
-                invalid={Boolean(fieldErrors.passwordFile)}
-                onChange={(event) =>
-                  onChange({
-                    ...editor,
-                    files: { ...editor.files, passwordFile: event.currentTarget.value },
-                    tested: false,
-                  })
-                }
-                placeholder="/home/user/.sap/password"
-                value={editor.files.passwordFile}
-              />
-            </SapField>
-            <p className="text-muted-foreground text-2xs">Абсолютные пути, права 0600, вне Git.</p>
-          </div>
-        ) : (
-          <div className="flex min-w-0 flex-col gap-2.5">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <SapField error={fieldErrors.user} label="Логин">
-                <SapInput
-                  aria-label="Логин"
-                  autoComplete="username"
-                  disabled={disabled}
-                  invalid={Boolean(fieldErrors.user)}
-                  maxLength={256}
-                  onChange={(event) =>
+              invalid={Boolean(fieldErrors.user)}
+              maxLength={256}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (hasSavedSecret && !replacingSecret) {
+                  if (value.trim().length > 0) {
+                    setReplacingSecret(true);
                     onChange({
                       ...editor,
-                      login: { ...editor.login, user: event.currentTarget.value },
+                      credentialMode: "stored",
+                      login: { ...editor.login, user: value },
                       tested: false,
-                    })
+                    });
+                  } else {
+                    onChange({
+                      ...editor,
+                      credentialMode: editor.existing?.credentialMode ?? "stored",
+                      login: { user: "", password: "" },
+                      tested: false,
+                    });
                   }
-                  value={editor.login.user}
-                />
-              </SapField>
-              <SapField error={fieldErrors.password} label="Пароль">
+                  return;
+                }
+                onChange({
+                  ...editor,
+                  login: { ...editor.login, user: value },
+                  tested: false,
+                });
+              }}
+              placeholder="ABAP_USER"
+              value={editor.login.user}
+            />
+          </SapField>
+          <SapField error={fieldErrors.password} label="Пароль">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {editingCredentials ? (
                 <SapInput
                   aria-label="Пароль"
                   autoComplete="new-password"
+                  className="min-w-0 flex-1 font-mono text-xs"
                   disabled={disabled}
                   invalid={Boolean(fieldErrors.password)}
                   maxLength={4096}
                   onChange={(event) =>
                     onChange({
                       ...editor,
+                      credentialMode: "stored",
                       login: { ...editor.login, password: event.currentTarget.value },
                       tested: false,
                     })
                   }
+                  placeholder={hasSavedSecret ? "Введите новый пароль" : "Введите пароль"}
                   type="password"
                   value={editor.login.password}
                 />
-              </SapField>
+              ) : (
+                <div
+                  className="flex h-8 min-w-0 flex-1 items-center rounded-[var(--control-radius)] border border-input bg-muted/70 px-2.5 font-mono text-xs text-muted-foreground tracking-widest select-none"
+                  data-slot="sap-secret-masked"
+                >
+                  ••••••••••
+                </div>
+              )}
+              {hasSavedSecret ? (
+                <SapButton
+                  disabled={disabled}
+                  onClick={() => {
+                    const nextReplacing = !replacingSecret;
+                    setReplacingSecret(nextReplacing);
+                    if (nextReplacing) {
+                      onChange({
+                        ...editor,
+                        credentialMode: "stored",
+                        login: { ...editor.login, password: "" },
+                        tested: false,
+                      });
+                    } else {
+                      onChange({
+                        ...editor,
+                        credentialMode: editor.existing?.credentialMode ?? "stored",
+                        login: { user: "", password: "" },
+                        tested: false,
+                      });
+                    }
+                  }}
+                  size="xs"
+                  variant="outline"
+                >
+                  {replacingSecret ? "Отмена" : "Заменить"}
+                </SapButton>
+              ) : null}
             </div>
-            {editor.existing?.credentialMode === "stored" ? (
-              <p className="text-muted-foreground text-2xs">
-                Оставьте пустым, чтобы сохранить текущий пароль.
-              </p>
-            ) : null}
-          </div>
-        )}
+          </SapField>
+        </div>
 
         {prdFileFallbackBlocked ? (
-          <SapAlert title="PRD и файл 0600 несовместимы" tone="danger">
-            Для PRD-контура сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code,
-            1Password или файлы реквизитов.
+          <SapAlert size="compact" title="PRD и файл 0600 несовместимы" tone="danger">
+            Для PRD-контура сохранение пароля в файл 0600 запрещено. Настройте системный Keyring или
+            1Password (op://).
           </SapAlert>
         ) : saveNeedsStorage ? (
-          <SapAlert title="Хранилище паролей недоступно" tone="warning">
-            Выберите файлы реквизитов или включите разрешение на файл 0600 для не-PRD контуров.
+          <SapAlert size="compact" title="Хранилище паролей недоступно" tone="warning">
+            {credentialPolicy === "file-fallback"
+              ? "Разрешите хранение в файле 0600 для не-PRD контуров или настройте системный Keyring."
+              : "Сохранение паролей в хранилище заблокировано. Настройте системный Keyring или 1Password (op://)."}
           </SapAlert>
         ) : null}
       </div>
 
       {isProd ? (
-        <div className="space-y-2.5 px-3 py-3.5 sm:px-4">
-          <div className="font-medium text-foreground text-sm">Разрешённые операции чтения</div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {PROD_CAPABILITY_OPTIONS.map((option) => (
-              <SapCheckbox
+        <div className="space-y-1 px-3 py-3 sm:px-4" data-slot="sap-prod-capabilities">
+          <div className="pb-1 font-medium text-foreground text-xs">Разрешения в PRD</div>
+          {PROD_CAPABILITY_OPTIONS.map((option) => (
+            <div className="flex items-center justify-between gap-4 py-1" key={option.key}>
+              <span className="min-w-0 text-foreground text-xs">{option.label}</span>
+              <SapSwitch
+                aria-label={option.label}
                 checked={
                   editor.capabilities[option.key] ?? defaultEnvCapabilities("PRD")[option.key]
                 }
                 disabled={disabled}
-                id={`env-editor-cap-${option.key}`}
-                key={option.key}
-                label={option.label}
                 onCheckedChange={(checked) =>
                   onChange({
                     ...editor,
@@ -299,8 +301,8 @@ export function EnvironmentEditorForm({
                   })
                 }
               />
-            ))}
-          </div>
+            </div>
+          ))}
         </div>
       ) : null}
 
@@ -314,7 +316,7 @@ export function EnvironmentEditorForm({
                 size="xs"
                 variant="destructive-outline"
               >
-                {`Удалить контур ${envLabel}…`}
+                {`Удалить контур ${envLabel}`}
               </SapButton>
             ) : null}
           </div>

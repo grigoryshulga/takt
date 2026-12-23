@@ -1,4 +1,5 @@
 import {
+  ChevronRightIcon,
   CopyIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -50,9 +51,9 @@ function profileConnectionStatus(profile: SettingsProfile): {
   }
   if (profile.verification === "unverified") {
     return {
-      label: "Нет связи",
-      dotClass: "bg-[var(--sap-env-prd)]",
-      textClass: "text-[var(--sap-env-prd-fg)]",
+      label: "Ошибка подключения",
+      dotClass: "bg-error",
+      textClass: "text-error-foreground",
     };
   }
   return {
@@ -268,62 +269,51 @@ export function ProfileListCard({
           const labelText = normalizedLabelOf(profile);
           const labelSystemKey = `${labelText.toLowerCase()}\u0000${profile.system.trim().toLowerCase()}`;
           const isDuplicateLabelAndSystem = (labelSystemCounts.get(labelSystemKey) ?? 0) > 1;
+          const systemText = isDuplicateLabelAndSystem
+            ? `${profile.system || "SAP"} (${profile.id})`
+            : profile.system || "SAP";
           return (
             <div
-              className="flex min-w-0 flex-col gap-2 px-3.5 py-3 transition-colors hover:bg-accent/25 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4"
+              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-3 py-2.5 transition-colors hover:bg-accent/25 sm:flex sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-3"
               data-sap-profile-row={profile.id}
               key={profile.id}
             >
-              <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1">
-                <button
-                  className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  disabled={disabled}
-                  onClick={() => onEdit(profile)}
-                  type="button"
-                >
-                  <span className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="min-w-0 truncate font-medium text-foreground text-sm">
-                      {labelText}
+              <button
+                className="order-1 flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-1"
+                disabled={disabled}
+                onClick={() => onEdit(profile)}
+                type="button"
+              >
+                <span className="flex min-w-0 max-w-full items-center gap-2">
+                  <span className="min-w-0 truncate font-medium text-foreground text-sm">
+                    {labelText}
+                  </span>
+                  {isDefault ? (
+                    <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-2xs text-muted-foreground leading-none">
+                      По умолчанию
                     </span>
-                    {isDefault ? (
-                      <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-2xs text-muted-foreground leading-none">
-                        По умолчанию
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="min-w-0 truncate text-muted-foreground text-xs">
-                    {isDuplicateLabelAndSystem
-                      ? `${profile.system || "SAP"} (${profile.id})`
-                      : profile.system || "SAP"}
-                  </span>
-                </button>
+                  ) : null}
+                </span>
+                <span className="hidden min-w-0 truncate font-mono text-muted-foreground text-xs sm:block">
+                  {systemText}
+                </span>
+              </button>
 
-                <div className="flex shrink-0 items-center gap-1 sm:hidden">
-                  <SapButton
-                    disabled={disabled}
-                    onClick={() => onEdit(profile)}
-                    size="xs"
-                    variant="outline"
-                  >
-                    Настроить
-                  </SapButton>
-                  <ProfileRowMenu
-                    disabled={disabled}
-                    hasGit={Boolean(profile.git)}
-                    isDefault={isDefault}
-                    onDelete={() => onDelete(profile)}
-                    onDuplicate={() => onDuplicate(profile)}
-                    onSetDefault={() => onSetDefault(profile)}
-                  />
-                </div>
-              </div>
-
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 sm:shrink-0 sm:justify-end">
-                <div className="flex shrink-0 items-center gap-1">
+              <button
+                className="order-3 col-span-2 flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:order-2 sm:col-span-1 sm:shrink-0 sm:justify-end sm:gap-3"
+                disabled={disabled}
+                onClick={() => onEdit(profile)}
+                tabIndex={-1}
+                type="button"
+              >
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className="truncate font-mono text-2xs text-muted-foreground sm:hidden">
+                    {systemText}
+                  </span>
                   {envs.map((env) => (
                     <span
                       className={cn(
-                        "inline-flex h-5 items-center rounded-sm px-1.5 font-medium text-2xs leading-none tracking-tight",
+                        "inline-flex h-5 shrink-0 items-center rounded-sm border border-border/60 px-1.5 font-mono font-medium text-2xs leading-none tracking-tight",
                         ENV_PILL_CLASSES[env],
                       )}
                       data-sap-env={env.toLowerCase()}
@@ -332,7 +322,7 @@ export function ProfileListCard({
                       {formatEnvLabel(env)}
                     </span>
                   ))}
-                </div>
+                </span>
 
                 <span
                   className={cn(
@@ -346,25 +336,27 @@ export function ProfileListCard({
                   />
                   {status.label}
                 </span>
+              </button>
 
-                <div className="hidden shrink-0 items-center gap-1 sm:flex">
-                  <SapButton
-                    disabled={disabled}
-                    onClick={() => onEdit(profile)}
-                    size="xs"
-                    variant="outline"
-                  >
-                    Настроить
-                  </SapButton>
-                  <ProfileRowMenu
-                    disabled={disabled}
-                    hasGit={Boolean(profile.git)}
-                    isDefault={isDefault}
-                    onDelete={() => onDelete(profile)}
-                    onDuplicate={() => onDuplicate(profile)}
-                    onSetDefault={() => onSetDefault(profile)}
-                  />
-                </div>
+              <div className="order-2 flex shrink-0 items-center gap-0.5 sm:order-3">
+                <ProfileRowMenu
+                  disabled={disabled}
+                  hasGit={Boolean(profile.git)}
+                  isDefault={isDefault}
+                  onDelete={() => onDelete(profile)}
+                  onDuplicate={() => onDuplicate(profile)}
+                  onSetDefault={() => onSetDefault(profile)}
+                />
+                <button
+                  aria-hidden
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                  disabled={disabled}
+                  onClick={() => onEdit(profile)}
+                  tabIndex={-1}
+                  type="button"
+                >
+                  <ChevronRightIcon aria-hidden className="size-4" />
+                </button>
               </div>
             </div>
           );

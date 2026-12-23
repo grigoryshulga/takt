@@ -53,9 +53,10 @@ describe("ProfileListCard duplicate label warning", () => {
     expect(html).toContain("blank-id");
     expect(html).not.toContain("border-l-");
     expect(html).not.toContain("·");
+    expect(html).not.toContain("Файлы реквизитов");
   });
 
-  it("omits duplicate warning when profile labels are unique", () => {
+  it("omits duplicate warning when profile labels are unique and renders connection error status", () => {
     const html = renderToStaticMarkup(
       <ProfileListCard
         defaultGit={null}
@@ -70,11 +71,14 @@ describe("ProfileListCard duplicate label warning", () => {
         onSetDefault={vi.fn()}
         profiles={[
           makeProfile({ id: "erp-1", label: "SAP ERP", system: "S4D" }),
-          makeProfile({ id: "ewm-1", label: "SAP EWM", system: "EWM" }),
+          makeProfile({ id: "ewm-1", label: "SAP EWM", system: "EWM", verification: "unverified" }),
         ]}
       />,
     );
 
     expect(html).not.toContain('data-slot="sap-profile-duplicate-warning"');
+    expect(html).toContain("Ошибка подключения");
+    expect(html).not.toContain("Настроить");
+    expect(html).not.toContain("·");
   });
 });

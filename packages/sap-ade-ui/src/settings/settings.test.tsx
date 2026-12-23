@@ -115,10 +115,12 @@ describe("secret protection banner", () => {
     expect(html).toContain("sap-checkbox");
   });
 
-  it("renders the red none alert", () => {
+  it("renders the red none alert without credential file selection copy", () => {
     const html = render({ backend: "none", protected: false });
     expect(html).toContain("Защита реквизитов недоступна");
     expect(html).toContain("Сохранение паролей в хранилище заблокировано");
+    expect(html).not.toContain("файлы реквизитов");
+    expect(html).not.toContain("Файлы реквизитов");
   });
 });
 
@@ -172,7 +174,7 @@ const prdEditor: SettingsEditor = {
 };
 
 describe("profile editor secret fields", () => {
-  it("renders the password as a password field and blocks PRD file fallback", () => {
+  it("renders the password as a password field, hides credential files/storage selector, and blocks PRD file fallback", () => {
     const html = renderToStaticMarkup(
       <ProfileEditorForm
         branchSearch=""
@@ -191,7 +193,6 @@ describe("profile editor secret fields", () => {
         onDelete={noop}
         onDraftChange={noop}
         onDuplicate={noop}
-        onFilesChange={noop}
         onLoadBranches={noop}
         onLoadCatalog={noop}
         onLoginChange={noop}
@@ -208,11 +209,86 @@ describe("profile editor secret fields", () => {
         testBusy
       />,
     );
+    expect(html).toContain("Новый профиль SAP");
     expect(html).toContain('type="password"');
     expect(html).toMatch(/autocomplete="new-password"/iu);
     expect(html).toMatch(/autocomplete="username"/iu);
+    expect(html).toContain("Выбрать из каталога");
+    expect(html).toContain("Создать профиль");
+    expect(html).toContain("Дополнительно");
     expect(html).toContain("Для PRD-профилей сохранение пароля в файл 0600 запрещено");
     expect(html).toContain("Отменить проверку");
+    expect(html).not.toContain("Файлы реквизитов");
+    expect(html).not.toContain("файлы реквизитов");
+    expect(html).not.toContain("Источник реквизитов");
+    expect(html).not.toContain("Хранилище учётных");
+    expect(html).not.toContain("Файл логина");
+    expect(html).not.toContain("Файл пароля");
+    expect(html).not.toContain("·");
+  });
+
+  it("masks existing legacy file-based profile credentials without exposing file paths", () => {
+    const legacyProfile = {
+      id: "prof-legacy",
+      label: "Legacy ERP",
+      system: "S4D",
+      client: "100",
+      baseUrl: "https://sap-dev.example.com",
+      git: null,
+      verification: "verified" as const,
+      credentialMode: "files" as const,
+      userFile: "/secret/user.txt",
+      passwordFile: "/secret/pass.txt",
+    };
+    const html = renderToStaticMarkup(
+      <ProfileEditorForm
+        branchSearch=""
+        branches={{}}
+        catalogLoading={false}
+        catalogTruncated={false}
+        credentialPolicy="allowed"
+        disabled={false}
+        editor={{
+          credentialMode: "files",
+          draft: { ...legacyProfile },
+          files: { userFile: "/secret/user.txt", passwordFile: "/secret/pass.txt" },
+          fromOutside: false,
+          manual: true,
+          original: legacyProfile,
+          systems: null,
+          tested: false,
+        }}
+        fieldErrors={{}}
+        login={{ password: "", user: "" }}
+        onBack={noop}
+        onBranchSearchChange={noop}
+        onCancelTest={noop}
+        onCredentialModeChange={noop}
+        onDelete={noop}
+        onDraftChange={noop}
+        onDuplicate={noop}
+        onLoadBranches={noop}
+        onLoadCatalog={noop}
+        onLoginChange={noop}
+        onManualChange={noop}
+        onNamespacesChange={noop}
+        onProjectSearchChange={noop}
+        onSave={noop}
+        onSystemSearchChange={noop}
+        onTest={noop}
+        projectSearch=""
+        snapshot={snapshot}
+        storedAllowed
+        systemSearch=""
+        testBusy={false}
+      />,
+    );
+    expect(html).toContain("sap-secret-masked");
+    expect(html).toContain("Заменить");
+    expect(html).not.toContain("/secret/user.txt");
+    expect(html).not.toContain("/secret/pass.txt");
+    expect(html).not.toContain("Файлы реквизитов");
+    expect(html).not.toContain("Файл логина");
   });
 });
 
@@ -550,7 +626,7 @@ describe("takt #47 landscape settings & workflow sections", () => {
     expect(html).not.toMatch(/\b(emerald|amber|rose)-/u);
   });
 
-  it("renders EnvironmentEditorForm with mandant field and delete button for TEST/PROD", () => {
+  it("renders EnvironmentEditorForm with compact fields, no file selector, 4 PRD switches, and delete button for TEST/PRD", () => {
     const html = renderToStaticMarkup(
       <EnvironmentEditorForm
         credentialPolicy="allowed"
@@ -581,10 +657,23 @@ describe("takt #47 landscape settings & workflow sections", () => {
       />,
     );
     expect(html).toContain("Контур PRD");
-    expect(html).toContain("Клиент");
+    expect(html).toContain("URL системы");
+    expect(html).toContain("Система");
+    expect(html).toContain("Мандант");
     expect(html).toContain("330");
+    expect(html).toContain("sap-secret-masked");
+    expect(html).toContain("Заменить");
+    expect(html).toContain("Чтение таблиц (SE16)");
+    expect(html).toContain("Просмотр дампов (ST22)");
+    expect(html).toContain("Статусы переносов (STMS)");
+    expect(html).toContain("Чтение исходного кода");
     expect(html).toContain("Удалить контур PRD");
+    expect(html).not.toContain("Источник реквизитов");
+    expect(html).not.toContain("Файлы реквизитов");
+    expect(html).not.toContain("Файл логина");
+    expect(html).not.toContain("Файл пароля");
     expect(html).not.toContain("QAS");
+    expect(html).not.toContain("·");
   });
 
   it("renders Quality Gates, Automation & Agent, and Interface sections", () => {
@@ -987,16 +1076,17 @@ describe("takt #115 settings sections S1-S5", () => {
     expect(visibleText).toContain("TEST");
     expect(visibleText).toContain("PRD");
     expect(visibleText).toContain("Подключено");
-    expect(visibleText).toContain("Настроить");
+    expect(visibleText).not.toContain("Настроить");
     expect(visibleText).not.toContain("100");
     expect(visibleText).not.toContain("200");
     expect(visibleText).not.toContain("300");
     expect(html).not.toContain("sap-prod-capabilities");
     expect(html).not.toContain("QAS");
+    expect(html).not.toContain("·");
     expect(html).not.toMatch(/border-l-[234]/u);
   });
 
-  it("renders S1 empty list state without duplicate controls", () => {
+  it("renders S1 empty list state without duplicate controls or healthy keyring banner", () => {
     const html = renderToStaticMarkup(
       <SapSettingsPage
         connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
@@ -1010,11 +1100,13 @@ describe("takt #115 settings sections S1-S5", () => {
       />,
     );
     expect(html).toContain("Профили и ландшафт");
+    expect(html).toContain("Учётные данные хранятся в системном Keyring.");
     expect(html).toContain("Нет настроенных профилей SAP");
+    expect(html).not.toContain("sap-secret-status");
     expect(html.match(/Добавить профиль/gu)?.length).toBe(1);
   });
 
-  it("renders S1 profile detail subpage with DEV/TEST/PRD contours, masked secret, tool chips, and PRD switches", () => {
+  it("renders S1 profile detail subpage simplified without duplicate saves, tool chips, or file selectors", () => {
     const client = createSapApiClient({
       environmentId: "dev-host",
       httpBaseUrl: "https://t3.example.invalid",
@@ -1029,12 +1121,10 @@ describe("takt #115 settings sections S1-S5", () => {
         onDeleteContour={noop}
         onDeleteProfile={noop}
         onDuplicate={noop}
-        onEditParams={noop}
         onError={noop}
         onFeedback={noop}
         onSetDefault={noop}
         onSnapshot={noop}
-        onToggleProdCapability={noop}
         profile={sampleProfile}
         savingEnv={null}
         snapshot={fullSnapshot}
@@ -1043,15 +1133,112 @@ describe("takt #115 settings sections S1-S5", () => {
     );
     expect(html).toContain("Профили и ландшафт");
     expect(html).toContain("SAP ERP");
-    expect(html).toContain("Проверить подключение");
+    expect(html).toContain("Сохранить");
+    expect(html).toContain("Проверить");
+    expect(html).toContain("Чтение и запись");
+    expect(html).toContain("Только чтение");
+    expect(html).toContain("Ограничено");
     expect(html).toContain("••••••••••");
     expect(html).toContain("Заменить");
-    expect(html).toContain("sap-contour-tools");
     expect(html).toContain("sap-prod-capabilities");
-    expect(html).toContain("Разрешить чтение таблиц (SE16) в PRD");
-    expect(html).toContain("Разрешить просмотр дампов (ST22) в PRD");
+    expect(html).toContain("Разрешения в PRD");
+    expect(html).toContain("Чтение таблиц (SE16)");
+    expect(html).toContain("Просмотр дампов (ST22)");
+    expect(html).toContain("Статусы переносов (STMS)");
+    expect(html).toContain("Чтение исходного кода");
+    expect(html).toContain("Удалить контур PRD");
+    expect(html).toContain("sap-profile-advanced-trigger");
+    expect(html).toContain("Дополнительно");
+    expect(html).not.toContain("Проверить подключение");
+    expect(html).not.toContain("Сохранить DEV");
+    expect(html).not.toContain("Сохранить TEST");
+    expect(html).not.toContain("Сохранить PRD");
+    expect(html).not.toContain("sap-contour-tools");
+    expect(html).not.toContain("Режим и доступные инструменты");
+    expect(html).not.toContain("Файлы реквизитов");
+    expect(html).not.toContain("Хранилище");
+    expect(html).not.toContain("Файл логина");
+    expect(html).not.toContain("Файл пароля");
     expect(html).not.toContain("QAS");
+    expect(html).not.toContain("·");
     expect(html).not.toMatch(/border-l-[234]/u);
+  });
+
+  it("keeps legacy file credentials hidden in UI while preserving them in test requests until replaced", () => {
+    const legacyProfile = {
+      id: "prof-legacy",
+      label: "Legacy ERP",
+      system: "S4D",
+      client: "100",
+      baseUrl: "https://sap-dev.example.invalid",
+      git: null,
+      verification: "verified" as const,
+      credentialMode: "files" as const,
+      userFile: "/secret/user.txt",
+      passwordFile: "/secret/pass.txt",
+    };
+    const client = createSapApiClient({
+      environmentId: "dev-host",
+      httpBaseUrl: "https://t3.example.invalid",
+    });
+    const html = renderToStaticMarkup(
+      <SapProfileDetailScreen
+        client={client}
+        credentialPolicy="allowed"
+        defaultGit={null}
+        disabled={false}
+        onBack={noop}
+        onDeleteContour={noop}
+        onDeleteProfile={noop}
+        onDuplicate={noop}
+        onError={noop}
+        onFeedback={noop}
+        onSetDefault={noop}
+        onSnapshot={noop}
+        profile={legacyProfile}
+        savingEnv={null}
+        snapshot={{ ...fullSnapshot, profiles: [legacyProfile] }}
+        storedAllowed
+      />,
+    );
+    expect(html).toContain("sap-secret-masked");
+    expect(html).not.toContain("/secret/user.txt");
+    expect(html).not.toContain("/secret/pass.txt");
+    expect(html).not.toContain("Файлы реквизитов");
+
+    const initial = createContourDraft(legacyProfile, "DEV", null, true);
+    const preserved = buildContourTestRequest({
+      profile: legacyProfile,
+      env: "DEV",
+      draft: initial,
+      initial,
+      hasStoredSecret: false,
+    });
+    expect(preserved.environment).toMatchObject({
+      userFile: "/secret/user.txt",
+      passwordFile: "/secret/pass.txt",
+    });
+    expect(preserved.environment).not.toHaveProperty("credentials");
+
+    const replaced = buildContourTestRequest({
+      profile: legacyProfile,
+      env: "DEV",
+      draft: {
+        ...initial,
+        replaceSecret: true,
+        credentialMode: "stored",
+        user: "NEW_USER",
+        password: "new-password",
+      },
+      initial,
+      hasStoredSecret: false,
+    });
+    expect(replaced.environment?.credentials).toEqual({
+      user: "NEW_USER",
+      password: "new-password",
+    });
+    expect(replaced.environment).not.toHaveProperty("userFile");
+    expect(replaced.environment).not.toHaveProperty("passwordFile");
   });
 
   it("renders S1 not-found state for unknown profileId", () => {
