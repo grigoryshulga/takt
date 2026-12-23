@@ -23,7 +23,7 @@ import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threa
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Minimize2Icon } from "lucide-react";
+import { GitFork, History, Lock, Minimize2Icon, Puzzle } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
@@ -50,6 +50,7 @@ import {
   useSapStore,
   type SapPullRequest,
 } from "@sap-ade/ui";
+import { useSapHost } from "@sap-ade/ui/host";
 import { createSapLinkDispatchContext } from "~/sapAde";
 import { T3SapHostProvider } from "~/sapAde/host/T3SapHostProvider";
 import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "~/sapAde/sapLinks";
@@ -59,16 +60,47 @@ import {
   decodeSapDownloadResource,
   getSapMcpAppMetadata,
   isSapAbapUnitMcpApp,
+  isSapEnhancementsMcpApp,
+  isSapLocksQueueMcpApp,
   isSapPrCardMcpApp,
   isSapSt22DumpMcpApp,
+  isSapVersionTimelineMcpApp,
+  isSapWhereUsedMcpApp,
   parseSapAbapUnitPayload,
   parseSapDownloadFileRequest,
+  parseSapEnhancementsPayload,
+  parseSapLocksQueuePayload,
   parseSapOpenLinkRequest,
   parseSapSt22DumpPayload,
   parseSapTablePayload,
   parseSapTransportStatusBatchPayload,
+  parseSapVersionTimelinePayload,
+  parseSapWhereUsedPayload,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
+  type SapObjectVersionItem,
 } from "~/sapAde/sapMcpApps";
+import {
+  SAP_ENHANCEMENTS_COMPACT_TITLE,
+  SAP_ENHANCEMENTS_ERROR_FALLBACK,
+  SAP_ENHANCEMENTS_TITLE,
+  SapMcpAppEnhancementsCard,
+} from "~/sapAde/SapMcpAppEnhancements";
+import {
+  SAP_LOCKS_QUEUE_ERROR_FALLBACK,
+  SAP_LOCKS_QUEUE_TITLE,
+  SapMcpAppLocksQueueCard,
+} from "~/sapAde/SapMcpAppLocksQueue";
+import { SapMcpAppV150Shell } from "~/sapAde/SapMcpAppV150Shell";
+import {
+  SAP_VERSION_TIMELINE_ERROR_FALLBACK,
+  SAP_VERSION_TIMELINE_TITLE,
+  SapMcpAppVersionTimelineCard,
+} from "~/sapAde/SapMcpAppVersionTimeline";
+import {
+  SAP_WHERE_USED_ERROR_FALLBACK,
+  SAP_WHERE_USED_TITLE,
+  SapMcpAppWhereUsedCard,
+} from "~/sapAde/SapMcpAppWhereUsed";
 import {
   McpAppFrameMinimal,
   SAP_ABAP_UNIT_TITLE,
@@ -589,6 +621,347 @@ function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
   );
 }
 
+function useNativeFrameState(props: SapMcpAppFrameProps) {
+  const fallbackEnv = useFallbackSapMcpEnv();
+  const host = useSapHost();
+  const detail = useTurnItemDetail({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    revision: props.revision,
+  });
+  const storedItem = detail.data?.item;
+  const isItemInProgress =
+    storedItem?.status === "pending" ||
+    storedItem?.status === "running" ||
+    storedItem?.status === "waiting";
+  const toolCall =
+    storedItem?.type === "dynamic_tool"
+      ? {
+          arguments: storedItem.input,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
+            | McpAppCallToolResult
+            | undefined,
+        }
+      : undefined;
+  const resolvedThreadRef =
+    props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
+  const visibleTurnItems = useTimelineVisibleTurnItems(resolvedThreadRef);
+  const isLatest = isLatestCollapsibleSapMcpApp(visibleTurnItems, {
+    itemId: props.itemId,
+    attachmentId: props.app.attachmentId,
+  });
+  const collapseKey = makeSapMcpAppCollapseKey({
+    environmentId: props.environmentId,
+    conversationThreadId: props.conversationThreadId,
+    itemId: props.itemId,
+    attachmentId: props.app.attachmentId,
+  });
+  const manualOverride = useSapMcpAppCollapseOverride(collapseKey);
+  const expanded = manualOverride !== undefined ? manualOverride : isLatest;
+  const onToggle = () => {
+    sapMcpAppCollapseStore.set(collapseKey, !expanded);
+  };
+  const args = unwrapToolArgs(toolCall?.arguments);
+  const argEnv = normalizeSapMcpAppEnv(args?.targetEnv ?? args?.env ?? args?.environment);
+  const resultEnv = (() => {
+    const res = toolCall?.result;
+    if (!isPlainObject(res)) return undefined;
+    const structured = isPlainObject(res.structuredContent) ? res.structuredContent : undefined;
+    return normalizeSapMcpAppEnv(
+      structured?.env ?? structured?.targetEnv ?? structured?.environment,
+    );
+  })();
+  const resolvedEnv = resultEnv ?? argEnv ?? fallbackEnv;
+  const onOpenSettings = host.navigation.openSettings
+    ? () =>
+        host.navigation.openSettings?.({ section: "landscape", environmentId: props.environmentId })
+    : undefined;
+  return {
+    fallbackEnv,
+    resolvedEnv,
+    detail,
+    isLoading: detail.isPending || isItemInProgress,
+    toolCall,
+    expanded,
+    onToggle,
+    onOpenSettings,
+  };
+}
+
+function SapWhereUsedNativeFrame(props: SapMcpAppFrameProps) {
+  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
+    useNativeFrameState(props);
+  const inputObjectName = (() => {
+    const args = unwrapToolArgs(toolCall?.arguments);
+    return (asNonEmptyString(args?.objectName) ?? asNonEmptyString(args?.name))?.toUpperCase();
+  })();
+  if (isLoading) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<GitFork aria-hidden className="size-3.5 shrink-0" />}
+        kind="where-used"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="loading"
+        title={SAP_WHERE_USED_TITLE}
+      />
+    );
+  }
+  if (toolCall?.result?.isError === true) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        errorMessage={extractToolErrorMessage(toolCall.result) ?? SAP_WHERE_USED_ERROR_FALLBACK}
+        expanded={expanded}
+        icon={<GitFork aria-hidden className="size-3.5 shrink-0" />}
+        kind="where-used"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onOpenSettings={onOpenSettings}
+        onRetry={() => detail.refresh()}
+        onToggle={onToggle}
+        state="error"
+        title={SAP_WHERE_USED_TITLE}
+      />
+    );
+  }
+  const payload = parseSapWhereUsedPayload(toolCall?.result, toolCall?.arguments);
+  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  return (
+    <SapMcpAppWhereUsedCard
+      awaitingUser={props.awaitingUser}
+      expanded={expanded}
+      onFullscreenChange={props.onFullscreenChange}
+      onOpenLink={dispatchSapHrefForProps(props)}
+      onOpenSettings={onOpenSettings}
+      onRetry={() => detail.refresh()}
+      onSendMessage={props.onSendMessage}
+      onToggle={onToggle}
+      payload={{ ...payload, env: payload.env ?? resolvedEnv }}
+    />
+  );
+}
+
+function SapEnhancementsNativeFrame(props: SapMcpAppFrameProps) {
+  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
+    useNativeFrameState(props);
+  const inputSpotName = (() => {
+    const args = unwrapToolArgs(toolCall?.arguments);
+    return (
+      asNonEmptyString(args?.spot) ??
+      asNonEmptyString(args?.spotName) ??
+      asNonEmptyString(args?.objectName) ??
+      asNonEmptyString(args?.name)
+    )?.toUpperCase();
+  })();
+  if (isLoading) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        compactTitle={SAP_ENHANCEMENTS_COMPACT_TITLE}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<Puzzle aria-hidden className="size-3.5 shrink-0" />}
+        kind="enhancements"
+        objectName={inputSpotName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="loading"
+        title={SAP_ENHANCEMENTS_TITLE}
+      />
+    );
+  }
+  if (toolCall?.result?.isError === true) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        compactTitle={SAP_ENHANCEMENTS_COMPACT_TITLE}
+        env={resolvedEnv}
+        errorMessage={extractToolErrorMessage(toolCall.result) ?? SAP_ENHANCEMENTS_ERROR_FALLBACK}
+        expanded={expanded}
+        icon={<Puzzle aria-hidden className="size-3.5 shrink-0" />}
+        kind="enhancements"
+        objectName={inputSpotName}
+        onFullscreenChange={props.onFullscreenChange}
+        onOpenSettings={onOpenSettings}
+        onRetry={() => detail.refresh()}
+        onToggle={onToggle}
+        state="error"
+        title={SAP_ENHANCEMENTS_TITLE}
+      />
+    );
+  }
+  const payload = parseSapEnhancementsPayload(toolCall?.result, toolCall?.arguments);
+  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  return (
+    <SapMcpAppEnhancementsCard
+      awaitingUser={props.awaitingUser}
+      expanded={expanded}
+      onFullscreenChange={props.onFullscreenChange}
+      onOpenLink={dispatchSapHrefForProps(props)}
+      onOpenSettings={onOpenSettings}
+      onRetry={() => detail.refresh()}
+      onSendMessage={props.onSendMessage}
+      onToggle={onToggle}
+      payload={{ ...payload, env: payload.env ?? resolvedEnv }}
+    />
+  );
+}
+
+function SapVersionTimelineNativeFrame(props: SapMcpAppFrameProps) {
+  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
+    useNativeFrameState(props);
+  const inputObjectName = (() => {
+    const args = unwrapToolArgs(toolCall?.arguments);
+    return (asNonEmptyString(args?.objectName) ?? asNonEmptyString(args?.name))?.toUpperCase();
+  })();
+  if (isLoading) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<History aria-hidden className="size-3.5 shrink-0" />}
+        kind="version-timeline"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="loading"
+        title={SAP_VERSION_TIMELINE_TITLE}
+      />
+    );
+  }
+  if (toolCall?.result?.isError === true) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        errorMessage={
+          extractToolErrorMessage(toolCall.result) ?? SAP_VERSION_TIMELINE_ERROR_FALLBACK
+        }
+        expanded={expanded}
+        icon={<History aria-hidden className="size-3.5 shrink-0" />}
+        kind="version-timeline"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onOpenSettings={onOpenSettings}
+        onRetry={() => detail.refresh()}
+        onToggle={onToggle}
+        state="error"
+        title={SAP_VERSION_TIMELINE_TITLE}
+      />
+    );
+  }
+  const payload = parseSapVersionTimelinePayload(toolCall?.result, toolCall?.arguments);
+  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  const dispatchHref = dispatchSapHrefForProps(props);
+  const handleOpenDiff = (from: SapObjectVersionItem, to: SapObjectVersionItem) => {
+    const directHref = to.diffHref ?? from.diffHref;
+    if (directHref && /^sap:\/\//i.test(directHref)) {
+      dispatchHref(directHref);
+      return;
+    }
+    if (props.onSendMessage) {
+      const effectiveEnv = payload.env ?? resolvedEnv;
+      const envPrefix = effectiveEnv ? `[${effectiveEnv}] ` : "";
+      const trPart =
+        from.trkorr || to.trkorr
+          ? ` (${[from.trkorr, to.trkorr].filter(Boolean).join(" → ")})`
+          : "";
+      void props.onSendMessage(
+        `${envPrefix}Открой diff ${payload.objectName} между версиями ${from.label} и ${to.label}${trPart}.`,
+      );
+      return;
+    }
+    const objType = payload.objectType ?? "CLAS";
+    dispatchHref(
+      `sap://object/${encodeURIComponent(objType)}/${encodeURIComponent(payload.objectName)}?view=history`,
+    );
+  };
+  return (
+    <SapMcpAppVersionTimelineCard
+      awaitingUser={props.awaitingUser}
+      expanded={expanded}
+      onFullscreenChange={props.onFullscreenChange}
+      onOpenDiff={handleOpenDiff}
+      onOpenSettings={onOpenSettings}
+      onRetry={() => detail.refresh()}
+      onToggle={onToggle}
+      payload={{ ...payload, env: payload.env ?? resolvedEnv }}
+    />
+  );
+}
+
+function SapLocksQueueNativeFrame(props: SapMcpAppFrameProps) {
+  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
+    useNativeFrameState(props);
+  const inputObjectName = (() => {
+    const args = unwrapToolArgs(toolCall?.arguments);
+    return (
+      asNonEmptyString(args?.objectName) ??
+      asNonEmptyString(args?.name) ??
+      asNonEmptyString(args?.trkorr)
+    )?.toUpperCase();
+  })();
+  if (isLoading) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<Lock aria-hidden className="size-3.5 shrink-0" />}
+        kind="locks-queue"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="loading"
+        title={SAP_LOCKS_QUEUE_TITLE}
+      />
+    );
+  }
+  if (toolCall?.result?.isError === true) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        errorMessage={extractToolErrorMessage(toolCall.result) ?? SAP_LOCKS_QUEUE_ERROR_FALLBACK}
+        expanded={expanded}
+        icon={<Lock aria-hidden className="size-3.5 shrink-0" />}
+        kind="locks-queue"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onOpenSettings={onOpenSettings}
+        onRetry={() => detail.refresh()}
+        onToggle={onToggle}
+        state="error"
+        title={SAP_LOCKS_QUEUE_TITLE}
+      />
+    );
+  }
+  const payload = parseSapLocksQueuePayload(toolCall?.result, toolCall?.arguments);
+  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  return (
+    <SapMcpAppLocksQueueCard
+      awaitingUser={props.awaitingUser}
+      expanded={expanded}
+      onFullscreenChange={props.onFullscreenChange}
+      onOpenLink={dispatchSapHrefForProps(props)}
+      onOpenSettings={onOpenSettings}
+      onRefresh={() => detail.refresh()}
+      onRetry={() => detail.refresh()}
+      onSendMessage={props.onSendMessage}
+      onToggle={onToggle}
+      payload={{ ...payload, env: payload.env ?? resolvedEnv }}
+    />
+  );
+}
+
 export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
   const threadRef =
     props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
@@ -613,6 +986,14 @@ export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
         <SapAbapUnitNativeFrame {...props} />
       ) : isSapSt22DumpMcpApp(props.app) ? (
         <SapSt22DumpNativeFrame {...props} />
+      ) : isSapWhereUsedMcpApp(props.app) ? (
+        <SapWhereUsedNativeFrame {...props} />
+      ) : isSapEnhancementsMcpApp(props.app) ? (
+        <SapEnhancementsNativeFrame {...props} />
+      ) : isSapVersionTimelineMcpApp(props.app) ? (
+        <SapVersionTimelineNativeFrame {...props} />
+      ) : isSapLocksQueueMcpApp(props.app) ? (
+        <SapLocksQueueNativeFrame {...props} />
       ) : (
         <SapMcpAppIframeFrame {...props} />
       )}

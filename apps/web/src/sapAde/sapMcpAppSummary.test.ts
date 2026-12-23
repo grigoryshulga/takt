@@ -350,4 +350,68 @@ describe("sapMcpAppSummary", () => {
       status: { kind: "error", label: "Ошибка" },
     });
   });
+
+  it("summarizes the 4 v1.5.0 native MCP Apps and silently normalizes QAS to TEST", () => {
+    expect(normalizeSapMcpAppEnv("QAS")).toBe("TEST");
+    expect(normalizeSapMcpAppEnv("QA1")).toBe("TEST");
+
+    const whereUsed = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/where-used", server: "sap-ade" }),
+      toolResult: {
+        content: [],
+        structuredContent: { objectName: "ZCL_ORDER_VALIDATOR", env: "DEV", hitCount: 5 },
+      },
+    });
+    expect(whereUsed.title).toBe("Где используется ZCL_ORDER_VALIDATOR");
+    expect(whereUsed.subtitle).toBe("5 использований");
+    expect(whereUsed.env).toBe("DEV");
+
+    const enhancements = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/enhancements", server: "sap-ade" }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          spotName: "ES_ORDER_PROCESSING",
+          env: "QAS",
+          badis: [{ name: "BADI_ORDER_VALIDATE" }, { name: "BADI_ORDER_POST_SAVE" }],
+        },
+      },
+    });
+    expect(enhancements.title).toBe("Точки расширения и BAdI ES_ORDER_PROCESSING");
+    expect(enhancements.subtitle).toBe("2 BAdI");
+    expect(enhancements.env).toBe("TEST");
+
+    const versions = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({
+        resourceUri: "ui://sap-ade/version-timeline",
+        server: "sap-ade",
+      }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          objectName: "ZCL_ORDER_VALIDATOR",
+          env: "DEV",
+          versions: [{ version: 4 }, { version: 3 }, { version: 2 }, { version: 1 }],
+        },
+      },
+    });
+    expect(versions.title).toBe("История версий ZCL_ORDER_VALIDATOR");
+    expect(versions.subtitle).toBe("4 версии");
+
+    const locked = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/locks-queue", server: "sap-ade" }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          objectName: "ZCL_ORDER_VALIDATOR",
+          env: "DEV",
+          locks: { locked: true },
+          transports: [{ trkorr: "DEVK904182" }],
+        },
+      },
+    });
+    expect(locked.tone).toBe("warning");
+    expect(locked.status).toEqual({ kind: "warning", label: "Заблокирован" });
+    expect(locked.subtitle).toBe("1 запрос");
+  });
 });

@@ -1899,4 +1899,227 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     expect(stageBadges[4]?.getAttribute("title")).toContain("RC 8");
     expect(stageBadges[5]?.getAttribute("title")).toContain("RC 0");
   });
+
+  it("routes the 4 v1.5.0 native MCP App URIs and falls back to iframe on unrecognized payloads", async () => {
+    setup("<html><body>fallback-widget</body></html>");
+    const sent: string[] = [];
+    mocks.turnItemDetailById["item-wu"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        input: { name: "ZCL_ORDER_VALIDATOR" },
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              objectName: "ZCL_ORDER_VALIDATOR",
+              env: "DEV",
+              hits: [
+                {
+                  objectType: "CLAS",
+                  objectName: "ZCL_ORDER_SERVICE",
+                  method: "validate_order()",
+                  snippets: [{ lineNumber: 42, snippet: "mo_val->validate_order( )." }],
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-enh"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              spotName: "ES_ORDER_PROCESSING",
+              env: "DEV",
+              badis: [
+                {
+                  name: "BADI_ORDER_VALIDATE",
+                  implementations: [
+                    { name: "ZIMPL_ORDER_CREDIT", active: true, objectType: "ENHO" },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-ver"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              objectName: "ZCL_ORDER_VALIDATOR",
+              env: "DEV",
+              versions: [
+                { version: 2, status: "active", trkorr: "DEVK904182" },
+                { version: 1, status: "historical", trkorr: "DEVK904012" },
+              ],
+            },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-lock"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              env: "DEV",
+              locks: { type: "CLAS", name: "ZCL_ORDER_VALIDATOR", locked: true, owner: "Участник" },
+              occupancy: {
+                type: "CLAS",
+                name: "ZCL_ORDER_VALIDATOR",
+                entries: [
+                  {
+                    trkorr: "DEVK904182",
+                    statusCode: "D",
+                    owner: "Участник",
+                    route: [{ env: "DEV", status: "ok", rc: 0 }],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-wu-fallback"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: { unknownWidgetPayload: true },
+          },
+        },
+      },
+    };
+
+    const envId = EnvironmentId.make("env-1");
+    const threadId = ThreadId.make("thread-1");
+    await using screen = await render(
+      <div className="flex flex-col gap-3">
+        <SapMcpAppFrame
+          app={{
+            attachmentId: "att-wu",
+            server: "sap-ade",
+            tool: "sap_where_used",
+            resourceUri: "ui://sap-ade/where-used",
+          }}
+          conversationThreadId={threadId}
+          environmentId={envId}
+          itemId={TurnItemId.make("item-wu")}
+          onSendMessage={async (text) => {
+            sent.push(text);
+          }}
+          revision="1"
+          threadId={threadId}
+        />
+        <SapMcpAppFrame
+          app={{
+            attachmentId: "att-enh",
+            server: "sap-ade",
+            tool: "sap_get_object_enhancements",
+            resourceUri: "ui://sap-ade/enhancements",
+          }}
+          conversationThreadId={threadId}
+          environmentId={envId}
+          itemId={TurnItemId.make("item-enh")}
+          onSendMessage={async (text) => {
+            sent.push(text);
+          }}
+          revision="1"
+          threadId={threadId}
+        />
+        <SapMcpAppFrame
+          app={{
+            attachmentId: "att-ver",
+            server: "sap-ade",
+            tool: "sap_get_object_versions",
+            resourceUri: "ui://sap-ade/version-timeline",
+          }}
+          conversationThreadId={threadId}
+          environmentId={envId}
+          itemId={TurnItemId.make("item-ver")}
+          onSendMessage={async (text) => {
+            sent.push(text);
+          }}
+          revision="1"
+          threadId={threadId}
+        />
+        <SapMcpAppFrame
+          app={{
+            attachmentId: "att-lock",
+            server: "sap-ade",
+            tool: "sap_object_status",
+            resourceUri: "ui://sap-ade/locks-queue",
+          }}
+          conversationThreadId={threadId}
+          environmentId={envId}
+          itemId={TurnItemId.make("item-lock")}
+          onSendMessage={async (text) => {
+            sent.push(text);
+          }}
+          revision="1"
+          threadId={threadId}
+        />
+        <SapMcpAppFrame
+          app={{
+            attachmentId: "att-wu-fb",
+            server: "sap-ade",
+            tool: "sap_where_used",
+            resourceUri: "ui://sap-ade/where-used",
+          }}
+          conversationThreadId={threadId}
+          environmentId={envId}
+          itemId={TurnItemId.make("item-wu-fallback")}
+          onSendMessage={undefined}
+          revision="1"
+          threadId={threadId}
+        />
+      </div>,
+    );
+
+    expect(
+      screen.container.querySelector(
+        '[data-sap-mcp-app-frame="v150"][data-sap-mcp-app-kind="where-used"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.container.querySelector(
+        '[data-sap-mcp-app-frame="v150"][data-sap-mcp-app-kind="enhancements"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.container.querySelector(
+        '[data-sap-mcp-app-frame="v150"][data-sap-mcp-app-kind="version-timeline"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.container.querySelector(
+        '[data-sap-mcp-app-frame="v150"][data-sap-mcp-app-kind="locks-queue"]',
+      ),
+    ).not.toBeNull();
+    expect(screen.container.querySelector("iframe")).not.toBeNull();
+
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>('[data-slot="sap-version-open-diff"]')!,
+    );
+    expect(sent[0]).toContain("v0001");
+    expect(sent[0]).toContain("v0002");
+  });
 });
