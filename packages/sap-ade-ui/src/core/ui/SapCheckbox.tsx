@@ -1,4 +1,3 @@
-import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 import type { ReactNode } from "react";
 import { useSapHost } from "../../host/SapHostContext";
 import { cn } from "./cn";
@@ -60,6 +59,8 @@ export interface SapSwitchProps {
   readonly label?: ReactNode | undefined;
   readonly description?: ReactNode | undefined;
   readonly disabled?: boolean | undefined;
+  readonly id?: string | undefined;
+  readonly "aria-label"?: string | undefined;
   readonly className?: string | undefined;
 }
 
@@ -69,27 +70,30 @@ export function SapSwitch({
   label,
   description,
   disabled = false,
+  id,
+  "aria-label": ariaLabel,
   className,
 }: SapSwitchProps) {
+  const { controls } = useSapHost();
   return (
     <label
       className={cn(
         "flex min-w-0 cursor-pointer items-start gap-2.5 text-sm",
-        disabled && "cursor-not-allowed opacity-64",
+        disabled && "cursor-not-allowed",
         className,
       )}
       data-slot="sap-switch"
+      htmlFor={id}
     >
-      <SwitchPrimitive.Root
+      <controls.Switch
+        aria-label={ariaLabel}
         checked={checked}
-        className="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-input p-0.5 outline-none transition-[background-color,box-shadow] duration-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-checked:bg-primary data-disabled:cursor-not-allowed sm:h-4.5 sm:w-8"
         disabled={disabled}
+        id={id}
         onCheckedChange={onCheckedChange}
-      >
-        <SwitchPrimitive.Thumb className="pointer-events-none block size-4 shrink-0 rounded-full bg-background shadow-xs transition-[translate,background-color] duration-150 data-checked:translate-x-4 data-checked:bg-primary-foreground dark:data-unchecked:bg-muted-foreground dark:data-checked:bg-white sm:size-3.5 sm:data-checked:translate-x-3.5" />
-      </SwitchPrimitive.Root>
+      />
       {label || description ? (
-        <span className="min-w-0">
+        <span className={cn("min-w-0", disabled && "opacity-64")}>
           {label ? <span className="block font-medium text-foreground">{label}</span> : null}
           {description ? (
             <span className="mt-0.5 block text-muted-foreground text-xs">{description}</span>

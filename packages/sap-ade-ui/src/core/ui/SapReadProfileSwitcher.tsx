@@ -112,7 +112,7 @@ export function SapReadProfileSwitcher({
           <span className="inline-flex shrink-0">
             <SapBadge className="gap-1 font-mono" size="sm" variant={badgeVariant}>
               <EyeIcon aria-hidden className="size-3 shrink-0" />
-              <span>{`RO · ${targetLabel(activeOverride)}`}</span>
+              <span className="sap-cap-trim">{`RO · ${targetLabel(activeOverride)}`}</span>
             </SapBadge>
           </span>
         </SapTooltip>

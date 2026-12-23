@@ -1,6 +1,6 @@
 import { ArrowUpRightIcon, CheckCircle2Icon, SettingsIcon } from "lucide-react";
 import type { BugReportRecord } from "../core/models";
-import { SapTooltip } from "../core/ui/SapTooltip";
+import { SapIconButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
 import {
   formatBugReportIssueLabel,
@@ -34,10 +34,7 @@ export function BugReportAutoBanner({
       data-slot="sap-bug-report-auto-banner"
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-        <CheckCircle2Icon
-          aria-hidden
-          className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-        />
+        <CheckCircle2Icon aria-hidden className="size-4 shrink-0 text-success-foreground" />
         <span className="font-medium text-xs text-foreground">
           Отчёт об ошибке отправлен автоматически
         </span>
@@ -49,7 +46,7 @@ export function BugReportAutoBanner({
       <div className="flex shrink-0 items-center gap-1.5">
         {safeIssueUrl ? (
           <a
-            className="inline-flex items-center gap-1 rounded-md border border-emerald-600/30 bg-emerald-600/10 px-2 py-1 font-mono text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-600/18 dark:border-emerald-400/30 dark:bg-emerald-400/12 dark:text-emerald-300 dark:hover:bg-emerald-400/20"
+            className="inline-flex items-center gap-1 rounded-md border border-success/32 bg-success/8 px-2 py-1 font-mono text-xs font-medium text-success-foreground transition-colors hover:bg-success/16 dark:bg-success/16 dark:hover:bg-success/24"
             href={safeIssueUrl}
             rel="noopener noreferrer"
             target="_blank"
@@ -59,16 +56,13 @@ export function BugReportAutoBanner({
           </a>
         ) : null}
         {onOpenSettings ? (
-          <SapTooltip label="Настройки">
-            <button
-              aria-label="Настройки отправки отчётов об ошибках"
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              onClick={onOpenSettings}
-              type="button"
-            >
-              <SettingsIcon aria-hidden className="size-3.5" />
-            </button>
-          </SapTooltip>
+          <SapIconButton
+            icon={SettingsIcon}
+            label="Настройки отправки отчётов об ошибках"
+            onClick={onOpenSettings}
+            size="icon-sm"
+            variant="outline"
+          />
         ) : null}
       </div>
     </div>

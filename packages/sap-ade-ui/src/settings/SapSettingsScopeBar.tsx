@@ -7,6 +7,7 @@ import {
   ServerIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { SapButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
 import {
   SAP_SCOPE_ALL_ENVIRONMENTS,
@@ -96,17 +97,16 @@ function ScopeDropdown({
 
   return (
     <div className="relative inline-flex min-w-0 max-w-64" ref={rootRef}>
-      <button
+      <SapButton
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={`${ariaLabel}: ${label}`}
-        className={cn(
-          "inline-flex h-7 max-w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-[var(--control-radius)] border border-input bg-popover px-2.5 font-medium text-foreground text-xs shadow-xs/5 outline-none transition-colors hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32 dark:hover:bg-input/64",
-        )}
+        className="max-w-full min-w-0 justify-between"
         data-slot={slotName}
         disabled={disabled}
         onClick={() => setOpen((current) => !current)}
-        type="button"
+        size="sm"
+        variant="outline"
       >
         {icon}
         <span className="min-w-0 truncate">{label}</span>
@@ -115,7 +115,7 @@ function ScopeDropdown({
           className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70"
           strokeWidth={1.75}
         />
-      </button>
+      </SapButton>
 
       {open ? (
         <div

@@ -265,6 +265,13 @@ describe("foundation primitives", () => {
     expect(emptyHtml).toContain("-rotate-10");
     expect(emptyHtml).toContain("rotate-10");
     expect(emptyHtml).toContain("size-9");
+    expect(emptyHtml).not.toContain("not-dark:bg-clip-padding");
+    expect(emptyHtml).not.toContain("before:shadow-[0_1px_--theme(--color-black/4%)]");
+
+    const neutralTargetHtml = renderToStaticMarkup(
+      <SapTargetBadge profile={{ system: "CUSTOM", client: "100" }} />,
+    );
+    expect(neutralTargetHtml).not.toContain("dark:bg-input/32");
 
     const compactEmptyHtml = renderToStaticMarkup(
       <SapEmptyState compact icon={TableIcon} title="Пусто" />,
@@ -498,6 +505,7 @@ describe("foundation primitives", () => {
               data-host="custom-input"
               data-size={props.size}
               data-slot={props["data-slot"]}
+              data-testid={props["data-testid"]}
               disabled={props.disabled}
               maxLength={props.maxLength}
               readOnly={props.readOnly}
@@ -581,10 +589,13 @@ describe("foundation primitives", () => {
     expect(html).toContain("z-10");
   });
 
-  it("throws when SapInput, SapSelect, or SapCheckbox are rendered without SapHostProvider", () => {
+  it("throws when SapInput, SapTextarea, SapSelect, SapCheckbox, or SapSwitch are rendered without SapHostProvider", () => {
     expect(() => renderRaw(<SapInput aria-label="Поле" onChange={() => {}} value="" />)).toThrow(
       /useSapHost must be used within a SapHostProvider/,
     );
+    expect(() =>
+      renderRaw(<SapTextarea aria-label="Текст" onChange={() => {}} value="" />),
+    ).toThrow(/useSapHost must be used within a SapHostProvider/);
     expect(() =>
       renderRaw(
         <SapSelect
@@ -598,6 +609,82 @@ describe("foundation primitives", () => {
     expect(() => renderRaw(<SapCheckbox checked onCheckedChange={() => {}} />)).toThrow(
       /useSapHost must be used within a SapHostProvider/,
     );
+    expect(() => renderRaw(<SapSwitch checked onCheckedChange={() => {}} />)).toThrow(
+      /useSapHost must be used within a SapHostProvider/,
+    );
+  });
+
+  it("delegates SapTextarea and SapSwitch through SapHostProvider controls without duplicated recipes", () => {
+    const html = renderRaw(
+      <TestSapHostProvider
+        controls={{
+          Textarea: (props) => (
+            <textarea
+              aria-invalid={props.invalid || undefined}
+              aria-label={props["aria-label"]}
+              autoFocus={props.autoFocus}
+              data-class={props.className}
+              data-host="custom-textarea"
+              data-slot={props["data-slot"]}
+              data-testid={props["data-testid"]}
+              disabled={props.disabled}
+              readOnly={props.readOnly}
+              rows={props.rows}
+              spellCheck={props.spellCheck}
+              value={props.value}
+            />
+          ),
+          Switch: (props) => (
+            <button
+              aria-checked={props.checked}
+              aria-label={props["aria-label"]}
+              data-host="custom-switch"
+              disabled={props.disabled}
+              id={props.id}
+              role="switch"
+              type="button"
+            />
+          ),
+        }}
+      >
+        <SapTextarea
+          aria-label="Правила"
+          autoFocus
+          className="min-h-56 resize-y"
+          data-slot="sap-architecture-rules-editor"
+          data-testid="rules-editor"
+          invalid
+          mono
+          onChange={() => {}}
+          rows={8}
+          spellCheck={false}
+          value="{}"
+        />
+        <SapSwitch
+          aria-label="Включить правила"
+          checked
+          disabled
+          id="rules-toggle"
+          label="Правила"
+          onCheckedChange={() => {}}
+        />
+      </TestSapHostProvider>,
+    );
+
+    expect(html).toContain('data-host="custom-textarea"');
+    expect(html).toContain('data-slot="sap-architecture-rules-editor"');
+    expect(html).toContain('data-testid="rules-editor"');
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('data-class="font-mono text-xs min-h-56 resize-y"');
+    expect(html).toContain('rows="8"');
+    expect(html).toContain('data-host="custom-switch"');
+    expect(html).toContain('aria-label="Включить правила"');
+    expect(html).toContain('id="rules-toggle"');
+    expect(html).toContain('aria-checked="true"');
+    expect(html).not.toContain("cursor-not-allowed opacity-64");
+    expect(html).toContain('<span class="min-w-0 opacity-64">');
+    expect(html).not.toContain("dark:data-checked:bg-white");
+    expect(html).not.toContain("not-dark:bg-clip-padding");
   });
 
   it("does not emit duplicate empty option values in TestSapHostProvider select and preserves placeholder for unknown values", () => {

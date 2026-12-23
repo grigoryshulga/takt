@@ -69,8 +69,7 @@ html[data-theme-id="takt-classic"] {
 }
 
 /* Trim cap/alphabetic em-box on label spans so uppercase/numeric pills center optically. */
-.sap-cap-trim,
-[data-slot="sap-badge"] > span {
+.sap-cap-trim {
   text-box: trim-both cap alphabetic;
 }
 
@@ -174,14 +173,7 @@ html[data-theme-id="takt-classic"] {
   animation: sap-card-progress-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-/* Unified Takt v1.3.0 loading primitives: calm shimmer (4-6% contrast), 750ms linear spinner,
-   and low-specificity default subheader height so T3Code inline mode (h-7) always wins. */
-@layer base {
-  :where([data-sap-panel-surface] [data-surface-subheader]) {
-    height: calc(var(--spacing, 0.25rem) * 10);
-    min-height: calc(var(--spacing, 0.25rem) * 10);
-  }
-}
+/* Unified Takt loading primitives: calm shimmer (4-6% contrast) and 750ms linear spinner. */
 
 @keyframes sap-shimmer {
   0% {

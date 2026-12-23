@@ -44,7 +44,7 @@ function severityPillClass(severity: BugReportSeverity): string {
     case "critical":
       return "border-destructive/35 bg-destructive/10 text-destructive";
     case "high":
-      return "border-amber-500/35 bg-amber-500/12 text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/15 dark:text-amber-300";
+      return "border-warning/35 bg-warning-surface text-warning-foreground";
     case "medium":
     case "low":
       return "border-border/70 bg-muted/70 text-muted-foreground";
@@ -54,22 +54,22 @@ function severityPillClass(severity: BugReportSeverity): string {
 function environmentPillClass(env: SapEnvironment): string {
   switch (env) {
     case "DEV":
-      return "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300";
+      return "border-[var(--sap-env-dev)]/30 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]";
     case "TEST":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300";
+      return "border-[var(--sap-env-test)]/30 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]";
     case "PRD":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
+      return "border-[var(--sap-env-prd)]/30 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]";
   }
 }
 
 function environmentDotClass(env: SapEnvironment): string {
   switch (env) {
     case "DEV":
-      return "bg-sky-500 dark:bg-sky-400";
+      return "bg-[var(--sap-env-dev)]";
     case "TEST":
-      return "bg-amber-500 dark:bg-amber-400";
+      return "bg-[var(--sap-env-test)]";
     case "PRD":
-      return "bg-destructive";
+      return "bg-[var(--sap-env-prd)]";
   }
 }
 
@@ -109,12 +109,9 @@ export function BugReportCard({
       >
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <CheckCircle2Icon
-              aria-hidden
-              className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-            />
+            <CheckCircle2Icon aria-hidden className="size-4 shrink-0 text-success-foreground" />
             <span className="font-medium text-sm text-foreground">Отчёт об ошибке отправлен</span>
-            <span className="inline-flex items-center rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300">
+            <span className="inline-flex items-center rounded border border-info/32 bg-info/8 px-1.5 py-0.5 font-mono text-[11px] font-medium text-info-foreground dark:bg-info/16">
               agent-report
             </span>
           </div>
@@ -125,7 +122,7 @@ export function BugReportCard({
 
         {safeIssueUrl ? (
           <a
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-600/30 bg-emerald-600/10 px-2.5 py-1 font-mono text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-600/18 dark:border-emerald-400/30 dark:bg-emerald-400/12 dark:text-emerald-300 dark:hover:bg-emerald-400/20"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-success/32 bg-success/8 px-2.5 py-1 font-mono text-xs font-medium text-success-foreground transition-colors hover:bg-success/16 dark:bg-success/16 dark:hover:bg-success/24"
             href={safeIssueUrl}
             rel="noopener noreferrer"
             target="_blank"
@@ -245,7 +242,7 @@ export function BugReportCard({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <BugIcon aria-hidden className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <BugIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
           <span className="font-semibold text-sm text-foreground">Отправить отчёт об ошибке?</span>
         </div>
 
@@ -261,7 +258,7 @@ export function BugReportCard({
           >
             {localizeBugReportSeverity(record.draft.severity)}
           </span>
-          <span className="inline-flex items-center rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300">
+          <span className="inline-flex items-center rounded border border-info/32 bg-info/8 px-1.5 py-0.5 font-mono text-[11px] font-medium text-info-foreground dark:bg-info/16">
             agent-report
           </span>
         </div>
@@ -294,7 +291,7 @@ export function BugReportCard({
               )}
               <span>Санитизированные метаданные</span>
             </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success-foreground">
               <ShieldCheckIcon aria-hidden className="size-3.5" />
               <span>Секреты очищены</span>
             </span>

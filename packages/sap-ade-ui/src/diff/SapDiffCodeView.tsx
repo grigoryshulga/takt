@@ -10,6 +10,7 @@ import type { SapApiClient } from "../core/sapApiClient";
 import { useSapStore } from "../core/sapStore";
 import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapTextarea } from "../core/ui/SapInput";
 import { cn } from "../core/ui/cn";
 import { AbapOutlineHeader } from "../navigation/AbapBreadcrumbsBar";
 import { isOutlineObjectType } from "../navigation/useAbapOutline";
@@ -48,22 +49,22 @@ const diffUnsafeCss = `
   outline-offset: -2px;
 }
 ::highlight(sap-diff-find) {
-  background-color: var(--app-theme-search-match-background, color-mix(in srgb, #facc15 45%, transparent));
+  background-color: var(--app-theme-search-match-background, color-mix(in srgb, var(--warning) 40%, transparent));
   color: var(--app-theme-search-match-foreground, inherit);
 }
 ::highlight(sap-diff-find-current) {
-  background-color: var(--app-theme-search-match-active-background, #f59e0b);
-  color: var(--app-theme-search-match-active-foreground, #111827);
+  background-color: var(--app-theme-search-match-active-background, var(--warning));
+  color: var(--app-theme-search-match-active-foreground, var(--background));
 }
 [data-sap-find-match] {
-  box-shadow: inset 2px 0 0 var(--app-theme-search-match-active-background, #eab308);
+  box-shadow: inset 2px 0 0 var(--app-theme-search-match-active-background, var(--warning));
 }
 [data-sap-find-current] {
-  box-shadow: inset 3px 0 0 var(--app-theme-search-match-active-background, #f59e0b);
-  background-color: color-mix(in srgb, var(--app-theme-search-match-active-background, #f59e0b) 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--app-theme-search-match-active-background, var(--warning));
+  background-color: color-mix(in srgb, var(--app-theme-search-match-active-background, var(--warning)) 18%, transparent);
 }
 [data-sap-active-hunk] {
-  box-shadow: inset 3px 0 0 var(--ring, #69b1ff);
+  box-shadow: inset 3px 0 0 var(--ring);
 }
 ${PIERRE_CODE_NAV_UNSAFE_CSS}
 `;
@@ -250,9 +251,9 @@ function InlineDiffCommentCard(props: {
 
       {editing ? (
         <div className="flex flex-col gap-1.5">
-          <textarea
+          <SapTextarea
             aria-label="Редактировать текст комментария"
-            className="min-h-14 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-h-14 resize-y text-xs"
             onChange={(event) => setDraftText(event.currentTarget.value)}
             onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -264,6 +265,7 @@ function InlineDiffCommentCard(props: {
                 setEditing(false);
               }
             }}
+            rows={2}
             value={draftText}
           />
           <div className="flex items-center justify-end gap-1.5">
@@ -314,10 +316,10 @@ function InlineDiffCommentComposer(props: {
       className="my-1 flex flex-col gap-1.5 rounded-md border border-primary/35 bg-background px-2.5 py-2 font-sans text-xs text-foreground shadow-sm"
       data-slot="sap-diff-comment-form"
     >
-      <textarea
+      <SapTextarea
         aria-label="Текст замечания по строке"
         autoFocus
-        className="min-h-14 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="min-h-14 resize-y text-xs"
         onChange={(event) => setText(event.currentTarget.value)}
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -330,6 +332,7 @@ function InlineDiffCommentComposer(props: {
           }
         }}
         placeholder={linePlaceholder}
+        rows={2}
         value={text}
       />
       <div className="flex items-center justify-end gap-1.5">

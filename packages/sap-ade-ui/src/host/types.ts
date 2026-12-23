@@ -106,6 +106,8 @@ export interface SapHostTextareaProps {
   readonly invalid?: boolean | undefined;
   readonly disabled?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
+  readonly autoFocus?: boolean | undefined;
+  readonly spellCheck?: boolean | undefined;
   readonly id?: string | undefined;
   readonly name?: string | undefined;
   readonly className?: string | undefined;

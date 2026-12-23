@@ -1,16 +1,24 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  BugReportAutoBanner,
+  BugReportCard,
+  SAP_SCOPE_ALL_ENVIRONMENTS,
+  SAP_SCOPE_ALL_PROJECTS,
   SapBadge,
   SapButton,
   SapCheckbox,
+  SapEmptyState,
   SapField,
   SapIconButton,
   SapInput,
   SapSearchInput,
   SapSelect,
+  SapSettingsScopeBar,
+  SapSwitch,
   SapTabs,
   SapTargetBadge,
+  SapTextarea,
   TestSapHostProvider,
   createTestSapHost,
   resetSapPrCoordinatorCachesForTests,
@@ -1475,6 +1483,230 @@ describe("SapInput, SapSelect, SapCheckbox via T3SapHostProvider", () => {
     } finally {
       document.documentElement.classList.remove("dark");
       delete document.documentElement.dataset.themeId;
+    }
+  });
+
+  it("renders cleaned theme-only controls and bug report surfaces across 4 themes at narrow and desktop widths (#235)", async () => {
+    const root = document.documentElement;
+    const prevThemeId = root.dataset.themeId;
+    const prevDark = root.classList.contains("dark");
+    const prevColorScheme = root.style.colorScheme;
+    const prevInlineVars = root.style.cssText;
+
+    const themes = [
+      { id: "takt-classic" as const, mode: "light" as const },
+      { id: "takt-classic" as const, mode: "dark" as const },
+      { id: "system" as const, mode: "light" as const },
+      { id: "system" as const, mode: "dark" as const },
+    ];
+
+    const record = {
+      reportId: "rep-235",
+      status: "pending_consent" as const,
+      mode: "consent" as const,
+      fingerprint: "fp-235",
+      draft: {
+        title: "Таймаут активации при проверке ATC",
+        summary: "Preflight вернул 504.",
+        stepsToReproduce: "1. Запустить публикацию в DEV.",
+        expected: "Проверка завершается.",
+        actual: "HTTP 504.",
+        severity: "high" as const,
+        component: "sidecar" as const,
+      },
+      metadata: {
+        taktVersion: "1.5.0",
+        sidecarVersion: "1.5.0",
+        os: "Linux x86_64",
+        environment: "DEV" as const,
+      },
+      redactionsApplied: [],
+      createdAt: "2026-12-23T10:00:00.000Z",
+      updatedAt: "2026-12-23T10:00:00.000Z",
+    };
+
+    const parseRgba = (color: string): [number, number, number, number] => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return [0, 0, 0, 1];
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const data = ctx.getImageData(0, 0, 1, 1).data;
+      return [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0, (data[3] ?? 255) / 255];
+    };
+    const compositeOver = (
+      fg: [number, number, number, number],
+      bg: [number, number, number, number],
+    ): [number, number, number, number] => {
+      const a = fg[3];
+      return [
+        Math.round(fg[0] * a + bg[0] * (1 - a)),
+        Math.round(fg[1] * a + bg[1] * (1 - a)),
+        Math.round(fg[2] * a + bg[2] * (1 - a)),
+        1,
+      ];
+    };
+    const relLuminance = ([r, g, b]: [number, number, number, number]) => {
+      const ch = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+    };
+    const contrastRatio = (el: HTMLElement): number => {
+      const chain: HTMLElement[] = [];
+      let node: HTMLElement | null = el;
+      while (node) {
+        chain.push(node);
+        node = node.parentElement;
+      }
+      let bg: [number, number, number, number] = [255, 255, 255, 1];
+      for (let i = chain.length - 1; i >= 0; i -= 1) {
+        bg = compositeOver(parseRgba(getComputedStyle(chain[i]!).backgroundColor), bg);
+      }
+      const fg = compositeOver(parseRgba(getComputedStyle(el).color), bg);
+      const l1 = relLuminance(fg);
+      const l2 = relLuminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    try {
+      for (const theme of themes) {
+        applyThemePalette(theme.id, theme.mode);
+        root.classList.toggle("dark", theme.mode === "dark");
+        root.style.colorScheme = theme.mode;
+
+        for (const width of [360, 420, 1280, 1440] as const) {
+          await page.viewport(width, 900);
+          await using screen = await render(
+            <T3SapHostProvider>
+              <div
+                className="flex flex-col gap-3 bg-background p-3 text-foreground"
+                data-testid={`css-cleanup-${theme.id}-${theme.mode}-${width}`}
+                style={{ width }}
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <SapTargetBadge profile={{ system: "DEV", client: "100" }} />
+                  <SapTargetBadge profile={{ system: "TEST", client: "200" }} />
+                  <SapTargetBadge emphasizePrd profile={{ system: "PRD", client: "300" }} />
+                  <SapTargetBadge profile={{ system: "CUSTOM", client: "100" }} />
+                </div>
+                <SapTextarea
+                  aria-label="JSON правил"
+                  className="min-h-24 resize-y"
+                  mono
+                  onChange={() => {}}
+                  rows={3}
+                  spellCheck={false}
+                  value='{"rules":[]}'
+                />
+                <SapSwitch
+                  aria-label="Включить правила"
+                  checked
+                  label="Архитектурные правила"
+                  onCheckedChange={() => {}}
+                />
+                <SapSettingsScopeBar
+                  environments={[
+                    { environmentId: "local", label: "local", isLocal: true, online: true },
+                  ]}
+                  onSelectEnvironment={() => {}}
+                  onSelectProject={() => {}}
+                  projects={[{ id: "erp", label: "sap-erp" }]}
+                  selectedEnvironmentId={SAP_SCOPE_ALL_ENVIRONMENTS}
+                  selectedProjectId={SAP_SCOPE_ALL_PROJECTS}
+                />
+                <BugReportAutoBanner
+                  gitlabProject="team/takt"
+                  onOpenSettings={() => {}}
+                  record={{
+                    ...record,
+                    status: "submitted",
+                    mode: "auto",
+                    issueIid: 235,
+                    issueUrl: "https://gitlab.example.com/team/takt/-/issues/235",
+                  }}
+                />
+                <BugReportCard
+                  gitlabProject="team/takt"
+                  onConfirm={() => {}}
+                  onReject={() => {}}
+                  record={record}
+                />
+                <SapEmptyState
+                  description="Добавьте пакет или объект для анализа."
+                  icon={RefreshCwIcon}
+                  title="Нет данных"
+                />
+              </div>
+            </T3SapHostProvider>,
+          );
+
+          const label = `${theme.id}-${theme.mode}-${width}`;
+          const hostEl = screen.container.querySelector<HTMLElement>(
+            `[data-testid="css-cleanup-${theme.id}-${theme.mode}-${width}"]`,
+          )!;
+          expect(hostEl.scrollWidth, `${label} overflow`).toBeLessThanOrEqual(
+            hostEl.clientWidth + 1,
+          );
+          for (const el of hostEl.querySelectorAll<HTMLElement>("*")) {
+            expect(
+              Number.parseFloat(getComputedStyle(el).borderLeftWidth),
+              `${label} thick left border`,
+            ).toBeLessThanOrEqual(1);
+          }
+
+          const textareaControl = hostEl.querySelector<HTMLElement>(
+            '[data-slot="textarea-control"]',
+          )!;
+          const textarea = textareaControl.querySelector<HTMLTextAreaElement>(
+            '[data-slot="sap-textarea"]',
+          )!;
+          expect(textarea).not.toBeNull();
+          expect(getComputedStyle(textarea).resize, `${label} textarea resize`).toBe("vertical");
+          expect(getComputedStyle(textarea).fontFamily, `${label} textarea mono`).toBe(
+            getComputedStyle(textareaControl).fontFamily,
+          );
+          expect(getComputedStyle(textarea).fontSize, `${label} textarea text-xs`).toBe("12px");
+          expect(hostEl.querySelector('[data-slot="switch"]')?.getAttribute("aria-label")).toBe(
+            "Включить правила",
+          );
+          expect(
+            hostEl
+              .querySelector('[data-slot="sap-settings-scope-bar"] button')
+              ?.getAttribute("data-slot"),
+          ).toBe("sap-scope-project");
+
+          const autoLink = hostEl.querySelector<HTMLElement>(
+            '[data-slot="sap-bug-report-auto-banner"] a',
+          )!;
+          expect(
+            contrastRatio(autoLink),
+            `${label} auto banner link contrast`,
+          ).toBeGreaterThanOrEqual(3);
+
+          for (const env of ["dev", "test", "prd"] as const) {
+            const badge = hostEl.querySelector<HTMLElement>(
+              `[data-sap-env="${env}"] [data-slot="sap-badge"]`,
+            )!;
+            expect(contrastRatio(badge), `${label} ${env} badge contrast`).toBeGreaterThanOrEqual(
+              3,
+            );
+          }
+        }
+      }
+    } finally {
+      root.style.cssText = prevInlineVars;
+      root.style.colorScheme = prevColorScheme;
+      root.classList.toggle("dark", prevDark);
+      if (prevThemeId !== undefined) {
+        root.dataset.themeId = prevThemeId;
+      } else {
+        delete root.dataset.themeId;
+      }
     }
   });
 });

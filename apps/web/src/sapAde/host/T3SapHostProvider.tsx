@@ -156,10 +156,29 @@ function T3Input({ className, invalid, size, type, ...rest }: SapHostInputProps)
   );
 }
 
-function T3Textarea({ invalid, size, ...rest }: SapHostTextareaProps) {
+const TEXTAREA_RESIZE_Y_RE = /(?:^|\s)resize-y(?:\s|$)/;
+const TEXTAREA_TEXT_XS_RE = /(?:^|\s)text-xs(?:\s|$)/;
+const TEXTAREA_TEXT_2XS_RE = /(?:^|\s)text-2xs(?:\s|$)/;
+const TEXTAREA_LEADING_5_RE = /(?:^|\s)leading-5(?:\s|$)/;
+const TEXTAREA_H_RE = /(?:^|\s)h-(?!auto\b|fit\b|min\b|max\b)\S+/;
+const TEXTAREA_MIN_H_RE = /(?:^|\s)min-h-\S+/;
+
+function T3Textarea({ className, invalid, size, ...rest }: SapHostTextareaProps) {
+  const mergedClassName = cn(
+    className,
+    className !== undefined && TEXTAREA_RESIZE_Y_RE.test(className) && "[&>textarea]:resize-y",
+    className !== undefined && TEXTAREA_TEXT_XS_RE.test(className) && "[&>textarea]:text-xs",
+    className !== undefined && TEXTAREA_TEXT_2XS_RE.test(className) && "[&>textarea]:text-2xs",
+    className !== undefined && TEXTAREA_LEADING_5_RE.test(className) && "[&>textarea]:leading-5",
+    className !== undefined && TEXTAREA_H_RE.test(className) && "[&>textarea]:h-full",
+    className !== undefined &&
+      TEXTAREA_MIN_H_RE.test(className) &&
+      "[&>textarea]:min-h-0 [&>textarea]:flex-1",
+  );
   return (
     <Textarea
       aria-invalid={invalid || undefined}
+      {...(mergedClassName ? { className: mergedClassName } : {})}
       {...(size === undefined ? {} : { size })}
       {...rest}
     />

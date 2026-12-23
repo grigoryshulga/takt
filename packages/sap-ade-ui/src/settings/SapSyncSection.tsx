@@ -11,6 +11,7 @@ import type {
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
+import { SapTextarea } from "../core/ui/SapInput";
 import { SapTabs } from "../core/ui/SapTabs";
 import { cn } from "../core/ui/cn";
 import { SapFoldedSettingsSection, SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
@@ -320,10 +321,11 @@ export function SapSyncSection({
         </div>
       </div>
 
-      <textarea
+      <SapTextarea
         aria-label="JSON снимка синхронизации SAP"
-        className="h-28 w-full resize-y rounded-lg border border-border/60 bg-background px-2.5 py-2 font-mono text-2xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-28 resize-y font-mono text-2xs"
         disabled={isDisabled}
+        mono
         onChange={(event) => {
           setSnapshotDraft(event.currentTarget.value);
           setSyncError("");
