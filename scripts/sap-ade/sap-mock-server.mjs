@@ -1710,13 +1710,53 @@ export async function startRuSapMockServer(options = {}) {
       }
       const unitByObjectMatch = /^\/api\/ide\/unit\/([^/]+)\/([^/]+)$/.exec(url.pathname);
       if (method === "POST" && unitByObjectMatch) {
+        const parsed = parseJsonBody(bodyText);
+        if (!parsed.ok) return send(400, { detail: "Invalid JSON body" });
         const type = decodeURIComponent(unitByObjectMatch[1] ?? "").toUpperCase();
         const name = decodeURIComponent(unitByObjectMatch[2] ?? "").toUpperCase();
+        const runMode =
+          String(parsed.value?.runMode || "A")
+            .trim()
+            .toUpperCase() || "A";
+        const unit = baseSap.abapUnit ?? {};
+        const tests = Array.isArray(unit.tests) ? unit.tests : [];
+        const rawFailed = Number(unit.failed ?? 0);
+        const failureCount = Number.isFinite(rawFailed) ? Math.max(0, Math.trunc(rawFailed)) : 0;
+        const rawPassed = Number(unit.passed ?? 0);
+        const passedCount = Number.isFinite(rawPassed) ? Math.max(0, Math.trunc(rawPassed)) : 0;
+        const executedMethods = tests.length > 0 ? tests.length : passedCount + failureCount;
+        const testClass =
+          String(unit.testClass || "LTC_UNIT")
+            .trim()
+            .toUpperCase() || "LTC_UNIT";
+        const details = [
+          `${executedMethods} methods, ${failureCount} failures`,
+          ...tests
+            .filter((test) => test && typeof test.name === "string" && test.name.trim().length > 0)
+            .map((test) => {
+              const methodName = test.name.trim().toUpperCase();
+              const statusText = String(test.status ?? "")
+                .trim()
+                .toLowerCase();
+              const isFail =
+                statusText === "failed" || statusText === "fail" || statusText === "error";
+              const detailMsg = typeof test.message === "string" ? test.message.trim() : "";
+              return `${testClass}=>${methodName}: ${isFail ? "FAIL" : "OK"}${detailMsg ? ` ${detailMsg}` : ""}`;
+            }),
+        ];
         return send(200, {
-          ...baseSap.abapUnit,
           type,
           name,
-          status: baseSap.abapUnit.failed > 0 ? "FAILED" : "PASSED",
+          passed: failureCount === 0,
+          testsFound: true,
+          failureCount,
+          details,
+          warning: null,
+          message:
+            typeof unit.message === "string" && unit.message.length > 0 ? unit.message : null,
+          status: 0,
+          runMode,
+          executedMethods,
         });
       }
 
