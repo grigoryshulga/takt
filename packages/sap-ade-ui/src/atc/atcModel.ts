@@ -488,13 +488,22 @@ export function buildAtcCheckRpcPayload(input: BuildAtcCheckRpcPayloadInput): Sa
 export async function requestAtcCheck(
   client: Pick<SapApiClient, "request">,
   input: BuildAtcCheckRpcPayloadInput,
-  options?: { readonly signal?: AbortSignal | undefined; readonly timeoutMs?: number | undefined },
+  options?: {
+    readonly signal?: AbortSignal | undefined;
+    readonly timeoutMs?: number | undefined;
+    readonly threadId?: string | undefined;
+  },
 ): Promise<SapAtcCheckResult> {
   const payload = buildAtcCheckRpcPayload(input);
   const raw = await client.request("sap.atc.check", payload, {
     ...(options?.signal ? { signal: options.signal } : {}),
     timeoutMs: options?.timeoutMs ?? 120_000,
-    caller: { surface: "panel", contributionId: "sap", workspaceId: payload.workspaceId ?? "" },
+    caller: {
+      surface: "panel",
+      contributionId: "sap",
+      workspaceId: payload.workspaceId ?? "",
+      ...(options?.threadId ? { threadId: options.threadId } : {}),
+    },
   });
   const fallbackScope: SapAtcScope =
     input.scopeKind === "transport"

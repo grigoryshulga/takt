@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isSapTestClassPath,
+  normalizeSapUnifiedDiffHunks,
   parseSapDiffObjectLabel,
   stripGitDiffPrefix,
 } from "./sapDiffObjectLabel";
@@ -124,5 +125,72 @@ describe("parseSapDiffObjectLabel", () => {
       previousCleanPath: "docs/old.md",
       tooltip: "docs/old.md → docs/new.md",
     });
+  });
+});
+
+describe("normalizeSapUnifiedDiffHunks", () => {
+  it("corrects the trailing-newline off-by-one hunk header from the Go sidecar without altering valid hunks", () => {
+    const offByOne = [
+      "diff --git a/src/zrep_order_list.prog.abap b/src/zrep_order_list.prog.abap",
+      "--- a/src/zrep_order_list.prog.abap",
+      "+++ b/src/zrep_order_list.prog.abap",
+      "@@ -6,5 +6,5 @@",
+      " START-OF-SELECTION.",
+      "   CREATE OBJECT go_service.",
+      "   gv_order_id = go_service->create_order( iv_customer = 'CUST-100' iv_amount = '1250.00' ).",
+      "-  WRITE: / 'Created order:', gv_order_id.",
+      "+  WRITE: / 'Created stacked order:', gv_order_id.",
+      "",
+    ].join("\n");
+    expect(normalizeSapUnifiedDiffHunks(offByOne)).toContain("@@ -6,4 +6,4 @@");
+
+    const valid = [
+      "diff --git a/src/zcl_demo.clas.abap b/src/zcl_demo.clas.abap",
+      "--- a/src/zcl_demo.clas.abap",
+      "+++ b/src/zcl_demo.clas.abap",
+      "@@ -1,3 +1,3 @@",
+      " a",
+      "-b",
+      "+c",
+      " d",
+    ].join("\n");
+    expect(normalizeSapUnifiedDiffHunks(valid)).toBe(valid);
+
+    const truncated = [
+      "diff --git a/src/zcl_demo.clas.abap b/src/zcl_demo.clas.abap",
+      "--- a/src/zcl_demo.clas.abap",
+      "+++ b/src/zcl_demo.clas.abap",
+      "@@ -1,6 +1,6 @@",
+      "-b",
+      "+c",
+    ].join("\n");
+    expect(normalizeSapUnifiedDiffHunks(truncated)).toBe(truncated);
+
+    const sqlCommentChange = [
+      "diff --git a/src/zcl_amdp.clas.abap b/src/zcl_amdp.clas.abap",
+      "--- a/src/zcl_amdp.clas.abap",
+      "+++ b/src/zcl_amdp.clas.abap",
+      "@@ -1,2 +1,2 @@",
+      " SELECT 1;",
+      "--- old comment",
+      "+-- new comment",
+      "--- a/src/zcl_other.clas.abap",
+      "+++ b/src/zcl_other.clas.abap",
+      "@@ -1,1 +1,1 @@",
+      "-a",
+      "+b",
+    ].join("\n");
+    expect(normalizeSapUnifiedDiffHunks(sqlCommentChange)).toBe(sqlCommentChange);
+
+    const addedPlusPlus = [
+      "diff --git a/src/zcl_amdp.clas.abap b/src/zcl_amdp.clas.abap",
+      "--- a/src/zcl_amdp.clas.abap",
+      "+++ b/src/zcl_amdp.clas.abap",
+      "@@ -1,2 +1,2 @@",
+      " SELECT 1;",
+      "-old",
+      "+++ new",
+    ].join("\n");
+    expect(normalizeSapUnifiedDiffHunks(addedPlusPlus)).toBe(addedPlusPlus);
   });
 });

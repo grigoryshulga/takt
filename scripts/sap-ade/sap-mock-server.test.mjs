@@ -362,6 +362,54 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       NodeAssert.equal(unitRes.passed, 1);
       NodeAssert.equal(unitRes.failed, 1);
 
+      const unitByObjectDefault = await (
+        await fetch(`${server.baseUrl}/api/ide/unit/CLASS/ZCL_DEMO_ORDER`, {
+          method: "POST",
+          headers: jsonHeaders,
+        })
+      ).json();
+      NodeAssert.deepEqual(unitByObjectDefault, {
+        type: "CLASS",
+        name: "ZCL_DEMO_ORDER",
+        passed: false,
+        testsFound: true,
+        failureCount: 1,
+        details: [
+          "2 methods, 1 failures",
+          "LTC_ORDER=>TOTAL_OF_EMPTY_ORDER: OK",
+          "LTC_ORDER=>TOTAL_WITH_TWO_ITEMS: FAIL Заготовка: нужен тестовый заказ",
+        ],
+        warning: null,
+        message: "Заготовка: нужен тестовый заказ",
+        status: 0,
+        runMode: "A",
+        executedMethods: 2,
+      });
+
+      const unitByObjectMode = await (
+        await fetch(`${server.baseUrl}/api/ide/unit/class/zcl_demo_order`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ runMode: " s " }),
+        })
+      ).json();
+      NodeAssert.equal(unitByObjectMode.type, "CLASS");
+      NodeAssert.equal(unitByObjectMode.name, "ZCL_DEMO_ORDER");
+      NodeAssert.equal(unitByObjectMode.runMode, "S");
+      NodeAssert.equal(typeof unitByObjectMode.passed, "boolean");
+      NodeAssert.equal(unitByObjectMode.testsFound, true);
+      NodeAssert.equal(Number.isInteger(unitByObjectMode.status), true);
+      NodeAssert.equal(unitByObjectMode.status, 0);
+      NodeAssert.equal(Number.isInteger(unitByObjectMode.failureCount), true);
+      NodeAssert.equal(Array.isArray(unitByObjectMode.details), true);
+
+      const unitBadJson = await fetch(`${server.baseUrl}/api/ide/unit/CLASS/ZCL_DEMO_ORDER`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: "{bad",
+      });
+      NodeAssert.equal(unitBadJson.status, 400);
+
       const transportStatus = await (
         await fetch(`${server.baseUrl}/api/ide/objects/transport-status`, {
           method: "POST",
@@ -405,6 +453,50 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       NodeAssert.deepEqual(server.unhandledRequests, []);
     });
   });
+
+  NodeTest.it(
+    "returns passed: true DTO on POST /api/ide/unit/:type/:name when zero failures",
+    async () => {
+      await withServer(
+        {
+          dataset: () => ({
+            ...loadRuSapFixtures().sap,
+            abapUnit: {
+              testClass: "LTC_CLEAN",
+              passed: 1,
+              failed: 0,
+              tests: [{ name: "test_ok", status: "passed" }],
+            },
+          }),
+        },
+        async (server) => {
+          const res = await (
+            await fetch(`${server.baseUrl}/api/ide/unit/CLASS/ZCL_CLEAN`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-sap-system": server.systemId,
+              },
+              body: JSON.stringify({ runMode: "   " }),
+            })
+          ).json();
+          NodeAssert.deepEqual(res, {
+            type: "CLASS",
+            name: "ZCL_CLEAN",
+            passed: true,
+            testsFound: true,
+            failureCount: 0,
+            details: ["1 methods, 0 failures", "LTC_CLEAN=>TEST_OK: OK"],
+            warning: null,
+            message: null,
+            status: 0,
+            runMode: "A",
+            executedMethods: 1,
+          });
+        },
+      );
+    },
+  );
 
   NodeTest.it(
     "accepts POST /api/ide/client/pushes, records metadata, and clears on reset",

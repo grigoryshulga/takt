@@ -53,7 +53,11 @@ import {
   type NormalizedAbapUnitMethod,
 } from "../inspector/abapUnitModel";
 import { deriveRecoveryPresentation } from "./deriveRecoveryPresentation";
-import { isSapTestClassPath, parseSapDiffObjectLabel } from "./sapDiffObjectLabel";
+import {
+  isSapTestClassPath,
+  normalizeSapUnifiedDiffHunks,
+  parseSapDiffObjectLabel,
+} from "./sapDiffObjectLabel";
 import { SapPrActivityComments } from "./SapPrActivityComments";
 import { SapPrCodeTab, type SapPrCodeJumpTarget } from "./SapPrCodeTab";
 import { SapPrCommitsTab } from "./SapPrCommitsTab";
@@ -134,7 +138,9 @@ function primaryTargetFromPatch(
   const trimmed = patch.trim();
   if (trimmed) {
     try {
-      const files = parsePatchFiles(trimmed).flatMap((group) => group.files);
+      const files = parsePatchFiles(normalizeSapUnifiedDiffHunks(trimmed)).flatMap(
+        (group) => group.files,
+      );
       for (const file of files) {
         const parsed = parseSapDiffObjectLabel(file.name || file.prevName || "");
         if (parsed.kind === "sap-object" && !parsed.part) {
@@ -159,7 +165,10 @@ function countFilesInPatch(patch: string): number {
   const trimmed = patch.trim();
   if (!trimmed) return 0;
   try {
-    return parsePatchFiles(trimmed).reduce((sum, group) => sum + group.files.length, 0);
+    return parsePatchFiles(normalizeSapUnifiedDiffHunks(trimmed)).reduce(
+      (sum, group) => sum + group.files.length,
+      0,
+    );
   } catch {
     return 0;
   }
@@ -664,7 +673,7 @@ function SapPrWorkspaceBody({
           objectName: targetObject.objectName,
           profileId: pr?.profileId,
         },
-        { signal: controller.signal },
+        { signal: controller.signal, threadId },
       );
       if (controller.signal.aborted || atcSeqRef.current !== seq) return;
       setAtcResult(result);
@@ -688,6 +697,7 @@ function SapPrWorkspaceBody({
     resolvedWorkspaceId,
     targetObject.objectName,
     targetObject.objectType,
+    threadId,
   ]);
 
   const runUnit = useCallback(async () => {
@@ -816,7 +826,9 @@ function SapPrWorkspaceBody({
     const out = new Map<string, string>();
     if (!normalizedUnit || !patch.trim()) return out;
     try {
-      const files = parsePatchFiles(patch.trim()).flatMap((group) => group.files);
+      const files = parsePatchFiles(normalizeSapUnifiedDiffHunks(patch.trim())).flatMap(
+        (group) => group.files,
+      );
       for (const file of files) {
         const path = file.name || file.prevName || "";
         if (isSapTestClassPath(path)) continue;

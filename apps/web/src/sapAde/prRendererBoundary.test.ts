@@ -99,26 +99,41 @@ describe("prRendererBoundary helpers", () => {
     expect(isSapPrUrl("not-a-url")).toBe(false);
   });
 
-  it("keeps the workspace flag off by default and switches reversibly", () => {
+  it("keeps the workspace flag on by default with explicit opt-out and symmetric switching", () => {
     const storage = makeMemoryStorage();
+    expect(isSapPrWorkspaceEnabled(storage)).toBe(true);
+
+    setSapPrWorkspaceEnabled(false, storage);
+    expect(storage.raw.get(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe("0");
     expect(isSapPrWorkspaceEnabled(storage)).toBe(false);
 
     setSapPrWorkspaceEnabled(true, storage);
     expect(storage.raw.get(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe("1");
     expect(isSapPrWorkspaceEnabled(storage)).toBe(true);
 
-    setSapPrWorkspaceEnabled(false, storage);
-    expect(storage.raw.has(SAP_PR_WORKSPACE_STORAGE_KEY)).toBe(false);
-    expect(isSapPrWorkspaceEnabled(storage)).toBe(false);
-
+    expect(isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: "" }))).toBe(
+      true,
+    );
+    expect(
+      isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: "   " })),
+    ).toBe(true);
     expect(
       isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: " true " })),
+    ).toBe(true);
+    expect(
+      isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: "invalid" })),
     ).toBe(true);
     expect(
       isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: "0" })),
     ).toBe(false);
     expect(
-      isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: "invalid" })),
+      isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: " 0 " })),
+    ).toBe(false);
+    expect(
+      isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: "false" })),
+    ).toBe(false);
+    expect(
+      isSapPrWorkspaceEnabled(makeMemoryStorage({ [SAP_PR_WORKSPACE_STORAGE_KEY]: " FALSE " })),
     ).toBe(false);
 
     const throwingStorage = {
@@ -132,9 +147,10 @@ describe("prRendererBoundary helpers", () => {
         throw new Error("denied");
       },
     };
-    expect(isSapPrWorkspaceEnabled(throwingStorage)).toBe(false);
+    expect(isSapPrWorkspaceEnabled(throwingStorage)).toBe(true);
+    expect(() => setSapPrWorkspaceEnabled(false, throwingStorage)).not.toThrow();
     expect(() => setSapPrWorkspaceEnabled(true, throwingStorage)).not.toThrow();
-    expect(isSapPrWorkspaceEnabled(null)).toBe(false);
+    expect(isSapPrWorkspaceEnabled(null)).toBe(true);
   });
 
   it("restores active workspace renderer safely on out-of-order and idempotent unsubscribe", () => {

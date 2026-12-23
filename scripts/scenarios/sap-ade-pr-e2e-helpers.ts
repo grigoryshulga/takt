@@ -232,16 +232,10 @@ export async function waitForBarrier(
 }
 
 export async function triggerHumanMergeInDetailPanel(browser: Browser): Promise<void> {
-  const mergeBtn = browser
-    .locator(
-      'button[aria-label="Merge"], button[aria-label="Squash and merge"], button[aria-label="Rebase and merge"]',
-    )
-    .first();
-  await expect(mergeBtn).toBeVisible({ timeout: 30_000 });
-  await mergeBtn.tap();
-  const confirmBtn = browser.locator('button[aria-label="Confirm merge?"]').first();
-  await expect(confirmBtn).toBeVisible({ timeout: 10_000 });
-  await confirmBtn.tap();
+  const publishBtn = browser.locator('[data-slot="sap-pr-publish-button"]').first();
+  await expect(publishBtn).toBeVisible({ timeout: 30_000 });
+  await expect(publishBtn).toBeEnabled({ timeout: 30_000 });
+  await publishBtn.tap();
 }
 
 export async function readPrRowSnapshot(
