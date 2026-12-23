@@ -9,7 +9,21 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render, stubGlobal } from "../../test/render";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
+import { render as renderRaw, stubGlobal } from "../../test/render";
+
+const render: typeof renderRaw = async (node, options) => {
+  const screen = await renderRaw(
+    <T3SapHostProvider reuseIfPresent>{node}</T3SapHostProvider>,
+    options,
+  );
+  return {
+    ...screen,
+    rerender: (next) =>
+      screen.rerender(<T3SapHostProvider reuseIfPresent>{next}</T3SapHostProvider>),
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
+  };
+};
 
 const workspaceId = "ws-diff-comments-del";
 const reviewDigest = "c".repeat(64);

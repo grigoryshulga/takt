@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { Workspace } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
@@ -17,6 +19,9 @@ import {
 } from "./useWorktreeChanges";
 import { TransportStmsBadge, clearStmsImportHistoryCache } from "./TransportStmsBadge";
 import { TransportExportProgress } from "./TransportExportProgress";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 function createStubClient(
   handler: (method: string, params: unknown) => Promise<unknown> = () =>

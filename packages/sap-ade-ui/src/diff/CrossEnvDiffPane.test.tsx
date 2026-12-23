@@ -1,6 +1,8 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { FileDiff, FileDiffOptions } from "@pierre/diffs/react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapCompareEnvsResult } from "../core/sapRpcTypes";
@@ -12,6 +14,9 @@ import {
   resolveCandidateTargetEnvs,
   swapCrossEnvPair,
 } from "./CrossEnvDiffPane";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const capturedFileDiffs: Array<{
   readonly fileDiff: FileDiffMetadata;

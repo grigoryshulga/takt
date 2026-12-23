@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import { defaultEnvCapabilities } from "../models";
 import {
@@ -6,6 +8,9 @@ import {
   evaluateSapEnvAvailability,
   type SapLandscapeEnvironmentsMap,
 } from "./SapEnvSwitcher";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const fullLandscape: SapLandscapeEnvironmentsMap = {
   DEV: {

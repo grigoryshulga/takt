@@ -1,12 +1,17 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { TestSapHostProvider } from "@sap-ade/ui";
 import type { SapAgentActionEvent } from "@sap-ade/ui/agent-bridge";
 import type { BugReportRecord } from "@sap-ade/ui/rpc-types";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { SapBugReportChatSlotContent } from "./SapBugReportChatSlot";
 import { dispatchSapActionToAgent, resetSapAgentDeduplicator } from "./sapChatBridge";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 function makeRecord(overrides: Partial<BugReportRecord> = {}): BugReportRecord {
   return {

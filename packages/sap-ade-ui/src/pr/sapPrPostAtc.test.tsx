@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { SapAtcFinding, SapPostAtcResult, SapPullRequest } from "../core/sapRpcTypes";
 import { PrPendingCard } from "../worktree/PrPendingCard";
@@ -7,6 +9,9 @@ import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
 import { SapPrRowProgressPill } from "./SapPrProgressPills";
 import { formatCheckDisplayName, isLegacyAtcPrCheck, summarizePrChecks } from "./sapPrFormatting";
 import { DEFAULT_SAP_PR_LIST_FILTERS, filterAndSortSapPrList } from "./sapPrListFilterModel";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const noop = () => {};
 

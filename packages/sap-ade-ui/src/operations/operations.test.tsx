@@ -1,8 +1,13 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import { createSapApiClient } from "../core/sapApiClient";
 import { bridgeCapabilities, bridgeStatusView, type BridgeStatus, type Plan } from "../core/models";
 import { BridgeStatusView } from "./BridgeStatusCard";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 describe("bridge status", () => {
   it("renders the 19 automatic capabilities and the two manual modules", () => {

@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { Plan, Workspace } from "../core/models";
 import type { SapPostAtcResult, SapTransportsInspectResult } from "../core/sapRpcTypes";
@@ -6,6 +8,9 @@ import { TransportDetailPane } from "./TransportDetailPane";
 import { TransportInspectorCard } from "./TransportInspectorCard";
 import { WorktreeTransportsTab } from "./WorktreeTransportsTab";
 import { collectPendingBatchTransportNumbers } from "./worktreeHelpers";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const noop = () => {};
 

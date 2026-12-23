@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { SapBackgroundJob } from "../sapRpcTypes";
 import { SapButton, SapIconButton } from "./SapButton";
@@ -13,6 +15,9 @@ import {
   SapTreeListSkeleton,
 } from "./SapSkeleton";
 import { SettingsIcon } from "lucide-react";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const RAW_TAILWIND_COLORS = /\b(?:emerald|amber|rose|green|red|yellow)-\d{2,3}\b/;
 const THICK_LEFT_BORDER = /\bborder-l-[234]\b/;
@@ -62,6 +67,8 @@ describe("loading primitives (Takt v1.3.0)", () => {
     );
     expect(successHtml).toContain('data-action-status="success"');
     expect(successHtml).toContain("bg-success/8");
+    expect(successHtml).toContain("[:active,[data-pressed]]:bg-success/16");
+    expect(successHtml).toContain("dark:[:active,[data-pressed]]:bg-success/24");
     expect(successHtml).toContain("Опубликовано");
     expect(successHtml).not.toMatch(RAW_TAILWIND_COLORS);
 
@@ -72,6 +79,8 @@ describe("loading primitives (Takt v1.3.0)", () => {
     );
     expect(errorHtml).toContain('data-action-status="error"');
     expect(errorHtml).toContain("bg-error/8");
+    expect(errorHtml).toContain("[:active,[data-pressed]]:bg-error/16");
+    expect(errorHtml).toContain("dark:[:active,[data-pressed]]:bg-error/24");
     expect(errorHtml).toContain("Ошибка");
     expect(errorHtml).not.toMatch(RAW_TAILWIND_COLORS);
 

@@ -32,7 +32,21 @@ import {
 } from "../rightPanelStore";
 import { getSourceControlPresentationForKind } from "../sourceControlPresentation";
 import { applyThemePalette } from "../themePalette";
-import { render } from "../../test/render";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
+import { render as renderRaw } from "../../test/render";
+
+const render: typeof renderRaw = async (node, options) => {
+  const screen = await renderRaw(
+    <T3SapHostProvider reuseIfPresent>{node}</T3SapHostProvider>,
+    options,
+  );
+  return {
+    ...screen,
+    rerender: (next) =>
+      screen.rerender(<T3SapHostProvider reuseIfPresent>{next}</T3SapHostProvider>),
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
+  };
+};
 
 const sampleItems: readonly SapPrListItemView[] = [
   {

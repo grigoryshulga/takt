@@ -1,9 +1,9 @@
 import type {
   ChangeEvent,
+  ComponentProps,
   ComponentType,
   FocusEvent,
   KeyboardEvent,
-  MouseEvent,
   ReactElement,
   ReactNode,
 } from "react";
@@ -19,6 +19,7 @@ export type SapHostButtonVariant =
   | "ghost-muted"
   | "destructive"
   | "destructive-outline"
+  | "warning"
   | "link";
 
 export type SapHostButtonSize =
@@ -33,22 +34,17 @@ export type SapHostButtonSize =
   | "icon-xs"
   | "icon-micro";
 
-export interface SapHostButtonProps {
+export interface SapHostButtonProps extends Omit<
+  ComponentProps<"button">,
+  "className" | "children" | "type"
+> {
   readonly variant?: SapHostButtonVariant | undefined;
   readonly size?: SapHostButtonSize | undefined;
   readonly type?: "button" | "submit" | "reset" | undefined;
-  readonly disabled?: boolean | undefined;
   readonly className?: string | undefined;
-  readonly title?: string | undefined;
-  readonly id?: string | undefined;
-  readonly onClick?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
-  readonly "aria-label"?: string | undefined;
-  readonly "aria-busy"?: boolean | undefined;
-  readonly "aria-pressed"?: boolean | "mixed" | undefined;
-  readonly "aria-expanded"?: boolean | undefined;
-  readonly "aria-controls"?: string | undefined;
   readonly "data-slot"?: string | undefined;
   readonly "data-action-status"?: string | undefined;
+  readonly "data-history-back"?: string | boolean | undefined;
   readonly "data-testid"?: string | undefined;
   readonly children?: ReactNode;
 }
@@ -65,12 +61,14 @@ export type SapHostBadgeVariant =
 
 export type SapHostBadgeSize = "default" | "sm" | "control";
 
-export interface SapHostBadgeProps {
+export interface SapHostBadgeProps extends Omit<ComponentProps<"span">, "className" | "children"> {
   readonly variant?: SapHostBadgeVariant | undefined;
   readonly size?: SapHostBadgeSize | undefined;
   readonly className?: string | undefined;
-  readonly title?: string | undefined;
   readonly "data-slot"?: string | undefined;
+  readonly "data-sap-env"?: string | undefined;
+  readonly "data-stms-env"?: string | undefined;
+  readonly "data-stms-status"?: string | undefined;
   readonly "data-testid"?: string | undefined;
   readonly children?: ReactNode;
 }
@@ -173,6 +171,7 @@ export interface SapHostTooltipProps {
   readonly align?: "start" | "center" | "end" | undefined;
   readonly delay?: number | undefined;
   readonly className?: string | undefined;
+  readonly "data-slot"?: string | undefined;
 }
 
 export interface SapHostDialogProps {

@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
 import { useSapStore } from "../core/sapStore";
@@ -15,6 +17,9 @@ import {
 import { SapReadProfileSwitcher, matchSapProfileQuery } from "../core/ui/SapReadProfileSwitcher";
 import { SapTablePane, mergeQueryResult } from "./SapTablePane";
 import { TableRowDrawer, formatAbapWhereCondition } from "./TableRowDrawer";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));

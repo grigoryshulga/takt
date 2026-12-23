@@ -1,6 +1,8 @@
 import type { FileContents } from "@pierre/diffs";
 import { File, type FileOptions } from "@pierre/diffs/react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
@@ -82,6 +84,9 @@ import {
   resolveEffectiveDumpStack,
 } from "./SapDumpPane";
 import { SapDumpsListPane, normalizeDumpUserFilter } from "./SapDumpsListPane";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const capturedCodeFiles: Array<{
   readonly file: FileContents;

@@ -95,9 +95,10 @@ function toEnvironmentId(raw: string): EnvironmentId | null {
 }
 
 function T3Button({ variant, size, type, children, ...rest }: SapHostButtonProps) {
+  const mappedVariant = variant === "warning" ? "warning-outline" : variant;
   return (
     <Button
-      {...(variant === undefined ? {} : { variant })}
+      {...(mappedVariant === undefined ? {} : { variant: mappedVariant })}
       {...(size === undefined ? {} : { size })}
       {...(type === undefined ? {} : { type })}
       {...rest}
@@ -207,12 +208,25 @@ function T3Select({
   );
 }
 
-function T3Tooltip({ label, children, side, align, delay, className }: SapHostTooltipProps) {
+function T3Tooltip({
+  label,
+  children,
+  side,
+  align,
+  delay,
+  className,
+  "data-slot": dataSlot,
+}: SapHostTooltipProps) {
   if (!label) return children;
   return (
     <Tooltip>
       <TooltipTrigger delay={delay} render={children} />
-      <TooltipPopup align={align} className={className} side={side}>
+      <TooltipPopup
+        align={align}
+        className={className}
+        {...(dataSlot === undefined ? {} : { "data-slot": dataSlot })}
+        side={side}
+      >
         {label}
       </TooltipPopup>
     </Tooltip>

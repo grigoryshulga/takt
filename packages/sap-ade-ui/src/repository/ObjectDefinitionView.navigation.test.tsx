@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -6,6 +8,9 @@ import {
   detectAttributeDdicTarget,
   detectEntryDdicTarget,
 } from "./ObjectDefinitionView";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 function stubClient(): SapApiClient {
   const reject = () => Promise.reject(new Error("RPC mocked"));

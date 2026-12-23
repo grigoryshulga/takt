@@ -1,5 +1,7 @@
 import type { KeyboardEvent } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { ClassOverview, SapEnvironment } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
@@ -39,6 +41,9 @@ import {
 } from "./ClassDescriptionsEditor";
 import { ClassMemberTable } from "./ClassMemberTable";
 import { ClassOverviewPane, resolveOverviewKeyAction } from "./ClassOverviewPane";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 function makeReadResult(
   overrides: Partial<SapDescriptionsReadResult> = {},

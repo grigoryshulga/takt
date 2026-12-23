@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { BugReportCheckGlabStatus, SapBugReportCheckGlabResult } from "../core/models";
 import { BugReportingSettingsSection } from "./BugReportingSettingsSection";
@@ -8,6 +10,9 @@ import {
   sanitizeGitlabHostInput,
   sanitizeGitlabProjectInput,
 } from "./bugReportingSettingsModel";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const noopSave = () => {};
 const noopCheck = async (): Promise<SapBugReportCheckGlabResult> => ({

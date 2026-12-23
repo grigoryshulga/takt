@@ -1,6 +1,22 @@
 import { SapSettingsPage } from "@sap-ade/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import "~/index.css";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
+import { render as renderRaw, stubGlobal } from "../../test/render";
+
+const render: typeof renderRaw = async (node, options) => {
+  const screen = await renderRaw(
+    <T3SapHostProvider reuseIfPresent>{node}</T3SapHostProvider>,
+    options,
+  );
+  return {
+    ...screen,
+    rerender: (next) =>
+      screen.rerender(<T3SapHostProvider reuseIfPresent>{next}</T3SapHostProvider>),
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
+  };
+};
 
 const DEFAULT_SAP_WORKFLOW_SETTINGS = {
   atcGateMode: "block" as const,
@@ -23,9 +39,6 @@ const DEFAULT_SAP_UI_PREFERENCES = {
   se16RowLimit: 100 as const,
   collapsePublicationSteps: true,
 };
-
-import "~/index.css";
-import { render, stubGlobal } from "../../test/render";
 
 class SilentWebSocket {
   static readonly CONNECTING = 0;

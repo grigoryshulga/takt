@@ -1,9 +1,14 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { AbaplintOutlineNode } from "../abaplint/abaplintTypes";
 import { AbapBreadcrumbsBar } from "./AbapBreadcrumbsBar";
 import { AbapOutlinePopover } from "./AbapOutlinePopover";
 import { resolveOutlineBreadcrumbs } from "./abapOutline";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const SAMPLE_OUTLINE: readonly AbaplintOutlineNode[] = [
   {

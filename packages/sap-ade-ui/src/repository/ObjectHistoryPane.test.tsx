@@ -1,5 +1,7 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
@@ -19,6 +21,9 @@ import {
   selectTargetVersion,
   swapComparisonPair,
 } from "./ObjectHistoryPane";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const sampleVersions: readonly SapHistoryVersion[] = [
   {
