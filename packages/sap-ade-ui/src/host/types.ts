@@ -3,6 +3,7 @@ import type {
   ComponentProps,
   ComponentType,
   FocusEvent,
+  HTMLInputTypeAttribute,
   KeyboardEvent,
   ReactElement,
   ReactNode,
@@ -77,8 +78,10 @@ export interface SapHostInputProps {
   readonly value?: string | number | undefined;
   readonly defaultValue?: string | number | undefined;
   readonly placeholder?: string | undefined;
-  readonly type?: "text" | "search" | "password" | "url" | "email" | "number" | undefined;
+  readonly type?: HTMLInputTypeAttribute | undefined;
   readonly size?: "compact" | "sm" | "default" | "lg" | undefined;
+  readonly autoComplete?: string | undefined;
+  readonly maxLength?: number | undefined;
   readonly invalid?: boolean | undefined;
   readonly disabled?: boolean | undefined;
   readonly readOnly?: boolean | undefined;

@@ -1,15 +1,10 @@
 import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
 import { SearchIcon } from "lucide-react";
+import { useSapHost } from "../../host/SapHostContext";
 import { cn } from "./cn";
 
 const controlClasses =
   "w-full min-w-0 border border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 outline-none transition-[box-shadow,border-color] placeholder:text-placeholder focus-visible:border-ring focus-visible:shadow-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/32 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32 dark:aria-invalid:ring-destructive/40";
-
-const inputSizeClasses = {
-  compact: "h-7 rounded-md px-[calc(--spacing(2.5)-1px)] text-xs",
-  default: "h-8.5 rounded-[var(--control-radius)] px-[calc(--spacing(3)-1px)] text-sm sm:h-7.5",
-  sm: "h-7.5 rounded-[var(--control-radius)] px-[calc(--spacing(2.5)-1px)] text-sm sm:h-6.5",
-} as const;
 
 export interface SapInputProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -17,30 +12,45 @@ export interface SapInputProps extends Omit<
 > {
   readonly className?: string | undefined;
   readonly invalid?: boolean | undefined;
-  readonly size?: keyof typeof inputSizeClasses | undefined;
+  readonly size?: "compact" | "default" | "sm" | undefined;
 }
 
 export function SapInput({
+  "aria-invalid": ariaInvalid,
   className,
+  defaultValue,
   invalid = false,
   size = "default",
   type,
+  value,
   ...props
 }: SapInputProps) {
+  const { controls } = useSapHost();
+  const resolvedInvalid =
+    invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== "false");
+  const resolvedValue =
+    typeof value === "string" || typeof value === "number"
+      ? value
+      : Array.isArray(value)
+        ? value.join(",")
+        : undefined;
+  const resolvedDefaultValue =
+    typeof defaultValue === "string" || typeof defaultValue === "number"
+      ? defaultValue
+      : Array.isArray(defaultValue)
+        ? defaultValue.join(",")
+        : undefined;
+
   return (
-    <input
-      aria-invalid={invalid || undefined}
-      className={cn(
-        controlClasses,
-        inputSizeClasses[size],
-        type === "search" &&
-          "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none",
-        className,
-      )}
-      data-size={size}
-      data-slot="sap-input"
-      type={type}
+    <controls.Input
       {...props}
+      {...(className === undefined ? {} : { className })}
+      data-slot="sap-input"
+      {...(resolvedDefaultValue === undefined ? {} : { defaultValue: resolvedDefaultValue })}
+      invalid={resolvedInvalid}
+      size={size}
+      {...(type === undefined ? {} : { type })}
+      {...(resolvedValue === undefined ? {} : { value: resolvedValue })}
     />
   );
 }
@@ -60,7 +70,7 @@ export function SapSearchInput({
     <span className={cn("relative inline-flex w-full min-w-0 items-center", wrapperClassName)}>
       <SearchIcon
         aria-hidden
-        className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground"
+        className="pointer-events-none absolute left-2 z-10 size-3.5 text-muted-foreground"
       />
       <SapInput className={cn("pl-7", className)} type="search" value={value} {...props} />
     </span>

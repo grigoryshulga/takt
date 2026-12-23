@@ -77,6 +77,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
@@ -120,12 +121,32 @@ function T3Badge({ variant, size, children, ...rest }: SapHostBadgeProps) {
   );
 }
 
-function T3Input({ invalid, size, type, ...rest }: SapHostInputProps) {
+const INPUT_HEIGHT_OVERRIDE_RE = /(?:^|\s)h-(?!auto\b|fit\b|min\b|max\b)\S+/;
+const INPUT_BORDER_NONE_RE = /(?:^|\s)border-0(?:\s|$)/;
+const INPUT_TEXT_2XS_RE = /(?:^|\s)text-2xs(?:\s|$)/;
+const INPUT_PX_0_RE = /(?:^|\s)px-0(?:\s|$)/;
+const INPUT_PX_2_RE = /(?:^|\s)px-2(?:\s|$)/;
+const INPUT_PL_7_RE = /(?:^|\s)pl-7(?:\s|$)/;
+
+function T3Input({ className, invalid, size, type, ...rest }: SapHostInputProps) {
+  const hasBorderNone = className !== undefined && INPUT_BORDER_NONE_RE.test(className);
+  const hasHeightOverride = className !== undefined && INPUT_HEIGHT_OVERRIDE_RE.test(className);
+  const mergedClassName = cn(
+    className,
+    hasBorderNone && "inline-flex items-center",
+    hasHeightOverride && "[&>input]:h-full [&>input]:leading-normal",
+    className !== undefined && INPUT_TEXT_2XS_RE.test(className) && "[&>input]:text-2xs",
+    className !== undefined && INPUT_PX_0_RE.test(className) && "[&>input]:px-0",
+    className !== undefined && INPUT_PX_2_RE.test(className) && "px-0 [&>input]:px-2",
+    className !== undefined && INPUT_PL_7_RE.test(className) && "pl-0 [&>input]:pl-7",
+  );
   return (
     <Input
       aria-invalid={invalid || undefined}
+      {...(mergedClassName ? { className: mergedClassName } : {})}
       {...(size === undefined ? {} : { size })}
       {...(type === undefined ? {} : { type })}
+      {...(hasBorderNone ? { unstyled: true } : {})}
       {...rest}
     />
   );
@@ -171,13 +192,26 @@ function T3Select({
   "data-testid": dataTestId,
   onValueChange,
 }: SapHostSelectProps) {
-  const selectedOption =
-    value !== undefined ? options.find((option) => option.value === value) : undefined;
+  const isControlled = value !== undefined;
+  const knownOption = isControlled ? options.find((option) => option.value === value) : undefined;
+  const knownDefaultOption =
+    !isControlled && defaultValue !== undefined
+      ? options.find((option) => option.value === defaultValue)
+      : undefined;
+  const itemsMap: Record<string, string> = {};
+  for (const option of options) {
+    itemsMap[option.value] = option.label;
+  }
   return (
     <Select
-      {...(value !== undefined ? { value } : defaultValue !== undefined ? { defaultValue } : {})}
+      {...(isControlled
+        ? { value: knownOption ? value : null }
+        : knownDefaultOption
+          ? { defaultValue }
+          : {})}
       disabled={disabled}
       id={id}
+      items={itemsMap}
       name={name}
       onValueChange={(next) => {
         if (typeof next === "string") {
@@ -188,13 +222,17 @@ function T3Select({
     >
       <SelectTrigger
         aria-label={ariaLabel}
-        className={className}
+        className={cn("min-w-0", className)}
+        data-size={size}
         data-slot={dataSlot}
         data-testid={dataTestId}
         size={size}
       >
-        <SelectValue placeholder={placeholder}>
-          {selectedOption ? selectedOption.label : undefined}
+        <SelectValue
+          {...(knownOption ? { className: "data-placeholder:text-foreground" } : {})}
+          placeholder={placeholder}
+        >
+          {knownOption ? knownOption.label : undefined}
         </SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
