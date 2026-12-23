@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
@@ -26,6 +28,9 @@ import {
   runTransportAtcAction,
   toggleTaskExpanded,
 } from "./TransportDetailPane";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const THICK_LEFT_BORDER_RE = /border-l-[234]|border-left-width/;
 

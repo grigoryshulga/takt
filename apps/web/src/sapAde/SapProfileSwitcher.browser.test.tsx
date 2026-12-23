@@ -12,13 +12,28 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import "~/index.css";
-import { act, render } from "../../test/render";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
+import { act, render as renderRaw } from "../../test/render";
+
 import { ThreadDetailsBlocks } from "~/components/chat/ThreadDetailsBlocks";
 import {
   THREAD_DETAILS_BLOCKS,
   type ThreadDetailsBlockId,
 } from "~/components/chat/threadDetailsItems";
 import { withSapProfile } from "~/sapAde";
+
+const render: typeof renderRaw = async (node, options) => {
+  const screen = await renderRaw(
+    <T3SapHostProvider reuseIfPresent>{node}</T3SapHostProvider>,
+    options,
+  );
+  return {
+    ...screen,
+    rerender: (next) =>
+      screen.rerender(<T3SapHostProvider reuseIfPresent>{next}</T3SapHostProvider>),
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
+  };
+};
 
 const baseSettings: SapSettingsSnapshot = {
   revision: 1,

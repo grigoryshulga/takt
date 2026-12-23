@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { SapAtcFinding, SapPostAtcResult, SapPostAtcStatus } from "../core/sapRpcTypes";
 import { AtcSummaryCard } from "./AtcSummaryCard";
@@ -13,6 +15,9 @@ import {
   resolvePostAtcTransport,
   selectPostAtcActionableFindings,
 } from "./atcModel";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const FINDINGS: readonly SapAtcFinding[] = [
   {
@@ -149,8 +154,7 @@ describe("post-publish ATC summary UI", () => {
     expect(actionRequired).toContain(
       "Код уже в SAP. Исправьте замечания и опубликуйте снова в этот же PR — до этого дочерние PR и новые публикации по этим объектам заблокированы.",
     );
-    expect(actionRequired).toContain("border-primary");
-    expect(actionRequired).not.toContain("rounded-[var(--control-radius)]");
+    expect(actionRequired).toContain('data-slot="sap-atc-summary-fix" data-variant="default"');
 
     const error = renderSummary({
       status: "error",

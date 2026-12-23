@@ -5,7 +5,9 @@ import {
   type FileDiffMetadata,
 } from "@pierre/diffs";
 import { FileDiff, type FileDiffOptions } from "@pierre/diffs/react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   formatSapLandscapeError,
@@ -42,6 +44,9 @@ import {
   collectDiffSearchMatches,
   scrollToDiffHunk,
 } from "./diffNavigation";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const capturedFileDiffs: Array<{
   readonly fileDiff: FileDiffMetadata;

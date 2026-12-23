@@ -3,7 +3,21 @@ import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../test/render";
+import { T3SapHostProvider } from "./host/T3SapHostProvider";
+import { render as renderRaw } from "../../test/render";
+
+const render: typeof renderRaw = async (node, options) => {
+  const screen = await renderRaw(
+    <T3SapHostProvider reuseIfPresent>{node}</T3SapHostProvider>,
+    options,
+  );
+  return {
+    ...screen,
+    rerender: (next) =>
+      screen.rerender(<T3SapHostProvider reuseIfPresent>{next}</T3SapHostProvider>),
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
+  };
+};
 
 const VIEWPORT_CASES = [
   { theme: "light", width: 360, height: 844 },

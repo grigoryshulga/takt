@@ -1,5 +1,7 @@
 import { Code2Icon, FlaskConicalIcon, RefreshCwIcon } from "lucide-react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import { MethodActionBar } from "./MethodActionBar";
 import { ObjectHeaderCompact } from "./ObjectHeaderCompact";
@@ -7,6 +9,9 @@ import { ObjectOverflowMenu } from "./ObjectOverflowMenu";
 import { ObjectTabsRow } from "./ObjectTabsRow";
 import { SapBadge } from "./SapBadge";
 import { SapButton, SapIconButton } from "./SapButton";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 describe("compact object UI primitives (#116)", () => {
   it("renders ObjectHeaderCompact as a single-row header with inline description and meta slots", () => {

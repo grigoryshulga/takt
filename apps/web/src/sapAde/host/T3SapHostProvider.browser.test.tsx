@@ -1,6 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  SapBadge,
+  SapButton,
+  SapIconButton,
+  SapTargetBadge,
   TestSapHostProvider,
   createTestSapHost,
   useSapHost,
@@ -8,11 +12,13 @@ import {
   type SapConnectionConfig,
   type SapHostAdapter,
 } from "@sap-ade/ui";
-import { useEffect, useState } from "react";
+import { RefreshCwIcon } from "lucide-react";
+import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { applyThemePalette } from "~/themePalette";
 import { render } from "../../../test/render";
 import { McpAppFrameMinimal } from "../SapMcpAppMinimal";
 import { T3SapHostProvider, toSapPrActionDeps } from "./T3SapHostProvider";
@@ -131,6 +137,22 @@ function HostControlsProbe(props: {
         title="Подтверждение"
       />
     </div>
+  );
+}
+
+function HostTooltipProbe({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactElement;
+}) {
+  const { controls } = useSapHost();
+  const HostTooltip = controls.Tooltip;
+  return (
+    <HostTooltip data-slot="sap-tooltip" label={label}>
+      {children}
+    </HostTooltip>
   );
 }
 
@@ -361,5 +383,244 @@ describe("T3SapHostProvider", () => {
     expect(typeof capturedHost!.environment.createClient).toBe("function");
     expect(typeof capturedHost!.environment.hasOperateScope).toBe("function");
     expect(typeof capturedHost!.agent.sendTurn).toBe("function");
+  });
+
+  it("delegates SapButton, SapIconButton, SapBadge, and SapTooltip across all 4 themes at 360px width", async () => {
+    function parseRgba(color: string): [number, number, number, number] {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d")!;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const data = ctx.getImageData(0, 0, 1, 1).data;
+      return [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0, (data[3] ?? 255) / 255];
+    }
+
+    function compositeOver(
+      fg: [number, number, number, number],
+      bg: [number, number, number, number],
+    ): [number, number, number, number] {
+      const a = fg[3];
+      return [
+        Math.round(fg[0] * a + bg[0] * (1 - a)),
+        Math.round(fg[1] * a + bg[1] * (1 - a)),
+        Math.round(fg[2] * a + bg[2] * (1 - a)),
+        1,
+      ];
+    }
+
+    function luminance([r, g, b]: [number, number, number, number]): number {
+      const channel = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    }
+
+    function contrastRatio(el: HTMLElement, baseBg: [number, number, number, number]): number {
+      const style = getComputedStyle(el);
+      const bg = compositeOver(parseRgba(style.backgroundColor), baseBg);
+      const fg = compositeOver(parseRgba(style.color), bg);
+      const l1 = Math.max(luminance(fg), luminance(bg));
+      const l2 = Math.min(luminance(fg), luminance(bg));
+      return (l1 + 0.05) / (l2 + 0.05);
+    }
+
+    const root = document.documentElement;
+    const prevThemeId = root.dataset.themeId;
+    const prevDark = root.classList.contains("dark");
+    const prevColorScheme = root.style.colorScheme;
+    const prevInlineVars = root.style.cssText;
+
+    const themes = [
+      { id: "takt-classic" as const, mode: "light" as const },
+      { id: "takt-classic" as const, mode: "dark" as const },
+      { id: "system" as const, mode: "light" as const },
+      { id: "system" as const, mode: "dark" as const },
+    ];
+
+    try {
+      for (const theme of themes) {
+        applyThemePalette(theme.id, theme.mode);
+        root.classList.toggle("dark", theme.mode === "dark");
+        root.style.colorScheme = theme.mode;
+
+        await using screen = await render(
+          <T3SapHostProvider>
+            <div
+              className="flex w-[360px] flex-col gap-2 bg-background p-3 text-foreground"
+              data-testid={`matrix-${theme.id}-${theme.mode}`}
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <SapButton
+                  aria-haspopup="menu"
+                  data-history-back="true"
+                  data-testid="btn-outline"
+                  size="compact"
+                  variant="outline"
+                >
+                  Outline
+                </SapButton>
+                <SapButton data-testid="btn-default" size="xs" variant="default">
+                  Default
+                </SapButton>
+                <SapButton data-testid="btn-warning" size="xs" variant="warning">
+                  Warning
+                </SapButton>
+                <SapButton data-testid="btn-accent" size="xs" variant="accent">
+                  Publish
+                </SapButton>
+                <SapButton
+                  actionStatus="success"
+                  data-testid="btn-success"
+                  size="xs"
+                  statusLabel="Done"
+                >
+                  Save
+                </SapButton>
+                <SapButton
+                  actionStatus="error"
+                  data-testid="btn-error"
+                  size="xs"
+                  statusLabel="Failed"
+                >
+                  Save
+                </SapButton>
+                <SapButton
+                  data-testid="btn-pending"
+                  pending
+                  pendingLabel="Saving…"
+                  size="xs"
+                  variant="outline"
+                >
+                  Save
+                </SapButton>
+                <SapIconButton
+                  data-testid="btn-icon"
+                  icon={RefreshCwIcon}
+                  label="Обновить данные"
+                  size="icon-sm"
+                  variant="outline"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <SapBadge
+                  data-sap-env="dev"
+                  data-testid="badge-success"
+                  size="sm"
+                  variant="success"
+                >
+                  OK
+                </SapBadge>
+                <SapBadge
+                  data-stms-env="TEST"
+                  data-stms-status="warning"
+                  data-testid="badge-warning"
+                  size="sm"
+                  variant="warning"
+                >
+                  WARN
+                </SapBadge>
+                <SapBadge data-testid="badge-error" size="sm" variant="error">
+                  ERR
+                </SapBadge>
+                <SapBadge data-testid="badge-info" size="sm" variant="info">
+                  INFO
+                </SapBadge>
+                <SapTargetBadge profile={{ system: "DEV", client: "100" }} />
+                <SapTargetBadge profile={{ system: "QAS", client: "200" }} />
+                <SapTargetBadge emphasizePrd profile={{ system: "PRD", client: "300" }} />
+                <HostTooltipProbe label="Подсказка на кнопке">
+                  <SapButton data-testid="btn-tooltip-trigger" size="xs" variant="ghost">
+                    Tip
+                  </SapButton>
+                </HostTooltipProbe>
+                <HostTooltipProbe label="">
+                  <SapBadge data-testid="badge-empty-tip" variant="secondary">
+                    NoTip
+                  </SapBadge>
+                </HostTooltipProbe>
+              </div>
+            </div>
+          </T3SapHostProvider>,
+        );
+
+        const surface = screen
+          .getByTestId(`matrix-${theme.id}-${theme.mode}`)
+          .element() as HTMLElement;
+        expect(surface.scrollWidth).toBeLessThanOrEqual(surface.clientWidth);
+
+        const baseBg = parseRgba(getComputedStyle(surface).backgroundColor);
+        const outlineBtn = screen.getByTestId("btn-outline").element() as HTMLButtonElement;
+        expect(outlineBtn.getAttribute("data-slot")).toBe("sap-button");
+        expect(outlineBtn.getAttribute("aria-haspopup")).toBe("menu");
+        expect(outlineBtn.getAttribute("data-history-back")).toBe("true");
+        expect(getComputedStyle(outlineBtn).borderRadius).not.toBe("0px");
+
+        const pendingBtn = screen.getByTestId("btn-pending").element() as HTMLButtonElement;
+        expect(pendingBtn.disabled).toBe(true);
+        expect(pendingBtn.getAttribute("aria-busy")).toBe("true");
+        expect(pendingBtn.getAttribute("data-action-status")).toBe("pending");
+
+        for (const testId of [
+          "btn-outline",
+          "btn-default",
+          "btn-warning",
+          "btn-accent",
+          "btn-success",
+          "btn-error",
+          "badge-success",
+          "badge-warning",
+          "badge-error",
+          "badge-info",
+          "badge-empty-tip",
+        ]) {
+          const el = screen.getByTestId(testId).element() as HTMLElement;
+          const ratio = contrastRatio(el, baseBg);
+          expect(
+            ratio,
+            `${theme.id}/${theme.mode} ${testId} contrast ${ratio.toFixed(2)}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+
+        const iconBtn = screen.getByTestId("btn-icon").element() as HTMLButtonElement;
+        expect(iconBtn.getAttribute("data-slot")).toBe("sap-icon-button");
+        expect(iconBtn.getAttribute("aria-label")).toBe("Обновить данные");
+
+        const badgeSuccess = screen.getByTestId("badge-success").element() as HTMLElement;
+        expect(badgeSuccess.getAttribute("data-sap-env")).toBe("dev");
+        expect(badgeSuccess.querySelector(".sap-cap-trim")).not.toBeNull();
+
+        if (theme.id === "takt-classic" && theme.mode === "light") {
+          await userEvent.hover(iconBtn);
+          await vi.waitFor(() => {
+            const tip = document.querySelector<HTMLElement>('[data-slot="sap-tooltip"][data-open]');
+            expect(tip).not.toBeNull();
+            expect(tip?.textContent).toBe("Обновить данные");
+            expect(contrastRatio(tip!, baseBg)).toBeGreaterThanOrEqual(4.5);
+          });
+
+          const tipBtn = screen.getByTestId("btn-tooltip-trigger").element() as HTMLElement;
+          await userEvent.hover(tipBtn);
+          await vi.waitFor(() => {
+            const tips = Array.from(
+              document.querySelectorAll<HTMLElement>('[data-slot="sap-tooltip"][data-open]'),
+            );
+            expect(tips.some((tip) => tip.textContent === "Подсказка на кнопке")).toBe(true);
+          });
+        }
+      }
+    } finally {
+      root.style.cssText = prevInlineVars;
+      if (prevThemeId === undefined) {
+        delete root.dataset.themeId;
+      } else {
+        root.dataset.themeId = prevThemeId;
+      }
+      root.classList.toggle("dark", prevDark);
+      root.style.colorScheme = prevColorScheme;
+    }
   });
 });

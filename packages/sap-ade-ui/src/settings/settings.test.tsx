@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { SapSecretProtection, SapSettingsSnapshot } from "../core/sapRpcTypes";
 import { createSapApiClient } from "../core/sapApiClient";
@@ -46,6 +48,9 @@ import {
   createContourDraft,
   runContourSettingsTest,
 } from "./SapLandscapeScreens";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const noop = () => {};
 

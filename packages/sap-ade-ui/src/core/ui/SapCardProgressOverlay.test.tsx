@@ -1,6 +1,11 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import { clampProgressPercent, SapCardProgressOverlay } from "./SapCardProgressOverlay";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 describe("SapCardProgressOverlay", () => {
   it("renders single-object determinate mode with accessibility attributes and fixed geometry", () => {

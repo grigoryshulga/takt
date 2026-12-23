@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it } from "vite-plus/test";
 import type { BugReportRecord } from "../core/models";
 import { BugReportAutoBanner } from "./BugReportAutoBanner";
@@ -10,6 +12,9 @@ import {
   sanitizeBugReportEnvironment,
   validateSafeIssueUrl,
 } from "./bugReportModel";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 function sampleRecord(overrides: Partial<BugReportRecord> = {}): BugReportRecord {
   return {
@@ -197,7 +202,7 @@ describe("BugReportCard & BugReportAutoBanner", () => {
     expect(html).toContain("bg-warning-surface");
     expect(html).toContain("Настройки → SAP ADE → Отчётность об ошибках");
     expect(html).not.toContain("Settings → Bug Reporting");
-    expect(html).toContain("sm:h-6 sm:text-xs");
+    expect(html).toContain('data-size="xs" data-slot="sap-button" data-variant="outline"');
     expect(html).toContain("Открыть настройки");
     expect(html).toMatch(/disabled=""[^>]*>Отправить</);
     expect(html).not.toMatch(/border-l-[234]/);

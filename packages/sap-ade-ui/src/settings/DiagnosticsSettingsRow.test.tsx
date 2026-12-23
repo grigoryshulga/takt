@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createDiagnosticsCopyController,
@@ -9,6 +11,9 @@ import {
   type DiagnosticsCopyState,
 } from "./diagnosticsCopyController";
 import { DiagnosticsSettingsRowView } from "./DiagnosticsSettingsRow";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const MARKDOWN = "```text\nTakt: 0.1.16\nSidecar: 1.3.3\n```";
 const noop = () => {};

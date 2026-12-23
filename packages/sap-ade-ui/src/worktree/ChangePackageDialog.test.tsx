@@ -1,4 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as renderRaw } from "react-dom/server";
+import { TestSapHostProvider } from "../host/testHost";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
 import type {
@@ -19,6 +21,9 @@ import {
   previewPackageChange,
   resolvePackageTransportHint,
 } from "./ChangePackageDialog";
+
+const renderToStaticMarkup: typeof renderRaw = (node, options) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 function createMockClient(
   handler: (method: string, params: unknown, options?: unknown) => Promise<unknown>,
