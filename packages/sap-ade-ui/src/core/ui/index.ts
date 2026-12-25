@@ -102,6 +102,13 @@ export {
 export { useDelayedLoading, type UseDelayedLoadingOptions } from "./useDelayedLoading";
 export { SapLogoIcon } from "./SapLogoIcon";
 export {
+  SapObjectActionMenu,
+  type SapObjectActionGroup,
+  type SapObjectActionItem,
+  type SapObjectActionMenuProps,
+  type SapObjectActionMetadataItem,
+} from "./SapObjectActionMenu";
+export {
   DEFAULT_SAP_CODE_THEMES,
   SapCodeThemeProvider,
   useSapCodeThemes,
