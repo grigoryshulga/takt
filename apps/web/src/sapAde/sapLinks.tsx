@@ -48,7 +48,12 @@ import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { useRightPanelStore } from "../rightPanelStore";
 import { readThreadShell } from "../state/entities";
 import { findSapBindingByWorktreePath } from "./sapBindingsStore";
-import { bindSapWorkspaceThread, preloadSapPanelsChunk } from "./sapViewRightPanelBridge";
+import { describeDatasetView } from "@sap-ade/ui/views";
+import {
+  bindSapWorkspaceThread,
+  openSapViewRightPanelTab,
+  preloadSapPanelsChunk,
+} from "./sapViewRightPanelBridge";
 
 export type SapObjectLinkView = "definition" | "source" | "overview" | "history";
 export type SapDiffLinkKind = "review" | "operation" | "publish" | "object";
@@ -112,6 +117,12 @@ export type SapParsedLink =
       readonly kind: "pr";
       readonly prNumber: number;
       readonly profileId?: string | undefined;
+    }
+  | {
+      readonly kind: "dataset";
+      readonly datasetId: string;
+      readonly title?: string | undefined;
+      readonly profile?: string | undefined;
     };
 
 export interface SapLinkDispatchContext {
@@ -320,6 +331,7 @@ export function mapWhereUsedRpcHits(
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OBJECT_TYPE_RE = /^[A-Z0-9_]{2,10}$/;
 const TRKORR_RE = /^[A-Z0-9_]{4,20}$/;
+const DATASET_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
 const HEX_64_RE = /^[0-9a-f]{64}$/i;
 const VALID_OBJECT_VIEWS = new Set<SapObjectLinkView>([
   "definition",
@@ -589,6 +601,17 @@ export function parseSapUri(href: string): SapParsedLink | null {
         };
       }
       return null;
+    }
+    case "dataset": {
+      const datasetId = safeDecode(rest)?.trim();
+      if (!datasetId || hasPathTraversal(datasetId) || !DATASET_ID_RE.test(datasetId)) return null;
+      const title = params.get("title")?.trim() || undefined;
+      return {
+        kind: "dataset",
+        datasetId,
+        ...(title ? { title } : {}),
+        ...(profile ? { profile } : {}),
+      };
     }
     default:
       return null;
@@ -1525,6 +1548,27 @@ export async function dispatchSapLink(
         });
         return;
       }
+      case "dataset": {
+        const descriptor = describeDatasetView({
+          datasetId: parsed.datasetId,
+          ...(parsed.title ? { title: parsed.title } : {}),
+          ...(profileId ? { profileId } : {}),
+        });
+        if (!descriptor) {
+          context.notify({
+            title: "SAP ADE",
+            body: "Некорректный идентификатор выборки данных.",
+            tone: "error",
+          });
+          return;
+        }
+        if (context.threadRef) {
+          openSapViewRightPanelTab(context.threadRef, descriptor.viewKey, descriptor.title, true);
+          return;
+        }
+        openMainSapSurface();
+        return;
+      }
       case "pr": {
         const prEnvScope = { environmentId };
         let pr: SapPullRequest | null = selectSapPrByNumber(
@@ -1623,6 +1667,10 @@ function formatDefaultLabel(parsed: SapParsedLink): string {
       return `Поиск ${parsed.query}${profileSuffix}`;
     case "pr":
       return `SAP PR #${parsed.prNumber}`;
+    case "dataset":
+      return parsed.title
+        ? `${parsed.title}${profileSuffix}`
+        : `Данные ${parsed.datasetId}${profileSuffix}`;
   }
 }
 
@@ -1630,6 +1678,7 @@ function SapLinkIcon(props: { readonly kind: SapParsedLink["kind"] }) {
   const className = "size-3 shrink-0 text-muted-foreground";
   switch (props.kind) {
     case "table":
+    case "dataset":
       return <TableIcon aria-hidden className={className} />;
     case "diff":
       return <FileDiffIcon aria-hidden className={className} />;

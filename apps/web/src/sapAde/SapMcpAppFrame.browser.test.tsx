@@ -2839,4 +2839,94 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       resetSapPanelsPreloadForTests();
     }
   });
+
+  it("renders native <SapDataExplorer surface='card' /> in SapMcpAppFrame with zero DuckDB/SQLite leaks and Open-First panel handoff", async () => {
+    setup("");
+    const datasetId = "ds_a1b2c3d4e5f60789";
+    mocks.turnItemDetailById["item-dataset-card"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        input: { table: "MARA", env: "DEV" },
+        output: {
+          result: {
+            structuredContent: {
+              datasetId,
+              tableName: "MARA",
+              title: "Материалы MARA",
+              env: "DEV",
+              rowCount: 2,
+              schema: [
+                {
+                  name: "MATNR",
+                  label: "Материал",
+                  sapType: "CHAR",
+                  sqliteType: "TEXT",
+                  length: 18,
+                  key: true,
+                },
+                {
+                  name: "MTART",
+                  label: "Тип",
+                  sapType: "CHAR",
+                  sqliteType: "TEXT",
+                  length: 4,
+                  key: false,
+                },
+              ],
+              rows: [
+                { MATNR: "100-4820", MTART: "FERT" },
+                { MATNR: "100-4825", MTART: "HALB" },
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    await using screen = await render(
+      <SapMcpAppFrame
+        app={{
+          attachmentId: "att-dataset-card",
+          server: "sap-ade",
+          tool: "sap_dataset_query",
+          resourceUri: "ui://sap-ade/data-explorer",
+        }}
+        conversationThreadId={ThreadId.make("thread-1")}
+        environmentId={EnvironmentId.make("env-1")}
+        itemId={TurnItemId.make("item-dataset-card")}
+        onSendMessage={undefined}
+        revision="1"
+        threadId={ThreadId.make("thread-1")}
+      />,
+    );
+
+    const explorerRoot = screen.container.querySelector(
+      '[data-slot="sap-data-explorer"]',
+    ) as HTMLElement | null;
+    expect(explorerRoot).not.toBeNull();
+    expect(explorerRoot?.getAttribute("data-surface")).toBe("card");
+    expect(explorerRoot?.getAttribute("data-dataset-id")).toBe(datasetId);
+    expect(mocks.assetUrlCalls).toHaveLength(0);
+
+    // Zero DuckDB/SQLite mentions in visible UI and uniform 1px border
+    expect(explorerRoot?.textContent ?? "").not.toMatch(/duckdb|sqlite/i);
+    expect(getComputedStyle(explorerRoot!).borderLeftWidth).toBe("1px");
+    expect(screen.container.querySelectorAll('[data-slot="dataset-grid-row"]').length).toBe(2);
+
+    // Open-First handoff to right panel via sap://dataset/<id>
+    const openPanelBtn = screen.container.querySelector(
+      '[data-slot="dataset-open-panel"]',
+    ) as HTMLButtonElement | null;
+    expect(openPanelBtn).not.toBeNull();
+    await userEvent.click(openPanelBtn!);
+
+    expect(mocks.dispatchedLinks).toHaveLength(1);
+    expect(mocks.dispatchedLinks[0]).toEqual({
+      kind: "dataset",
+      datasetId,
+      title: "Материалы MARA",
+      profile: "DEV",
+    });
+  });
 });
