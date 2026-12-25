@@ -1,10 +1,13 @@
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ThreadId,
-  TurnItemId,
+import {
+  mcpServerVariableRecord,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
+  type ProviderDriverKind,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   extractMcpAppResourceUriFromPayload,
   isMcpAppWidgetSuppressed,
@@ -17,13 +20,18 @@ import {
   type McpUserClientHandle,
 } from "@t3tools/provider-core/server/mcpApps";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MCP_APP_OUTPUT_KEY, mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
+import type * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 
@@ -95,7 +103,222 @@ export interface OpenCode2McpAppsHandle {
   ) => Effect.Effect<ReadonlyArray<CodeModeCaptureResult>>;
 }
 
-export const makeOpenCode2McpApps = Effect.fn("OpenCode2McpApps.make")(function* (input: {
+export interface OpenCode2McpThreadState {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly directory: string;
+}
+
+export interface OpenCode2McpTurnState {
+  readonly input: { readonly threadId: ThreadId };
+}
+
+export type OpenCode2McpDynamicToolItemBase = Omit<
+  Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+  "type" | "toolName" | "input" | "output"
+>;
+
+export interface OpenCode2McpAppsSessionInput<
+  State extends OpenCode2McpThreadState,
+  Turn extends OpenCode2McpTurnState,
+> {
+  readonly threads: ReadonlyMap<string, State>;
+  readonly defaultCwd?: string | null | undefined;
+  readonly captureTimeout?: Duration.Input | undefined;
+  readonly emit: (event: ProviderAdapter.ProviderAdapterEvent) => Effect.Effect<void>;
+  readonly emitNode: (
+    state: State,
+    turn: Turn,
+    nativeId: string,
+    kind: OrchestrationV2ExecutionNode["kind"],
+    status: OrchestrationV2ExecutionNode["status"],
+    startedAt: DateTime.Utc,
+    completedAt: DateTime.Utc | null,
+  ) => Effect.Effect<void>;
+  readonly itemBase: (
+    state: State,
+    turn: Turn,
+    nativeId: string,
+    status: OrchestrationV2TurnItem["status"],
+    startedAt: DateTime.Utc,
+    completedAt: DateTime.Utc | null,
+    updatedAt: DateTime.Utc,
+  ) => OpenCode2McpDynamicToolItemBase;
+}
+
+export interface OpenCode2McpEmitToolContext {
+  readonly tool: { readonly name: string; readonly input: Record<string, unknown> };
+  readonly nativeId: string;
+  readonly ownerThreadId: ThreadId;
+  readonly result?:
+    | {
+        readonly output: string | undefined;
+        readonly content?: ReadonlyArray<unknown> | undefined;
+        readonly metadata: unknown;
+      }
+    | undefined;
+}
+
+export interface OpenCode2McpAppsSessionHandle<
+  State extends OpenCode2McpThreadState,
+  Turn extends OpenCode2McpTurnState,
+> extends OpenCode2McpAppsHandle {
+  readonly emitToolItems: (
+    state: State,
+    turn: Turn,
+    turnItem: OrchestrationV2TurnItem,
+    context: OpenCode2McpEmitToolContext,
+  ) => Effect.Effect<void>;
+}
+
+export function withOpenCode2McpAppsFlag(existingFlags: string | undefined): string {
+  const trimmed = existingFlags?.trim() ?? "";
+  if (trimmed.length === 0) return "mcp_apps";
+  return trimmed.split(",").at(-1)?.trim() === "mcp_apps" ? trimmed : `${trimmed},mcp_apps`;
+}
+
+export function openCodeMcpLocalEnvironment(
+  env: Parameters<typeof mcpServerVariableRecord>[0],
+  threadId: string,
+): Record<string, string> {
+  return {
+    ...mcpServerVariableRecord(env),
+    T3CODE_THREAD_ID: threadId,
+  };
+}
+
+export const makeOpenCode2McpAppsFactory = Effect.fn("OpenCode2McpApps.makeFactory")(function* (
+  driver: ProviderDriverKind,
+  userMcpPrefixFor: (threadId: string) => Effect.Effect<string>,
+) {
+  const host = yield* ProviderHost.ProviderHost;
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fileSystem = yield* FileSystem.FileSystem;
+
+  return {
+    openSession: Effect.fn("OpenCode2McpApps.openSession")(function* <
+      State extends OpenCode2McpThreadState,
+      Turn extends OpenCode2McpTurnState,
+    >(sessionInput: OpenCode2McpAppsSessionInput<State, Turn>) {
+      const sessionScope = yield* Effect.scope;
+      const hostPlatform = yield* HostProcess.Platform;
+      const hostEnvironment = yield* HostProcess.Environment;
+      const resolveExecutable = yield* SpawnExecutableResolution;
+      const handle = yield* makeOpenCode2McpApps({
+        sessionScope,
+        driver,
+        fileSystem,
+        attachmentsDir: host.paths.attachmentsDir,
+        services: {
+          mcpSessions,
+          childProcessSpawner,
+          resolveExecutable,
+          hostPlatform,
+          hostEnvironment,
+        },
+        getCwd: (appThreadId) =>
+          [...sessionInput.threads.values()].find(
+            (state) => state.providerThread.appThreadId === appThreadId,
+          )?.directory ??
+          sessionInput.defaultCwd ??
+          host.paths.cwd,
+        getProcessEnvironment: () => hostEnvironment,
+        userMcpPrefixFor,
+        captureTimeout: sessionInput.captureTimeout,
+      });
+      const takenByTurn = new WeakMap<object, Set<string>>();
+      const takenForTurn = (turn: Turn): Set<string> => {
+        let taken = takenByTurn.get(turn);
+        if (taken === undefined) {
+          taken = new Set<string>();
+          takenByTurn.set(turn, taken);
+        }
+        return taken;
+      };
+
+      const emitToolItems = Effect.fn("OpenCode2McpApps.emitToolItems")(function* (
+        state: State,
+        turn: Turn,
+        turnItem: OrchestrationV2TurnItem,
+        context: OpenCode2McpEmitToolContext,
+      ) {
+        const mcpProviderThread =
+          state.providerThread.appThreadId === context.ownerThreadId
+            ? state.providerThread
+            : { ...state.providerThread, appThreadId: context.ownerThreadId };
+        const emittedTurnItem = yield* handle.captureDirectTurnItem({
+          turnItem,
+          providerThread: mcpProviderThread,
+          ownerThreadId: context.ownerThreadId,
+          threadId: turn.input.threadId,
+          toolName: context.tool.name,
+          input: context.tool.input,
+          output: context.result?.output,
+          content: context.result?.content,
+          metadata: context.result?.metadata,
+        });
+        yield* sessionInput.emit({
+          type: "turn_item.updated",
+          driver,
+          turnItem: emittedTurnItem,
+        });
+        if (turnItem.status !== "completed" || context.tool.name !== "execute") return;
+        const takenMcpApps = takenForTurn(turn);
+        const nestedApps = yield* handle.captureCodeMode({
+          providerThread: mcpProviderThread,
+          ownerThreadId: context.ownerThreadId,
+          threadId: turn.input.threadId,
+          nativeId: context.nativeId,
+          output: context.result?.output,
+          content: context.result?.content,
+          metadata: context.result?.metadata,
+          isIndexTaken: (index) => takenMcpApps.has(`${context.nativeId}:mcpApp:${index}`),
+        });
+        const startedAt = turnItem.startedAt ?? turnItem.updatedAt;
+        for (const app of nestedApps) {
+          const itemId = `${context.nativeId}:mcpApp:${app.index}`;
+          if (takenMcpApps.has(itemId)) continue;
+          takenMcpApps.add(itemId);
+          yield* sessionInput.emitNode(
+            state,
+            turn,
+            itemId,
+            "tool_call",
+            "completed",
+            startedAt,
+            turnItem.updatedAt,
+          );
+          yield* sessionInput.emit({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...sessionInput.itemBase(
+                state,
+                turn,
+                itemId,
+                "completed",
+                startedAt,
+                turnItem.updatedAt,
+                turnItem.updatedAt,
+              ),
+              type: "dynamic_tool",
+              toolName: app.toolName,
+              input: app.input,
+              output: app.output,
+            },
+          });
+        }
+      });
+
+      return {
+        ...handle,
+        emitToolItems,
+      } satisfies OpenCode2McpAppsSessionHandle<State, Turn>;
+    }),
+  };
+});
+
+const makeOpenCode2McpApps = Effect.fn("OpenCode2McpApps.make")(function* (input: {
   readonly sessionScope: Scope.Scope;
   readonly driver: ProviderDriverKind;
   readonly fileSystem: FileSystem.FileSystem;

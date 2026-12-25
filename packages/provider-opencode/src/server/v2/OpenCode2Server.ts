@@ -16,6 +16,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "../OpenCodeServerOwner.ts";
+import { withOpenCode2McpAppsFlag } from "./mcpApps.ts";
 import * as OpenCode2Client from "./OpenCode2ClientService.ts";
 
 const INFO_TIMEOUT_MS = 5_000;
@@ -65,13 +66,7 @@ const serverEnvironment = (
 ): NodeJS.ProcessEnv => {
   const { OPENCODE_SERVER_PASSWORD: _inherited, ...rest } = environment;
   const env: NodeJS.ProcessEnv = { ...rest, OPENCODE_PASSWORD: Redacted.value(password) };
-  const existingFlags = rest.OPENCODE_FLAGS?.trim() ?? "";
-  env.OPENCODE_FLAGS =
-    existingFlags.length === 0
-      ? "mcp_apps"
-      : existingFlags.split(",").at(-1)?.trim() === "mcp_apps"
-        ? existingFlags
-        : `${existingFlags},mcp_apps`;
+  env.OPENCODE_FLAGS = withOpenCode2McpAppsFlag(rest.OPENCODE_FLAGS);
   // OpenCode 2.3.1+ precomputes by default. When enabled, leave its own config
   // (including explicit opt-outs) alone. Never replace unrecognized inline config.
   if (disableBackgroundCompaction) {
