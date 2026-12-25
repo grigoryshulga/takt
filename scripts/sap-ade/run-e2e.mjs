@@ -16,6 +16,7 @@ const DEFAULT_MAX_WORKERS = 3;
 const LOW_CPU_MAX_WORKERS = 2;
 const LOW_CPU_CORE_THRESHOLD = 3;
 const SHARDED_MAX_WORKERS = 1;
+const BUNDLED_DEV_MIN_TOTAL_MEM_BYTES = 14 * 1024 ** 3;
 
 export function buildMissingSidecarMessage(
   sidecarPath,
@@ -149,7 +150,7 @@ export function buildSapAdeE2eArgs(
   return ["run", ...(hasExplicitSpecs ? [] : selectedSpecs), ...defaultFlags, ...forwardedArgs];
 }
 
-export function resolveSapAdeE2eEnv(baseEnv = {}) {
+export function resolveSapAdeE2eEnv(baseEnv = {}, totalMemBytes = NodeOS.totalmem()) {
   const existingInherit = (baseEnv.T3_SCENARIO_INHERIT_ENV ?? "")
     .split(",")
     .map((entry) => entry.trim())
@@ -159,13 +160,16 @@ export function resolveSapAdeE2eEnv(baseEnv = {}) {
     "SAP_ADE_ENGINE",
     "SAP_ADE_SIDECAR_PATH",
     "T3CODE_BUNDLED_DEV",
+    "T3CODE_DEV_MEMORY_LIMIT_GB",
   ]);
-  // Default to Vite bundledDev so headless Chromium does not trigger a 60-90s storm of
-  // per-module transforms on 2-vCPU CI runners; callers can still opt out via T3CODE_BUNDLED_DEV=0.
+  // Default to Vite bundledDev only on hosts with >= 14 GiB RAM (where dev-runner's
+  // floor(totalmem / 2) memory limit is >= 7 GiB); 8 GiB CI runners cap at 3.9 GiB
+  // while bundled-dev uses 4.2-4.8 GiB. Explicit T3CODE_BUNDLED_DEV always wins.
+  const defaultBundledDev = totalMemBytes >= BUNDLED_DEV_MIN_TOTAL_MEM_BYTES ? "1" : "0";
   const bundledDev =
     typeof baseEnv.T3CODE_BUNDLED_DEV === "string" && baseEnv.T3CODE_BUNDLED_DEV.trim().length > 0
       ? baseEnv.T3CODE_BUNDLED_DEV.trim()
-      : "1";
+      : defaultBundledDev;
 
   return {
     ...baseEnv,
