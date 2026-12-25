@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
-  "version": "1.6.0",
-  "bundleSha256": "43c4f64b6ecb5380904a6bdb685d91606d89822f1e19a632647c5d53272ff040",
+  "version": "1.6.1",
+  "bundleSha256": "46388d2563b065a78c18668cc39847b181bb9524ca929d61a64d2b3b74abbfe6",
   "slug": "takt-abap-coding",
   "files": [
     {
