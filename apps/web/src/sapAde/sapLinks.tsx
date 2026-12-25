@@ -1045,6 +1045,7 @@ export async function dispatchSapLink(
           {
             workspaceId,
             name: parsed.objectName,
+            contextLines: 3,
             ...(profileId ? { profileId } : {}),
           },
           { caller: makeCaller("repository", "panel") },
@@ -1055,16 +1056,42 @@ export async function dispatchSapLink(
           objectName: parsed.objectName,
           ...profileMeta,
           whereUsed: {
-            hits: result.hits.map((hit) => ({
-              objectType: hit.objectType,
-              objectName: hit.objectName,
-              ...(hit.include ? { include: hit.include } : {}),
-              ...(hit.lineNumber !== undefined ? { lineNumber: hit.lineNumber } : {}),
-              ...(hit.snippet ? { snippet: hit.snippet } : {}),
-              ...(hit.snippetStartLine !== undefined
-                ? { snippetStartLine: hit.snippetStartLine }
-                : {}),
-            })),
+            hits: result.hits.map((hit) => {
+              const mappedSnippets = Array.isArray(hit.snippets)
+                ? hit.snippets.map((snippet) => ({
+                    ...(snippet.snippet !== undefined ? { snippet: snippet.snippet } : {}),
+                    ...(snippet.snippetStartLine !== undefined
+                      ? { snippetStartLine: snippet.snippetStartLine }
+                      : {}),
+                    ...(snippet.lineNumber !== undefined ? { lineNumber: snippet.lineNumber } : {}),
+                  }))
+                : hit.snippet !== undefined ||
+                    hit.lineNumber !== undefined ||
+                    hit.snippetStartLine !== undefined
+                  ? [
+                      {
+                        ...(hit.snippet !== undefined ? { snippet: hit.snippet } : {}),
+                        ...(hit.snippetStartLine !== undefined
+                          ? { snippetStartLine: hit.snippetStartLine }
+                          : {}),
+                        ...(hit.lineNumber !== undefined ? { lineNumber: hit.lineNumber } : {}),
+                      },
+                    ]
+                  : [];
+              return {
+                objectType: hit.objectType,
+                objectName: hit.objectName,
+                ...(hit.include ? { include: hit.include } : {}),
+                ...(hit.evidenceStatus !== undefined ? { evidenceStatus: hit.evidenceStatus } : {}),
+                ...(hit.sourceReadError !== undefined
+                  ? { sourceReadError: hit.sourceReadError }
+                  : {}),
+                ...(hit.sourceLineCount !== undefined
+                  ? { sourceLineCount: hit.sourceLineCount }
+                  : {}),
+                ...(mappedSnippets.length > 0 ? { snippets: mappedSnippets } : {}),
+              };
+            }),
           },
         });
         return;
