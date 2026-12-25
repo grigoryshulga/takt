@@ -41,23 +41,33 @@ Coordinate Takt (SAP ADE) development natively inside T3 Code using worktree thr
 ## 3. Native T3 Code Orchestration Protocol
 
 1. **Stay non-blocking as coordinator:** Never tie up the orchestrator thread with direct multi-file coding in product repos. Draft crisp specs (goal, constraints, affected modules, acceptance criteria) and dispatch isolated `worktree` threads.
-2. **Thread lifecycle & grouping:**
+2. **Thread lifecycle & grouping (`Takt HQ` vs release groups):**
    - Start implementation threads with `t3_thread_launch` using `workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true }` and `notifyOnCompletion: true`.
-   - Group all threads belonging to one release wave using `t3_thread_group` (e.g. `Takt v1.6.0` with a consistent icon/color).
+   - **`Takt HQ` separation:** reserve `Takt HQ` strictly for orchestration, research, planning, news digests, and CI audits.
+   - **Per-release groups:** release implementation threads MUST live in their own per-release groups named by release version (`Takt vX.Y.Z`, e.g. `Takt v1.5.1`, `Takt v1.6.0`) with distinct icons/colors.
+   - **Re-group immediately after launch:** because `t3_thread_launch` inherits the parent thread's group, immediately call `t3_thread_group` (`ungroup` → `group`) after launching any release worker thread to move it out of `Takt HQ` into its release group.
+   - **Issue linking:** never link GitLab issues to the orchestrator thread (`Takt HQ`); link issues only to worker threads (or cite issue URLs in worker briefs when remote `link_issue` lacks `environmentId`).
    - Reference repo-local execution skills in every worker brief: [`takt-bugfix`](../takt-bugfix/SKILL.md), [`takt-ui-feature`](../takt-ui-feature/SKILL.md), [`takt-mr-ready`](../takt-mr-ready/SKILL.md), [`takt-figma-screen`](../takt-figma-screen/SKILL.md) / [`takt-figma-handoff`](../takt-figma-handoff/SKILL.md) in `takt`; `takt-core-change` in `takt-core`.
    - Settle completed threads via `t3_thread_organize` once their MR is merged or superseded.
-3. **Linked environment host routing:**
+3. **Keep orchestrator chat free via tiered subagent delegation (proactive, no asking permission):**
+   - Offload routine checks, GitLab API work, MR acceptance/merging, searches, and deep investigations to background subagents autonomously without asking the user first:
+     - `helium-low` — mindless routine (GitLab labels/milestones, CI status/logs, thread grouping/settling, `git pull`, simple file checks).
+     - `helium-medium` — simple tasks (web/repo lookups, reading single issues/MRs/docs, checklists, small doc/skill edits).
+     - `neon-low` — medium tasks (wave specs/briefs, MR acceptance + fast-merge, workflow script edits, targeted fixes).
+     - `neon-medium` — complex tasks (multi-file changes, tricky CI root-cause analysis, complex coordination/reviews).
+     - `carbon-high` — deep research (codebase audits, architectural investigations, RFC/ADR design).
+4. **Linked environment host routing:**
    - Check reachable machines via `t3_environment_links`.
    - During daytime working hours (before `20:00` local time), route heavy builds, E2E, and coding threads to the linked high-compute workstation environment when reachable; after `20:00`, when offline, or on explicit user override, run on the primary always-on host.
    - Seamless handoff rule: every coding thread pushes its branch (and opens a clean Ready MR targeting `main`; use `git push -o ci.skip` when ready for immediate merge so runner minutes are spent once on `main`, not duplicated on MR pipelines).
    - **Trunk-Based Fast Merge (anti-rebase-hell):** do NOT accumulate open MRs waiting in rebase/CI queues. Once a branch passes local `verify.mjs` (plus optional Neon High review when warranted), the orchestrator merges it directly into `main` (`should_remove_source_branch=true`). For back-to-back multi-MR bursts, pass `[ci skip]` on intermediate merges so only the final wave commit runs full `main` CI.
    - **Self-healing `main` (fix forward):** if post-merge `main` CI turns `red` or `masked_red`, `takt-ci-diagnose` handles it immediately — auto-retrying confirmed infra flakes once or dispatching a fast fix worker targeting `main`, escalating to **Needs you** only on conflict or repeated failure.
-4. **Selective verification & code review:**
+5. **Selective verification & code review:**
    - Code review is **optional**, not mandatory on every change: skip `/code-review` for docs, skills, CI/config tweaks, trivial fixes, or whenever the user waives it.
    - When review is warranted (non-trivial features, contracts, publication FSM, cross-module or seam-sensitive changes), run `/code-review` on **`antigravity` / `gemini-4-neon` (`thought_level: "high"`)**.
    - Call `orchestrator_capabilities` once per thread before delegating (`delegate_task`), and reserve cross-provider delegates for cases that genuinely benefit (e.g., optional 2nd-echelon visual/design critique).
    - Enforce `takt-ui-design` Figma Design Gate before UI implementation whenever a task adds or reshapes screens, cards, toolbars, or MCP Apps.
-5. **Durable T3 Workflows (`Needs you` human-in-the-loop) & Standing CI Optimization:**
+6. **Durable T3 Workflows (`Needs you` human-in-the-loop) & Standing CI Optimization:**
    - Multi-step background pipelines run as durable T3 Workflows on the always-on server (`takt-triage`, `takt-ci-diagnose`, `takt-delivery`, `takt-release`, `takt-upstream-watch`, `takt-ci-audit`) and surface approval/escalation points in **Open workflows → Needs you** (`T3.ask`).
    - **Standing engineering priority — CI speed & efficiency:** treat slow or wasteful CI as a first-class engineering bottleneck. Weekly `takt-ci-audit` tracks P50/P90 pipeline durations, slowest jobs, and flake rates across GitLab CI and GitHub Actions and proposes concrete high-ROI speedups.
    - Operate workflows from the terminal via `t3-sap-ade workflow <list|show|start|questions|signal|resume|cancel|hooks|store>`.
