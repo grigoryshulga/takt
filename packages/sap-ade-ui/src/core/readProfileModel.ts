@@ -36,22 +36,35 @@ export async function loadVerifiedProfiles(
         client: profile.client,
         baseUrl: profile.baseUrl,
         verification: profile.verification,
+        ...(profile.defaultEnv !== undefined ? { defaultEnv: profile.defaultEnv } : {}),
+        ...(profile.availableEnvs !== undefined ? { availableEnvs: profile.availableEnvs } : {}),
+        ...(profile.environments !== undefined ? { environments: profile.environments } : {}),
       }));
   } catch {
     return [];
   }
 }
 
-type CanonicalEnvAlias = "DEV" | "TEST" | "PRD";
+type CanonicalEnvAlias = "DEV" | "DEV_DATA" | "TEST" | "PRD";
 
 const ENV_ALIAS_PATTERNS: Readonly<Record<CanonicalEnvAlias, RegExp>> = {
   DEV: /(^|[-_\s/])(dev|development)([-_\s/]|$)/i,
+  DEV_DATA: /(^|[-_\s/])(dev[-_\s]?data|dev[-_\s]d)([-_\s/]|$)/i,
   TEST: /(^|[-_\s/])(test|testing)([-_\s/]|$)/i,
   PRD: /(^|[-_\s/])(prd|prod|production)([-_\s/]|$)/i,
 };
 
 function resolveCanonicalEnvAlias(needle: string): CanonicalEnvAlias | null {
   if (needle === "dev") return "DEV";
+  if (
+    needle === "dev-d" ||
+    needle === "dev_data" ||
+    needle === "dev-data" ||
+    needle === "dev data" ||
+    needle === "dev_d"
+  ) {
+    return "DEV_DATA";
+  }
   if (needle === "test") return "TEST";
   if (needle === "prd" || needle === "prod") return "PRD";
   return null;

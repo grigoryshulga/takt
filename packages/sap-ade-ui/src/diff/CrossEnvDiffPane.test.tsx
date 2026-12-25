@@ -266,11 +266,14 @@ describe("CrossEnvDiffPane", () => {
     expect(swapCrossEnvPair("DEV", "TEST")).toEqual({ sourceEnv: "TEST", targetEnv: "DEV" });
     expect(swapCrossEnvPair("TEST", "PRD")).toEqual({ sourceEnv: "PRD", targetEnv: "TEST" });
 
-    expect(resolveCandidateTargetEnvs("DEV", ["DEV", "TEST", "TEST", "PRD"])).toEqual([
+    expect(resolveCandidateTargetEnvs("DEV", ["DEV", "DEV_DATA", "TEST", "TEST", "PRD"])).toEqual([
       "TEST",
       "PRD",
     ]);
-    expect(resolveCandidateTargetEnvs("TEST", ["DEV", "TEST", "PRD"])).toEqual(["DEV", "PRD"]);
+    expect(resolveCandidateTargetEnvs("TEST", ["DEV", "DEV_DATA", "TEST", "PRD"])).toEqual([
+      "DEV",
+      "PRD",
+    ]);
 
     expect(isCrossEnvComparableObjectType("CLAS")).toBe(true);
     expect(isCrossEnvComparableObjectType("INTERFACE")).toBe(true);

@@ -59,18 +59,22 @@ import { WhereUsedPane } from "./WhereUsedPane";
 
 const ENV_CHIP_CLASSES: Readonly<Record<SapEnvironment, string>> = {
   DEV: "border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  DEV_DATA:
+    "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]",
   TEST: "border-[var(--sap-env-test)]/55 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
   PRD: "border-[var(--sap-env-prd)]/55 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
 };
 
 const ENV_DOT_CLASSES: Readonly<Record<SapEnvironment, string>> = {
   DEV: "bg-[var(--sap-env-dev)]",
+  DEV_DATA: "bg-[var(--sap-env-dev)]",
   TEST: "bg-[var(--sap-env-test)]",
   PRD: "bg-[var(--sap-env-prd)]",
 };
 
 const ENV_MODE_LABELS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "Разработка",
+  DEV_DATA: "Только чтение",
   TEST: "Только чтение",
   PRD: "Ограниченный доступ, только чтение",
 };

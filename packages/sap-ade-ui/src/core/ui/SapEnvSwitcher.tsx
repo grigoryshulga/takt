@@ -1,10 +1,12 @@
-import { LockIcon } from "lucide-react";
+import { DatabaseIcon, LockIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
+  DEV_DATA_TOOLTIP,
   formatEnvLabel,
   resolveProfileEnvironment,
   type Profile,
   type PublicLandscapeEnvironment,
+  type SapEnvDisplayLabel,
   type SapEnvironment,
   type SapLandscapeCapabilityKey,
   type SettingsProfile,
@@ -25,12 +27,15 @@ const CAPABILITY_LABELS: Readonly<Record<SapLandscapeCapabilityKey, string>> = {
 const ACTIVE_PILL_CLASSES: Readonly<Record<SapEnvSwitcherOptionId, string>> = {
   GIT: "border-border/70 bg-popover text-foreground shadow-xs/10",
   DEV: "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  DEV_DATA:
+    "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)]/75 text-[var(--sap-env-dev-fg)]",
   TEST: "border-[var(--sap-env-test)]/70 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
   PRD: "border-[var(--sap-env-prd)]/70 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
 };
 
 const ACTIVE_DOT_CLASSES: Readonly<Record<SapEnvironment, string>> = {
   DEV: "bg-[var(--sap-env-dev)]",
+  DEV_DATA: "bg-[var(--sap-env-dev)]",
   TEST: "bg-[var(--sap-env-test)]",
   PRD: "bg-[var(--sap-env-prd)]",
 };
@@ -41,11 +46,31 @@ export type SapLandscapeEnvironmentsMap = Readonly<
 
 export interface SapEnvOptionAvailability {
   readonly env: SapEnvironment;
-  readonly label: "DEV" | "TEST" | "PRD";
+  readonly label: SapEnvDisplayLabel;
   readonly available: boolean;
   readonly configured: boolean;
   readonly capabilityAllowed: boolean;
   readonly disabledReason?: string | undefined;
+}
+
+export function isDevDataConfigured(
+  environments?: SapLandscapeEnvironmentsMap | null | undefined,
+): boolean {
+  const entry = environments?.DEV_DATA;
+  return Boolean(entry && entry.enabled !== false);
+}
+
+export function resolveDefaultDataEnv(
+  environments: SapLandscapeEnvironmentsMap | null | undefined,
+  capability: SapLandscapeCapabilityKey,
+): SapEnvironment {
+  if (
+    isDevDataConfigured(environments) &&
+    evaluateSapEnvAvailability({ env: "DEV_DATA", environments, capability }).available
+  ) {
+    return "DEV_DATA";
+  }
+  return "DEV";
 }
 
 export function evaluateSapEnvAvailability(input: {
@@ -114,10 +139,12 @@ export function extractProfileLandscapeEnvironments(
 ): SapLandscapeEnvironmentsMap {
   if (!profile) return {};
   const dev = resolveProfileEnvironment(profile, "DEV");
+  const devData = resolveProfileEnvironment(profile, "DEV_DATA");
   const test = resolveProfileEnvironment(profile, "TEST");
   const prd = resolveProfileEnvironment(profile, "PRD");
   return {
     ...(dev ? { DEV: dev } : {}),
+    ...(devData ? { DEV_DATA: devData } : {}),
     ...(test ? { TEST: test } : {}),
     ...(prd ? { PRD: prd } : {}),
   };
@@ -128,7 +155,9 @@ export function useLandscapeEnvironments(
   profile: Profile | SettingsProfile | null | undefined,
 ): SapLandscapeEnvironmentsMap {
   const inlineEnvs = extractProfileLandscapeEnvironments(profile);
-  const hasInlineMultiEnv = Boolean(profile?.environments?.TEST || profile?.environments?.PRD);
+  const hasInlineMultiEnv = Boolean(
+    profile?.environments?.DEV_DATA || profile?.environments?.TEST || profile?.environments?.PRD,
+  );
   const profileId = profile?.id ?? "";
   const [loaded, setLoaded] = useState<{
     readonly profileId: string;
@@ -171,6 +200,7 @@ export interface SapEnvSwitcherProps<T extends SapEnvSwitcherOptionId = SapEnvir
   readonly environments?: SapLandscapeEnvironmentsMap | null | undefined;
   readonly capability?: SapLandscapeCapabilityKey | undefined;
   readonly includeGitBase?: boolean | undefined;
+  readonly includeDevData?: boolean | undefined;
   readonly showDev?: boolean | undefined;
   readonly prefixLabel?: string | undefined;
   readonly prefixClassName?: string | undefined;
@@ -185,6 +215,7 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
   environments,
   capability,
   includeGitBase = false,
+  includeDevData = false,
   showDev = !includeGitBase,
   prefixLabel,
   prefixClassName,
@@ -192,12 +223,18 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
   ariaLabel = "Контур ландшафта SAP",
   className,
 }: SapEnvSwitcherProps<T>) {
-  const envList: SapEnvironment[] = showDev ? ["DEV", "TEST", "PRD"] : ["TEST", "PRD"];
+  const showDevData = includeDevData && showDev && isDevDataConfigured(environments);
+  const envList: SapEnvironment[] = showDev
+    ? showDevData
+      ? ["DEV", "DEV_DATA", "TEST", "PRD"]
+      : ["DEV", "TEST", "PRD"]
+    : ["TEST", "PRD"];
   const options: Array<{
     readonly id: SapEnvSwitcherOptionId;
     readonly label: string;
     readonly available: boolean;
     readonly disabledReason?: string | undefined;
+    readonly tooltip?: string | undefined;
     readonly env?: SapEnvironment | undefined;
   }> = [
     ...(includeGitBase ? [{ id: "GIT" as const, label: "Git", available: true }] : []),
@@ -208,6 +245,7 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
         label: status.label,
         available: status.available,
         disabledReason: status.disabledReason,
+        tooltip: status.disabledReason ?? (env === "DEV_DATA" ? DEV_DATA_TOOLTIP : undefined),
         env,
       };
     }),
@@ -233,14 +271,20 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
         {options.map((option) => {
           const selected = option.id === value;
           const isDisabled = disabled || !option.available;
+          const isDevData = option.env === "DEV_DATA";
           const button = (
             <button
               aria-label={
-                option.disabledReason ? `${option.label}: ${option.disabledReason}` : option.label
+                option.disabledReason
+                  ? `${option.label}: ${option.disabledReason}`
+                  : isDevData
+                    ? DEV_DATA_TOOLTIP
+                    : option.label
               }
               aria-pressed={selected}
               className={cn(
                 "inline-flex h-5 shrink-0 select-none items-center gap-1 rounded-[calc(var(--control-radius)-2px)] border px-1.5 font-medium text-3xs leading-none tracking-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                isDevData && "font-mono",
                 selected
                   ? ACTIVE_PILL_CLASSES[option.id]
                   : "border-transparent text-muted-foreground hover:bg-popover/50 hover:text-foreground",
@@ -252,6 +296,7 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
               data-active={selected ? "true" : "false"}
               data-env-option={option.id}
               data-locked={!option.available ? "true" : "false"}
+              data-readonly={isDevData ? "true" : undefined}
               disabled={isDisabled}
               key={option.id}
               onClick={() => {
@@ -259,7 +304,9 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
               }}
               type="button"
             >
-              {selected && option.env ? (
+              {isDevData ? (
+                <DatabaseIcon aria-hidden className="size-2.5 shrink-0" />
+              ) : selected && option.env ? (
                 <span
                   aria-hidden
                   className={cn("size-1.5 shrink-0 rounded-full", ACTIVE_DOT_CLASSES[option.env])}
@@ -272,8 +319,8 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
             </button>
           );
 
-          return option.disabledReason ? (
-            <SapTooltip key={option.id} label={option.disabledReason}>
+          return option.tooltip ? (
+            <SapTooltip key={option.id} label={option.tooltip}>
               <span className="inline-flex">{button}</span>
             </SapTooltip>
           ) : (

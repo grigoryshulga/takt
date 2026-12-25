@@ -13,13 +13,14 @@ import { normalizeSapEnvironment, type SapEnvironment, type SettingsProfile } fr
 import { SapRpcError, type SapApiClient } from "../sapApiClient";
 import type { SapCallerContext, SapThreadBinding, SapThreadBindingSetResult } from "../sapRpcTypes";
 import { cn } from "./cn";
+import { SapContourBadge } from "./SapContourBadge";
 import { SapLogoIcon } from "./SapLogoIcon";
 import { SapSkeleton } from "./SapSkeleton";
 import { useDelayedLoading } from "./useDelayedLoading";
 
 export const SAP_PROFILE_UNDO_MS = 5_000;
 
-const CANONICAL_ENV_ORDER: readonly SapEnvironment[] = ["DEV", "TEST", "PRD"];
+const CANONICAL_ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
 const GENERIC_NEW_THREAD_HINT = "Чтобы работать с другим профилем, откройте новый тред";
 const NEW_THREAD_INSTRUCTION = "В новом треде выберите нужный профиль";
 const UNSUPPORTED_SERVER_MESSAGE = "Обновите сервер для выбора профиля SAP";
@@ -544,17 +545,6 @@ export function describeSapBindingError(
     shouldRefreshBinding: true,
     isUnknownFallback: true,
   };
-}
-
-function envPillClasses(env: SapEnvironment): string {
-  switch (env) {
-    case "DEV":
-      return "bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]";
-    case "TEST":
-      return "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]";
-    case "PRD":
-      return "bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]";
-  }
 }
 
 function buildBindingCaller(
@@ -1352,15 +1342,7 @@ function SapProfileSwitcherInner({
                               <span className="flex shrink-0 items-center gap-1">
                                 {profile.verified ? (
                                   profile.availableEnvs.map((env) => (
-                                    <span
-                                      className={cn(
-                                        "rounded-sm px-1.5 py-0.5 font-sans text-3xs font-medium leading-none",
-                                        envPillClasses(env),
-                                      )}
-                                      key={env}
-                                    >
-                                      {env}
-                                    </span>
+                                    <SapContourBadge env={env} key={env} size="sm" />
                                   ))
                                 ) : (
                                   <span className="text-3xs text-muted-foreground">

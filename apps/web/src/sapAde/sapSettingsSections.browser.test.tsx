@@ -1,4 +1,9 @@
-import { SapSettingsPage } from "@sap-ade/ui";
+import {
+  SapContourBadge,
+  SapSettingsPage,
+  SapTargetBadge,
+  type SapSettingsSnapshot,
+} from "@sap-ade/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -158,7 +163,7 @@ const initialEnvironmentStates = [
 
 function stubSettingsBackend(options?: { readonly failTestEnv?: string }) {
   const calls: Array<{ readonly method: string; readonly params: Record<string, unknown> }> = [];
-  let currentSnapshot = snapshot;
+  let currentSnapshot: SapSettingsSnapshot = snapshot;
   const fetchStub = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (!url.includes("/api/sap-ade/")) {
@@ -243,6 +248,76 @@ function stubSettingsBackend(options?: { readonly failTestEnv?: string }) {
             ? { ...item, label: String(incoming?.label ?? item.label) }
             : item,
         ),
+      };
+      return new Response(JSON.stringify({ ok: true, data: currentSnapshot }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (method === "sap.settingsSaveEnvironment") {
+      const profileId = String(params.profileId ?? "");
+      const env = String(params.env ?? "") as "DEV_DATA" | "TEST" | "PRD";
+      const envInput = (params.environment ?? {}) as Record<string, unknown>;
+      currentSnapshot = {
+        ...currentSnapshot,
+        revision: Number(params.revision ?? currentSnapshot.revision) + 1,
+        profiles: currentSnapshot.profiles.map((item) =>
+          item.id === profileId
+            ? {
+                ...item,
+                environments: {
+                  ...item.environments,
+                  [env]: {
+                    env,
+                    system: String(envInput.system ?? ""),
+                    client: String(envInput.client ?? ""),
+                    baseUrl: String(envInput.baseUrl ?? ""),
+                    enabled: true,
+                    accessMode: env === "PRD" ? ("restricted" as const) : ("read-only" as const),
+                    writable: false,
+                    credentialMode: "stored" as const,
+                    user: String(
+                      (envInput.credentials as { readonly user?: string } | undefined)?.user ??
+                        "DATA_RO_USER",
+                    ),
+                    verification: "verified" as const,
+                    capabilities: (envInput.capabilities as {
+                      readonly st22Dumps: boolean;
+                      readonly stmsStatus: boolean;
+                      readonly se16Read: boolean;
+                      readonly readSource: boolean;
+                    }) ?? {
+                      st22Dumps: true,
+                      stmsStatus: env !== "DEV_DATA",
+                      se16Read: true,
+                      readSource: true,
+                    },
+                  },
+                },
+              }
+            : item,
+        ),
+      };
+      return new Response(JSON.stringify({ ok: true, data: currentSnapshot }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (method === "sap.settingsDeleteEnvironment") {
+      const profileId = String(params.profileId ?? "");
+      const env = String(params.env ?? "");
+      currentSnapshot = {
+        ...currentSnapshot,
+        revision: Number(params.revision ?? currentSnapshot.revision) + 1,
+        profiles: currentSnapshot.profiles.map((item) => {
+          if (item.id !== profileId || !item.environments) return item;
+          const nextEnvs = { ...item.environments } as Record<string, unknown>;
+          delete nextEnvs[env];
+          return {
+            ...item,
+            environments: nextEnvs as typeof item.environments,
+          };
+        }),
       };
       return new Response(JSON.stringify({ ok: true, data: currentSnapshot }), {
         status: 200,
@@ -403,6 +478,110 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
       expect(screen.container.querySelectorAll("h1").length).toBe(1);
     } finally {
       backend.fetchStub[Symbol.dispose]();
+    }
+  });
+
+  it("adds DEV Данные with prefill from DEV, saves, removes cleanly (reverse state), and verifies Light/Dark DEV-D badge styling", async () => {
+    await page.viewport(1440, 900);
+    document.documentElement.dataset.themeId = "takt-classic";
+    document.documentElement.classList.remove("dark");
+    const backend = stubSettingsBackend();
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <div className="w-[1440px] max-w-[1440px] bg-background text-foreground">
+          <SapSettingsPage
+            connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+            initialEnvironmentStates={initialEnvironmentStates}
+            profileId="prof-erp"
+            section="landscape"
+          />
+        </div>,
+      );
+
+      // Hidden by default: 3 contours (DEV, TEST, PRD) + discovery CTA under DEV + STMS DEV -> TEST -> PRD
+      expect(screen.container.querySelector('[data-sap-landscape-env="DEV_DATA"]')).toBeNull();
+      const stmsText =
+        screen.container.querySelector('[data-slot="sap-profile-stms-route"]')?.textContent ?? "";
+      expect(stmsText).toContain("DEV");
+      expect(stmsText).toContain("TEST");
+      expect(stmsText).toContain("PRD");
+      expect(stmsText).not.toContain("DEV-D");
+
+      // Click "+ Добавить DEV Данные" -> prefills URL and system from DEV, keeps client empty
+      await userEvent.click(screen.getByRole("button", { name: /Добавить DEV Данные/ }));
+      await expect
+        .element(
+          screen.container.querySelector<HTMLElement>('[data-sap-landscape-env="DEV_DATA"]')!,
+        )
+        .toBeVisible();
+      await expect
+        .element(screen.getByLabelText("URL системы DEV-D"))
+        .toHaveValue("https://sap-dev.internal.example:44300");
+      await expect.element(screen.getByLabelText("ID системы DEV-D")).toHaveValue("ERP-DEV");
+      await expect.element(screen.getByLabelText("Мандант DEV-D")).toHaveValue("");
+      expect(
+        screen.container.querySelector('[data-slot="sap-dev-data-readonly-badge"]')?.textContent,
+      ).toContain("Только чтение");
+
+      // Enter separate read-only client + credentials and save DEV_DATA slot
+      await userEvent.fill(screen.getByLabelText("Мандант DEV-D"), "210");
+      await userEvent.fill(screen.getByLabelText("Пользователь DEV-D"), "DATA_RO_USER");
+      await userEvent.fill(screen.getByLabelText("Пароль DEV-D"), "ro-pass-123");
+      await userEvent.click(screen.getByRole("button", { name: "Сохранить контур" }));
+
+      await expect
+        .element(screen.getByRole("button", { name: /Удалить контур DEV Данные/ }))
+        .toBeVisible();
+      const saveCall = backend.calls.find(
+        (call) => call.method === "sap.settingsSaveEnvironment" && call.params.env === "DEV_DATA",
+      );
+      expect(saveCall).toBeDefined();
+      const savedEnv = saveCall?.params.environment as Record<string, unknown>;
+      expect(savedEnv.client).toBe("210");
+      expect(savedEnv.system).toBe("ERP-DEV");
+      expect((savedEnv.capabilities as Record<string, unknown>).stmsStatus).toBe(false);
+
+      // Reverse state: delete DEV Данные returns cleanly to 3-row default with discovery button
+      await userEvent.click(screen.getByRole("button", { name: /Удалить контур DEV Данные/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Удалить DEV Данные" }));
+
+      await expect
+        .element(screen.getByRole("button", { name: /Добавить DEV Данные/ }))
+        .toBeVisible();
+      expect(screen.container.querySelector('[data-sap-landscape-env="DEV_DATA"]')).toBeNull();
+      expect(
+        backend.calls.some(
+          (call) =>
+            call.method === "sap.settingsDeleteEnvironment" && call.params.env === "DEV_DATA",
+        ),
+      ).toBe(true);
+
+      // Verify outlined 1px perimeter border and DatabaseIcon on DEV-D badges in Light and Dark themes
+      for (const isDark of [false, true]) {
+        document.documentElement.classList.toggle("dark", isDark);
+        await screen.rerender(
+          <div className="flex items-center gap-2 bg-background p-4 text-foreground">
+            <SapContourBadge env="DEV_DATA" />
+            <SapTargetBadge profile={{ env: "DEV_DATA", system: "ERP-DEV", client: "210" }} />
+          </div>,
+        );
+        const contourPill = screen.container.querySelector<HTMLElement>(
+          '[data-slot="sap-contour-badge"][data-sap-env="dev_data"]',
+        )!;
+        expect(contourPill).not.toBeNull();
+        expect(contourPill.textContent).toBe("DEV-D");
+        expect(contourPill.querySelector("svg")).not.toBeNull();
+        const style = getComputedStyle(contourPill);
+        expect(style.borderLeftWidth).toBe("1px");
+        expect(style.borderTopWidth).toBe("1px");
+        expect(style.borderRightWidth).toBe("1px");
+        expect(style.borderBottomWidth).toBe("1px");
+      }
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
+      document.documentElement.classList.remove("dark");
+      delete document.documentElement.dataset.themeId;
     }
   });
 });

@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleX,
+  Database,
   Gauge,
   Loader2,
   Maximize2,
@@ -40,12 +41,15 @@ export interface SapMcpAppHeaderProps {
 
 const ENV_BADGE_CLASSES: Readonly<Record<SapMcpAppEnv, string>> = {
   DEV: "border-transparent bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  DEV_DATA:
+    "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]",
   TEST: "border-transparent bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
   PRD: "border-[var(--sap-env-prd)]/50 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
 };
 
 const ENV_DOT_CLASSES: Readonly<Record<SapMcpAppEnv, string>> = {
   DEV: "bg-[var(--sap-env-dev)]",
+  DEV_DATA: "bg-[var(--sap-env-dev)]",
   TEST: "bg-[var(--sap-env-test)]",
   PRD: "bg-[var(--sap-env-prd)]",
 };
@@ -95,23 +99,33 @@ function KindIcon({
 }
 
 function EnvPill({ env }: { readonly env: SapMcpAppEnv }) {
+  const isDevData = env === "DEV_DATA";
+  const label = isDevData ? "DEV-D" : env;
   return (
     <SapBadge
+      aria-label={isDevData ? "DEV Данные (только чтение)" : label}
       className={cn(
-        "h-4.5 shrink-0 gap-1 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tracking-tight",
+        "h-4.5 shrink-0 gap-1 whitespace-nowrap rounded-sm px-1.5 font-medium text-3xs leading-none tracking-tight",
+        isDevData ? "font-mono" : "font-sans",
         ENV_BADGE_CLASSES[env],
       )}
+      data-readonly={isDevData ? "true" : undefined}
       data-sap-env={env.toLowerCase()}
       data-slot="sap-mcp-app-env-badge"
+      title={isDevData ? "DEV Данные (только чтение)" : undefined}
       variant="outline"
     >
-      <span
-        aria-hidden
-        className={cn("size-1.5 shrink-0 rounded-full", ENV_DOT_CLASSES[env])}
-        data-slot="sap-mcp-app-env-dot"
-      />
+      {isDevData ? (
+        <Database aria-hidden className="size-2.5 shrink-0" data-slot="sap-mcp-app-env-icon" />
+      ) : (
+        <span
+          aria-hidden
+          className={cn("size-1.5 shrink-0 rounded-full", ENV_DOT_CLASSES[env])}
+          data-slot="sap-mcp-app-env-dot"
+        />
+      )}
       {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css */}
-      <span className="sap-cap-trim leading-none">{env}</span>
+      <span className="sap-cap-trim leading-none">{label}</span>
     </SapBadge>
   );
 }

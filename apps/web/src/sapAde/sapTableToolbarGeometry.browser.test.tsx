@@ -1,5 +1,7 @@
 import {
+  SapDiffToolbar,
   SapViewSurfacePane,
+  useSapStore,
   type SapApiClient,
   type SapLaneNavigation,
   type SapViewSurfacePaneProps,
@@ -759,5 +761,273 @@ describe("SapTablePane SE16 default column initialization", () => {
     await userEvent.click(queryControlByText(screen.container, "load-definition"));
     expect(trigger?.getAttribute("aria-label")).toBe("Колонки (4)");
     expect(screen.container.querySelector("thead")?.textContent).not.toContain("ORT01");
+  });
+});
+
+describe("Takt #233 DEV_DATA Chromium behavior across SE16, ST22, Diff, and Inspector", () => {
+  const workspaceWithDevData: NonNullable<SapViewSurfacePaneProps["workspace"]> = {
+    ...testWorkspace,
+    workspaceId: "ws-dev-data-browser",
+    profile: {
+      ...testWorkspace.profile,
+      environments: {
+        ...testWorkspace.profile.environments,
+        DEV_DATA: {
+          env: "DEV_DATA",
+          system: "S4D",
+          client: "210",
+          baseUrl: "https://sap-dev.local",
+          enabled: true,
+          accessMode: "read-only",
+          writable: false,
+          credentialMode: "stored",
+          capabilities: { st22Dumps: true, stmsStatus: false, se16Read: true, readSource: true },
+        },
+      },
+    },
+  };
+
+  it("defaults SE16 to DEV-D without clipping at 360px/420px/1200px in Takt Classic Light/Dark and standard T3 theme", async () => {
+    const requestedEnvs: Array<string | undefined> = [];
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: ((method: string, params?: Record<string, unknown>) => {
+        if (method === "sap.table.data") {
+          requestedEnvs.push(params?.targetEnv as string | undefined);
+          return Promise.resolve({
+            viewKind: "table",
+            tableName: "MARA",
+            kind: "table",
+            data: dataDocument.data,
+            tooLarge: false,
+          });
+        }
+        return Promise.reject(new Error(`Unexpected RPC ${method}`));
+      }) as SapApiClient["request"],
+    };
+
+    const renderTree = (width: TestWidth, mode: "takt-light" | "takt-dark" | "t3-light") => {
+      if (mode === "t3-light") {
+        delete document.documentElement.dataset.themeId;
+        document.documentElement.classList.remove("dark");
+      } else {
+        document.documentElement.dataset.themeId = "takt-classic";
+        document.documentElement.classList.toggle("dark", mode === "takt-dark");
+      }
+      return (
+        <TooltipProvider>
+          <div
+            className={mode === "takt-dark" ? "dark" : "light"}
+            data-preview-panel-mode="inline"
+            data-sap-panel-surface=""
+          >
+            <div className="flex min-h-0 flex-col" data-right-panel-surface-content>
+              <div
+                className={`${WIDTH_CLASS_BY_PX[width]} flex h-[480px] flex-col bg-background text-foreground`}
+              >
+                <SapViewSurfacePane
+                  client={client}
+                  nav={stubNav()}
+                  view={{
+                    kind: "table",
+                    viewKey: "table:MARA",
+                    title: dataDocument.title ?? dataDocument.tableName,
+                    document: dataDocument,
+                    revision: 1,
+                  }}
+                  viewKey="table:MARA"
+                  workspace={workspaceWithDevData}
+                  workspaceId={workspaceWithDevData.workspaceId}
+                />
+              </div>
+            </div>
+          </div>
+        </TooltipProvider>
+      );
+    };
+
+    try {
+      await using screen = await render(renderTree(360, "takt-light"));
+
+      const devDataPill = screen.container.querySelector<HTMLButtonElement>(
+        '[data-env-option="DEV_DATA"]',
+      );
+      expect(devDataPill).not.toBeNull();
+      expect(devDataPill?.getAttribute("data-active")).toBe("true");
+      expect(devDataPill?.textContent).toBe("DEV-D");
+      expect(screen.container.querySelector('[data-slot="sap-table-env-status"]')).toBeNull();
+
+      for (const mode of ["takt-light", "takt-dark", "t3-light"] as const) {
+        for (const width of [360, 420, 1200] as const) {
+          await screen.rerender(renderTree(width, mode));
+          assertToolbarGeometry(screen.container, width, "data");
+          const pill = screen.container.querySelector<HTMLElement>('[data-env-option="DEV_DATA"]')!;
+          const toolbar = screen.container.querySelector<HTMLElement>(
+            '[data-slot="sap-table-header"]',
+          )!;
+          expect(pill.getBoundingClientRect().right).toBeLessThanOrEqual(
+            toolbar.getBoundingClientRect().right + 1,
+          );
+        }
+      }
+
+      // Executing query while DEV-D is default sends targetEnv: "DEV_DATA"
+      await userEvent.click(queryControlByText(screen.container, "Выполнить"));
+      expect(requestedEnvs).toContain("DEV_DATA");
+    } finally {
+      document.documentElement.classList.remove("dark");
+      delete document.documentElement.dataset.themeId;
+    }
+  });
+
+  it("defaults ST22 to DEV-D at 360px with a single contour badge and hides DEV-D in Diff and Inspector", async () => {
+    const dumpRequests: Array<Record<string, unknown>> = [];
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: ((method: string, params?: Record<string, unknown>) => {
+        if (method === "sap.dumps.list") {
+          dumpRequests.push(params ?? {});
+          return Promise.resolve({
+            available: true,
+            system: "S4D",
+            client: "210",
+            defaultUser: "",
+            date: "20261225",
+            items: [],
+          });
+        }
+        return Promise.resolve({});
+      }) as SapApiClient["request"],
+    };
+
+    useSapStore.getState().setActiveWorkspace(workspaceWithDevData.workspaceId);
+    useSapStore.setState((state) => ({
+      byWorkspaceId: {
+        ...state.byWorkspaceId,
+        [workspaceWithDevData.workspaceId]: {
+          ...state.byWorkspaceId[workspaceWithDevData.workspaceId]!,
+          workspace: workspaceWithDevData,
+        },
+      },
+    }));
+
+    try {
+      await using screen = await render(
+        <TooltipProvider>
+          <div className="flex w-[360px] flex-col gap-4 bg-background text-foreground">
+            <div className="flex h-[320px] w-[360px] flex-col overflow-hidden">
+              <SapViewSurfacePane
+                client={client}
+                nav={stubNav()}
+                view={{
+                  kind: "dumpsList",
+                  viewKey: "dumps",
+                  title: "Дампы ST22",
+                  revision: 1,
+                }}
+                viewKey="dumps"
+                workspace={workspaceWithDevData}
+                workspaceId={workspaceWithDevData.workspaceId}
+              />
+            </div>
+            <SapDiffToolbar
+              activeHunk={0}
+              busy={false}
+              canExpandContext={false}
+              canOpenSource={false}
+              canRefresh={false}
+              canToggleSidebar={false}
+              compareBase="GIT"
+              compareEnvironments={workspaceWithDevData.profile.environments}
+              environmentTone="dev"
+              expandContext={false}
+              fileCount={1}
+              findOpen={false}
+              hunkCount={0}
+              layout="unified"
+              lineNumbers
+              matchCount={0}
+              onCompareBaseChange={() => {}}
+              onExpandContextChange={() => {}}
+              onExportPatch={() => {}}
+              onFindOpenChange={() => {}}
+              onLayoutChange={() => {}}
+              onLineNumbersChange={() => {}}
+              onNextHunk={() => {}}
+              onOpenSource={() => {}}
+              onPreviousHunk={() => {}}
+              onQueryChange={() => {}}
+              onRefresh={() => {}}
+              onSidebarOpenChange={() => {}}
+              onWrapChange={() => {}}
+              query=""
+              sidebarOpen={false}
+              title="ZCL_ORDER_SERVICE"
+              totalAdded={2}
+              totalDeleted={1}
+              wrap={false}
+            />
+            <div className="flex h-[280px] w-[360px] flex-col overflow-hidden">
+              <SapViewSurfacePane
+                client={client}
+                nav={stubNav()}
+                view={{
+                  kind: "inspector",
+                  viewKey: "class:CLAS:ZCL_ORDER_SERVICE",
+                  title: "ZCL_ORDER_SERVICE",
+                  document: {
+                    viewKind: "class",
+                    objectType: "CLAS",
+                    objectName: "ZCL_ORDER_SERVICE",
+                    overview: { name: "ZCL_ORDER_SERVICE", methods: [] },
+                  },
+                  revision: 1,
+                }}
+                viewKey="class:CLAS:ZCL_ORDER_SERVICE"
+                workspace={workspaceWithDevData}
+                workspaceId={workspaceWithDevData.workspaceId}
+              />
+            </div>
+          </div>
+        </TooltipProvider>,
+      );
+
+      // ST22 defaults to DEV-D, sends targetEnv: "DEV_DATA", has no duplicate SapTargetBadge
+      const st22Pane = screen.container.querySelector<HTMLElement>(
+        '[data-slot="sap-dumps-list-pane"]',
+      )!;
+      const st22DevData = st22Pane.querySelector<HTMLElement>('[data-env-option="DEV_DATA"]')!;
+      expect(st22DevData).not.toBeNull();
+      expect(st22DevData.getAttribute("data-active")).toBe("true");
+      expect(st22Pane.querySelector('[data-slot="sap-target-badge"]')).toBeNull();
+      expect(st22Pane.querySelector('[data-slot="sap-dumps-env-status"]')).toBeNull();
+      expect(st22Pane.scrollWidth).toBeLessThanOrEqual(st22Pane.clientWidth + 1);
+      expect(dumpRequests.some((req) => req.targetEnv === "DEV_DATA")).toBe(true);
+
+      // Diff toolbar & Inspector hide DEV-D even when DEV_DATA is configured
+      const diffToolbar = screen.container.querySelector<HTMLElement>(
+        '[data-slot="sap-diff-toolbar"]',
+      )!;
+      expect(diffToolbar.querySelector('[data-env-option="DEV_DATA"]')).toBeNull();
+      expect(diffToolbar.textContent).not.toContain("DEV-D");
+
+      const inspectorPane = screen.container.querySelector<HTMLElement>(
+        '[data-slot="sap-inspector-pane"]',
+      )!;
+      const envChip = inspectorPane.querySelector<HTMLButtonElement>('[data-slot="sap-env-chip"]')!;
+      expect(envChip.getAttribute("data-env")).toBe("DEV");
+      await userEvent.click(envChip);
+      const chipMenu = document.querySelector<HTMLElement>('[data-slot="sap-env-chip-menu"]');
+      expect(chipMenu).not.toBeNull();
+      expect(chipMenu?.querySelector('[data-env-option="DEV_DATA"]')).toBeNull();
+      expect(chipMenu?.textContent).not.toContain("DEV-D");
+      await userEvent.keyboard("{Escape}");
+    } finally {
+      useSapStore.getState().disposeWorkspace(workspaceWithDevData.workspaceId);
+    }
   });
 });

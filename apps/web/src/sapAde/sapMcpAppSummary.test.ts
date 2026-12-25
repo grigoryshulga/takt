@@ -354,6 +354,46 @@ describe("sapMcpAppSummary", () => {
   it("summarizes the 4 v1.5.0 native MCP Apps and silently normalizes QAS to TEST", () => {
     expect(normalizeSapMcpAppEnv("QAS")).toBe("TEST");
     expect(normalizeSapMcpAppEnv("QA1")).toBe("TEST");
+    expect(normalizeSapMcpAppEnv("DEV_DATA")).toBe("DEV_DATA");
+    expect(normalizeSapMcpAppEnv("DEV-D")).toBe("DEV_DATA");
+    expect(normalizeSapMcpAppEnv("DEV_100")).toBe("DEV");
+
+    const devDataTable = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/table-preview", server: "sap-ade" }),
+      toolResult: {
+        content: [],
+        structuredContent: { table: "MARA", env: "DEV_DATA", totalRows: 12, rows: [{}, {}] },
+      },
+    });
+    expect(devDataTable.env).toBe("DEV_DATA");
+    expect(devDataTable.showEnvBadge).toBe(true);
+
+    const stmsWithDevData = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({
+        resourceUri: "ui://sap-ade/transport-status",
+        server: "sap-ade",
+      }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          trkorr: "DEVK900100",
+          systems: [
+            { env: "DEV", rc: 0 },
+            { env: "DEV_DATA", rc: 0 },
+            { env: "TEST", rc: 0 },
+            { env: "PRD", state: "pending" },
+          ],
+        },
+      },
+    });
+    expect(stmsWithDevData.status.kind).toBe("stms");
+    if (stmsWithDevData.status.kind === "stms") {
+      expect(stmsWithDevData.status.stages.map((stage) => stage.env)).toEqual([
+        "DEV",
+        "TEST",
+        "PRD",
+      ]);
+    }
 
     const whereUsed = extractSapMcpAppSummary({
       meta: getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/where-used", server: "sap-ade" }),

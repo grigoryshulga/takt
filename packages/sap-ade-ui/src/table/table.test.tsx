@@ -513,4 +513,90 @@ describe("table lane", () => {
       /border-l-[234]|(?:emerald|amber|rose|green|red|yellow)-\d{2,3}|\bQAS\b/,
     );
   });
+
+  it("takt #233: defaults SE16 to DEV-D when DEV_DATA is configured without duplicating contour badges, and falls back to DEV when absent", () => {
+    const withDevDataWorkspace = {
+      workspaceId: "ws-se16-dev-data",
+      profile: {
+        id: "prof-erp",
+        label: "ERP",
+        system: "ERP-DEV",
+        client: "110",
+        environments: {
+          DEV: {
+            env: "DEV" as const,
+            system: "ERP-DEV",
+            client: "110",
+            baseUrl: "https://sap-dev.example.invalid",
+            enabled: true,
+            accessMode: "read-write" as const,
+            writable: true,
+            credentialMode: "stored" as const,
+            capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+          },
+          DEV_DATA: {
+            env: "DEV_DATA" as const,
+            system: "ERP-DEV",
+            client: "210",
+            baseUrl: "https://sap-dev.example.invalid",
+            enabled: true,
+            accessMode: "read-only" as const,
+            writable: false,
+            credentialMode: "stored" as const,
+            capabilities: { st22Dumps: true, stmsStatus: false, se16Read: true, readSource: true },
+          },
+          TEST: {
+            env: "TEST" as const,
+            system: "ERP-TEST",
+            client: "220",
+            baseUrl: "https://sap-test.example.invalid",
+            enabled: true,
+            accessMode: "read-only" as const,
+            writable: false,
+            credentialMode: "stored" as const,
+            capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+          },
+        },
+      },
+      transports: [],
+    };
+
+    const withDevDataHtml = renderToStaticMarkup(
+      <SapTablePane
+        client={stubClient()}
+        document={tableDocument}
+        nav={stubNav()}
+        workspace={withDevDataWorkspace}
+        workspaceId={withDevDataWorkspace.workspaceId}
+      />,
+    );
+    expect(withDevDataHtml).toContain('data-active="true" data-env-option="DEV_DATA"');
+    expect(withDevDataHtml).toContain("lucide-database");
+    expect(withDevDataHtml).toContain("DEV-D");
+    expect(withDevDataHtml).not.toContain('data-slot="sap-table-env-status"');
+    expect(withDevDataHtml.match(/DEV-D/g)?.length).toBe(1);
+    expect(withDevDataHtml.replace(/<[^>]+>/g, " ")).not.toContain("210");
+
+    const withoutDevDataHtml = renderToStaticMarkup(
+      <SapTablePane
+        client={stubClient()}
+        document={tableDocument}
+        nav={stubNav()}
+        workspace={{
+          ...withDevDataWorkspace,
+          profile: {
+            ...withDevDataWorkspace.profile,
+            environments: {
+              DEV: withDevDataWorkspace.profile.environments.DEV,
+              TEST: withDevDataWorkspace.profile.environments.TEST,
+            },
+          },
+        }}
+        workspaceId="ws-se16-no-dev-data"
+      />,
+    );
+    expect(withoutDevDataHtml).toContain('data-active="true" data-env-option="DEV"');
+    expect(withoutDevDataHtml).not.toContain("DEV-D");
+    expect(withoutDevDataHtml).not.toContain('data-env-option="DEV_DATA"');
+  });
 });
