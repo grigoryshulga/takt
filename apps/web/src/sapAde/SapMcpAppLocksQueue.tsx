@@ -19,6 +19,7 @@ export const SAP_LOCKS_QUEUE_ERROR_FALLBACK =
 
 export interface SapMcpAppLocksQueueCardProps {
   readonly payload: SapLocksQueuePayload;
+  readonly pageSize?: number | undefined;
   readonly state?: "ready" | "loading" | "error" | undefined;
   readonly errorMessage?: string | undefined;
   readonly isRefreshing?: boolean | undefined;
@@ -82,6 +83,7 @@ function renderStmsChain(transport: SapLockQueueTransport) {
 
 export function SapMcpAppLocksQueueCard({
   payload,
+  pageSize = 25,
   state = "ready",
   errorMessage,
   isRefreshing = false,
@@ -99,6 +101,9 @@ export function SapMcpAppLocksQueueCard({
   const [selectedTrkorr, setSelectedTrkorr] = useState<string | undefined>(
     () => payload.lockTrkorr ?? payload.transports[0]?.trkorr,
   );
+  const [visibleCount, setVisibleCount] = useState(pageSize);
+  const visibleTransports = payload.transports.slice(0, visibleCount);
+  const remainingTransports = payload.transports.length - visibleTransports.length;
   const normalizedEnv = normalizeSapMcpAppEnv(payload.env);
   const effectiveState =
     state !== "ready"
@@ -339,7 +344,7 @@ export function SapMcpAppLocksQueueCard({
           </div>
 
           <div className="divide-y divide-border/50">
-            {payload.transports.map((transport) => {
+            {visibleTransports.map((transport) => {
               const isSelected = selectedTransport?.trkorr === transport.trkorr;
               return (
                 <div
@@ -428,6 +433,25 @@ export function SapMcpAppLocksQueueCard({
               );
             })}
           </div>
+          {remainingTransports > 0 ? (
+            <div
+              className="flex items-center justify-between gap-2 border-t border-border/50 px-2.5 py-2 text-2xs text-muted-foreground"
+              data-slot="sap-locks-pagination"
+            >
+              <span className="tabular-nums">
+                Показано {visibleTransports.length} из {payload.transports.length}
+              </span>
+              <Button
+                data-slot="sap-mcp-app-load-more"
+                onClick={() => setVisibleCount((prev) => prev + pageSize)}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                Показать ещё {Math.min(pageSize, remainingTransports)}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </SapMcpAppV150Shell>

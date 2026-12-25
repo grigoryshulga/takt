@@ -14,6 +14,7 @@ export const SAP_WHERE_USED_ERROR_FALLBACK = "Не удалось загрузи
 
 export interface SapMcpAppWhereUsedCardProps {
   readonly payload: SapWhereUsedPayload;
+  readonly pageSize?: number | undefined;
   readonly state?: "ready" | "loading" | "error" | undefined;
   readonly errorMessage?: string | undefined;
   readonly onRetry?: (() => void) | undefined;
@@ -52,6 +53,7 @@ function buildWhereUsedAgentPrompt(payload: SapWhereUsedPayload, item: SapWhereU
 
 export function SapMcpAppWhereUsedCard({
   payload,
+  pageSize = 25,
   state = "ready",
   errorMessage,
   onRetry,
@@ -65,6 +67,7 @@ export function SapMcpAppWhereUsedCard({
   className,
 }: SapMcpAppWhereUsedCardProps) {
   const [query, setQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(pageSize);
   const normalizedEnv = normalizeSapMcpAppEnv(payload.env);
   const trimmedQuery = query.trim().toLowerCase();
 
@@ -84,6 +87,8 @@ export function SapMcpAppWhereUsedCard({
           return haystack.includes(trimmedQuery);
         });
 
+  const visibleItems = filteredItems.slice(0, visibleCount);
+  const remainingItems = filteredItems.length - visibleItems.length;
   const typeCount = new Set(payload.items.map((item) => item.objectType)).size;
   const effectiveState = state !== "ready" ? state : payload.items.length === 0 ? "empty" : "ready";
   const matchSummary =
@@ -172,7 +177,10 @@ export function SapMcpAppWhereUsedCard({
       onFullscreenChange={onFullscreenChange}
       onOpenSettings={onOpenSettings}
       onRetry={onRetry}
-      onSearchChange={setQuery}
+      onSearchChange={(next) => {
+        setQuery(next);
+        setVisibleCount(pageSize);
+      }}
       onToggle={onToggle}
       searchable
       searchMatchSummary={matchSummary}
@@ -200,7 +208,7 @@ export function SapMcpAppWhereUsedCard({
         </div>
       ) : (
         <div className="divide-y divide-border/50" data-slot="sap-where-used-list">
-          {filteredItems.map((item) => {
+          {visibleItems.map((item) => {
             const href = buildWhereUsedItemHref(item, normalizedEnv);
             const typeBadgeClass =
               SAP_OBJECT_TYPE_BADGE_CLASSES[item.objectType] ?? "bg-muted/70 text-muted-foreground";
@@ -299,6 +307,25 @@ export function SapMcpAppWhereUsedCard({
               </div>
             );
           })}
+          {remainingItems > 0 ? (
+            <div
+              className="flex items-center justify-between gap-2 px-2.5 py-2 text-2xs text-muted-foreground"
+              data-slot="sap-where-used-pagination"
+            >
+              <span className="tabular-nums">
+                Показано {visibleItems.length} из {filteredItems.length}
+              </span>
+              <Button
+                data-slot="sap-mcp-app-load-more"
+                onClick={() => setVisibleCount((prev) => prev + pageSize)}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                Показать ещё {Math.min(pageSize, remainingItems)}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </SapMcpAppV150Shell>

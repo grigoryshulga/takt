@@ -23,6 +23,7 @@ export const SAP_ENHANCEMENTS_ERROR_FALLBACK = "Не удалось получи
 
 export interface SapMcpAppEnhancementsCardProps {
   readonly payload: SapEnhancementsPayload;
+  readonly pageSize?: number | undefined;
   readonly state?: "ready" | "loading" | "error" | undefined;
   readonly errorMessage?: string | undefined;
   readonly onRetry?: (() => void) | undefined;
@@ -68,6 +69,7 @@ function formatActiveCountLabel(count: number): string {
 
 export function SapMcpAppEnhancementsCard({
   payload,
+  pageSize = 25,
   state = "ready",
   errorMessage,
   onRetry,
@@ -83,6 +85,10 @@ export function SapMcpAppEnhancementsCard({
   const [query, setQuery] = useState("");
   const [showDisabled, setShowDisabled] = useState(false);
   const [collapsedById, setCollapsedById] = useState<Readonly<Record<string, boolean>>>({});
+  const [visibleBadiCount, setVisibleBadiCount] = useState(pageSize);
+  const [visibleImplsByBadiId, setVisibleImplsByBadiId] = useState<
+    Readonly<Record<string, number>>
+  >({});
 
   const normalizedEnv = normalizeSapMcpAppEnv(payload.env);
   const trimmedQuery = query.trim().toLowerCase();
@@ -125,6 +131,8 @@ export function SapMcpAppEnhancementsCard({
     }
   }
 
+  const visibleBadis = filteredBadis.slice(0, visibleBadiCount);
+  const remainingBadis = filteredBadis.length - visibleBadis.length;
   const matchedImplCount = filteredBadis.reduce(
     (sum, badi) => sum + badi.implementations.length,
     0,
@@ -252,7 +260,10 @@ export function SapMcpAppEnhancementsCard({
       onFullscreenChange={onFullscreenChange}
       onOpenSettings={onOpenSettings}
       onRetry={onRetry}
-      onSearchChange={setQuery}
+      onSearchChange={(next) => {
+        setQuery(next);
+        setVisibleBadiCount(pageSize);
+      }}
       onToggle={onToggle}
       searchable
       searchMatchSummary={
@@ -282,10 +293,13 @@ export function SapMcpAppEnhancementsCard({
         </div>
       ) : (
         <div className="divide-y divide-border/50" data-slot="sap-enhancements-tree">
-          {filteredBadis.map((badi, badiIdx) => {
+          {visibleBadis.map((badi, badiIdx) => {
             const badiActiveCount = badi.implementations.filter((impl) => impl.active).length;
             const defaultCollapsed = badiIdx > 0;
             const isExpanded = trimmedQuery !== "" || !(collapsedById[badi.id] ?? defaultCollapsed);
+            const badiImplLimit = visibleImplsByBadiId[badi.id] ?? pageSize;
+            const visibleImpls = badi.implementations.slice(0, badiImplLimit);
+            const remainingImpls = badi.implementations.length - visibleImpls.length;
             return (
               <div data-badi-name={badi.name} data-slot="sap-enhancements-badi" key={badi.id}>
                 <button
@@ -344,7 +358,7 @@ export function SapMcpAppEnhancementsCard({
 
                 {isExpanded && badi.implementations.length > 0 ? (
                   <div className="divide-y divide-border/40 border-t border-border/40">
-                    {badi.implementations.map((impl) => {
+                    {visibleImpls.map((impl) => {
                       const href = buildImplHref(impl, normalizedEnv);
                       return (
                         <div
@@ -458,11 +472,54 @@ export function SapMcpAppEnhancementsCard({
                         </div>
                       );
                     })}
+                    {remainingImpls > 0 ? (
+                      <div
+                        className="flex items-center justify-between gap-2 py-2 pr-2.5 pl-6 text-2xs text-muted-foreground"
+                        data-slot="sap-enhancements-impl-pagination"
+                      >
+                        <span className="tabular-nums">
+                          Показано {visibleImpls.length} из {badi.implementations.length}
+                        </span>
+                        <Button
+                          data-slot="sap-mcp-app-load-more"
+                          onClick={() =>
+                            setVisibleImplsByBadiId((prev) => ({
+                              ...prev,
+                              [badi.id]: (prev[badi.id] ?? pageSize) + pageSize,
+                            }))
+                          }
+                          size="xs"
+                          type="button"
+                          variant="outline"
+                        >
+                          Показать ещё {Math.min(pageSize, remainingImpls)}
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
             );
           })}
+          {remainingBadis > 0 ? (
+            <div
+              className="flex items-center justify-between gap-2 px-2.5 py-2 text-2xs text-muted-foreground"
+              data-slot="sap-enhancements-pagination"
+            >
+              <span className="tabular-nums">
+                Показано {visibleBadis.length} из {filteredBadis.length}
+              </span>
+              <Button
+                data-slot="sap-mcp-app-load-more"
+                onClick={() => setVisibleBadiCount((prev) => prev + pageSize)}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                Показать ещё {Math.min(pageSize, remainingBadis)}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </SapMcpAppV150Shell>

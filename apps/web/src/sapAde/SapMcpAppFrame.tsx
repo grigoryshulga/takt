@@ -23,7 +23,7 @@ import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threa
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { GitFork, History, Lock, Minimize2Icon, Puzzle } from "lucide-react";
+import { GitFork, History, Info, Lock, Minimize2Icon, Puzzle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
@@ -120,6 +120,11 @@ import {
 } from "~/sapAde/sapMcpAppCollapseStore";
 import { getSapMcpAppOuterBorderClass, SapMcpAppHeader } from "~/sapAde/SapMcpAppHeader";
 import { extractSapMcpAppSummary, normalizeSapMcpAppEnv } from "~/sapAde/sapMcpAppSummary";
+import {
+  SAP_SPILLOVER_EXPIRED_NOTICE,
+  useHydratedSapToolResult,
+  type SapHydrationState,
+} from "~/sapAde/useHydratedSapToolResult";
 import { readThreadShell, useTimelineVisibleTurnItems } from "~/state/entities";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useTurnItemDetail } from "~/state/queries";
@@ -519,6 +524,44 @@ function extractToolErrorMessage(result: unknown): string | undefined {
   return undefined;
 }
 
+function SapSpilloverUnavailableNotice({
+  notice,
+  hydrationState,
+  onRetry,
+}: {
+  readonly notice: string | undefined;
+  readonly hydrationState: SapHydrationState;
+  readonly onRetry?: (() => void) | undefined;
+}) {
+  return (
+    <div
+      className="flex min-w-0 items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground"
+      data-slot="sap-mcp-app-spillover-notice"
+      data-spillover-state={hydrationState}
+      role="status"
+    >
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <Info aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 truncate">{notice ?? SAP_SPILLOVER_EXPIRED_NOTICE}</span>
+      </span>
+      {hydrationState === "error" && onRetry ? (
+        <Button
+          className="shrink-0"
+          data-slot="sap-mcp-app-spillover-retry"
+          onClick={onRetry}
+          size="xs"
+          type="button"
+          variant="outline"
+        >
+          <RefreshCw aria-hidden className="size-3 shrink-0" />
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- Russian SAP ADE MCP App label */}
+          <span>Повторить</span>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
   const fallbackEnv = useFallbackSapMcpEnv();
   const detail = useTurnItemDetail({
@@ -527,16 +570,6 @@ function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
     itemId: props.itemId,
     revision: props.revision,
   });
-  if (detail.isPending) {
-    return (
-      <McpAppFrameMinimal
-        env={fallbackEnv}
-        kind="abap-unit"
-        state="loading"
-        title={SAP_ABAP_UNIT_TITLE}
-      />
-    );
-  }
   const storedItem = detail.data?.item;
   const toolCall =
     storedItem?.type === "dynamic_tool"
@@ -547,11 +580,29 @@ function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
             | undefined,
         }
       : undefined;
-  if (toolCall?.result?.isError === true) {
+  const hydration = useHydratedSapToolResult(toolCall?.result, {
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    cwd: props.cwd,
+    enabled: !detail.isPending && toolCall?.result?.isError !== true,
+  });
+  if (detail.isPending || hydration.isHydrating) {
     return (
       <McpAppFrameMinimal
         env={fallbackEnv}
-        errorMessage={extractToolErrorMessage(toolCall.result)}
+        kind="abap-unit"
+        state="loading"
+        title={SAP_ABAP_UNIT_TITLE}
+      />
+    );
+  }
+  const effectiveResult = hydration.result;
+  if (effectiveResult?.isError === true) {
+    return (
+      <McpAppFrameMinimal
+        env={fallbackEnv}
+        errorMessage={extractToolErrorMessage(effectiveResult)}
         kind="abap-unit"
         onRetry={() => detail.refresh()}
         state="error"
@@ -559,9 +610,36 @@ function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
+  if (
+    hydration.isSpilled &&
+    (hydration.hydrationState === "expired" || hydration.hydrationState === "error")
+  ) {
+    return (
+      <McpAppFrameMinimal env={fallbackEnv} kind="abap-unit" title={SAP_ABAP_UNIT_TITLE}>
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </McpAppFrameMinimal>
+    );
+  }
   const dispatchHref = dispatchSapHrefForProps(props);
-  const payload = parseSapAbapUnitPayload(toolCall?.result, toolCall?.arguments);
-  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  const payload = parseSapAbapUnitPayload(effectiveResult, toolCall?.arguments);
+  if (!payload) {
+    if (hydration.isSpilled) {
+      return (
+        <McpAppFrameMinimal env={fallbackEnv} kind="abap-unit" title={SAP_ABAP_UNIT_TITLE}>
+          <SapSpilloverUnavailableNotice
+            hydrationState={hydration.hydrationState}
+            notice={hydration.notice}
+            onRetry={hydration.retry}
+          />
+        </McpAppFrameMinimal>
+      );
+    }
+    return <SapMcpAppIframeFrame {...props} />;
+  }
   return (
     <SapAbapUnitCard
       onOpenLink={dispatchHref}
@@ -578,16 +656,6 @@ function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
     itemId: props.itemId,
     revision: props.revision,
   });
-  if (detail.isPending) {
-    return (
-      <McpAppFrameMinimal
-        env={fallbackEnv}
-        kind="st22-dump"
-        state="loading"
-        title={SAP_ST22_DUMP_TITLE}
-      />
-    );
-  }
   const storedItem = detail.data?.item;
   const toolCall =
     storedItem?.type === "dynamic_tool"
@@ -598,11 +666,29 @@ function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
             | undefined,
         }
       : undefined;
-  if (toolCall?.result?.isError === true) {
+  const hydration = useHydratedSapToolResult(toolCall?.result, {
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    cwd: props.cwd,
+    enabled: !detail.isPending && toolCall?.result?.isError !== true,
+  });
+  if (detail.isPending || hydration.isHydrating) {
     return (
       <McpAppFrameMinimal
         env={fallbackEnv}
-        errorMessage={extractToolErrorMessage(toolCall.result)}
+        kind="st22-dump"
+        state="loading"
+        title={SAP_ST22_DUMP_TITLE}
+      />
+    );
+  }
+  const effectiveResult = hydration.result;
+  if (effectiveResult?.isError === true) {
+    return (
+      <McpAppFrameMinimal
+        env={fallbackEnv}
+        errorMessage={extractToolErrorMessage(effectiveResult)}
         kind="st22-dump"
         onRetry={() => detail.refresh()}
         state="error"
@@ -610,9 +696,36 @@ function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
+  if (
+    hydration.isSpilled &&
+    (hydration.hydrationState === "expired" || hydration.hydrationState === "error")
+  ) {
+    return (
+      <McpAppFrameMinimal env={fallbackEnv} kind="st22-dump" title={SAP_ST22_DUMP_TITLE}>
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </McpAppFrameMinimal>
+    );
+  }
   const dispatchHref = dispatchSapHrefForProps(props);
-  const payload = parseSapSt22DumpPayload(toolCall?.result, toolCall?.arguments);
-  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  const payload = parseSapSt22DumpPayload(effectiveResult, toolCall?.arguments);
+  if (!payload) {
+    if (hydration.isSpilled) {
+      return (
+        <McpAppFrameMinimal env={fallbackEnv} kind="st22-dump" title={SAP_ST22_DUMP_TITLE}>
+          <SapSpilloverUnavailableNotice
+            hydrationState={hydration.hydrationState}
+            notice={hydration.notice}
+            onRetry={hydration.retry}
+          />
+        </McpAppFrameMinimal>
+      );
+    }
+    return <SapMcpAppIframeFrame {...props} />;
+  }
   return (
     <SapSt22DumpCard
       onOpenLink={dispatchHref}
@@ -644,6 +757,14 @@ function useNativeFrameState(props: SapMcpAppFrameProps) {
             | undefined,
         }
       : undefined;
+  const hydration = useHydratedSapToolResult(toolCall?.result, {
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    cwd: props.cwd,
+    enabled: !detail.isPending && !isItemInProgress && toolCall?.result?.isError !== true,
+  });
+  const effectiveResult = hydration.result;
   const resolvedThreadRef =
     props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
   const visibleTurnItems = useTimelineVisibleTurnItems(resolvedThreadRef);
@@ -663,12 +784,12 @@ function useNativeFrameState(props: SapMcpAppFrameProps) {
     sapMcpAppCollapseStore.set(collapseKey, !expanded);
   };
   const args = unwrapToolArgs(toolCall?.arguments);
-  const metaEnv = normalizeSapMcpAppEnv(extractSapToolResultMetaEnv(toolCall?.result));
+  const metaEnv = normalizeSapMcpAppEnv(extractSapToolResultMetaEnv(effectiveResult));
   const argEnv = normalizeSapMcpAppEnv(
     args?.targetEnv ?? args?.env ?? args?.environment ?? args?.profileId ?? args?.profile,
   );
   const resultEnv = (() => {
-    const res = toolCall?.result;
+    const res = effectiveResult;
     if (!isPlainObject(res)) return undefined;
     const structured = isPlainObject(res.structuredContent) ? res.structuredContent : undefined;
     return normalizeSapMcpAppEnv(
@@ -684,8 +805,10 @@ function useNativeFrameState(props: SapMcpAppFrameProps) {
     fallbackEnv,
     resolvedEnv,
     detail,
-    isLoading: detail.isPending || isItemInProgress,
+    isLoading: detail.isPending || isItemInProgress || hydration.isHydrating,
     toolCall,
+    effectiveResult,
+    hydration,
     expanded,
     onToggle,
     onOpenSettings,
@@ -693,8 +816,17 @@ function useNativeFrameState(props: SapMcpAppFrameProps) {
 }
 
 function SapWhereUsedNativeFrame(props: SapMcpAppFrameProps) {
-  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
-    useNativeFrameState(props);
+  const {
+    resolvedEnv,
+    detail,
+    isLoading,
+    toolCall,
+    effectiveResult,
+    hydration,
+    expanded,
+    onToggle,
+    onOpenSettings,
+  } = useNativeFrameState(props);
   const inputObjectName = (() => {
     const args = unwrapToolArgs(toolCall?.arguments);
     return (asNonEmptyString(args?.objectName) ?? asNonEmptyString(args?.name))?.toUpperCase();
@@ -715,12 +847,12 @@ function SapWhereUsedNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  if (toolCall?.result?.isError === true) {
+  if (effectiveResult?.isError === true) {
     return (
       <SapMcpAppV150Shell
         awaitingUser={props.awaitingUser}
         env={resolvedEnv}
-        errorMessage={extractToolErrorMessage(toolCall.result) ?? SAP_WHERE_USED_ERROR_FALLBACK}
+        errorMessage={extractToolErrorMessage(effectiveResult) ?? SAP_WHERE_USED_ERROR_FALLBACK}
         expanded={expanded}
         icon={<GitFork aria-hidden className="size-3.5 shrink-0" />}
         kind="where-used"
@@ -734,8 +866,57 @@ function SapWhereUsedNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  const payload = parseSapWhereUsedPayload(toolCall?.result, toolCall?.arguments);
-  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  if (
+    hydration.isSpilled &&
+    (hydration.hydrationState === "expired" || hydration.hydrationState === "error")
+  ) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<GitFork aria-hidden className="size-3.5 shrink-0" />}
+        kind="where-used"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="ready"
+        title={SAP_WHERE_USED_TITLE}
+      >
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </SapMcpAppV150Shell>
+    );
+  }
+  const payload = parseSapWhereUsedPayload(effectiveResult, toolCall?.arguments);
+  if (!payload) {
+    if (hydration.isSpilled) {
+      return (
+        <SapMcpAppV150Shell
+          awaitingUser={props.awaitingUser}
+          env={resolvedEnv}
+          expanded={expanded}
+          icon={<GitFork aria-hidden className="size-3.5 shrink-0" />}
+          kind="where-used"
+          objectName={inputObjectName}
+          onFullscreenChange={props.onFullscreenChange}
+          onToggle={onToggle}
+          state="ready"
+          title={SAP_WHERE_USED_TITLE}
+        >
+          <SapSpilloverUnavailableNotice
+            hydrationState={hydration.hydrationState}
+            notice={hydration.notice}
+            onRetry={hydration.retry}
+          />
+        </SapMcpAppV150Shell>
+      );
+    }
+    return <SapMcpAppIframeFrame {...props} />;
+  }
   return (
     <SapMcpAppWhereUsedCard
       awaitingUser={props.awaitingUser}
@@ -752,8 +933,17 @@ function SapWhereUsedNativeFrame(props: SapMcpAppFrameProps) {
 }
 
 function SapEnhancementsNativeFrame(props: SapMcpAppFrameProps) {
-  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
-    useNativeFrameState(props);
+  const {
+    resolvedEnv,
+    detail,
+    isLoading,
+    toolCall,
+    effectiveResult,
+    hydration,
+    expanded,
+    onToggle,
+    onOpenSettings,
+  } = useNativeFrameState(props);
   const inputSpotName = (() => {
     const args = unwrapToolArgs(toolCall?.arguments);
     return (
@@ -781,13 +971,13 @@ function SapEnhancementsNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  if (toolCall?.result?.isError === true) {
+  if (effectiveResult?.isError === true) {
     return (
       <SapMcpAppV150Shell
         awaitingUser={props.awaitingUser}
         compactTitle={SAP_ENHANCEMENTS_COMPACT_TITLE}
         env={resolvedEnv}
-        errorMessage={extractToolErrorMessage(toolCall.result) ?? SAP_ENHANCEMENTS_ERROR_FALLBACK}
+        errorMessage={extractToolErrorMessage(effectiveResult) ?? SAP_ENHANCEMENTS_ERROR_FALLBACK}
         expanded={expanded}
         icon={<Puzzle aria-hidden className="size-3.5 shrink-0" />}
         kind="enhancements"
@@ -801,8 +991,59 @@ function SapEnhancementsNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  const payload = parseSapEnhancementsPayload(toolCall?.result, toolCall?.arguments);
-  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  if (
+    hydration.isSpilled &&
+    (hydration.hydrationState === "expired" || hydration.hydrationState === "error")
+  ) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        compactTitle={SAP_ENHANCEMENTS_COMPACT_TITLE}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<Puzzle aria-hidden className="size-3.5 shrink-0" />}
+        kind="enhancements"
+        objectName={inputSpotName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="ready"
+        title={SAP_ENHANCEMENTS_TITLE}
+      >
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </SapMcpAppV150Shell>
+    );
+  }
+  const payload = parseSapEnhancementsPayload(effectiveResult, toolCall?.arguments);
+  if (!payload) {
+    if (hydration.isSpilled) {
+      return (
+        <SapMcpAppV150Shell
+          awaitingUser={props.awaitingUser}
+          compactTitle={SAP_ENHANCEMENTS_COMPACT_TITLE}
+          env={resolvedEnv}
+          expanded={expanded}
+          icon={<Puzzle aria-hidden className="size-3.5 shrink-0" />}
+          kind="enhancements"
+          objectName={inputSpotName}
+          onFullscreenChange={props.onFullscreenChange}
+          onToggle={onToggle}
+          state="ready"
+          title={SAP_ENHANCEMENTS_TITLE}
+        >
+          <SapSpilloverUnavailableNotice
+            hydrationState={hydration.hydrationState}
+            notice={hydration.notice}
+            onRetry={hydration.retry}
+          />
+        </SapMcpAppV150Shell>
+      );
+    }
+    return <SapMcpAppIframeFrame {...props} />;
+  }
   return (
     <SapMcpAppEnhancementsCard
       awaitingUser={props.awaitingUser}
@@ -819,8 +1060,17 @@ function SapEnhancementsNativeFrame(props: SapMcpAppFrameProps) {
 }
 
 function SapVersionTimelineNativeFrame(props: SapMcpAppFrameProps) {
-  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
-    useNativeFrameState(props);
+  const {
+    resolvedEnv,
+    detail,
+    isLoading,
+    toolCall,
+    effectiveResult,
+    hydration,
+    expanded,
+    onToggle,
+    onOpenSettings,
+  } = useNativeFrameState(props);
   const inputObjectName = (() => {
     const args = unwrapToolArgs(toolCall?.arguments);
     return (asNonEmptyString(args?.objectName) ?? asNonEmptyString(args?.name))?.toUpperCase();
@@ -841,13 +1091,13 @@ function SapVersionTimelineNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  if (toolCall?.result?.isError === true) {
+  if (effectiveResult?.isError === true) {
     return (
       <SapMcpAppV150Shell
         awaitingUser={props.awaitingUser}
         env={resolvedEnv}
         errorMessage={
-          extractToolErrorMessage(toolCall.result) ?? SAP_VERSION_TIMELINE_ERROR_FALLBACK
+          extractToolErrorMessage(effectiveResult) ?? SAP_VERSION_TIMELINE_ERROR_FALLBACK
         }
         expanded={expanded}
         icon={<History aria-hidden className="size-3.5 shrink-0" />}
@@ -862,8 +1112,57 @@ function SapVersionTimelineNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  const payload = parseSapVersionTimelinePayload(toolCall?.result, toolCall?.arguments);
-  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  if (
+    hydration.isSpilled &&
+    (hydration.hydrationState === "expired" || hydration.hydrationState === "error")
+  ) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<History aria-hidden className="size-3.5 shrink-0" />}
+        kind="version-timeline"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="ready"
+        title={SAP_VERSION_TIMELINE_TITLE}
+      >
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </SapMcpAppV150Shell>
+    );
+  }
+  const payload = parseSapVersionTimelinePayload(effectiveResult, toolCall?.arguments);
+  if (!payload) {
+    if (hydration.isSpilled) {
+      return (
+        <SapMcpAppV150Shell
+          awaitingUser={props.awaitingUser}
+          env={resolvedEnv}
+          expanded={expanded}
+          icon={<History aria-hidden className="size-3.5 shrink-0" />}
+          kind="version-timeline"
+          objectName={inputObjectName}
+          onFullscreenChange={props.onFullscreenChange}
+          onToggle={onToggle}
+          state="ready"
+          title={SAP_VERSION_TIMELINE_TITLE}
+        >
+          <SapSpilloverUnavailableNotice
+            hydrationState={hydration.hydrationState}
+            notice={hydration.notice}
+            onRetry={hydration.retry}
+          />
+        </SapMcpAppV150Shell>
+      );
+    }
+    return <SapMcpAppIframeFrame {...props} />;
+  }
   const dispatchHref = dispatchSapHrefForProps(props);
   const handleOpenDiff = (from: SapObjectVersionItem, to: SapObjectVersionItem) => {
     if (from.canCompare === false || to.canCompare === false) return;
@@ -906,8 +1205,17 @@ function SapVersionTimelineNativeFrame(props: SapMcpAppFrameProps) {
 }
 
 function SapLocksQueueNativeFrame(props: SapMcpAppFrameProps) {
-  const { resolvedEnv, detail, isLoading, toolCall, expanded, onToggle, onOpenSettings } =
-    useNativeFrameState(props);
+  const {
+    resolvedEnv,
+    detail,
+    isLoading,
+    toolCall,
+    effectiveResult,
+    hydration,
+    expanded,
+    onToggle,
+    onOpenSettings,
+  } = useNativeFrameState(props);
   const inputObjectName = (() => {
     const args = unwrapToolArgs(toolCall?.arguments);
     return (
@@ -932,12 +1240,12 @@ function SapLocksQueueNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  if (toolCall?.result?.isError === true) {
+  if (effectiveResult?.isError === true) {
     return (
       <SapMcpAppV150Shell
         awaitingUser={props.awaitingUser}
         env={resolvedEnv}
-        errorMessage={extractToolErrorMessage(toolCall.result) ?? SAP_LOCKS_QUEUE_ERROR_FALLBACK}
+        errorMessage={extractToolErrorMessage(effectiveResult) ?? SAP_LOCKS_QUEUE_ERROR_FALLBACK}
         expanded={expanded}
         icon={<Lock aria-hidden className="size-3.5 shrink-0" />}
         kind="locks-queue"
@@ -951,8 +1259,57 @@ function SapLocksQueueNativeFrame(props: SapMcpAppFrameProps) {
       />
     );
   }
-  const payload = parseSapLocksQueuePayload(toolCall?.result, toolCall?.arguments);
-  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  if (
+    hydration.isSpilled &&
+    (hydration.hydrationState === "expired" || hydration.hydrationState === "error")
+  ) {
+    return (
+      <SapMcpAppV150Shell
+        awaitingUser={props.awaitingUser}
+        env={resolvedEnv}
+        expanded={expanded}
+        icon={<Lock aria-hidden className="size-3.5 shrink-0" />}
+        kind="locks-queue"
+        objectName={inputObjectName}
+        onFullscreenChange={props.onFullscreenChange}
+        onToggle={onToggle}
+        state="ready"
+        title={SAP_LOCKS_QUEUE_TITLE}
+      >
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </SapMcpAppV150Shell>
+    );
+  }
+  const payload = parseSapLocksQueuePayload(effectiveResult, toolCall?.arguments);
+  if (!payload) {
+    if (hydration.isSpilled) {
+      return (
+        <SapMcpAppV150Shell
+          awaitingUser={props.awaitingUser}
+          env={resolvedEnv}
+          expanded={expanded}
+          icon={<Lock aria-hidden className="size-3.5 shrink-0" />}
+          kind="locks-queue"
+          objectName={inputObjectName}
+          onFullscreenChange={props.onFullscreenChange}
+          onToggle={onToggle}
+          state="ready"
+          title={SAP_LOCKS_QUEUE_TITLE}
+        >
+          <SapSpilloverUnavailableNotice
+            hydrationState={hydration.hydrationState}
+            notice={hydration.notice}
+            onRetry={hydration.retry}
+          />
+        </SapMcpAppV150Shell>
+      );
+    }
+    return <SapMcpAppIframeFrame {...props} />;
+  }
   return (
     <SapMcpAppLocksQueueCard
       awaitingUser={props.awaitingUser}
@@ -1070,28 +1427,53 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     storedItem?.status === "running" ||
     storedItem?.status === "waiting";
   const isTableApp = meta.kind === "table-preview" || meta.kind === "data-explorer";
+  const isInlineNativeIframeKind = isTableApp || meta.kind === "transport-status";
+  const hydration = useHydratedSapToolResult(toolCall?.result, {
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    cwd: props.cwd,
+    enabled:
+      displayMode !== "fullscreen" &&
+      !detail.isPending &&
+      !isItemInProgress &&
+      toolCall?.result?.isError !== true &&
+      isInlineNativeIframeKind,
+  });
+  const effectiveToolResult = isInlineNativeIframeKind ? hydration.result : toolCall?.result;
   const inlineTransportBatchPayload =
     displayMode !== "fullscreen" &&
     !detail.isPending &&
     !isItemInProgress &&
-    toolCall?.result?.isError !== true &&
+    !hydration.isHydrating &&
+    effectiveToolResult?.isError !== true &&
     meta.kind === "transport-status"
-      ? parseSapTransportStatusBatchPayload(toolCall?.result, toolCall?.arguments)
+      ? parseSapTransportStatusBatchPayload(effectiveToolResult, toolCall?.arguments)
       : null;
   const inlineTablePayload =
     displayMode !== "fullscreen" &&
     !detail.isPending &&
     !isItemInProgress &&
-    toolCall?.result?.isError !== true &&
+    !hydration.isHydrating &&
+    effectiveToolResult?.isError !== true &&
     isTableApp
-      ? parseSapTablePayload(toolCall?.result, toolCall?.arguments)
+      ? parseSapTablePayload(effectiveToolResult, toolCall?.arguments)
       : null;
   const inlineTableError =
     displayMode !== "fullscreen" &&
     !detail.isPending &&
     !isItemInProgress &&
-    toolCall?.result?.isError === true &&
+    effectiveToolResult?.isError === true &&
     isTableApp;
+  const inlineTableSpilloverUnavailable =
+    displayMode !== "fullscreen" &&
+    isTableApp &&
+    hydration.isSpilled &&
+    !hydration.isHydrating &&
+    inlineTablePayload === null &&
+    (hydration.hydrationState === "expired" ||
+      hydration.hydrationState === "error" ||
+      hydration.hydrationState === "hydrated");
 
   const attachBox = (box: HTMLDivElement) => {
     boxRef.current = box;
@@ -1121,7 +1503,11 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     mcpAppDocumentId: documentId,
   };
   const isInlineTablePending =
-    displayMode !== "fullscreen" && isTableApp && (detail.isPending || isItemInProgress);
+    displayMode !== "fullscreen" &&
+    isTableApp &&
+    (detail.isPending || isItemInProgress || hydration.isHydrating);
+  const isInlineTransportPending =
+    displayMode !== "fullscreen" && meta.kind === "transport-status" && hydration.isHydrating;
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
   const shouldFetchIframeAsset =
     hasBeenExpanded &&
@@ -1129,7 +1515,9 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     inlineTablePayload === null &&
     inlineTransportBatchPayload === null &&
     !inlineTableError &&
-    !isInlineTablePending;
+    !isInlineTablePending &&
+    !isInlineTransportPending &&
+    !inlineTableSpilloverUnavailable;
   const asset = useLongLivedAssetUrl(shouldFetchIframeAsset ? props.environmentId : null, resource);
   if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     const url = new URL(asset.url);
@@ -1631,7 +2019,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   const summary = extractSapMcpAppSummary({
     meta,
     toolInput: toolCall?.arguments,
-    toolResult: toolCall?.result,
+    toolResult: effectiveToolResult,
     isLoading,
     isAssetError: hasBeenExpanded && appDocument === null && asset._tag === "Failure",
     navigatedAway,
@@ -1679,7 +2067,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
       <McpAppFrameMinimal
         collapsible
         env={summary.env ?? fallbackEnv}
-        errorMessage={extractToolErrorMessage(toolCall?.result)}
+        errorMessage={extractToolErrorMessage(effectiveToolResult)}
         expanded={expanded}
         kind={meta.kind}
         onRetry={() => detail.refresh()}
@@ -1687,6 +2075,25 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
         state="error"
         title={summary.title || meta.title}
       />
+    );
+  }
+
+  if (inlineTableSpilloverUnavailable) {
+    return (
+      <McpAppFrameMinimal
+        collapsible
+        env={summary.env ?? fallbackEnv}
+        expanded={expanded}
+        kind={meta.kind}
+        onToggle={handleToggle}
+        title={summary.title || meta.title}
+      >
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </McpAppFrameMinimal>
     );
   }
 

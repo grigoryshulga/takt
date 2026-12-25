@@ -108,15 +108,17 @@ describe("sapMcpApps", () => {
     );
   });
 
-  it("classifies the 4 read-only app-only data/benchmark tools", () => {
+  it("classifies the 5 read-only app-only data/benchmark/context tools", () => {
     expect([...SAP_APP_ONLY_READ_ONLY_TOOLS]).toEqual([
       "sap_ui_dataset_page",
       "sap_ui_dataset_aggregate",
       "sap_ui_dataset_export",
       "sap_ui_benchmark_rerun",
+      "sap_ui_context_read",
     ]);
     expect(isSapAppOnlyReadOnlyTool("sap_ui_dataset_page")).toBe(true);
     expect(isSapAppOnlyReadOnlyTool("sap_ui_dataset_export")).toBe(true);
+    expect(isSapAppOnlyReadOnlyTool("sap_ui_context_read")).toBe(true);
     expect(isSapAppOnlyReadOnlyTool("sap_ui_confirm_publish_batch")).toBe(false);
   });
 
@@ -1147,5 +1149,112 @@ describe("sapMcpApps", () => {
     });
     expect(dedupOnlyHooks?.badis.map((b) => b.name)).toEqual(["ZES_ONLY"]);
     expect(dedupOnlyHooks?.badis[0]?.implementations.map((i) => i.name)).toEqual(["ZHOOK_DUP"]);
+  });
+
+  it("parses hydrated full sap_inspect_transport payload with accurate STMS route (DEV → TEST → PRD), err status, and importHistory fallback", () => {
+    const hydratedInspect = parseSapLocksQueuePayload(
+      {
+        _meta: { ui: { resourceUri: "ui://sap-ade/locks-queue", env: "DEV" } },
+        structuredContent: {
+          viewer: "DEVUSER",
+          env: "DEV",
+          writable: true,
+          trkorr: "S4DK900123",
+          description: "PROJ-123: Foreign feature",
+          owner: "OTHERDEV",
+          status: "Released",
+          statusCode: "R",
+          type: "workbench",
+          requestType: "K",
+          requestTypeLabel: "Workbench",
+          targetSystem: "S4T",
+          objectCount: 1000,
+          objectsTruncated: false,
+          tasks: [
+            {
+              trkorr: "S4DK900124",
+              owner: "OTHERDEV",
+              status: "Released",
+              statusCode: "R",
+              objectCount: 1000,
+            },
+          ],
+          objects: [
+            {
+              pgmid: "R3TR",
+              objectType: "CLAS",
+              objectName: "ZCL_DEMO",
+              lockFlag: false,
+              taskTrkorr: "S4DK900124",
+            },
+          ],
+          route: [
+            {
+              env: "DEV",
+              state: "ok",
+              rc: 0,
+              importedAt: "2026-12-10T09:00:00Z",
+              system: "S4D",
+            },
+            {
+              env: "TEST",
+              state: "warning",
+              rc: 4,
+              importedAt: "2026-12-10T10:00:00Z",
+              system: "S4T",
+            },
+            {
+              env: "PRD",
+              state: "pending",
+              rc: null,
+              importedAt: null,
+              system: "S4P",
+            },
+          ],
+          importHistory: null,
+        },
+      },
+      { trkorr: "S4DK900123" },
+    );
+
+    expect(hydratedInspect).not.toBeNull();
+    expect(hydratedInspect?.env).toBe("DEV");
+    expect(hydratedInspect?.objectName).toBe("S4DK900123");
+    expect(hydratedInspect?.locked).toBe(false);
+    expect(hydratedInspect?.transports).toHaveLength(1);
+    expect(hydratedInspect?.transports[0]).toMatchObject({
+      trkorr: "S4DK900123",
+      typeLabel: "Workbench",
+      status: "released",
+      statusLabel: "Деблокирован",
+      owner: "OTHERDEV",
+      objectCount: 1000,
+    });
+    expect(hydratedInspect?.transports[0]?.stages.map((s) => [s.env, s.status])).toEqual([
+      ["DEV", "ok"],
+      ["TEST", "warning"],
+      ["PRD", "pending"],
+    ]);
+    expect(hydratedInspect?.transports[0]?.stages[0]?.tooltip).toContain("RC 0");
+    expect(hydratedInspect?.transports[0]?.stages[1]?.tooltip).toContain("RC 4");
+
+    const importHistoryFallback = parseSapLocksQueuePayload({
+      structuredContent: {
+        trkorr: "S4DK900456",
+        statusCode: "R",
+        owner: "DEVUSER",
+        importHistory: {
+          systems: [
+            { env: "DEV", state: "ok", rc: 0 },
+            { env: "TEST", state: "err", rc: 8 },
+          ],
+        },
+      },
+    });
+    expect(importHistoryFallback?.transports[0]?.stages.map((s) => [s.env, s.status])).toEqual([
+      ["DEV", "ok"],
+      ["TEST", "error"],
+      ["PRD", "pending"],
+    ]);
   });
 });
