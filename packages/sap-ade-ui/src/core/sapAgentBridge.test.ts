@@ -633,4 +633,53 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     expect(dedup.tryAcquire(key1)).toBe(true);
     dedup.complete(key1, true);
   });
+
+  it("formats sap_pr_state_changed needs_attention with errorCode and compact errorMessage (#292)", () => {
+    const withPrefixAndDot = formatSapAgentActionMessage({
+      kind: "sap_pr_state_changed",
+      prId: "pr-42",
+      prNumber: 42,
+      state: "needs_attention",
+      title: "Fix pricing",
+      errorCode: "HTTP_409",
+      errorMessage:
+        "SAP REST request returned HTTP 409:\n  Include ZCL_PRICING===CM001, line 18:\n  Field LV_TOTAL is unknown.",
+    });
+    expect(withPrefixAndDot).toBe(
+      "SAP [PR#42](sap://pr/42) «Fix pricing» требует внимания: HTTP_409 — Include ZCL_PRICING===CM001, line 18: Field LV_TOTAL is unknown.",
+    );
+
+    const truncated = formatSapAgentActionMessage({
+      kind: "sap_pr_state_changed",
+      prId: "pr-42",
+      prNumber: 42,
+      state: "needs_attention",
+      title: "Fix pricing",
+      errorCode: "HTTP_409",
+      errorMessage: `Syntax error: ${"X".repeat(350)}`,
+    });
+    expect(truncated).toMatch(/HTTP_409 — Syntax error: X+…$/u);
+    expect(truncated.endsWith("….")).toBe(false);
+    expect((truncated.split("HTTP_409 — ")[1] ?? "").length).toBeLessThanOrEqual(320);
+
+    const sameAsCode = formatSapAgentActionMessage({
+      kind: "sap_pr_state_changed",
+      prId: "pr-42",
+      prNumber: 42,
+      state: "needs_attention",
+      title: "Fix pricing",
+      errorCode: "HTTP_409",
+      errorMessage: "HTTP_409",
+    });
+    expect(sameAsCode).toBe("SAP [PR#42](sap://pr/42) «Fix pricing» требует внимания: HTTP_409.");
+
+    const onlyCode = formatSapAgentActionMessage({
+      kind: "sap_pr_state_changed",
+      prId: "pr-42",
+      prNumber: 42,
+      state: "needs_attention",
+      errorCode: "HTTP_409",
+    });
+    expect(onlyCode).toBe("SAP [PR#42](sap://pr/42) требует внимания: HTTP_409.");
+  });
 });
