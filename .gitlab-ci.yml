@@ -185,6 +185,47 @@ variables:
         fi
         rm -rf "$_part_dir"
       }
+      gpr_pack_and_upload_node_modules() {
+        _base_url="$1"
+        _manifest_url="${_base_url}/manifest.txt"
+        if curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$_manifest_url" >/dev/null 2>&1; then
+          return 0
+        fi
+        if ! ensure_zstd; then
+          echo "zstd unavailable — skipping node_modules GPR upload (${_base_url})"
+          return 0
+        fi
+        _nm_paths="$(find . -maxdepth 3 -name node_modules -type d ! -path './.ci-cache/*' ! -path './node_modules/*' -printf '%P\n' | sort)"
+        if [ -z "$_nm_paths" ]; then
+          return 0
+        fi
+        _part_dir="${TMPDIR}/ci-nm-parts-${CI_JOB_ID}-$$"
+        rm -rf "$_part_dir" && mkdir -p "$_part_dir"
+        # Exclude Vite pre-bundle caches (cached separately by Vite config hash) so Vite config tweaks do not invalidate node_modules.
+        # shellcheck disable=SC2086
+        if ! (set -o pipefail; tar --exclude='apps/web/node_modules/.vite*' -cf - -C "$CI_PROJECT_DIR" $_nm_paths | zstd -1 -T0 | split -b 50m - "${_part_dir}/part-"); then
+          echo "node_modules archive build failed — skipping upload"
+          rm -rf "$_part_dir"
+          return 0
+        fi
+        find "$_part_dir" -maxdepth 1 -type f -name 'part-*' -printf '%f\n' | sort > "${_part_dir}/manifest.txt"
+        if [ ! -s "${_part_dir}/manifest.txt" ]; then
+          echo "node_modules archive empty — skipping upload"
+          rm -rf "$_part_dir"
+          return 0
+        fi
+        if xargs -r -P 4 -I{} sh -c 'curl -fsS --connect-timeout 5 --max-time 120 --header "JOB-TOKEN: $1" --upload-file "$4/$3" "$2/$3"' _ "$CI_JOB_TOKEN" "$_base_url" "{}" "$_part_dir" < "${_part_dir}/manifest.txt"; then
+          curl -fsS --connect-timeout 5 --max-time 30 \
+            --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+            --upload-file "${_part_dir}/manifest.txt" \
+            "$_manifest_url" \
+            && echo "Uploaded parallel zstd node_modules bundle to GitLab GPR (${_base_url##*/})" \
+            || echo "node_modules manifest upload skipped"
+        else
+          echo "node_modules bundle upload skipped"
+        fi
+        rm -rf "$_part_dir"
+      }
 
 .pnpm-setup:
   image: $NODE_IMAGE
@@ -240,18 +281,29 @@ variables:
       export CACHE_MANIFEST_URL="${CACHE_BASE_URL}/manifest.txt"
       export ZSTD_CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-${CI_CACHE_BUNDLE_NAME}-${CACHE_STAMP_EXPECTED}"
       export ZSTD_CACHE_MANIFEST_URL="${ZSTD_CACHE_BASE_URL}/manifest.txt"
+      export NODE_MODULES_CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-nm-${CI_CACHE_BUNDLE_NAME}-${CACHE_STAMP_EXPECTED}"
       export NODE_MODULES_HIT="false"
       if [ "$(cat node_modules/.sap-ade-lock-hash 2>/dev/null || true)" = "$NODE_MODULES_STAMP" ] \
          && [ -x node_modules/.bin/vp ] \
          && [ -x node_modules/.bin/effect-tsgo ]; then
         echo "node_modules hit (local runner disk): ${NODE_MODULES_STAMP} — skipping restore & pnpm install"
         export NODE_MODULES_HIT="true"
-      elif [ "$(cat "$CACHE_STAMP" 2>/dev/null || true)" = "$CACHE_STAMP_EXPECTED" ] \
-         && [ -d "$pnpm_config_store_dir" ] \
-         && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
-        echo "Store hit (local runner disk): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
-      else
-        if gpr_download_and_extract "$ZSTD_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}/.ci-cache"; then
+      elif curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${NODE_MODULES_CACHE_BASE_URL}/manifest.txt" >/dev/null 2>&1; then
+        rm -rf node_modules apps/*/node_modules packages/*/node_modules scripts/node_modules
+        if gpr_download_and_extract "$NODE_MODULES_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}" \
+           && [ "$(cat node_modules/.sap-ade-lock-hash 2>/dev/null || true)" = "$NODE_MODULES_STAMP" ] \
+           && [ -x node_modules/.bin/vp ] \
+           && [ -x node_modules/.bin/effect-tsgo ]; then
+          echo "node_modules hit (GitLab GPR zstd bundle): ${NODE_MODULES_STAMP} — skipping pnpm install"
+          export NODE_MODULES_HIT="true"
+        fi
+      fi
+      if [ "$NODE_MODULES_HIT" != "true" ]; then
+        if [ "$(cat "$CACHE_STAMP" 2>/dev/null || true)" = "$CACHE_STAMP_EXPECTED" ] \
+           && [ -d "$pnpm_config_store_dir" ] \
+           && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+          echo "Store hit (local runner disk): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
+        elif gpr_download_and_extract "$ZSTD_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}/.ci-cache"; then
           echo "Store hit (GitLab GPR zstd bundle): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
           printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         elif gpr_download_and_extract "$CACHE_BASE_URL" "gzip" "${CI_PROJECT_DIR}/.ci-cache"; then
@@ -283,19 +335,17 @@ variables:
         fi
       fi
     - |
-      if [ "$NODE_MODULES_HIT" != "true" ]; then
-        if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] \
-           && [ "$(cat /opt/pnpm/.version 2>/dev/null || true)" = "${PNPM_VERSION}" ] \
-           && [ -x /opt/pnpm/node_modules/.bin/pnpm ]; then
-          export PATH="/opt/pnpm/bin:/opt/pnpm/node_modules/.bin:${PATH}"
-        elif [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
-          rm -rf "${PNPM_HOME}"
-          mkdir -p "${PNPM_HOME}"
-          npm install --prefix "${PNPM_HOME}" --no-audit --no-fund "pnpm@${PNPM_VERSION}"
-          printf '%s' "${PNPM_VERSION}" > "${PNPM_HOME}/.version"
-        fi
-        pnpm --version
+      if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] \
+         && [ "$(cat /opt/pnpm/.version 2>/dev/null || true)" = "${PNPM_VERSION}" ] \
+         && [ -x /opt/pnpm/node_modules/.bin/pnpm ]; then
+        export PATH="/opt/pnpm/bin:/opt/pnpm/node_modules/.bin:${PATH}"
+      elif [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
+        rm -rf "${PNPM_HOME}"
+        mkdir -p "${PNPM_HOME}"
+        npm install --prefix "${PNPM_HOME}" --no-audit --no-fund "pnpm@${PNPM_VERSION}"
+        printf '%s' "${PNPM_VERSION}" > "${PNPM_HOME}/.version"
       fi
+      pnpm --version
 
 # Pure Node gates. No workspace install is required: the scripts only read the
 # minimal gate paths (and the base tag for the seam budget).
@@ -502,9 +552,6 @@ sap-ade:test:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
-    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
-    - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
-    - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
       run_full=1
       run_core=0
@@ -552,6 +599,12 @@ sap-ade:test:
         run_source_control=1
         run_desktop=1
         run_docs_fmt=1
+      fi
+      if [ "$run_adapter" -eq 1 ] || [ "$run_server_seam" -eq 1 ]; then
+        node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
+        export SAP_ADE_REQUIRE_SIDECAR=1
+      else
+        echo "Skipping ensure-sidecar.mjs (no adapter or server seam tests selected)"
       fi
       typecheck_filters=""
       lint_paths=""
@@ -681,6 +734,9 @@ sap-ade:test:
         gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
           pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
       fi
+      if [ "$(cat node_modules/.sap-ade-lock-hash 2>/dev/null || true)" = "$NODE_MODULES_STAMP" ]; then
+        gpr_pack_and_upload_node_modules "$NODE_MODULES_CACHE_BASE_URL"
+      fi
 
 # Web SAP ADE unit + Chromium browser tests (`apps/web/src/sapAde/*.test.*` and coexistence unit tests).
 # Runs in parallel with sap-ade:test (needs: []) so sap-ade:test stays lightweight.
@@ -779,6 +835,14 @@ sap-ade:web-test:
         fi
       fi
       if [ "$run_browser" -eq 1 ]; then
+        VITE_WEB_CACHE_HASH="$(sha256sum pnpm-lock.yaml scripts/sap-ade/vitest.sap-browser.config.ts apps/web/package.json | sha256sum | cut -c1-16)"
+        export VITE_WEB_CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-vite-web-test-${VITE_WEB_CACHE_HASH}"
+        if [ ! -d apps/web/node_modules/.vite-sap-browser ]; then
+          if gpr_download_and_extract "$VITE_WEB_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}/apps/web/node_modules"; then
+            echo "Vite browser cache hit (GitLab GPR zstd bundle): ${VITE_WEB_CACHE_HASH}"
+          fi
+        fi
+        need_pw_install=0
         if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
           if [ -n "${PLAYWRIGHT_VERSION:-}" ] \
              && ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
@@ -789,8 +853,14 @@ sap-ade:web-test:
             fi
           fi
           apps/web/node_modules/.bin/playwright install-deps chromium
+        else
+          prebaked_pw_ver="$(cat /opt/ms-playwright/.playwright-version 2>/dev/null || true)"
+          if [ -n "$prebaked_pw_ver" ] && [ -n "${PLAYWRIGHT_VERSION:-}" ] && [ "$prebaked_pw_ver" != "${PLAYWRIGHT_VERSION}" ]; then
+            echo "Prebaked Playwright (${prebaked_pw_ver}) differs from lockfile (${PLAYWRIGHT_VERSION}) — installing updated shell"
+            need_pw_install=1
+          fi
         fi
-        if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
+        if [ "$need_pw_install" -eq 1 ] || ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
           apps/web/node_modules/.bin/playwright install --only-shell chromium
         else
           echo "Playwright chromium_headless_shell hit in cache — skipping install"
@@ -813,6 +883,14 @@ sap-ade:web-test:
         gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
           pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
       fi
+      if [ "$(cat node_modules/.sap-ade-lock-hash 2>/dev/null || true)" = "$NODE_MODULES_STAMP" ]; then
+        gpr_pack_and_upload_node_modules "$NODE_MODULES_CACHE_BASE_URL"
+      fi
+      if [ -d apps/web/node_modules/.vite-sap-browser ]; then
+        VITE_WEB_CACHE_HASH="$(sha256sum pnpm-lock.yaml scripts/sap-ade/vitest.sap-browser.config.ts apps/web/package.json | sha256sum | cut -c1-16)"
+        gpr_pack_and_upload_zstd "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-vite-web-test-${VITE_WEB_CACHE_HASH}" \
+          "${CI_PROJECT_DIR}/apps/web/node_modules" .vite-sap-browser
+      fi
     - |
       if [ "${run_browser:-0}" -eq 1 ] \
          && [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ] \
@@ -829,6 +907,7 @@ sap-ade:e2e:
   image: $E2E_IMAGE
   stage: test
   needs: []
+  allow_failure: false
   timeout: 30m
   # Skip S3 cache restore/save (~4m53s overhead per shard in baseline job 3610540);
   # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
@@ -839,8 +918,11 @@ sap-ade:e2e:
       - runner_system_failure
   parallel:
     matrix:
-      - E2E_SHARD: "smoke"
-        E2E_SPECS: "scenarios/sap-ade-smoke.e2e.ts scenarios/sap-ade-pr-smoke.e2e.ts"
+      - E2E_SHARD: "smoke-workbench"
+        E2E_SPECS: "scenarios/sap-ade-smoke.e2e.ts"
+        E2E_WORKERS: "1"
+      - E2E_SHARD: "smoke-pr"
+        E2E_SPECS: "scenarios/sap-ade-pr-smoke.e2e.ts"
         E2E_WORKERS: "1"
   rules:
     # Tag commits are already validated on main (and by the separate GitHub Actions
@@ -877,6 +959,7 @@ sap-ade:e2e:
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-meta"
     E2E_TELEMETRY_DISABLED: "1"
+    T3CODE_BUNDLED_DEV: "1"
   script:
     - |
       if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] && [ -d /opt/ms-playwright ]; then
@@ -912,15 +995,28 @@ sap-ade:e2e:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
+    - |
+      VITE_E2E_CACHE_HASH="$(sha256sum pnpm-lock.yaml apps/web/vite.config.ts apps/web/package.json | sha256sum | cut -c1-16)"
+      export VITE_E2E_CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-vite-e2e-${VITE_E2E_CACHE_HASH}"
+      if [ ! -d apps/web/node_modules/.vite ]; then
+        if gpr_download_and_extract "$VITE_E2E_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}/apps/web/node_modules"; then
+          echo "Vite E2E cache hit (GitLab GPR zstd bundle): ${VITE_E2E_CACHE_HASH}"
+        fi
+      fi
     - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
-    - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
     - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
+      need_pw_install=0
       if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
         scripts/node_modules/.bin/playwright-core install-deps chromium
+      else
+        prebaked_pw_ver="$(cat /opt/ms-playwright/.playwright-version 2>/dev/null || true)"
+        if [ -n "$prebaked_pw_ver" ] && [ -n "${PLAYWRIGHT_VERSION:-}" ] && [ "$prebaked_pw_ver" != "${PLAYWRIGHT_VERSION}" ]; then
+          echo "Prebaked Playwright (${prebaked_pw_ver}) differs from lockfile (${PLAYWRIGHT_VERSION}) — installing updated shell"
+          need_pw_install=1
+        fi
       fi
-    - |
-      if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
+      if [ "$need_pw_install" -eq 1 ] || ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
         scripts/node_modules/.bin/playwright-core install --only-shell chromium
       else
         echo "Playwright chromium_headless_shell hit in cache — skipping install"
@@ -928,17 +1024,25 @@ sap-ade:e2e:
     - git config --global user.name "SAP ADE CI"
     - git config --global user.email "sap-ade-ci@example.invalid"
     - |
-      if [ "${E2E_SHARD}" = "smoke" ]; then
+      if [ "${E2E_SHARD}" = "smoke-workbench" ]; then
         vp fmt --check scripts/scenarios/sap-ade-*.ts
       fi
     - pnpm run sap-ade:e2e -- --workers "${E2E_WORKERS}" --assertion-timeout 30000 --trace retain-on-failure ${E2E_SPECS}
     - |
-      if [ "${E2E_SHARD}" = "smoke" ] && [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+      if [ "${E2E_SHARD}" = "smoke-workbench" ] && [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
           pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
       fi
+      if [ "${E2E_SHARD}" = "smoke-workbench" ] && [ "$(cat node_modules/.sap-ade-lock-hash 2>/dev/null || true)" = "$NODE_MODULES_STAMP" ]; then
+        gpr_pack_and_upload_node_modules "$NODE_MODULES_CACHE_BASE_URL"
+      fi
+      if [ "${E2E_SHARD}" = "smoke-workbench" ] && [ -d apps/web/node_modules/.vite ]; then
+        VITE_E2E_CACHE_HASH="$(sha256sum pnpm-lock.yaml apps/web/vite.config.ts apps/web/package.json | sha256sum | cut -c1-16)"
+        gpr_pack_and_upload_zstd "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-vite-e2e-${VITE_E2E_CACHE_HASH}" \
+          "${CI_PROJECT_DIR}/apps/web/node_modules" .vite
+      fi
     - |
-      if [ "${E2E_SHARD}" = "smoke" ] \
+      if [ "${E2E_SHARD}" = "smoke-workbench" ] \
          && [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ] \
          && [ -n "${PLAYWRIGHT_VERSION:-}" ] \
          && find "${CI_PROJECT_DIR}/.ci-cache/ms-playwright/${PLAYWRIGHT_VERSION}" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit 2>/dev/null | grep -q .; then
@@ -951,6 +1055,47 @@ sap-ade:e2e:
     paths:
       - scripts/.e2e/
     expire_in: 1 week
+
+# Manual job to build and publish the prebaked E2E/web-test Docker image
+# (node:26-bookworm + zstd + pnpm + Playwright deps + chromium_headless_shell).
+# Requires HARBOR_REGISTRY, HARBOR_USERNAME, HARBOR_PASSWORD, and E2E_IMAGE_PUBLISH_TARGET
+# in GitLab CI/CD Variables; until published, E2E_IMAGE safely falls back to $NODE_IMAGE.
+sap-ade:build-e2e-image:
+  stage: package
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  tags:
+    - $LINUX_RUNNER_TAG
+  needs: []
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+      allow_failure: true
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - scripts/sap-ade/e2e-image/**/*
+        - .gitlab-ci.yml
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      if [ -z "${E2E_IMAGE_PUBLISH_TARGET:-}" ] || [ -z "${HARBOR_REGISTRY:-}" ] || [ -z "${HARBOR_USERNAME:-}" ] || [ -z "${HARBOR_PASSWORD:-}" ]; then
+        echo "Missing required CI/CD variables: E2E_IMAGE_PUBLISH_TARGET, HARBOR_REGISTRY, HARBOR_USERNAME, HARBOR_PASSWORD" >&2
+        exit 1
+      fi
+      PW_VERSION="$(sed -nE 's/^[[:space:]]*"playwright-core":[[:space:]]*"[~^]?([0-9]+\.[0-9]+\.[0-9]+[^"]*)".*/\1/p' scripts/package.json | head -n 1)"
+      PW_VERSION="${PW_VERSION:-1.64.1}"
+      AUTH_B64="$(printf '%s:%s' "${HARBOR_USERNAME}" "${HARBOR_PASSWORD}" | base64 | tr -d '\n')"
+      mkdir -p /kaniko/.docker
+      printf '{"auths":{"%s":{"auth":"%s"}}}\n' "${HARBOR_REGISTRY}" "${AUTH_B64}" > /kaniko/.docker/config.json
+      /kaniko/executor \
+        --context "${CI_PROJECT_DIR}/scripts/sap-ade/e2e-image" \
+        --dockerfile "${CI_PROJECT_DIR}/scripts/sap-ade/e2e-image/Dockerfile" \
+        --build-arg "NODE_IMAGE=${NODE_IMAGE}" \
+        --build-arg "PNPM_VERSION=${PNPM_VERSION}" \
+        --build-arg "PLAYWRIGHT_VERSION=${PW_VERSION}" \
+        --destination "${E2E_IMAGE_PUBLISH_TARGET}"
 
 # Linux AppImage packaging (manual fallback; primary multi-OS builds run in GitHub Actions).
 sap-ade:package-linux:

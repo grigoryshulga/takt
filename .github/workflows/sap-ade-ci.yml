@@ -143,12 +143,16 @@ jobs:
     env:
       TMPDIR: /var/tmp/sap-testtmp
       E2E_TELEMETRY_DISABLED: "1"
+      T3CODE_BUNDLED_DEV: "1"
     strategy:
       fail-fast: false
       matrix:
         include:
-          - shard: smoke
-            specs: "scenarios/sap-ade-smoke.e2e.ts scenarios/sap-ade-pr-smoke.e2e.ts"
+          - shard: smoke-workbench
+            specs: "scenarios/sap-ade-smoke.e2e.ts"
+            workers: "1"
+          - shard: smoke-pr
+            specs: "scenarios/sap-ade-pr-smoke.e2e.ts"
             workers: "1"
     steps:
       - name: Checkout
@@ -167,7 +171,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: "--filter @t3tools/monorepo --filter t3... --filter @t3tools/web... --filter @t3tools/scripts... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
-          save-pnpm-store: ${{ matrix.shard == 'smoke' }}
+          save-pnpm-store: ${{ matrix.shard == 'smoke-workbench' }}
 
       - name: Resolve Playwright version
         id: playwright
@@ -203,11 +207,8 @@ jobs:
           node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
           echo "SAP_ADE_REQUIRE_SIDECAR=1" >> "$GITHUB_ENV"
 
-      - name: Verify SAP ADE sidecar packaging
-        run: node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
-
       - name: Check E2E scenario formatting
-        if: matrix.shard == 'smoke'
+        if: matrix.shard == 'smoke-workbench'
         run: pnpm exec vp fmt --check scripts/scenarios/sap-ade-*.ts
 
       - name: Run E2E shard

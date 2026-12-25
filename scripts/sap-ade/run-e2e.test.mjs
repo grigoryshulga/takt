@@ -5,6 +5,7 @@ import {
   buildMissingSidecarMessage,
   buildSapAdeE2eArgs,
   discoverSapAdeE2eSpecs,
+  resolveSapAdeE2eEnv,
 } from "./run-e2e.mjs";
 
 const THREE_SPECS = [
@@ -205,4 +206,32 @@ NodeTest.test("buildMissingSidecarMessage points at ensure-sidecar for the host 
     /node scripts\/sap-ade\/ensure-sidecar\.mjs --target linux-x64 --source auto/,
   );
   NodeAssert.match(message, /--source local-build/);
+});
+
+NodeTest.describe("resolveSapAdeE2eEnv", () => {
+  NodeTest.it("enables T3CODE_BUNDLED_DEV=1 by default and forwards it via inheritEnv", () => {
+    const env = resolveSapAdeE2eEnv({});
+    NodeAssert.equal(env.E2E_TELEMETRY_DISABLED, "1");
+    NodeAssert.equal(env.SAP_ADE_ENGINE, "go");
+    NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "1");
+    NodeAssert.deepEqual(env.T3_SCENARIO_INHERIT_ENV.split(","), [
+      "SAP_ADE_ENGINE",
+      "SAP_ADE_SIDECAR_PATH",
+      "T3CODE_BUNDLED_DEV",
+    ]);
+  });
+
+  NodeTest.it("respects explicit T3CODE_BUNDLED_DEV=0 override and deduplicates inheritEnv", () => {
+    const env = resolveSapAdeE2eEnv({
+      T3CODE_BUNDLED_DEV: "0",
+      T3_SCENARIO_INHERIT_ENV: "CUSTOM_VAR, SAP_ADE_ENGINE, T3CODE_BUNDLED_DEV",
+    });
+    NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "0");
+    NodeAssert.deepEqual(env.T3_SCENARIO_INHERIT_ENV.split(","), [
+      "CUSTOM_VAR",
+      "SAP_ADE_ENGINE",
+      "T3CODE_BUNDLED_DEV",
+      "SAP_ADE_SIDECAR_PATH",
+    ]);
+  });
 });
