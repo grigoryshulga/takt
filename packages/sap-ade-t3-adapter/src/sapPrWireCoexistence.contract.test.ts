@@ -531,4 +531,87 @@ describe("Golden wire snapshots & SAP PR coexistence contracts (#160, #146)", ()
       expect(viaJob.pr?.hasRecordedWrites, `job:${code}`).toBeNull();
     }
   });
+
+  it("maintains 2x2 compatibility across v1.5.0 legacy and v1.6.0 typed wire contracts (#267)", () => {
+    const binding = {
+      profileId: "erp-dev-sample",
+      system: "DEV",
+      environment: "DEV",
+      readOnly: false,
+    };
+
+    // v1.6.0 checkpoint_pending + sapConfirmedAt + pendingCheckpoint + string driftedObjects
+    const v160Pr: SapPullRequest = {
+      id: "sap-pr-v160",
+      number: 267,
+      title: "Checkpoint pending PR",
+      state: "checkpoint_pending",
+      workspaceId: "ws-v160",
+      profileId: "erp-dev-sample",
+      baseEnv: "DEV",
+      resolvedTransport: "DEVK900267",
+      sapConfirmedAt: "2026-12-25T10:00:00Z",
+      pendingCheckpoint: {
+        commitOid: "oid-v160",
+        transport: "DEVK900267",
+        confirmedAt: "2026-12-25T10:00:00Z",
+        completedSteps: 2,
+        totalSteps: 2,
+        attempts: 1,
+        lastErrorCode: "CHECKPOINT_SYNC_FAILED",
+        lastError: "Local git checkpoint failed",
+      },
+      reconcileReport: {
+        checkedAt: "2026-12-25T10:01:00Z",
+        outcome: "checkpoint_pending",
+        driftedObjects: ["CLAS:ZCL_DEMO"],
+        recordedSteps: 2,
+        remainingSteps: 0,
+        unknownSteps: 0,
+      },
+      createdAt: "2026-12-25T09:50:00Z",
+      updatedAt: "2026-12-25T10:01:00Z",
+      commits: [
+        {
+          oid: "oid-v160",
+          contentHash: "a".repeat(64),
+          title: "Update ZCL_DEMO",
+          additions: 4,
+          deletions: 1,
+          changedFiles: 1,
+        },
+      ],
+    };
+    const v160Status = summarizeSapPrStatus(v160Pr, binding, [], "warn", []);
+    expect(v160Status.pr?.state).toBe("checkpoint_pending");
+    expect(v160Status.pr?.hasRecordedWrites).toBe(true);
+    expect(v160Status.pr?.sapConfirmedAt).toBe("2026-12-25T10:00:00Z");
+    expect(v160Status.pr?.pendingCheckpoint?.lastErrorCode).toBe("CHECKPOINT_SYNC_FAILED");
+    expect(v160Status.next[0]).toContain("checkpoint finalization");
+
+    // v1.5.0 legacy payload (no sapConfirmedAt, no pendingCheckpoint, array recordedSteps) still succeeds
+    const legacyPr = {
+      id: "sap-pr-v150",
+      number: 150,
+      title: "Legacy v1.5.0 PR",
+      state: "needs_attention",
+      workspaceId: "ws-v150",
+      profileId: "erp-dev-sample",
+      baseEnv: "DEV",
+      reconcileReport: {
+        checkedAt: "2026-12-20T08:00:00Z",
+        outcome: "needs_attention",
+        recordedSteps: [{ id: "step-1" }],
+        remainingSteps: [{ id: "step-2" }],
+      },
+      createdAt: "2026-12-20T07:50:00Z",
+      updatedAt: "2026-12-20T08:00:00Z",
+      commits: [],
+    } as unknown as SapPullRequest;
+    const legacyStatus = summarizeSapPrStatus(legacyPr, binding, [], "warn", []);
+    expect(legacyStatus.pr?.state).toBe("partial");
+    expect(legacyStatus.pr?.hasRecordedWrites).toBe(true);
+    expect(legacyStatus.pr?.sapConfirmedAt).toBeUndefined();
+    expect(legacyStatus.pr?.pendingCheckpoint).toBeUndefined();
+  });
 });

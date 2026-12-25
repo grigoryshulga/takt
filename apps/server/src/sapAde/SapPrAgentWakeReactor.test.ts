@@ -50,7 +50,15 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
             baseEnv: "DEV" as const,
             title: "Old closed PR",
             state: "closed" as const,
-            commits: [{ oid: "old-oid", additions: 0, deletions: 0, changedFiles: 0 }],
+            commits: [
+              {
+                oid: "old-oid",
+                contentHash: "hash-old-oid",
+                additions: 0,
+                deletions: 0,
+                changedFiles: 0,
+              },
+            ],
             checks: [
               {
                 id: "syntax_arch",
@@ -73,7 +81,15 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
             title: "Active PR",
             state: "open" as const,
             headCommitOid: "commit-1",
-            commits: [{ oid: "commit-1", additions: 0, deletions: 0, changedFiles: 0 }],
+            commits: [
+              {
+                oid: "commit-1",
+                contentHash: "hash-commit-1",
+                additions: 0,
+                deletions: 0,
+                changedFiles: 0,
+              },
+            ],
             checks: [],
             createdAt: "2026-12-21T05:00:00.000Z",
             updatedAt: "2026-12-21T05:00:00.000Z",
@@ -584,7 +600,15 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
                       createdAt: "2026-12-21T04:00:00.000Z",
                     },
                   ],
-                  commits: [{ oid: "c1", additions: 1, deletions: 0, changedFiles: 1 }],
+                  commits: [
+                    {
+                      oid: "c1",
+                      contentHash: "hash-c1",
+                      additions: 1,
+                      deletions: 0,
+                      changedFiles: 1,
+                    },
+                  ],
                   checks: [],
                   createdAt: "2026-12-21T04:00:00.000Z",
                   updatedAt: "2026-12-21T04:00:00.000Z",
@@ -871,7 +895,15 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
                   title: "PR #5",
                   state: "open" as const,
                   headCommitOid: "c1",
-                  commits: [{ oid: "c1", additions: 1, deletions: 0, changedFiles: 1 }],
+                  commits: [
+                    {
+                      oid: "c1",
+                      contentHash: "hash-c1",
+                      additions: 1,
+                      deletions: 0,
+                      changedFiles: 1,
+                    },
+                  ],
                   checks: [],
                   createdAt: "2026-12-21T05:00:00.000Z",
                   updatedAt: "2026-12-21T05:00:00.000Z",

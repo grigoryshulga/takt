@@ -78,6 +78,8 @@ function defaultPhaseLabel(
     }
     case "syncing_checkpoints":
       return "Синхронизация чекпоинтов";
+    case "checkpoint_pending":
+      return "Ожидание чекпоинта";
     case "checking_atc":
       return `Проверка ATC${stepSuffix}`;
     case "checking_syntax":
@@ -106,6 +108,7 @@ function derivePhaseSteps(
         return 2;
       case "reconciling":
       case "syncing_checkpoints":
+      case "checkpoint_pending":
         return 3;
       default:
         return 1;
@@ -129,7 +132,7 @@ function resolveTone(
   if (explicitTone) return explicitTone;
   if (state === "failed") return "error";
   if (state === "succeeded") return "success";
-  if (phase === "reconciling") return "info";
+  if (phase === "reconciling" || phase === "checkpoint_pending") return "info";
   return "default";
 }
 

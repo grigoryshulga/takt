@@ -18,6 +18,8 @@ export interface SapPrProgressLabels {
   readonly publishingFallback?: string | undefined;
   readonly reconciling?: string | undefined;
   readonly reconcilingCompact?: string | undefined;
+  readonly checkpointPending?: string | undefined;
+  readonly checkpointPendingCompact?: string | undefined;
   readonly merged?: string | undefined;
   readonly attention?: ((counter: string) => string) | undefined;
   readonly attentionFallback?: string | undefined;
@@ -89,6 +91,7 @@ interface PillDescriptor {
   readonly kind:
     | "merging"
     | "reconciling"
+    | "checkpoint_pending"
     | "merged"
     | "needs_attention"
     | "checks"
@@ -111,6 +114,8 @@ const DEFAULT_PROGRESS_LABELS = {
   publishingFallback: "Публикация…",
   reconciling: "Сверка с SAP",
   reconcilingCompact: "Сверка…",
+  checkpointPending: "Ожидание чекпоинта",
+  checkpointPendingCompact: "Чекпоинт…",
   merged: "Опубликовано",
   attention: (counter: string) => `Внимание ${counter}`,
   attentionFallback: "Внимание",
@@ -137,6 +142,9 @@ function describePrProgress(
     publishingFallback: labels?.publishingFallback ?? DEFAULT_PROGRESS_LABELS.publishingFallback,
     reconciling: labels?.reconciling ?? DEFAULT_PROGRESS_LABELS.reconciling,
     reconcilingCompact: labels?.reconcilingCompact ?? DEFAULT_PROGRESS_LABELS.reconcilingCompact,
+    checkpointPending: labels?.checkpointPending ?? DEFAULT_PROGRESS_LABELS.checkpointPending,
+    checkpointPendingCompact:
+      labels?.checkpointPendingCompact ?? DEFAULT_PROGRESS_LABELS.checkpointPendingCompact,
     merged: labels?.merged ?? DEFAULT_PROGRESS_LABELS.merged,
     attention: labels?.attention ?? DEFAULT_PROGRESS_LABELS.attention,
     attentionFallback: labels?.attentionFallback ?? DEFAULT_PROGRESS_LABELS.attentionFallback,
@@ -174,6 +182,18 @@ function describePrProgress(
       compactText: l.reconcilingCompact,
       headerText: l.reconcilingCompact,
       tooltipText: l.reconciling,
+      toneClass: "text-info-foreground",
+      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
+      spinner: true,
+    };
+  }
+  if (pr.state === "checkpoint_pending") {
+    return {
+      kind: "checkpoint_pending",
+      text: l.checkpointPending,
+      compactText: l.checkpointPendingCompact,
+      headerText: l.checkpointPendingCompact,
+      tooltipText: l.checkpointPending,
       toneClass: "text-info-foreground",
       badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
       spinner: true,

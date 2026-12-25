@@ -1287,6 +1287,7 @@ it.effect(
             commits: [
               {
                 oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                contentHash: "hash-initial",
                 title: "Initial commit",
                 timestamp: "2026-07-02T10:00:00.000Z",
                 author: { login: "agent", name: "Agent", isBot: true },

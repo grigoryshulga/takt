@@ -128,6 +128,19 @@ describe("SAP PR flat UI components", () => {
     const reconcilingHtml = renderToStaticMarkup(
       <SapPrChatAnchorCard pr={makePr({ state: "reconciling" })} />,
     );
+    const checkpointPendingHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard
+        pr={makePr({
+          state: "checkpoint_pending",
+          sapConfirmedAt: "2026-12-25T10:00:00.000Z",
+          pendingCheckpoint: {
+            confirmedAt: "2026-12-25T10:00:00.000Z",
+            transport: "DEVK904812",
+            attempts: 1,
+          },
+        })}
+      />,
+    );
     const mergedHtml = renderToStaticMarkup(
       <SapPrChatAnchorCard pr={makePr({ state: "merged" })} unlockedChildNumbers={[3]} />,
     );
@@ -164,6 +177,9 @@ describe("SAP PR flat UI components", () => {
     expect(reconcilingHtml).toContain("Сверка с SAP…");
     expect(reconcilingHtml).toContain("Проверяем фактическое состояние объектов и CTS");
 
+    expect(checkpointPendingHtml).toContain("Ожидание чекпоинта");
+    expect(checkpointPendingHtml).toContain("Публикация в SAP подтверждена");
+
     expect(mergedHtml).toContain("Опубликовано");
     expect(mergedHtml).toContain("DEVK904812");
     expect(mergedHtml).toContain("разблокирован PR#3");
@@ -173,7 +189,7 @@ describe("SAP PR flat UI components", () => {
 
     expect(closedHtml).toContain("Закрыт");
 
-    const allHtml = `${openHtml}${mergingHtml}${reconcilingHtml}${mergedHtml}${attentionHtml}${closedHtml}`;
+    const allHtml = `${openHtml}${mergingHtml}${reconcilingHtml}${checkpointPendingHtml}${mergedHtml}${attentionHtml}${closedHtml}`;
     expect(allHtml).not.toContain("ZCL_WM_PICKING_ORDER");
     expect(allHtml).not.toContain("ZT_WM_PICK");
     expect(allHtml).not.toContain("CLAS");
@@ -201,6 +217,20 @@ describe("SAP PR flat UI components", () => {
     );
     const reconcilingHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner pr={makePr({ state: "reconciling" })} />,
+    );
+    const checkpointPendingHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onReconcile={() => {}}
+        pr={makePr({
+          state: "checkpoint_pending",
+          sapConfirmedAt: "2026-12-25T10:00:00.000Z",
+          pendingCheckpoint: {
+            confirmedAt: "2026-12-25T10:00:00.000Z",
+            transport: "DEVK904812",
+            lastError: "git index locked",
+          },
+        })}
+      />,
     );
     const zeroMutationHtml = renderToStaticMarkup(
       <SapPrMergeStatusBanner
@@ -284,6 +314,9 @@ describe("SAP PR flat UI components", () => {
     expect(mergingHtml).not.toContain("Можно безопасно переключать треды и закрывать вкладку");
     expect(resumingHtml).toContain("Продолжаем публикацию (3/5 · попытка 2/3)");
     expect(reconcilingHtml).toContain("Сверка с SAP и CTS…");
+    expect(checkpointPendingHtml).toContain("Публикация в SAP подтверждена");
+    expect(checkpointPendingHtml).toContain("git index locked");
+    expect(checkpointPendingHtml).toContain("Завершить чекпоинт");
     expect(zeroMutationHtml).toContain("SAP недоступен (попытки 3/3)");
     expect(zeroMutationHtml).not.toContain("Опубликовать в SAP");
     expect(attentionHtml).toContain("Записано: 3 · Осталось: 2");
@@ -299,7 +332,7 @@ describe("SAP PR flat UI components", () => {
     expect(checksFailedHtml).not.toContain("ATC после публикации");
     expect(checksFailedHtml).toContain("Перепроверить");
 
-    const allHtml = `${mergingHtml}${resumingHtml}${reconcilingHtml}${zeroMutationHtml}${attentionHtml}${mergedHtml}${parentClosedHtml}${checksFailedHtml}`;
+    const allHtml = `${mergingHtml}${resumingHtml}${reconcilingHtml}${checkpointPendingHtml}${zeroMutationHtml}${attentionHtml}${mergedHtml}${parentClosedHtml}${checksFailedHtml}`;
     expect(allHtml).not.toMatch(RAW_TAILWIND_COLORS);
     expect(allHtml).not.toMatch(THICK_LEFT_BORDER);
   });

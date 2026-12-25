@@ -432,6 +432,46 @@ export function SapPrMergeStatusBanner({
         </div>
       </div>,
     );
+  } else if (pr.state === "checkpoint_pending") {
+    const checkpointError = pr.pendingCheckpoint?.lastError?.trim();
+    blocks.push(
+      <div
+        className="flex flex-col gap-2 border-b border-border/60 bg-info/8 px-3 py-2.5 dark:bg-info/16"
+        data-banner-kind="checkpoint-pending"
+        key="checkpoint-pending"
+      >
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5 font-medium text-info-foreground">
+            <LoaderCircleIcon aria-hidden className="size-4 shrink-0 sap-spinner" />
+            <span>Публикация в SAP подтверждена · ожидание чекпоинта</span>
+          </div>
+          {transport ? (
+            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+              {transport}
+            </span>
+          ) : null}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {checkpointError
+            ? `Повторная публикация в SAP не требуется. Не удалось завершить локальный чекпоинт: ${checkpointError}`
+            : "Объекты уже опубликованы в SAP; ожидается завершение локального чекпоинта."}
+        </div>
+        {onReconcile ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <SapButton
+              actionStatus={reconcileAction.status}
+              onClick={() => void reconcileAction.run()}
+              pending={reconcileAction.pending}
+              pendingLabel="Сверяем…"
+              size="compact"
+              variant="outline"
+            >
+              Завершить чекпоинт
+            </SapButton>
+          </div>
+        ) : null}
+      </div>,
+    );
   } else if (hasZeroMutationOpenRetry) {
     blocks.push(
       <div

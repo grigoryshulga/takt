@@ -386,7 +386,9 @@ export function SapPrListPanel({
                               <SapBadge size="sm" variant="secondary">
                                 {stateLabel}
                               </SapBadge>
-                            ) : item.state === "merging" || item.state === "reconciling" ? (
+                            ) : item.state === "merging" ||
+                              item.state === "reconciling" ||
+                              item.state === "checkpoint_pending" ? (
                               <>
                                 <SapTargetBadge hideDot profile={makeEnvProfile(env)} />
                                 <SapBadge size="sm" variant="info">

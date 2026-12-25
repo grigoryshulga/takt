@@ -188,6 +188,7 @@ function matchesStateFilter(item: SapPrListItemView, state: SapPrListStateFilter
       (item.state === "open" ||
         item.state === "merging" ||
         item.state === "reconciling" ||
+        item.state === "checkpoint_pending" ||
         item.state === "needs_attention")
     );
   }
@@ -407,6 +408,7 @@ export function formatSapPrStateLabel(
   if (state === "closed") return "Закрыт";
   if (state === "needs_attention") return "Требует сверки";
   if (state === "reconciling") return "Сверка";
+  if (state === "checkpoint_pending") return "Ожидание чекпоинта";
   if (state === "merging") return "Запись в SAP";
   return "Открыт";
 }

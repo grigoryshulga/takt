@@ -1,4 +1,4 @@
-import type { SapPrWritingStyleConfig, SapUiTopic } from "@sap-ade/core/ports";
+import type { CoreFailure, SapPrWritingStyleConfig, SapUiTopic } from "@sap-ade/core/ports";
 
 export const SAP_ADE_API_BASE = "/api/sap-ade" as const;
 export const SAP_ADE_HEALTH_PATH = "/api/sap-ade/health" as const;
@@ -35,6 +35,7 @@ export type SapAdeRpcErrorCode =
   | "LANDSCAPE_WRITE_FORBIDDEN"
   | "LANDSCAPE_CAPABILITY_DENIED"
   | "LANDSCAPE_ENV_NOT_CONFIGURED"
+  | "LANDSCAPE_ENV_UNKNOWN"
   | "ATC_GATE_BLOCKED"
   | "ATC_ACTION_REQUIRED"
   | "SAP_ATC_UNAVAILABLE"
@@ -62,6 +63,7 @@ export type SapAdeRpcResponse<T = unknown> =
       readonly requiredScope?: string | undefined;
       /** Set when a stateful diff/review RPC could not prove the SAP outcome. */
       readonly reviewState?: "stale" | "unknown" | undefined;
+      readonly failure?: CoreFailure | undefined;
       readonly details?: Readonly<Record<string, unknown>> | undefined;
     };
 

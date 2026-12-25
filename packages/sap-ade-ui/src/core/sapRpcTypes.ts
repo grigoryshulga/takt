@@ -61,6 +61,7 @@ import type {
   SapEnvCapabilities,
   SapEnvironment,
   SapLandscapeErrorCode,
+  SapResolvedEnvironment,
   SettingsProject,
   SettingsSystem,
   Snapshot,
@@ -109,6 +110,31 @@ export type SapAdeRpcErrorCode =
   | "SAP_AGENT_REVIEW_NOT_FOUND"
   | (string & {});
 
+export type CoreFailureEffect = "none" | "unknown" | "partial" | "confirmed";
+
+export type CoreFailureRetryPolicy = "none" | "safe" | "after_reconcile" | "after_user_action";
+
+export interface CoreFailure {
+  readonly code: string;
+  readonly phase?: string | undefined;
+  readonly effect: CoreFailureEffect;
+  readonly retry: CoreFailureRetryPolicy;
+  readonly message?: string | undefined;
+  readonly details?: JsonObject | undefined;
+}
+
+export type SapVerificationStatus = "VERIFIED" | "MISMATCH" | "UNVERIFIABLE";
+
+export interface SapVerificationResult {
+  readonly status: SapVerificationStatus;
+  readonly phase: string;
+  readonly mutationMayHaveOccurred: boolean;
+  readonly expected?: unknown;
+  readonly actual?: unknown;
+  readonly reason?: string | undefined;
+  readonly errorCode?: string | undefined;
+}
+
 export type SapAdeRpcResponse<T> =
   | { readonly ok: true; readonly data: T }
   | {
@@ -118,6 +144,7 @@ export type SapAdeRpcResponse<T> =
       readonly requiredScope?: string | undefined;
       readonly reviewState?: "stale" | "unknown" | undefined;
       readonly uncertain?: boolean | undefined;
+      readonly failure?: CoreFailure | undefined;
       readonly details?: JsonObject | undefined;
     };
 
@@ -2301,7 +2328,7 @@ export interface SapPostAtcResult {
   readonly variant: string;
   readonly scope: SapAtcScope;
   readonly targetLabel?: string | undefined;
-  readonly env: SapEnvironment;
+  readonly env: SapResolvedEnvironment;
   readonly system?: string | undefined;
   readonly client?: string | undefined;
   readonly findings: readonly SapAtcFinding[];
@@ -4086,6 +4113,7 @@ export type SapPrStatus =
   | "open"
   | "merging"
   | "reconciling"
+  | "checkpoint_pending"
   | "merged"
   | "needs_attention"
   | "closed";
@@ -4346,18 +4374,32 @@ export interface SapPrReconcileReport {
   readonly inSync?: boolean | undefined;
   readonly outcome?:
     | "merged"
+    | "checkpoint_pending"
     | "auto_resuming"
     | "reverted_to_open"
     | "needs_attention"
     | (string & {})
     | undefined;
-  readonly driftedObjects?: readonly SapPrObjectRef[] | undefined;
+  readonly driftedObjects?: readonly (SapPrObjectRef | string)[] | undefined;
   readonly recordedSteps?: number | readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly remainingSteps?: number | readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly unknownSteps?: number | undefined;
   readonly conflictReason?: string | undefined;
   readonly summary?: string | undefined;
   readonly details?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/** Durable local checkpoint finalization status after SAP publication is confirmed. */
+export interface SapPrPendingCheckpoint {
+  readonly commitOid?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly confirmedAt: string;
+  readonly completedSteps?: number | undefined;
+  readonly totalSteps?: number | undefined;
+  readonly attempts?: number | undefined;
+  readonly lastAttemptAt?: string | undefined;
+  readonly lastErrorCode?: string | undefined;
+  readonly lastError?: string | undefined;
 }
 
 export interface SapPrLockConflict {
@@ -4405,6 +4447,8 @@ export interface SapPullRequest {
   readonly comments?: readonly SapPrComment[] | undefined;
   readonly reviewThreads?: readonly SapPrThread[] | undefined;
   readonly activeJobId?: string | undefined;
+  readonly sapConfirmedAt?: string | undefined;
+  readonly pendingCheckpoint?: SapPrPendingCheckpoint | undefined;
   readonly approvalGrant?: SapPrMergeApprovalGrant | undefined;
   readonly lastMergeJob?: SapPrMergeJob | undefined;
   readonly mergeJob?: SapPrMergeJob | undefined;
@@ -4449,6 +4493,7 @@ export type SapJobPhase =
   | "reconciling"
   | "resuming"
   | "syncing_checkpoints"
+  | "checkpoint_pending"
   | "checking_atc"
   | "checking_syntax"
   | "preparing_commit"

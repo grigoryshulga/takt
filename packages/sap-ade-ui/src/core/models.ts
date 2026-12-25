@@ -250,7 +250,7 @@ export interface Profile {
   readonly system: string;
   readonly client: string;
   readonly baseUrl?: string | undefined;
-  readonly defaultEnv?: SapEnvironment | undefined;
+  readonly defaultEnv?: SapResolvedEnvironment | undefined;
   readonly availableEnvs?: readonly SapEnvironment[] | undefined;
   readonly environments?:
     | Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>
@@ -1333,13 +1333,16 @@ export interface CredentialFiles {
 export type ProfileVerification = "legacy" | "verified" | "unverified";
 export type CredentialMode = "files" | "stored";
 
+export type SapResolvedEnvironment = SapEnvironment | "UNKNOWN";
+
 export type SapLandscapeAccessMode = "read-write" | "read-only" | "restricted";
 export type SapLandscapeCapabilityKey = "st22Dumps" | "stmsStatus" | "se16Read" | "readSource";
 export type SapLandscapeErrorCode =
   | "ENV_POLICY_DENIED"
   | "LANDSCAPE_WRITE_FORBIDDEN"
   | "LANDSCAPE_CAPABILITY_DENIED"
-  | "LANDSCAPE_ENV_NOT_CONFIGURED";
+  | "LANDSCAPE_ENV_NOT_CONFIGURED"
+  | "LANDSCAPE_ENV_UNKNOWN";
 export type SapAtcGateMode = "off" | "warn" | "block";
 export type SapAtcGateThreshold = "off" | "p1" | "p2" | "p3";
 export type SapAtcGateAction = "warn" | "block";
@@ -1379,7 +1382,7 @@ export interface SettingsProfile extends SettingsDraft {
   readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
   readonly atcGateAction?: SapAtcGateAction | undefined;
   readonly defaultCheckVariant?: string | undefined;
-  readonly defaultEnv?: SapEnvironment | undefined;
+  readonly defaultEnv?: SapResolvedEnvironment | undefined;
   readonly availableEnvs?: readonly SapEnvironment[] | undefined;
   readonly environments?:
     | Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>
@@ -3932,6 +3935,9 @@ export function formatSapLandscapeError(
   if (code === "LANDSCAPE_ENV_NOT_CONFIGURED" || /LANDSCAPE_ENV_NOT_CONFIGURED/i.test(message)) {
     return `Контур ${envLabel} не настроен в профиле ландшафта.`;
   }
+  if (code === "LANDSCAPE_ENV_UNKNOWN" || /LANDSCAPE_ENV_UNKNOWN/i.test(message)) {
+    return "Контур SAP не определён. Проверьте настройки профиля ландшафта.";
+  }
   if (code === "LANDSCAPE_WRITE_FORBIDDEN" || /LANDSCAPE_WRITE_FORBIDDEN/i.test(message)) {
     return `Запись в контур ${envLabel} заблокирована на сервере.`;
   }
@@ -3994,12 +4000,12 @@ export interface PendingPolicyRelaxation {
 
 export interface EnvPolicyStatus {
   readonly workspaceId: string;
-  readonly env: SapEnvironment;
+  readonly env: SapResolvedEnvironment;
   readonly effectivePolicy: EnvPolicyConfig;
   readonly sourcePath: string;
   readonly localFilePresent: boolean;
-  readonly fileDigest: string | null;
-  readonly parseError: string | null;
+  readonly fileDigest?: string | null | undefined;
+  readonly parseError?: string | null | undefined;
   readonly pendingRelaxations: readonly PendingPolicyRelaxation[];
   readonly approvedRelaxationCount: number;
 }

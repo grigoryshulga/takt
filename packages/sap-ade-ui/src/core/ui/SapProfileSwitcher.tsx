@@ -113,19 +113,22 @@ function normalizeAvailableEnvs(profile: SettingsProfile): readonly SapEnvironme
   const seen = new Set<SapEnvironment>();
   if (Array.isArray(profile.availableEnvs)) {
     for (const raw of profile.availableEnvs) {
-      if (typeof raw !== "string" || !raw.trim()) continue;
-      seen.add(normalizeSapEnvironment(raw));
+      if (typeof raw !== "string") continue;
+      const trimmed = raw.trim().toUpperCase();
+      if (!trimmed || trimmed === "UNKNOWN") continue;
+      seen.add(normalizeSapEnvironment(trimmed));
     }
     return CANONICAL_ENV_ORDER.filter((env) => seen.has(env));
   }
   if (profile.environments && typeof profile.environments === "object") {
     for (const [key, value] of Object.entries(profile.environments)) {
       if (!value || value.enabled === false) continue;
+      if (key.trim().toUpperCase() === "UNKNOWN") continue;
       seen.add(normalizeSapEnvironment(key));
     }
     return CANONICAL_ENV_ORDER.filter((env) => seen.has(env));
   }
-  if (profile.defaultEnv) {
+  if (profile.defaultEnv && profile.defaultEnv.trim().toUpperCase() !== "UNKNOWN") {
     seen.add(normalizeSapEnvironment(profile.defaultEnv));
     return CANONICAL_ENV_ORDER.filter((env) => seen.has(env));
   }
@@ -462,6 +465,14 @@ export function describeSapBindingError(
       return {
         code,
         message: "Контур SAP не настроен или отключён. Проверьте профиль и контур в настройках.",
+        showNewThread: false,
+        actionKind: "open_settings",
+        actionLabel: "Настройки",
+      };
+    case "LANDSCAPE_ENV_UNKNOWN":
+      return {
+        code,
+        message: "Контур SAP не определён. Проверьте профиль и контур в настройках.",
         showNewThread: false,
         actionKind: "open_settings",
         actionLabel: "Настройки",

@@ -222,7 +222,9 @@ export function resolveSapPrStaleBannerState(
   >,
   activeJob?: Pick<SapBackgroundJob, "kind" | "state" | "errorCode" | "errorMessage"> | null,
 ): SapPrStaleBannerState {
-  if (pr.state === "merged" || pr.state === "closed") return "none";
+  if (pr.state === "merged" || pr.state === "closed" || pr.state === "checkpoint_pending") {
+    return "none";
+  }
 
   const preflightEtag = (pr.checks ?? []).find(isPreflightEtagCheck);
   const preflightEtagStatus = preflightEtag
