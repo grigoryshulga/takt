@@ -19,6 +19,22 @@ Evergreen record of accepted architectural decisions, why they were made, and wh
 - **I-04 — Single Execution Owner:** Each publication has exactly one authoritative owner (`ExecutionGuard` / `ExecutionEpoch`); stale callbacks and concurrent jobs cannot mutate PR state.
 - **I-05 — Recovery Evidence Preservation:** No PR mutation (`Commit`, `Update`, `SyncBaseline`, `AutoSyncBaseline`, transport/draft/thread changes) may wipe unresolved mutation state (`RecoveryBlock` / `PendingPublication`).
 
+### 11 MR Auto-Rejection Criteria
+
+Reject any MR that introduces any of the following:
+
+1. `time.Sleep` goroutine waits.
+2. `if err != nil { continue }` swallowing mutation errors.
+3. `_ = savePR(...)` or ignored save errors in critical transitions.
+4. `InE071: true` global fake bypasses.
+5. `strings.Contains(err.Error(), ...)` in new recovery code.
+6. Fallback to stale blob on read error.
+7. Clearing `LastReconcile` without proof.
+8. Auto-selecting the first matching TR.
+9. Reporting `success` on an unexecuted check.
+10. Mutating `grantID` to current.
+11. Any `UPSTREAM_LINE_BUDGET` growth `> 0`.
+
 ## 3. Repository, Packaging & Security Decisions
 
 - **Single Issue Tracker:** All Takt issues live in the `takt` repository with `area::*` labels; legacy standalone skills and Orca plugin repos are retired (built-in skills live in `takt-core/sidecar/internal/agentmcp/skillsbundle`).
