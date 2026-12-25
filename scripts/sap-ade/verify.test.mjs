@@ -18,6 +18,7 @@ import {
   readSeamBaseTag,
   resolveScriptTestTargets,
   SAP_BROWSER_VITEST_CONFIG,
+  SAP_SEAM_VITEST_CONFIG,
   scanAddedDiffHygiene,
   shouldUseVitestChanged,
 } from "./verify.mjs";
@@ -171,6 +172,12 @@ NodeTest.describe("resolveScriptTestTargets", () => {
       ["scripts/sap-ade/verify.test.mjs"],
     );
     NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/vitest.sap-seam.config.ts"], available, {
+        mode: "changed",
+      }),
+      ["scripts/sap-ade/verify.test.mjs"],
+    );
+    NodeAssert.deepEqual(
       resolveScriptTestTargets(["scripts/sap-ade/unknown-helper.mjs"], available, {
         mode: "changed",
       }),
@@ -192,54 +199,84 @@ NodeTest.describe("resolveScriptTestTargets", () => {
 });
 
 NodeTest.describe("buildVitestTestCommands and seam-tests-manifest", () => {
-  NodeTest.it("passes --fileParallelism and --changed <mergeBase> including --ui mode", () => {
-    const plan = classifyChangedPaths(
-      ["packages/sap-ade-t3-adapter/src/index.ts", "apps/web/src/sapAde/foo.tsx"],
-      { mode: "changed", runUi: true },
-    );
-    NodeAssert.equal(
-      shouldUseVitestChanged(["packages/sap-ade-t3-adapter/src/index.ts"], {
-        mode: "changed",
-        mergeBase: "abc1234",
-      }),
-      true,
-    );
-    NodeAssert.equal(
-      shouldUseVitestChanged(["package.json"], { mode: "changed", mergeBase: "abc1234" }),
-      false,
-    );
-    NodeAssert.equal(
-      shouldUseVitestChanged(["scripts/sap-ade/vitest.sap-browser.config.ts"], {
-        mode: "changed",
-        mergeBase: "abc1234",
-      }),
-      false,
-    );
+  NodeTest.it(
+    "uses vitest.sap-seam.config.ts, combines core+adapter, and passes --changed <mergeBase>",
+    () => {
+      const plan = classifyChangedPaths(
+        ["packages/sap-ade-t3-adapter/src/index.ts", "apps/web/src/sapAde/foo.tsx"],
+        { mode: "changed", runUi: true },
+      );
+      NodeAssert.equal(
+        shouldUseVitestChanged(["packages/sap-ade-t3-adapter/src/index.ts"], {
+          mode: "changed",
+          mergeBase: "abc1234",
+        }),
+        true,
+      );
+      NodeAssert.equal(
+        shouldUseVitestChanged(["package.json"], { mode: "changed", mergeBase: "abc1234" }),
+        false,
+      );
+      NodeAssert.equal(
+        shouldUseVitestChanged(["scripts/sap-ade/vitest.sap-browser.config.ts"], {
+          mode: "changed",
+          mergeBase: "abc1234",
+        }),
+        false,
+      );
+      NodeAssert.equal(
+        shouldUseVitestChanged(["scripts/sap-ade/vitest.sap-seam.config.ts"], {
+          mode: "changed",
+          mergeBase: "abc1234",
+        }),
+        false,
+      );
 
-    const commands = buildVitestTestCommands(plan, {
-      repoRoot: "/repo",
-      useChanged: true,
-      mergeBase: "abc1234",
-    });
-    const seamCmd = commands.find((cmd) => cmd.name === "seam-tests");
-    NodeAssert.ok(seamCmd);
-    NodeAssert.equal(seamCmd.args.includes("--fileParallelism"), true);
-    NodeAssert.equal(seamCmd.args.includes("--changed"), true);
-    NodeAssert.equal(seamCmd.args.includes("abc1234"), true);
+      const commands = buildVitestTestCommands(plan, {
+        repoRoot: "/repo",
+        useChanged: true,
+        mergeBase: "abc1234",
+      });
+      const seamCmd = commands.find((cmd) => cmd.name === "seam-tests");
+      NodeAssert.ok(seamCmd);
+      NodeAssert.deepEqual(seamCmd.args.slice(0, 7), [
+        "test",
+        "run",
+        "--config",
+        SAP_SEAM_VITEST_CONFIG,
+        "--changed",
+        "abc1234",
+        "--passWithNoTests",
+      ]);
 
-    const browserCmd = commands.find((cmd) => cmd.name === "web-browser");
-    NodeAssert.ok(browserCmd);
-    NodeAssert.deepEqual(browserCmd.args, [
-      "test",
-      "run",
-      "--config",
-      SAP_BROWSER_VITEST_CONFIG,
-      "--changed",
-      "abc1234",
-      "--passWithNoTests",
-      "src/sapAde",
-    ]);
-  });
+      const fullPlan = classifyChangedPaths([], { mode: "full" });
+      const fullCommands = buildVitestTestCommands(fullPlan, { repoRoot: "/repo" });
+      const combinedCmd = fullCommands.find((cmd) => cmd.name === "@sap-ade/core+t3-adapter");
+      NodeAssert.ok(combinedCmd);
+      NodeAssert.deepEqual(combinedCmd.args, [
+        "test",
+        "run",
+        "--config",
+        SAP_SEAM_VITEST_CONFIG,
+        "--passWithNoTests",
+        "packages/sap-ade-core",
+        "packages/sap-ade-t3-adapter",
+      ]);
+
+      const browserCmd = commands.find((cmd) => cmd.name === "web-browser");
+      NodeAssert.ok(browserCmd);
+      NodeAssert.deepEqual(browserCmd.args, [
+        "test",
+        "run",
+        "--config",
+        SAP_BROWSER_VITEST_CONFIG,
+        "--changed",
+        "abc1234",
+        "--passWithNoTests",
+        "src/sapAde",
+      ]);
+    },
+  );
 
   NodeTest.it("deduplicates subsystem seam tests and validates subsystem names", () => {
     const combined = getSeamTestsForSubsystems(["issue-tracker", "jira"]);

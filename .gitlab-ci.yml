@@ -671,16 +671,19 @@ sap-ade:test:
         (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts $changed_arg) &
         pids="$pids $!"
       fi
-      if [ "$run_adapter" -eq 1 ]; then
-        # shellcheck disable=SC2086
-        (cd packages/sap-ade-t3-adapter && vp test run --no-isolate --config ../../vite.config.ts --dir . $changed_arg) &
-        pids="$pids $!"
-      fi
+      node_pkg_targets=""
       if [ "$run_core" -eq 1 ]; then
+        node_pkg_targets="$node_pkg_targets packages/sap-ade-core"
+      fi
+      if [ "$run_adapter" -eq 1 ]; then
+        node_pkg_targets="$node_pkg_targets packages/sap-ade-t3-adapter"
+      fi
+      if [ -n "$node_pkg_targets" ]; then
+        core_pass_arg=""
+        [ "$run_core" -eq 1 ] && [ -z "$changed_arg" ] && core_pass_arg="--passWithNoTests"
         # shellcheck disable=SC2086
-        core_pass_arg="--passWithNoTests"
-        [ -n "$changed_arg" ] && core_pass_arg=""
-        (cd packages/sap-ade-core && vp test run $core_pass_arg --config ../../vite.config.ts --dir . $changed_arg)
+        (vp test run --config scripts/sap-ade/vitest.sap-seam.config.ts $changed_arg $core_pass_arg $node_pkg_targets) &
+        pids="$pids $!"
       fi
       for pid in $pids; do
         wait "$pid"
@@ -712,7 +715,7 @@ sap-ade:test:
       fi
       if [ -n "$seam_tests" ]; then
         # shellcheck disable=SC2086
-        vp test run --fileParallelism $seam_tests &
+        vp test run --config scripts/sap-ade/vitest.sap-seam.config.ts $seam_tests &
         pids="$pids $!"
       fi
       if [ -n "$knip_workspaces" ]; then
