@@ -45,6 +45,7 @@ const SCRIPT_SHARED_HELPER_TESTS = Object.freeze({
     "scripts/sap-ade/verify.test.mjs",
   ],
   "scripts/sap-ade/seam-tests-manifest.mjs": ["scripts/sap-ade/verify.test.mjs"],
+  "scripts/sap-ade/vitest.sap-browser.config.ts": ["scripts/sap-ade/verify.test.mjs"],
   "scripts/sap-ade/sidecar-lock.mjs": [
     "scripts/sap-ade/ensure-sidecar.test.mjs",
     "scripts/sap-ade/sync-core.test.mjs",
@@ -63,7 +64,9 @@ const SCRIPT_NON_TESTED_RE =
   /^scripts\/sap-ade\/(?:README\.md|AGENTS\.md|\.gitignore|knip\.json|e2e-image\/.*)$/;
 
 const VITEST_GLOBAL_CONFIG_RE =
-  /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|vite\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|apps\/(?:web|server)\/vite\.config\.[cm]?[jt]s|packages\/sap-ade-ui\/vitest\.config\.[cm]?[jt]s|scripts\/sap-ade\/seam-tests-manifest\.mjs)$/;
+  /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|vite\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|apps\/(?:web|server)\/vite\.config\.[cm]?[jt]s|packages\/sap-ade-ui\/vitest\.config\.[cm]?[jt]s|scripts\/sap-ade\/(?:seam-tests-manifest\.mjs|vitest\.sap-browser\.config\.ts))$/;
+
+export const SAP_BROWSER_VITEST_CONFIG = "../../scripts/sap-ade/vitest.sap-browser.config.ts";
 
 const WEB_UNIT_SAP_TARGETS = [
   "src/sapAde",
@@ -359,7 +362,7 @@ export function buildVitestTestCommands(
       name: "web-browser",
       cwd: NodePath.join(repoRoot, "apps", "web"),
       cmd: "vp",
-      args: ["test", "run", "--project", "browser", ...changedArgs, "src/sapAde"],
+      args: ["test", "run", "--config", SAP_BROWSER_VITEST_CONFIG, ...changedArgs, "src/sapAde"],
     });
   }
 

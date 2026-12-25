@@ -712,6 +712,7 @@ sap-ade:web-test:
         - packages/contracts/**/*
         - packages/shared/**/*
         - packages/client-runtime/**/*
+        - scripts/sap-ade/vitest.sap-browser.config.ts
         - package.json
         - pnpm-lock.yaml
         - pnpm-workspace.yaml
@@ -722,6 +723,7 @@ sap-ade:web-test:
         - packages/contracts/**/*
         - packages/shared/**/*
         - packages/client-runtime/**/*
+        - scripts/sap-ade/vitest.sap-browser.config.ts
         - package.json
         - pnpm-lock.yaml
         - pnpm-workspace.yaml
@@ -766,7 +768,7 @@ sap-ade:web-test:
          && git merge-base "$base_sha" HEAD >/dev/null 2>&1; then
         changed_files="$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null || true)"
         if [ -n "$changed_files" ]; then
-          if ! printf '%s\n' "$changed_files" | grep -qE '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.gitlab-ci\.yml$|apps/web/vite\.config\.|apps/web/vitest|packages/contracts/|packages/shared/|packages/client-runtime/|packages/sap-ade-ui/)'; then
+          if ! printf '%s\n' "$changed_files" | grep -qE '^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.gitlab-ci\.yml$|apps/web/vite\.config\.|apps/web/vitest|scripts/sap-ade/vitest\.sap-browser\.config\.ts$|packages/contracts/|packages/shared/|packages/client-runtime/|packages/sap-ade-ui/)'; then
             web_changed_args="--changed ${base_sha} --passWithNoTests"
             echo "Scoping sap-ade:web-test to changes against ${base_sha}"
             if ! printf '%s\n' "$changed_files" | grep -qE '(\.browser\.test\.|^apps/web/src/sapAde/.*\.tsx$|^apps/web/src/components/pullRequest/)'; then
@@ -798,7 +800,13 @@ sap-ade:web-test:
       pnpm --filter @t3tools/web exec vp test run --project unit --no-isolate $web_changed_args src/sapAde src/components/desktopUpdate.sapAde.test.ts src/components/issue/sapTransportIssueUrl.test.ts
       if [ "$run_browser" -eq 1 ]; then
         # shellcheck disable=SC2086
-        pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde src/components/pullRequest/pullRequestActionPending.browser.test.tsx
+        pnpm --filter @t3tools/web exec vp test run --config ../../scripts/sap-ade/vitest.sap-browser.config.ts $web_changed_args src/sapAde
+        compiler_smoke_targets="src/sapAde/SapProfileSwitcher.browser.test.tsx"
+        if [ -z "$web_changed_args" ] || printf '%s\n' "${changed_files:-}" | grep -q '^apps/web/src/components/pullRequest/'; then
+          compiler_smoke_targets="src/components/pullRequest/pullRequestActionPending.browser.test.tsx $compiler_smoke_targets"
+        fi
+        # shellcheck disable=SC2086
+        TAKT_TEST_REACT_COMPILER=1 pnpm --filter @t3tools/web exec vp test run --config ../../scripts/sap-ade/vitest.sap-browser.config.ts $compiler_smoke_targets
       fi
     - |
       if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
