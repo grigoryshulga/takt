@@ -12,6 +12,7 @@ import {
   SAP_STMS_STAGE_DOT_CLASSES,
   SapMcpAppV150Shell,
 } from "./SapMcpAppV150Shell";
+import { preloadSapPanelsChunk } from "./sapViewRightPanelBridge";
 
 export const SAP_LOCKS_QUEUE_TITLE = "Блокировки и очередь";
 export const SAP_LOCKS_QUEUE_ERROR_FALLBACK =
@@ -258,6 +259,8 @@ export function SapMcpAppLocksQueueCard({
                   onClick={() =>
                     onOpenLink(`sap://transport/${encodeURIComponent(selectedTransport.trkorr)}`)
                   }
+                  onFocus={preloadSapPanelsChunk}
+                  onMouseEnter={preloadSapPanelsChunk}
                   size="xs"
                   type="button"
                   variant="outline"

@@ -8,8 +8,18 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { wordsHast } from "../markdown/wordsHast";
 import { migratePersistedRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { resetSapBindingsStoreForTests } from "./sapBindingsStore";
-import { bindSapWorkspaceThread } from "./sapViewRightPanelBridge";
-import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "./sapLinks";
+import {
+  bindSapWorkspaceThread,
+  preloadSapPanelsChunk,
+  resetSapPanelsPreloadForTests,
+} from "./sapViewRightPanelBridge";
+import {
+  dispatchSapLink,
+  invalidateVerifiedProfilesCache,
+  isSapMarkdownHref,
+  parseSapUri,
+  VERIFIED_PROFILES_CACHE_TTL_MS,
+} from "./sapLinks";
 
 const FORBIDDEN_WRITE_RPCS = new Set([
   "sap.diff.approve",
@@ -317,6 +327,8 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
 
   beforeEach(() => {
     resetSapBindingsStoreForTests();
+    invalidateVerifiedProfilesCache();
+    resetSapPanelsPreloadForTests();
     useSapStore.setState({ activeWorkspaceId: null, byWorkspaceId: {} });
     useRightPanelStore.setState({ byThreadKey: {} });
   });
@@ -1501,5 +1513,299 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
       readThreadShellSpy.mockRestore();
       useSapStore.getState().disposeWorkspace("ws-pr-link");
     }
+  });
+
+  it("opens table, where-used, class, fm, and unit panels synchronously (Open-First <16ms) before slow SAP RPCs resolve", async () => {
+    const deferredResolvers = new Map<string, (value: unknown) => void>();
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(
+        (method: string, params?: Record<string, unknown>) =>
+          new Promise((resolve) => {
+            const key = `${method}:${String(params?.kind ?? params?.name ?? "")}`;
+            deferredResolvers.set(key, resolve);
+          }),
+      ) as unknown as SapApiClient["request"],
+    };
+
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-open-first",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-open-first",
+      readWorkspaceId: vi.fn(async () => "ws-open-first"),
+      notify: vi.fn(),
+      createClient: () => mockClient,
+    };
+
+    const threadKey = `${envId}:${threadId}`;
+
+    // 1. Table link opens right panel synchronously BEFORE sap.view.openTable resolves.
+    const tablePromise = dispatchSapLink(parseSapUri("sap://table/MARA?maxRows=25")!, ctx);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.isOpen).toBe(true);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "sap-view:table:MARA",
+    );
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-open-first"]?.openViews["table:MARA"],
+    ).toBeDefined();
+
+    // Background RPC resolves and hydrates viewId + rows without duplicating the tab.
+    deferredResolvers.get("sap.view.openTable:MARA")?.({
+      viewId: "view-mara-bg",
+      document: {
+        tableName: "MARA",
+        kind: "table",
+        data: { fields: ["MATNR"], rows: [{ MATNR: "0001" }] },
+      },
+    });
+    await tablePromise;
+    const maraView = useSapStore.getState().byWorkspaceId["ws-open-first"]?.openViews["table:MARA"];
+    expect(maraView?.kind === "table" ? maraView.document.viewId : null).toBe("view-mara-bg");
+    expect(
+      useRightPanelStore
+        .getState()
+        .byThreadKey[threadKey]?.surfaces.filter((s) => s.id === "sap-view:table:MARA"),
+    ).toHaveLength(1);
+
+    // 2. Where-Used link opens synchronously before sap.view.openInspector resolves.
+    const wuPromise = dispatchSapLink(parseSapUri("sap://where-used/CLAS/ZCL_SLOW")!, ctx);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "sap-view:whereUsed:CLAS:ZCL_SLOW",
+    );
+    deferredResolvers.get("sap.view.openInspector:whereUsed")?.({
+      viewId: "view-wu-bg",
+      document: {
+        viewKind: "whereUsed",
+        objectType: "CLAS",
+        objectName: "ZCL_SLOW",
+        whereUsed: { hits: [{ objectType: "PROG", objectName: "ZPROG_1" }] },
+      },
+    });
+    await wuPromise;
+
+    // 3. Class link opens synchronously, and closing the tab before RPC resolves skips stale update.
+    const classPromise = dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_CLOSED")!, ctx);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "sap-view:class:CLAS:ZCL_CLOSED",
+    );
+    useRightPanelStore.getState().closeSurface(threadRef, "sap-view:class:CLAS:ZCL_CLOSED");
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-open-first"]?.openViews["class:CLAS:ZCL_CLOSED"],
+    ).toBeUndefined();
+    deferredResolvers.get("sap.view.openInspector:class")?.({
+      viewId: "view-closed-bg",
+      document: {
+        viewKind: "class",
+        objectType: "CLAS",
+        objectName: "ZCL_CLOSED",
+        overview: { name: "ZCL_CLOSED", methods: [] },
+      },
+    });
+    await classPromise;
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-open-first"]?.openViews["class:CLAS:ZCL_CLOSED"],
+    ).toBeUndefined();
+  });
+
+  it("hydrates side panels directly from complete MCP App card payloads with 0 duplicate SAP RPCs and preserves #283 snippets", async () => {
+    const requestSpy = vi.fn(async (method: string) => {
+      throw new Error(`Expected 0 SAP RPCs for complete card hydration, got ${method}`);
+    });
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: requestSpy as unknown as SapApiClient["request"],
+    };
+
+    useSapStore.getState().setActiveWorkspace("ws-hydrate");
+    useSapStore.getState().applyWorkspaceMutation("ws-hydrate", {
+      workspaceId: "ws-hydrate",
+      profile: { id: "prof-dev", label: "ERP DEV", system: "DEV", client: "100" },
+      transports: [],
+    });
+
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-hydrate",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-hydrate",
+      readWorkspaceId: vi.fn(async () => "ws-hydrate"),
+      notify: vi.fn(),
+      createClient: () => mockClient,
+    };
+
+    // 1. Complete Where-Used hydration with snippets + bound ?env=DEV -> 0 RPCs
+    await dispatchSapLink(parseSapUri("sap://where-used/CLAS/ZCL_ORDER_VALIDATOR?env=DEV")!, ctx, {
+      hydration: {
+        kind: "where-used",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_VALIDATOR",
+        complete: true,
+        whereUsed: {
+          hits: [
+            {
+              objectType: "CLAS",
+              objectName: "ZCL_ORDER_SERVICE",
+              include: "ZCL_ORDER_SERVICE=============CM001",
+              evidenceStatus: "verified",
+              sourceLineCount: 210,
+              snippets: [
+                {
+                  snippet: "lo_val->check_limit( ).",
+                  snippetStartLine: 117,
+                  lineNumber: 118,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+    const wuView =
+      useSapStore.getState().byWorkspaceId["ws-hydrate"]?.openViews[
+        "whereUsed:CLAS:ZCL_ORDER_VALIDATOR"
+      ];
+    expect(wuView?.kind).toBe("inspector");
+    expect(wuView?.kind === "inspector" ? wuView.document.whereUsed?.hits : null).toEqual([
+      {
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_SERVICE",
+        include: "ZCL_ORDER_SERVICE=============CM001",
+        evidenceStatus: "verified",
+        sourceLineCount: 210,
+        snippets: [
+          {
+            snippet: "lo_val->check_limit( ).",
+            snippetStartLine: 117,
+            lineNumber: 118,
+          },
+        ],
+      },
+    ]);
+
+    // 2. Complete Table hydration -> 0 RPCs
+    await dispatchSapLink(parseSapUri("sap://table/T000?mode=data&env=DEV")!, ctx, {
+      hydration: {
+        kind: "table",
+        tableName: "T000",
+        complete: true,
+        document: {
+          tableName: "T000",
+          kind: "table",
+          mode: "data",
+          data: { fields: ["MANDT", "MTEXT"], rows: [{ MANDT: "100", MTEXT: "DEV" }] },
+        },
+      },
+    });
+    const tableView = useSapStore.getState().byWorkspaceId["ws-hydrate"]?.openViews["table:T000"];
+    expect(tableView?.kind === "table" ? tableView.document.data?.rows : null).toEqual([
+      { MANDT: "100", MTEXT: "DEV" },
+    ]);
+
+    // 3. Complete ABAP Unit hydration -> 0 RPCs
+    await dispatchSapLink(parseSapUri("sap://unit/CLAS/ZCL_ORDER_VALIDATOR")!, ctx, {
+      hydration: {
+        kind: "unit",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_VALIDATOR",
+        complete: true,
+        unit: {
+          passed: true,
+          testsFound: true,
+          failureCount: 0,
+          tests: [{ name: "test_limit_ok", status: "passed" }],
+        },
+      },
+    });
+    const unitView =
+      useSapStore.getState().byWorkspaceId["ws-hydrate"]?.openViews[
+        "unit:CLAS:ZCL_ORDER_VALIDATOR"
+      ];
+    expect(unitView?.kind === "inspector" ? unitView.document.unit?.passed : null).toBe(true);
+
+    expect(requestSpy).not.toHaveBeenCalled();
+  });
+
+  it("caches loadVerifiedProfiles for 30s TTL, expires after TTL, and supports explicit invalidation", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T12:00:00.000Z"));
+      let attachmentOptionsCalls = 0;
+      const mockClient: SapApiClient = {
+        environmentId: envId,
+        getHealth: vi.fn(),
+        subscribeEvents: vi.fn(() => () => {}),
+        request: vi.fn(async (method: string) => {
+          if (method === "sap.attachmentOptions") {
+            attachmentOptionsCalls += 1;
+            return [
+              {
+                id: "prof-dev",
+                label: "ERP DEV",
+                system: "DEV",
+                client: "100",
+                verification: "verified",
+              },
+              {
+                id: "prof-test",
+                label: "ERP TEST",
+                system: "TEST",
+                client: "200",
+                verification: "verified",
+              },
+            ];
+          }
+          return {};
+        }) as unknown as SapApiClient["request"],
+      };
+
+      const ctx = {
+        environmentId: envId,
+        threadRef,
+        cwd: "/repo/wt-cache",
+        readConnection: () => connection,
+        readActiveWorkspaceId: () => "ws-cache",
+        readWorkspaceId: vi.fn(async () => "ws-cache"),
+        notify: vi.fn(),
+        createClient: () => mockClient,
+      };
+
+      // First cross-contour click populates the 30s cache.
+      await dispatchSapLink(parseSapUri("sap://search/ZSD_*?env=TEST")!, ctx);
+      expect(attachmentOptionsCalls).toBe(1);
+
+      // Second click within 30s hits cache synchronously (0 additional sap.attachmentOptions calls).
+      vi.advanceTimersByTime(VERIFIED_PROFILES_CACHE_TTL_MS - 1_000);
+      await dispatchSapLink(parseSapUri("sap://search/ZMM_*?env=TEST")!, ctx);
+      expect(attachmentOptionsCalls).toBe(1);
+
+      // After 30s TTL expires, next click refreshes profiles.
+      vi.advanceTimersByTime(1_000);
+      await dispatchSapLink(parseSapUri("sap://search/ZFI_*?env=TEST")!, ctx);
+      expect(attachmentOptionsCalls).toBe(2);
+
+      // Explicit invalidation forces an immediate refresh even within TTL.
+      invalidateVerifiedProfilesCache({ workspaceId: "ws-cache" });
+      await dispatchSapLink(parseSapUri("sap://search/ZCO_*?env=TEST")!, ctx);
+      expect(attachmentOptionsCalls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("deduplicates preloadSapPanelsChunk calls per session", () => {
+    const loader = vi.fn(async () => ({}));
+    resetSapPanelsPreloadForTests(loader);
+    preloadSapPanelsChunk();
+    preloadSapPanelsChunk();
+    expect(loader).toHaveBeenCalledTimes(1);
+    resetSapPanelsPreloadForTests();
   });
 });

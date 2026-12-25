@@ -8,6 +8,7 @@ import { cn } from "~/lib/utils";
 import type { SapWhereUsedItem, SapWhereUsedPayload } from "./sapMcpApps";
 import { normalizeSapMcpAppEnv, pluralizeRu } from "./sapMcpAppSummary";
 import { SAP_OBJECT_TYPE_BADGE_CLASSES, SapMcpAppV150Shell } from "./SapMcpAppV150Shell";
+import { preloadSapPanelsChunk } from "./sapViewRightPanelBridge";
 
 export const SAP_WHERE_USED_TITLE = "Где используется";
 export const SAP_WHERE_USED_ERROR_FALLBACK = "Не удалось загрузить список использований.";
@@ -162,6 +163,8 @@ export function SapMcpAppWhereUsedCard({
               className="inline-flex cursor-pointer items-center gap-1 font-medium text-xs text-foreground transition-colors hover:text-warning-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               data-slot="sap-where-used-open-panel"
               onClick={() => onOpenLink(buildWhereUsedPanelHref(payload))}
+              onFocus={preloadSapPanelsChunk}
+              onMouseEnter={preloadSapPanelsChunk}
               type="button"
             >
               <span className="hidden @[440px]:inline">Открыть в панели</span>
@@ -253,6 +256,8 @@ export function SapMcpAppWhereUsedCard({
                           <Button
                             data-slot="sap-where-used-open-item"
                             onClick={() => onOpenLink(href)}
+                            onFocus={preloadSapPanelsChunk}
+                            onMouseEnter={preloadSapPanelsChunk}
                             size="micro"
                             type="button"
                             variant="warning-outline"
@@ -290,6 +295,8 @@ export function SapMcpAppWhereUsedCard({
                           className="inline-flex cursor-pointer items-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @[440px]:hidden"
                           data-slot="sap-where-used-open-arrow"
                           onClick={() => onOpenLink(href)}
+                          onFocus={preloadSapPanelsChunk}
+                          onMouseEnter={preloadSapPanelsChunk}
                           type="button"
                         >
                           <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />

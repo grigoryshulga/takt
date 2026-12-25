@@ -3,8 +3,29 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useSapStore } from "@sap-ade/ui/store";
 import { sapViewSurfaceId } from "@sap-ade/ui/views";
 
+import { loadOptionalChunk } from "../lib/chunkReloadGuard";
 import { rightPanelHostRef, useRightPanelStore, type RightPanelSurface } from "../rightPanelStore";
 import { SAP_VIEW_SURFACE_PREFIX, sapSurface } from "./rightPanelSurface";
+
+const defaultSapPanelsLoader = () => import("../sapAdePanels");
+let sapPanelsLoader: () => Promise<unknown> = defaultSapPanelsLoader;
+let sapPanelsPreloadPromise: Promise<unknown> | null = null;
+
+export function preloadSapPanelsChunk(): void {
+  if (sapPanelsPreloadPromise !== null) return;
+  const currentLoader = sapPanelsLoader;
+  const promise = loadOptionalChunk(currentLoader).catch(() => {
+    if (sapPanelsPreloadPromise === promise) {
+      sapPanelsPreloadPromise = null;
+    }
+  });
+  sapPanelsPreloadPromise = promise;
+}
+
+export function resetSapPanelsPreloadForTests(loader?: () => Promise<unknown>): void {
+  sapPanelsPreloadPromise = null;
+  sapPanelsLoader = loader ?? defaultSapPanelsLoader;
+}
 
 const workspaceThreadRefs = new Map<string, ScopedThreadRef>();
 const threadKeyWorkspaces = new Map<string, string>();
