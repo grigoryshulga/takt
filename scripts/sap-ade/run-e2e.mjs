@@ -149,6 +149,33 @@ export function buildSapAdeE2eArgs(
   return ["run", ...(hasExplicitSpecs ? [] : selectedSpecs), ...defaultFlags, ...forwardedArgs];
 }
 
+export function resolveSapAdeE2eEnv(baseEnv = {}) {
+  const existingInherit = (baseEnv.T3_SCENARIO_INHERIT_ENV ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  const inheritSet = new Set([
+    ...existingInherit,
+    "SAP_ADE_ENGINE",
+    "SAP_ADE_SIDECAR_PATH",
+    "T3CODE_BUNDLED_DEV",
+  ]);
+  // Default to Vite bundledDev so headless Chromium does not trigger a 60-90s storm of
+  // per-module transforms on 2-vCPU CI runners; callers can still opt out via T3CODE_BUNDLED_DEV=0.
+  const bundledDev =
+    typeof baseEnv.T3CODE_BUNDLED_DEV === "string" && baseEnv.T3CODE_BUNDLED_DEV.trim().length > 0
+      ? baseEnv.T3CODE_BUNDLED_DEV.trim()
+      : "1";
+
+  return {
+    ...baseEnv,
+    E2E_TELEMETRY_DISABLED: "1",
+    SAP_ADE_ENGINE: "go",
+    T3CODE_BUNDLED_DEV: bundledDev,
+    T3_SCENARIO_INHERIT_ENV: [...inheritSet].join(","),
+  };
+}
+
 function main() {
   const platform = NodeProcess.platform;
   const arch = NodeProcess.arch;
@@ -180,24 +207,13 @@ function main() {
     NodeProcess.exit(2);
   }
 
-  const existingInherit = (NodeProcess.env.T3_SCENARIO_INHERIT_ENV ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-  const inheritSet = new Set([...existingInherit, "SAP_ADE_ENGINE", "SAP_ADE_SIDECAR_PATH"]);
-
   const discoveredSpecs = discoverSapAdeE2eSpecs(SCRIPTS_DIR);
   const args = buildSapAdeE2eArgs(NodeProcess.argv.slice(2), NodeProcess.env, discoveredSpecs);
 
   const child = NodeChildProcess.spawn(e2eBinary, args, {
     cwd: SCRIPTS_DIR,
     stdio: "inherit",
-    env: {
-      ...NodeProcess.env,
-      E2E_TELEMETRY_DISABLED: "1",
-      SAP_ADE_ENGINE: "go",
-      T3_SCENARIO_INHERIT_ENV: [...inheritSet].join(","),
-    },
+    env: resolveSapAdeE2eEnv(NodeProcess.env),
   });
 
   const forwardSignal = (signal) => {
