@@ -314,4 +314,119 @@ describe("codexThreadLifecycle", () => {
       assert.isTrue(Exit.isFailure(failed));
     }),
   );
+
+  it("filters Codex MCP App capture by universal sap_* default-opt-in, sap_pr_commit exception, and suppressWidget", () => {
+    // sap_* without showWidget or with showWidget: false -> skipped.
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_table_data",
+        arguments: { table: "VBAK" },
+      }),
+    );
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_transport_import_history",
+        arguments: { showWidget: false },
+      }),
+    );
+
+    // sap_* with showWidget: true -> allowed; suppressWidget: true still overrides.
+    assert.isFalse(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_table_data",
+        arguments: { table: "VBAK", showWidget: true },
+      }),
+    );
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_table_data",
+        arguments: { table: "VBAK", showWidget: true, suppressWidget: true },
+      }),
+    );
+
+    // sap_operation_read supports both top-level and nested args.showWidget / args.suppressWidget.
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_operation_read",
+        arguments: { operation: "table_data", args: { table: "VBAK" } },
+      }),
+    );
+    assert.isFalse(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_operation_read",
+        arguments: { operation: "table_data", showWidget: true, args: { table: "VBAK" } },
+      }),
+    );
+    assert.isFalse(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_operation_read",
+        arguments: { operation: "table_data", args: { table: "VBAK", showWidget: true } },
+      }),
+    );
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_operation_read",
+        arguments: {
+          operation: "table_data",
+          args: { table: "VBAK", showWidget: true, suppressWidget: true },
+        },
+      }),
+    );
+
+    // sap_pr_commit stays automatic when dryRun !== true.
+    assert.isFalse(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_pr_commit",
+        arguments: { transport: "DEVK900001" },
+      }),
+    );
+    assert.isFalse(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_pr_commit",
+        arguments: { transport: "DEVK900001", dryRun: false },
+      }),
+    );
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_pr_commit",
+        arguments: { transport: "DEVK900001", dryRun: true },
+      }),
+    );
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_pr_commit",
+        arguments: { transport: "DEVK900001", suppressWidget: true },
+      }),
+    );
+
+    // Explicit result._meta.ui.resourceUri is allowed unless suppressWidget: true.
+    assert.isFalse(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_dataset_query",
+        arguments: { datasetId: "ds_1" },
+        result: { _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } } },
+      }),
+    );
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "sap_dataset_query",
+        arguments: { datasetId: "ds_1", suppressWidget: true },
+        result: { _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } } },
+      }),
+    );
+
+    // Non-SAP MCP tools remain allowed unless suppressWidget: true.
+    assert.isFalse(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "get_weather",
+        arguments: { city: "Oslo" },
+      }),
+    );
+    assert.isTrue(
+      CodexThreadLifecycle.shouldSkipCodexMcpApp({
+        tool: "get_weather",
+        arguments: { city: "Oslo", suppressWidget: true },
+      }),
+    );
+  });
 });

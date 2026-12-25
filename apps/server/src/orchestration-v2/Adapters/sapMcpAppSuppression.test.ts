@@ -136,16 +136,17 @@ describe("sapMcpAppSuppression", () => {
     }
   });
 
-  it("keeps tools/list fallback working for non-opt-in MCP Apps unless suppressWidget is true", () => {
-    const nonOptInTools = [
+  it("enforces universal default-opt-in for sap_* tools while keeping sap_pr_commit automatic and non-sap tools unchanged", () => {
+    const genericSapTools = [
       { toolName: "sap_transport_import_history", uri: IMPORT_HISTORY_URI },
       { toolName: "sap_propose_publish_batch", uri: PUBLISH_BATCH_URI },
     ];
 
-    for (const { toolName, uri } of nonOptInTools) {
+    for (const { toolName, uri } of genericSapTools) {
       const listedToolMeta = { ui: { resourceUri: uri } };
-      expect(shouldSkipMcpAppToolListFallback(toolName, { transport: "DEVK900001" })).toBe(false);
-      expect(shouldSkipMcpAppToolListFallback(toolName, { showWidget: false })).toBe(false);
+      expect(shouldSkipMcpAppToolListFallback(toolName, { transport: "DEVK900001" })).toBe(true);
+      expect(shouldSkipMcpAppToolListFallback(toolName, { showWidget: false })).toBe(true);
+      expect(shouldSkipMcpAppToolListFallback(toolName, { showWidget: true })).toBe(false);
       expect(
         resolveMcpAppResourceUri({
           toolName,
@@ -153,16 +154,117 @@ describe("sapMcpAppSuppression", () => {
           callResult: { content: "ok" },
           listedToolMeta,
         }),
+      ).toBeUndefined();
+      expect(
+        resolveMcpAppResourceUri({
+          toolName,
+          toolInput: { transport: "DEVK900001", showWidget: true },
+          callResult: { content: "ok" },
+          listedToolMeta,
+        }),
       ).toBe(uri);
       expect(
         resolveMcpAppResourceUri({
           toolName,
-          toolInput: { suppressWidget: true },
+          toolInput: { showWidget: true, suppressWidget: true },
           callResult: { content: "ok" },
           listedToolMeta,
         }),
       ).toBeUndefined();
     }
+
+    // sap_pr_commit stays automatic unless dryRun === true or suppressWidget === true.
+    const commitMeta = { ui: { resourceUri: PUBLISH_BATCH_URI } };
+    expect(shouldSkipMcpAppToolListFallback("sap_pr_commit", {})).toBe(false);
+    expect(shouldSkipMcpAppToolListFallback("sap_pr_commit", { dryRun: false })).toBe(false);
+    expect(shouldSkipMcpAppToolListFallback("sap_pr_commit", { dryRun: true })).toBe(true);
+    expect(
+      shouldSkipMcpAppToolListFallback("sap_pr_commit", { dryRun: true, showWidget: true }),
+    ).toBe(false);
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "sap_pr_commit",
+        toolInput: { transport: "DEVK900001" },
+        callResult: { content: "ok" },
+        listedToolMeta: commitMeta,
+      }),
+    ).toBe(PUBLISH_BATCH_URI);
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "sap_pr_commit",
+        toolInput: { transport: "DEVK900001", dryRun: true },
+        callResult: { content: "ok" },
+        listedToolMeta: commitMeta,
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "sap_pr_commit",
+        toolInput: { transport: "DEVK900001", suppressWidget: true },
+        callResult: { content: "ok" },
+        listedToolMeta: commitMeta,
+      }),
+    ).toBeUndefined();
+
+    // sap_operation_read accepts both top-level showWidget and nested args.showWidget.
+    const opMeta = { ui: { resourceUri: TABLE_PREVIEW_URI } };
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "sap_operation_read",
+        toolInput: { operation: "table_data", args: { table: "VBAK" } },
+        callResult: { content: "ok" },
+        listedToolMeta: opMeta,
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "sap_operation_read",
+        toolInput: { operation: "table_data", showWidget: true, args: { table: "VBAK" } },
+        callResult: { content: "ok" },
+        listedToolMeta: opMeta,
+      }),
+    ).toBe(TABLE_PREVIEW_URI);
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "sap_operation_read",
+        toolInput: { operation: "table_data", args: { table: "VBAK", showWidget: true } },
+        callResult: { content: "ok" },
+        listedToolMeta: opMeta,
+      }),
+    ).toBe(TABLE_PREVIEW_URI);
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "sap_operation_read",
+        toolInput: {
+          Arguments: {
+            operation: "table_data",
+            args: { table: "VBAK", showWidget: true, suppressWidget: true },
+          },
+        },
+        callResult: { content: "ok" },
+        listedToolMeta: opMeta,
+      }),
+    ).toBeUndefined();
+
+    // Non-SAP MCP App tools keep default tools/list fallback unless suppressed.
+    const externalMeta = { ui: { resourceUri: "ui://external/weather" } };
+    expect(shouldSkipMcpAppToolListFallback("weather_forecast", { city: "Oslo" })).toBe(false);
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "weather_forecast",
+        toolInput: { city: "Oslo" },
+        callResult: { content: "ok" },
+        listedToolMeta: externalMeta,
+      }),
+    ).toBe("ui://external/weather");
+    expect(
+      resolveMcpAppResourceUri({
+        toolName: "weather_forecast",
+        toolInput: { city: "Oslo", suppressWidget: true },
+        callResult: { content: "ok" },
+        listedToolMeta: externalMeta,
+      }),
+    ).toBeUndefined();
   });
 
   it("prioritizes explicit callResult _meta over opt-in fallback rules and falls back when _meta is absent", () => {

@@ -171,6 +171,10 @@ const makeLoopbackHttpMcpServer = Effect.fn("test.makeLoopbackHttpMcpServer")(fu
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       const rawBody = Buffer.concat(chunks).toString("utf8");
+      if (rawBody.trim().length === 0) {
+        res.writeHead(400).end();
+        return;
+      }
       const message = JSON.parse(rawBody) as {
         readonly id?: unknown;
         readonly method?: string;
@@ -742,7 +746,7 @@ describe("AntigravityAdapter MCP Apps", () => {
                   rawInput: {
                     server: "sap-ade",
                     tool: "sap_data_explorer",
-                    arguments: { object: "MARA" },
+                    arguments: { object: "MARA", showWidget: true },
                   },
                   rawOutput: {
                     result: {
@@ -1600,6 +1604,18 @@ describe("AntigravityAdapter MCP Apps", () => {
           inputSchema: { type: "object" },
           _meta: { ui: { resourceUri: "ui://sap-ade/benchmark" } },
         },
+        {
+          name: "sap_pr_commit",
+          description: "Commit SAP PR",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://sap-ade/benchmark" } },
+        },
+        {
+          name: "sap_operation_read",
+          description: "Read SAP operation",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
+        },
       ]);
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
 
@@ -1687,6 +1703,31 @@ describe("AntigravityAdapter MCP Apps", () => {
                 tool: "sap_propose_publish_batch",
                 args: { transport: "DEVK900001" },
               },
+              {
+                id: "call-publish-batch-show",
+                tool: "sap_propose_publish_batch",
+                args: { transport: "DEVK900001", showWidget: true },
+              },
+              {
+                id: "call-pr-commit-default",
+                tool: "sap_pr_commit",
+                args: { transport: "DEVK900001" },
+              },
+              {
+                id: "call-pr-commit-dry-run",
+                tool: "sap_pr_commit",
+                args: { transport: "DEVK900001", dryRun: true },
+              },
+              {
+                id: "call-op-read-default",
+                tool: "sap_operation_read",
+                args: { operation: "table_data", args: { table: "VBAK" } },
+              },
+              {
+                id: "call-op-read-nested-show",
+                tool: "sap_operation_read",
+                args: { operation: "table_data", args: { table: "VBAK", showWidget: true } },
+              },
             ];
 
             for (const entry of cases) {
@@ -1773,9 +1814,20 @@ describe("AntigravityAdapter MCP Apps", () => {
         mcpAppFromToolItem(itemFor("call-compose-show"))?.resourceUri,
         "ui://sap-ade/data-explorer",
       );
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-publish-batch-default")));
       assert.equal(
-        mcpAppFromToolItem(itemFor("call-publish-batch-default"))?.resourceUri,
+        mcpAppFromToolItem(itemFor("call-publish-batch-show"))?.resourceUri,
         "ui://sap-ade/benchmark",
+      );
+      assert.equal(
+        mcpAppFromToolItem(itemFor("call-pr-commit-default"))?.resourceUri,
+        "ui://sap-ade/benchmark",
+      );
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-pr-commit-dry-run")));
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-op-read-default")));
+      assert.equal(
+        mcpAppFromToolItem(itemFor("call-op-read-nested-show"))?.resourceUri,
+        "ui://sap-ade/data-explorer",
       );
     }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );

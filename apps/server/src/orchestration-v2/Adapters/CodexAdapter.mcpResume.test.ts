@@ -13,6 +13,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { MCP_APP_MIME_TYPE, MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -660,6 +661,196 @@ describe("CodexAdapter MCP resume lifecycle (#168)", () => {
         });
         assert.deepEqual(tools, []);
         assert.isFalse(state.loadedThreads.has(nativeThreadId));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "filters Codex MCP App widget capture by sap_* opt-in, sap_pr_commit exception, and suppressWidget",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "codex-sap-mcp-apps-opt-in";
+        const resourceReads: Array<string> = [];
+        const fake = yield* makeFakeCodexClient({
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const calls = [
+                {
+                  id: "call-table-omitted",
+                  tool: "sap_table_data",
+                  arguments: { table: "VBAK" },
+                  uri: "ui://sap-ade/table-preview",
+                },
+                {
+                  id: "call-table-false",
+                  tool: "sap_table_data",
+                  arguments: { table: "VBAK", showWidget: false },
+                  uri: "ui://sap-ade/table-preview",
+                },
+                {
+                  id: "call-table-show",
+                  tool: "sap_table_data",
+                  arguments: { table: "VBAK", showWidget: true },
+                  uri: "ui://sap-ade/table-preview",
+                },
+                {
+                  id: "call-table-suppressed",
+                  tool: "sap_table_data",
+                  arguments: { table: "VBAK", showWidget: true, suppressWidget: true },
+                  uri: "ui://sap-ade/table-preview",
+                },
+                {
+                  id: "call-op-nested-show",
+                  tool: "sap_operation_read",
+                  arguments: { operation: "table_data", args: { table: "VBAK", showWidget: true } },
+                  uri: "ui://sap-ade/table-preview",
+                },
+                {
+                  id: "call-pr-commit-auto",
+                  tool: "sap_pr_commit",
+                  arguments: { transport: "DEVK900001" },
+                  uri: "ui://sap-ade/publish-batch",
+                },
+                {
+                  id: "call-pr-commit-dry-run",
+                  tool: "sap_pr_commit",
+                  arguments: { transport: "DEVK900001", dryRun: true },
+                  uri: "ui://sap-ade/publish-batch",
+                },
+              ] as const;
+
+              for (const call of calls) {
+                const base = {
+                  type: "mcpToolCall",
+                  id: call.id,
+                  server: "sap-ade",
+                  tool: call.tool,
+                  arguments: call.arguments,
+                  mcpAppResourceUri: call.uri,
+                };
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: { ...base, status: "inProgress" },
+                });
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    ...base,
+                    status: "completed",
+                    result: {
+                      content: [{ type: "text", text: `ok:${call.id}` }],
+                    },
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "mcpServer/resource/read") {
+              const uri = String((params as { readonly uri?: string } | undefined)?.uri ?? "");
+              resourceReads.push(uri);
+              return Effect.succeed({
+                contents: [
+                  {
+                    uri,
+                    mimeType: MCP_APP_MIME_TYPE,
+                    text: "<!doctype html><html><body>Widget</body></html>",
+                  },
+                ],
+              });
+            }
+            return fallback();
+          },
+        });
+
+        const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+          Effect.orDie,
+        );
+        const continuationSignal = yield* Queue.unbounded<never>();
+        const adapter = yield* CodexAdapter.makeCodexAdapter({
+          instanceId: CODEX_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          clientFactory: { open: () => Effect.succeed(fake.client) },
+          digest: yield* Digest.Digest,
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig,
+          sampleUsage: yield* CodexSampleUsage.CodexSampleUsage.pipe(
+            Effect.provide(CodexSampleUsage.layer),
+            Effect.provideService(ServerConfig, serverConfig),
+          ),
+          continuationRequests: {
+            offer: () => Queue.offer(continuationSignal, undefined as never).pipe(Effect.asVoid),
+          },
+          watchCommandStops: () => Effect.void,
+        });
+
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const providerSessionId = ProviderSessionId.make(`provider-session-${scenario}`);
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId,
+          providerSessionId,
+          modelSelection: MODEL_SELECTION,
+          runtimePolicy: makePolicy("/repo-a", "project-a"),
+          promptSuggestions: Effect.succeed(false),
+          backgroundCompaction: Effect.succeed(false),
+        });
+        const thread = yield* harness.ensureThread({
+          threadId,
+          modelSelection: MODEL_SELECTION,
+          runtimePolicy: makePolicy("/repo-a", "project-a"),
+        });
+
+        yield* thread.turn("Run SAP MCP App tools");
+        yield* harness.awaitEventOf("turn.terminal");
+        for (const capturedId of [
+          "call-table-show",
+          "call-op-nested-show",
+          "call-pr-commit-auto",
+        ]) {
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "completed" &&
+              event.turnItem.nativeItemRef?.nativeId === capturedId,
+          );
+        }
+
+        const completedById = new Map(
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap((event) =>
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "completed" &&
+              event.turnItem.nativeItemRef !== null
+                ? [[event.turnItem.nativeItemRef.nativeId, event.turnItem] as const]
+                : [],
+            ),
+        );
+        const appUriFor = (id: string) => {
+          const item = completedById.get(id);
+          assert.isDefined(item, `Missing completed item for ${id}`);
+          const output = item!.output as Record<string, unknown> | undefined;
+          return readMcpAppReference(output?.[MCP_APP_OUTPUT_KEY])?.resourceUri;
+        };
+
+        assert.isUndefined(appUriFor("call-table-omitted"));
+        assert.isUndefined(appUriFor("call-table-false"));
+        assert.equal(appUriFor("call-table-show"), "ui://sap-ade/table-preview");
+        assert.isUndefined(appUriFor("call-table-suppressed"));
+        assert.equal(appUriFor("call-op-nested-show"), "ui://sap-ade/table-preview");
+        assert.equal(appUriFor("call-pr-commit-auto"), "ui://sap-ade/publish-batch");
+        assert.isUndefined(appUriFor("call-pr-commit-dry-run"));
+        assert.deepEqual(resourceReads.toSorted(), [
+          "ui://sap-ade/publish-batch",
+          "ui://sap-ade/table-preview",
+          "ui://sap-ade/table-preview",
+        ]);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

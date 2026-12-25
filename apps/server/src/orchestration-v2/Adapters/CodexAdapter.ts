@@ -617,6 +617,7 @@ class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetire
 
 function codexMcpAppResourceUri(item: CodexDynamicToolItem): string | undefined {
   if (item.type !== "mcpToolCall") return undefined;
+  if (CodexThreadLifecycle.shouldSkipCodexMcpApp(item)) return undefined;
   const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? item.appContext?.resourceUri;
   return typeof uri === "string" && uri.startsWith(MCP_APP_RESOURCE_SCHEME) ? uri : undefined;
 }

@@ -437,6 +437,7 @@ describe("provider-core mcpApps", () => {
   it.effect("applies SAP suppression rules and rejects forged app references", () =>
     Effect.sync(() => {
       assert.isTrue(isMcpAppWidgetSuppressed({ Arguments: { suppressWidget: true } }));
+      assert.isTrue(isMcpAppWidgetSuppressed({ args: { suppressWidget: true } }));
       assert.isFalse(isMcpAppWidgetSuppressed({ suppressWidget: false }));
       assert.isTrue(
         shouldSkipMcpAppToolListFallback("sap_dataset_query", {
@@ -450,6 +451,47 @@ describe("provider-core mcpApps", () => {
           materialize: true,
         }),
       );
+      // Universal default-opt-in for all sap_* tools except sap_pr_commit (when dryRun !== true).
+      assert.isTrue(shouldSkipMcpAppToolListFallback("sap_transport_import_history", {}));
+      assert.isTrue(
+        shouldSkipMcpAppToolListFallback("sap_transport_import_history", { showWidget: false }),
+      );
+      assert.isFalse(
+        shouldSkipMcpAppToolListFallback("sap_transport_import_history", { showWidget: true }),
+      );
+      assert.isTrue(
+        shouldSkipMcpAppToolListFallback("sap_operation_read", {
+          operation: "table_data",
+          args: { table: "VBAK" },
+        }),
+      );
+      assert.isFalse(
+        shouldSkipMcpAppToolListFallback("sap_operation_read", {
+          operation: "table_data",
+          showWidget: true,
+          args: { table: "VBAK" },
+        }),
+      );
+      assert.isFalse(
+        shouldSkipMcpAppToolListFallback("sap_operation_read", {
+          operation: "table_data",
+          args: { table: "VBAK", showWidget: true },
+        }),
+      );
+      assert.isTrue(
+        shouldSkipMcpAppToolListFallback("sap_operation_read", {
+          operation: "table_data",
+          args: { table: "VBAK", showWidget: true, suppressWidget: true },
+        }),
+      );
+      assert.isFalse(shouldSkipMcpAppToolListFallback("sap_pr_commit", {}));
+      assert.isFalse(shouldSkipMcpAppToolListFallback("sap_pr_commit", { dryRun: false }));
+      assert.isTrue(shouldSkipMcpAppToolListFallback("sap_pr_commit", { dryRun: true }));
+      assert.isFalse(
+        shouldSkipMcpAppToolListFallback("sap_pr_commit", { dryRun: true, showWidget: true }),
+      );
+      assert.isTrue(shouldSkipMcpAppToolListFallback("sap_pr_commit", { suppressWidget: true }));
+      assert.isFalse(shouldSkipMcpAppToolListFallback("weather_forecast", {}));
       assert.equal(
         resolveMcpAppResourceUri({
           toolName: "sap_dataset_query",
