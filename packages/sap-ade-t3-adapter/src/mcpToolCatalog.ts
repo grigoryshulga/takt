@@ -1492,6 +1492,11 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
           maxItems: 100,
           items: { type: "object" },
         },
+        replaceSteps: {
+          type: "boolean",
+          description:
+            "Atomically replace the open PR's effective steps and touchedObjects with this commit's steps/paths instead of accumulating duplicates (commit history preserved). Rejected if SAP writes are already recorded or a publication is in progress.",
+        },
         transport: prTransport,
         createTransport: {
           type: "boolean",

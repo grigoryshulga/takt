@@ -269,6 +269,7 @@ export type SapAgentActionEvent =
       readonly prId: string;
       readonly prNumber?: number | undefined;
       readonly state: "merged" | "needs_attention" | "closed";
+      readonly actorKind?: "agent" | "user" | "system" | undefined;
       readonly title?: string | undefined;
       readonly transport?: string | undefined;
       readonly reason?: string | undefined;
@@ -709,6 +710,9 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
       return lines.join("\n");
     }
     case "sap_pr_state_changed": {
+      if (event.state === "closed" && event.actorKind === "agent") {
+        return "";
+      }
       const ref =
         event.prNumber !== undefined
           ? `[PR#${event.prNumber}](sap://pr/${event.prNumber})`
@@ -770,6 +774,7 @@ export function isErrorOrActionEvent(event: SapAgentActionEvent): boolean {
     case "sap_pr_checks_failed":
       return true;
     case "sap_pr_state_changed":
+      if (event.state === "closed" && event.actorKind === "agent") return false;
       return event.state === "needs_attention" || event.explicit === true;
     case "reconcile_report":
       return event.explicit === true || event.summary?.status !== "match";

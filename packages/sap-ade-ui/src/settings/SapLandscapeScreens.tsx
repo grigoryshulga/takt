@@ -681,7 +681,7 @@ function LandscapeEnvironmentSection({
 
       {expanded ? (
         <div className="flex min-w-0 flex-col gap-2.5 px-3 pb-3.5 sm:px-4">
-          <div className="grid grid-cols-[minmax(0,1fr)_5.75rem] gap-2 sm:grid-cols-[minmax(0,1fr)_6.875rem_5rem] sm:gap-2.5">
+          <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_5rem] sm:gap-2.5">
             <SapField
               className="col-span-2 sm:col-span-1"
               error={fieldErrors.baseUrl}

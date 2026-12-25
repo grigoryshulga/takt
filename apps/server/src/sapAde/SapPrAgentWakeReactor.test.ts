@@ -1311,4 +1311,187 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
         reactor.dispose();
       }),
   );
+
+  it.effect(
+    "suppresses self-wake on closed PR when actorKind is 'agent' while still waking on 'user' or undefined (#294)",
+    () =>
+      Effect.gen(function* () {
+        const dispatched: Array<{ readonly threadId: string; readonly text: string }> = [];
+        const listeners = new Set<(event: SapPrBridgeEvent) => void>();
+        const emit = (event: SapPrBridgeEvent) => {
+          for (const listener of listeners) {
+            listener(event);
+          }
+        };
+
+        const reactor = createSapPrAgentWakeReactor({
+          prBridge: {
+            subscribePrEvents: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+            listPrs: async () =>
+              ({
+                prs: [
+                  {
+                    id: "pr-294-agent",
+                    number: 101,
+                    workspaceId: "ws-294",
+                    profileId: "dev",
+                    baseEnv: "DEV" as const,
+                    worktreePath: "/worktrees/sap-294",
+                    title: "Agent closed PR",
+                    state: "open" as const,
+                    commits: [],
+                    createdAt: "2026-12-25T10:00:00.000Z",
+                    updatedAt: "2026-12-25T10:00:00.000Z",
+                  },
+                  {
+                    id: "pr-294-user",
+                    number: 102,
+                    workspaceId: "ws-294",
+                    profileId: "dev",
+                    baseEnv: "DEV" as const,
+                    worktreePath: "/worktrees/sap-294",
+                    title: "User closed PR",
+                    state: "open" as const,
+                    commits: [],
+                    createdAt: "2026-12-25T10:00:00.000Z",
+                    updatedAt: "2026-12-25T10:00:00.000Z",
+                  },
+                  {
+                    id: "pr-294-legacy",
+                    number: 103,
+                    workspaceId: "ws-294",
+                    profileId: "dev",
+                    baseEnv: "DEV" as const,
+                    worktreePath: "/worktrees/sap-294",
+                    title: "Legacy closed PR",
+                    state: "open" as const,
+                    commits: [],
+                    createdAt: "2026-12-25T10:00:00.000Z",
+                    updatedAt: "2026-12-25T10:00:00.000Z",
+                  },
+                ],
+              }) as never,
+          },
+          orchestrator: {
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if (command.type === "message.dispatch") {
+                  dispatched.push({ threadId: command.threadId, text: command.text });
+                }
+                return {} as never;
+              }),
+          },
+          projections: {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [
+                  {
+                    id: ThreadId.make("thread-294"),
+                    worktreePath: "/worktrees/sap-294",
+                    branch: "t3/sap-294",
+                    deletedAt: null,
+                    archivedAt: null,
+                    pullRequests: [],
+                  },
+                ],
+              } as never),
+          },
+          canonicalizePath: (raw) => raw.replace(/\/+$/u, ""),
+        });
+
+        yield* reactor.start();
+
+        // 1. Agent closes its own PR -> 0 wakes, and internal state is updated to "closed".
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-294-agent",
+            prNumber: 101,
+            state: "closed",
+            actorKind: "agent",
+            reason: "Superseded by new PR",
+            pr: {
+              id: "pr-294-agent",
+              number: 101,
+              worktreePath: "/worktrees/sap-294",
+              title: "Agent closed PR",
+              state: "closed",
+              updatedAt: "2026-12-25T10:01:00.000Z",
+            },
+          } as never,
+        });
+        // Follow-up replay without actorKind must also produce 0 wakes because lastStateByPrId is already "closed".
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-294-agent",
+            prNumber: 101,
+            state: "closed",
+            pr: {
+              id: "pr-294-agent",
+              number: 101,
+              worktreePath: "/worktrees/sap-294",
+              title: "Agent closed PR",
+              state: "closed",
+              updatedAt: "2026-12-25T10:01:05.000Z",
+            },
+          } as never,
+        });
+
+        // 2. User closes PR -> wake IS sent.
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-294-user",
+            prNumber: 102,
+            state: "closed",
+            actorKind: "user",
+            reason: "Not needed",
+            pr: {
+              id: "pr-294-user",
+              number: 102,
+              worktreePath: "/worktrees/sap-294",
+              title: "User closed PR",
+              state: "closed",
+              updatedAt: "2026-12-25T10:02:00.000Z",
+            },
+          } as never,
+        });
+
+        // 3. Legacy event without actorKind (undefined) -> wake IS sent.
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-294-legacy",
+            prNumber: 103,
+            state: "closed",
+            pr: {
+              id: "pr-294-legacy",
+              number: 103,
+              worktreePath: "/worktrees/sap-294",
+              title: "Legacy closed PR",
+              state: "closed",
+              updatedAt: "2026-12-25T10:03:00.000Z",
+            },
+          } as never,
+        });
+
+        yield* Effect.promise(() => reactor.drain());
+
+        expect(dispatched).toHaveLength(2);
+        expect(dispatched[0]?.text).toBe(
+          "SAP [PR#102](sap://pr/102) «User closed PR» закрыт без публикации: Not needed.",
+        );
+        expect(dispatched[1]?.text).toBe(
+          "SAP [PR#103](sap://pr/103) «Legacy closed PR» закрыт без публикации.",
+        );
+
+        reactor.dispose();
+      }),
+  );
 });
