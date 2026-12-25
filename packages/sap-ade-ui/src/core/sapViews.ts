@@ -1236,3 +1236,65 @@ export async function restoreSapViewFromDescriptor(
     }
   }
 }
+
+export interface SapViewOpenedStoreLike {
+  readonly byWorkspaceId: Readonly<
+    Record<
+      string,
+      | {
+          readonly openViews: Readonly<Record<string, unknown>>;
+        }
+      | undefined
+    >
+  >;
+  readonly openSapView: (
+    workspaceId: string,
+    view: SapOpenViewInput,
+    options?: { readonly silent?: boolean | undefined },
+  ) => unknown;
+  readonly openInspector: (workspaceId: string, doc: InspectorViewDocument) => unknown;
+  readonly openTable: (workspaceId: string, doc: TableViewDocument) => unknown;
+}
+
+export function applySapViewOpenedEvent(
+  store: SapViewOpenedStoreLike,
+  workspaceId: string,
+  event: {
+    readonly viewKind: "inspector" | "table";
+    readonly viewId?: string | undefined;
+    readonly document: Readonly<Record<string, unknown>>;
+  },
+): void {
+  if (event.viewKind === "inspector") {
+    const normalized = normalizeInspectorDocument(
+      event.document as Partial<InspectorViewDocument>,
+      event.viewId || undefined,
+    );
+    const descriptor = describeInspectorView(normalized);
+    if (descriptor && consumeHydrationViewOpenPending(workspaceId, descriptor.viewKey)) {
+      if (store.byWorkspaceId[workspaceId]?.openViews[descriptor.viewKey] !== undefined) {
+        store.openSapView(
+          workspaceId,
+          { kind: "inspector", document: normalized },
+          { silent: true },
+        );
+      }
+      return;
+    }
+    store.openInspector(workspaceId, normalized);
+    return;
+  }
+
+  const normalized = normalizeTableDocument(
+    event.document as Partial<TableViewDocument>,
+    event.viewId || undefined,
+  );
+  const descriptor = describeTableView(normalized);
+  if (descriptor && consumeHydrationViewOpenPending(workspaceId, descriptor.viewKey)) {
+    if (store.byWorkspaceId[workspaceId]?.openViews[descriptor.viewKey] !== undefined) {
+      store.openSapView(workspaceId, { kind: "table", document: normalized }, { silent: true });
+    }
+    return;
+  }
+  store.openTable(workspaceId, normalized);
+}

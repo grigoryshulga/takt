@@ -1,9 +1,6 @@
-import {
-  SapContourBadge,
-  SapSettingsPage,
-  SapTargetBadge,
-  type SapSettingsSnapshot,
-} from "@sap-ade/ui";
+import type { SapSettingsSnapshot } from "@sap-ade/ui/rpc-types";
+import { SapSettingsPage } from "@sap-ade/ui/settings";
+import { SapContourBadge, SapTargetBadge } from "@sap-ade/ui/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";

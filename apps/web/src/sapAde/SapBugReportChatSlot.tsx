@@ -1,16 +1,17 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { SapAgentActionEvent } from "@sap-ade/ui/agent-bridge";
 import {
-  BugReportAutoBanner,
-  BugReportCard,
   createSapApiClient,
+  type SapApiClient,
+  type SapConnectionConfig,
+} from "@sap-ade/ui/api-client";
+import {
   isBugReportTransportConfigured,
   selectBugReportsForThread,
   useSapBugReportStore,
-  type BugReportRecord,
-  type SapAgentActionEvent,
-  type SapApiClient,
-  type SapConnectionConfig,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/bug-report-store";
+import { BugReportAutoBanner, BugReportCard } from "@sap-ade/ui/bugreport";
+import type { BugReportRecord } from "@sap-ade/ui/rpc-types";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 

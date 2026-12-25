@@ -1,10 +1,25 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { BugReportAutoBanner, BugReportCard } from "@sap-ade/ui/bugreport";
 import {
-  BugReportAutoBanner,
-  BugReportCard,
+  TestSapHostProvider,
+  createTestSapHost,
+  useSapHost,
+  type SapHostAdapter,
+} from "@sap-ade/ui/host";
+import {
+  resetSapPrCoordinatorCachesForTests,
+  useSapPrWorkspaceData,
+  type UseSapPrWorkspaceDataResult,
+} from "@sap-ade/ui/pr";
+import {
   SAP_SCOPE_ALL_ENVIRONMENTS,
   SAP_SCOPE_ALL_PROJECTS,
+  SapSettingsScopeBar,
+} from "@sap-ade/ui/settings";
+import { useSapStore } from "@sap-ade/ui/store";
+import {
   SapBadge,
   SapButton,
   SapCheckbox,
@@ -14,22 +29,11 @@ import {
   SapInput,
   SapSearchInput,
   SapSelect,
-  SapSettingsScopeBar,
   SapSwitch,
   SapTabs,
   SapTargetBadge,
   SapTextarea,
-  TestSapHostProvider,
-  createTestSapHost,
-  resetSapPrCoordinatorCachesForTests,
-  useSapHost,
-  useSapPrWorkspaceData,
-  useSapStore,
-  type SapApiClient,
-  type SapConnectionConfig,
-  type SapHostAdapter,
-  type UseSapPrWorkspaceDataResult,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/ui";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";

@@ -1,10 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import type {
-  SapApiClient,
-  SapProjectSettings,
-  SapSettingsSnapshot,
-  SettingsProfile,
-} from "@sap-ade/ui";
+import type { SapApiClient } from "@sap-ade/ui/api-client";
+import type { SettingsProfile } from "@sap-ade/ui/models";
+import type { SapProjectSettings, SapSettingsSnapshot } from "@sap-ade/ui/rpc-types";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

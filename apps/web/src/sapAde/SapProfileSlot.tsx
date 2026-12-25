@@ -8,13 +8,15 @@ import {
 } from "@t3tools/contracts";
 import {
   createSapApiClient,
-  SapProfileSwitcher,
-  useSapStore,
   type SapApiClient,
   type SapConnectionConfig,
+} from "@sap-ade/ui/api-client";
+import { useSapStore } from "@sap-ade/ui/store";
+import {
+  SapProfileSwitcher,
   type SapProfileBlockActionKind,
   type SapProfileNotification,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/ui";
 import { Component, Suspense, type ErrorInfo, type ReactNode } from "react";
 
 import { usePortalContainer } from "../components/ui/portal-container";

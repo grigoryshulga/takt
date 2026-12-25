@@ -1,17 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@t3tools/contracts";
-import {
-  SapPrRowProgressPill,
-  SapTargetBadge,
-  deriveRecoveryPresentation,
-  normalizeSapEnvironment,
-  selectActiveJobForPr,
-  selectSapPrByNumber,
-  useAsyncAction,
-  useSapStore,
-  type SapPullRequest,
-} from "@sap-ade/ui";
+import { normalizeSapEnvironment } from "@sap-ade/ui/models";
+import { SapPrRowProgressPill, deriveRecoveryPresentation } from "@sap-ade/ui/pr";
+import type { SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { selectActiveJobForPr, selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
+import { SapTargetBadge, useAsyncAction } from "@sap-ade/ui/ui";
 import { AlertTriangleIcon, CheckIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
 import { useEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 

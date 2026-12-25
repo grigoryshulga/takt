@@ -1,11 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import {
-  useSapStore,
-  type SapBindingsSummaryMap,
-  type SapConnectionConfig,
-  type SapSidebarBindingSummary,
-} from "@sap-ade/ui";
+import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { useSapStore } from "@sap-ade/ui/store";
+import type { SapBindingsSummaryMap, SapSidebarBindingSummary } from "@sap-ade/ui/types";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

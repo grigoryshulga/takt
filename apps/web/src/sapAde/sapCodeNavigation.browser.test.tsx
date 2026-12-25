@@ -1,17 +1,14 @@
+import { createAbaplintClient, type AbaplintVirtualFile } from "@sap-ade/ui/abaplint";
+import type { SapApiClient } from "@sap-ade/ui/api-client";
+import type { SapLaneNavigation } from "@sap-ade/ui/lane-contracts";
 import {
   PIERRE_CODE_NAV_UNSAFE_CSS,
   SapCodeNavigationTooltip,
   SapNavigationHistoryControls,
-  createAbaplintClient,
-  selectCanNavigateBack,
-  selectCanNavigateForward,
   useNavigationHistoryShortcuts,
   usePierreCodeNavigation,
-  useSapStore,
-  type AbaplintVirtualFile,
-  type SapApiClient,
-  type SapLaneNavigation,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/navigation";
+import { selectCanNavigateBack, selectCanNavigateForward, useSapStore } from "@sap-ade/ui/store";
 import { useEffect, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

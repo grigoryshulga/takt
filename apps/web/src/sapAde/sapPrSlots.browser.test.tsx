@@ -7,7 +7,8 @@ import {
   type PullRequestDetail,
   type PullRequestRef,
 } from "@t3tools/contracts";
-import { useSapStore, type SapBackgroundJob, type SapPullRequest } from "@sap-ade/ui";
+import type { SapBackgroundJob, SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { useSapStore } from "@sap-ade/ui/store";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

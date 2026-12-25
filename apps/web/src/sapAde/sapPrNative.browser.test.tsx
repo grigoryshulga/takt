@@ -8,7 +8,7 @@ import {
   SapPrVersionCompareCard,
   type SapPrListFilterState,
   type SapPrListItemView,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/pr";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
   parsePullRequestAnchor,

@@ -4,7 +4,7 @@ import type {
   SapDatasetMetadata,
   SapDatasetPageResult,
   SapDatasetQueryPlan,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/dataset";
 import { mcpAppStyleVariables, type McpAppDownload } from "@t3tools/client-runtime/mcp-apps";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
@@ -1439,7 +1439,7 @@ export interface SapWhereUsedItem {
 export interface SapWhereUsedPayload {
   readonly objectName: string;
   readonly objectType?: string | undefined;
-  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly env?: "DEV" | "DEV_DATA" | "TEST" | "PRD" | undefined;
   readonly items: ReadonlyArray<SapWhereUsedItem>;
   readonly totalCount: number;
   readonly truncated?: boolean | undefined;
@@ -1468,7 +1468,7 @@ export interface SapBadiNode {
 export interface SapEnhancementsPayload {
   readonly spotName: string;
   readonly objectType?: string | undefined;
-  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly env?: "DEV" | "DEV_DATA" | "TEST" | "PRD" | undefined;
   readonly badis: ReadonlyArray<SapBadiNode>;
   readonly truncated?: boolean | undefined;
   readonly openHref?: string | undefined;
@@ -1495,7 +1495,7 @@ export interface SapObjectVersionItem {
 export interface SapVersionTimelinePayload {
   readonly objectName: string;
   readonly objectType?: string | undefined;
-  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly env?: "DEV" | "DEV_DATA" | "TEST" | "PRD" | undefined;
   readonly versions: ReadonlyArray<SapObjectVersionItem>;
   readonly truncated?: boolean | undefined;
 }
@@ -1514,7 +1514,7 @@ export interface SapLockQueueTransport {
 export interface SapLocksQueuePayload {
   readonly objectName: string;
   readonly objectType?: string | undefined;
-  readonly env?: "DEV" | "TEST" | "PRD" | undefined;
+  readonly env?: "DEV" | "DEV_DATA" | "TEST" | "PRD" | undefined;
   readonly locked: boolean;
   readonly lockOwner?: string | undefined;
   readonly lockTrkorr?: string | undefined;

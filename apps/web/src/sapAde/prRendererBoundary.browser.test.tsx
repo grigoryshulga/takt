@@ -10,7 +10,7 @@ import {
   type ScopedThreadRef,
   type WorkflowRunReference,
 } from "@t3tools/contracts";
-import { useOptionalSapHost } from "@sap-ade/ui";
+import { useOptionalSapHost } from "@sap-ade/ui/host";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

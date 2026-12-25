@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Russian SAP ADE v1.5.0 MCP App labels are domain copy outside T3Code's English i18n catalog */
-import { SapBadge } from "@sap-ade/ui";
+import { SapBadge } from "@sap-ade/ui/ui";
 import {
   ChevronDown,
   ChevronRight,
@@ -23,12 +23,15 @@ import { normalizeSapMcpAppEnv, type SapMcpAppEnv } from "./sapMcpAppSummary";
 
 const ENV_BADGE_CLASSES: Readonly<Record<SapMcpAppEnv, string>> = {
   DEV: "border-transparent bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  DEV_DATA:
+    "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]",
   TEST: "border-transparent bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
   PRD: "border-[var(--sap-env-prd)]/50 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
 };
 
 const ENV_DOT_CLASSES: Readonly<Record<SapMcpAppEnv, string>> = {
   DEV: "bg-[var(--sap-env-dev)]",
+  DEV_DATA: "bg-[var(--sap-env-dev)]",
   TEST: "bg-[var(--sap-env-test)]",
   PRD: "bg-[var(--sap-env-prd)]",
 };

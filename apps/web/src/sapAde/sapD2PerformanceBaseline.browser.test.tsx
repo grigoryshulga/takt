@@ -1,14 +1,9 @@
-import {
-  SapCodeThemeProvider,
-  SapHostProvider,
-  SapPrWorkspace,
-  SapRightPanel,
-  createTestSapHost,
-  useSapStore,
-  type SapPrDiffResult,
-  type SapPrReviewThread,
-  type SapPullRequest,
-} from "@sap-ade/ui";
+import { SapHostProvider, createTestSapHost } from "@sap-ade/ui/host";
+import { SapPrWorkspace } from "@sap-ade/ui/pr";
+import type { SapPrDiffResult, SapPrReviewThread, SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { SapRightPanel } from "@sap-ade/ui/shell";
+import { useSapStore } from "@sap-ade/ui/store";
+import { SapCodeThemeProvider } from "@sap-ade/ui/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

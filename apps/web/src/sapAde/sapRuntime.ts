@@ -9,7 +9,8 @@ import {
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { ThreadId, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
-import type { SapConnectionConfig, SapUiNotification } from "@sap-ade/ui";
+import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
+import type { SapUiNotification } from "@sap-ade/ui/lane-contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";

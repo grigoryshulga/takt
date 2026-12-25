@@ -1,9 +1,8 @@
+import type { SapApiClient } from "@sap-ade/ui/api-client";
 import {
   SapDataExplorer,
-  SapViewSurfacePane,
   clearDatasetColumnPrefs,
   readDatasetColumnPrefs,
-  type SapApiClient,
   type SapDatasetAggregateRequest,
   type SapDatasetAggregateResult,
   type SapDatasetColumnSchema,
@@ -15,8 +14,9 @@ import {
   type SapDatasetMetadata,
   type SapDatasetPageRequest,
   type SapDatasetPageResult,
-  type SapLaneNavigation,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/dataset";
+import type { SapLaneNavigation } from "@sap-ade/ui/lane-contracts";
+import { SapViewSurfacePane } from "@sap-ade/ui/shell";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

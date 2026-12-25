@@ -1,11 +1,9 @@
-import {
-  SapDiffToolbar,
-  SapRightPanel,
-  useSapStore,
-  type DiffSnapshotPayload,
-  type SapConnectionConfig,
-  type SapLandscapeEnvironmentsMap,
-} from "@sap-ade/ui";
+import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { SapDiffToolbar } from "@sap-ade/ui/diff";
+import type { DiffSnapshotPayload } from "@sap-ade/ui/models";
+import { SapRightPanel } from "@sap-ade/ui/shell";
+import { useSapStore } from "@sap-ade/ui/store";
+import type { SapLandscapeEnvironmentsMap } from "@sap-ade/ui/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

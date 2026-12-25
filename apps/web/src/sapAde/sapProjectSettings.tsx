@@ -1,9 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { useSapClient } from "@sap-ade/ui/client";
+import type { SettingsProfile } from "@sap-ade/ui/models";
 import {
   SAP_PROJECT_PROFILE_NONE,
-  SapLogoIcon,
   buildSapProjectSettingsPayload,
   findSelectedSapProfile,
   formatSapProfileOptionLabel,
@@ -12,13 +14,10 @@ import {
   nextSettingsForProfileChange,
   nextSettingsForRepositoryToggle,
   sapProjectSettingsDraftFrom,
-  useSapClient,
-  type SapApiClient,
-  type SapConnectionConfig,
-  type SapProjectSettings,
   type SapProjectSettingsDraft,
-  type SettingsProfile,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/project-settings";
+import type { SapProjectSettings } from "@sap-ade/ui/rpc-types";
+import { SapLogoIcon } from "@sap-ade/ui/ui";
 import { ExternalLinkIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 

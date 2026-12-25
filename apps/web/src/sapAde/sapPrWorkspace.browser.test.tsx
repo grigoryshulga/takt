@@ -1,18 +1,15 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { SapAgentActionEvent } from "@sap-ade/ui/agent-bridge";
+import { SapHostProvider, createTestSapHost } from "@sap-ade/ui/host";
 import {
-  SapCodeThemeProvider,
-  SapHostProvider,
   SapPrReviewPopover,
   SapPrWorkspace,
   buildSapPrReviewDraftKey,
-  createTestSapHost,
-  useSapStore,
-  type SapAgentActionEvent,
-  type SapAtcCheckResult,
-  type SapPrDiffResult,
   type SapPrWorkspaceProps,
-  type SapPullRequest,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/pr";
+import type { SapAtcCheckResult, SapPrDiffResult, SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { useSapStore } from "@sap-ade/ui/store";
+import { SapCodeThemeProvider } from "@sap-ade/ui/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

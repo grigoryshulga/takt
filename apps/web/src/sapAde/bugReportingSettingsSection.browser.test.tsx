@@ -1,4 +1,4 @@
-import { BugReportingSettingsSection } from "@sap-ade/ui";
+import { BugReportingSettingsSection } from "@sap-ade/ui/settings";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
