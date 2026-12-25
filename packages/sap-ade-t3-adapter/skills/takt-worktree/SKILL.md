@@ -61,7 +61,7 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 
 ### Native SAP PR Tools
 
-- `sap_pr_commit` is the single write entry point for SAP changes. Appends a new commit to the open SAP PR or opens a new / stacked / empty draft PR (`isDraft: true`, `createNew: true`, `dependsOn`). Supports checked-out `paths`, up to 25 catalog `steps`, `transport`, `createTransport: true`, `transportDescription`, `$NEW_TRANSPORT`, and `$INHERIT_PARENT_TRANSPORT`.
+- `sap_pr_commit` is the single write entry point for SAP changes. Appends a new commit to the open SAP PR or opens a new / stacked / empty draft PR (`isDraft: true`, `createNew: true`, `dependsOn`). Supports checked-out `paths`, up to 100 catalog `steps`, `transport`, `createTransport: true`, `transportDescription`, `$NEW_TRANSPORT`, and `$INHERIT_PARENT_TRANSPORT`.
 - `sap_pr_status` returns the full 9-section snapshot (`pr`, `binding`, `content`, `transport`, `checks`, `comments`, `jobs`, `next`, `errors`). Pass `prNumber` when the thread has multiple PRs.
 - `pull_request_read` reads the PR diff, checks, and review threads.
 - `pull_request_update` edits `title`, `body`, `ready`, or closes the PR with `state: "closed"` (only when abandoning work; never for review-fix loops; reopening a closed SAP PR is unsupported: create a new PR with `sap_pr_commit` and `createNew: true`).

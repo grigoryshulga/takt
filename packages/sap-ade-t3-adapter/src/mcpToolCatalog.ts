@@ -1467,14 +1467,14 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
           description:
             "Create or keep the SAP PR as a draft. Empty drafts (without paths/steps) are allowed and create no CTS transport.",
         },
-        commitBody: text(4000, undefined, {
+        commitBody: text(8000, undefined, {
           allowControls: true,
           description: "Optional detailed commit body explaining what changed and why.",
         }),
         prTitle: text(200, undefined, {
           description: "Optional SAP PR title (used when creating a new PR or updating title).",
         }),
-        prBody: text(8000, undefined, {
+        prBody: text(16_000, undefined, {
           allowControls: true,
           description: "Optional SAP PR description in Markdown.",
         }),
@@ -1485,11 +1485,11 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         },
         dependsOn: integer(1, 1_000_000),
         dependsOnNumber: integer(1, 1_000_000),
-        paths: listOf(512, undefined, 50),
+        paths: listOf(512, undefined, 200),
         steps: {
           type: "array",
           minItems: 1,
-          maxItems: 25,
+          maxItems: 100,
           items: { type: "object" },
         },
         transport: prTransport,

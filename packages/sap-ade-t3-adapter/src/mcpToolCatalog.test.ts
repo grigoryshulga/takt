@@ -713,13 +713,16 @@ describe("SAP ADE fallback MCP tool catalog", () => {
       required: ["commitTitle"],
       properties: {
         commitTitle: expect.objectContaining({ type: "string" }),
+        commitBody: expect.objectContaining({ maxLength: 8000 }),
+        prBody: expect.objectContaining({ maxLength: 16_000 }),
         isDraft: { type: "boolean" },
         createNew: { type: "boolean" },
         dependsOn: expect.objectContaining({ type: "integer" }),
         dependsOnNumber: expect.objectContaining({ type: "integer" }),
         transport: expect.objectContaining({ type: "string" }),
         createTransport: { type: "boolean", description: expect.any(String) },
-        steps: expect.objectContaining({ maxItems: 25 }),
+        paths: expect.objectContaining({ maxItems: 200 }),
+        steps: expect.objectContaining({ maxItems: 100 }),
       },
     });
 
