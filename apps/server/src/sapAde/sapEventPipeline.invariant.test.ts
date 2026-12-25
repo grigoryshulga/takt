@@ -67,7 +67,15 @@ describe("SAP event pipeline invariants (#160, #155, #148)", () => {
                   title: "Already closed before start",
                   state: "closed" as const,
                   headCommitOid: "oid-old",
-                  commits: [{ oid: "oid-old", additions: 0, deletions: 0, changedFiles: 0 }],
+                  commits: [
+                    {
+                      oid: "oid-old",
+                      contentHash: "hash-oid-old",
+                      additions: 0,
+                      deletions: 0,
+                      changedFiles: 0,
+                    },
+                  ],
                   checks: [
                     {
                       id: "syntax_arch",
@@ -90,7 +98,15 @@ describe("SAP event pipeline invariants (#160, #155, #148)", () => {
                   title: "Invariant replay PR",
                   state: "open" as const,
                   headCommitOid: "commit-1",
-                  commits: [{ oid: "commit-1", additions: 1, deletions: 0, changedFiles: 1 }],
+                  commits: [
+                    {
+                      oid: "commit-1",
+                      contentHash: "hash-commit-1",
+                      additions: 1,
+                      deletions: 0,
+                      changedFiles: 1,
+                    },
+                  ],
                   checks: [],
                   createdAt: "2026-12-21T10:00:00.000Z",
                   updatedAt: "2026-12-21T10:00:00.000Z",

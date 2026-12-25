@@ -280,6 +280,17 @@ function SapThreadPrRowContent({
             />
             <span>Сверка</span>
           </span>
+        ) : effectiveState === "checkpoint_pending" ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-info-foreground text-xs"
+            data-slot="sap-thread-pr-status"
+          >
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3 shrink-0 visible-animate-spin motion-reduce:animate-pulse"
+            />
+            <span>Чекпоинт</span>
+          </span>
         ) : effectiveState === "merged" ? (
           <span
             className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground text-xs"

@@ -224,7 +224,9 @@ export function isAttemptOutdatedForHead(
 export function getActiveRecoveryBlock(
   pr: Pick<SapPullRequest, "state" | "recoveryBlock" | "pendingPublication">,
 ): SapPrRecoveryBlock | null {
-  if (pr.state === "merged" || pr.state === "closed") return null;
+  if (pr.state === "merged" || pr.state === "closed" || pr.state === "checkpoint_pending") {
+    return null;
+  }
   if (pr.recoveryBlock?.active === true) return pr.recoveryBlock;
   if (pr.pendingPublication === true) {
     return { active: true, reason: "pending_publication" };
@@ -408,6 +410,7 @@ export function deriveRecoveryPresentation(
   if (
     pr.state === "merging" ||
     pr.state === "reconciling" ||
+    pr.state === "checkpoint_pending" ||
     pr.state === "merged" ||
     pr.state === "closed"
   ) {

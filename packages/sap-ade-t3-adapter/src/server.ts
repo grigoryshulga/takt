@@ -2,6 +2,7 @@
 import type { SapAdeAgentToolDefinition, SapAdeMcpRoleProfile } from "@sap-ade/core";
 import { resolveSapAdeSpillThresholdBytes } from "@sap-ade/core";
 import type {
+  CoreFailure,
   RpcCaller,
   SapJobsListResult,
   SapPrGetResult,
@@ -1716,8 +1717,39 @@ const insufficientScope = (): SapAdeRpcResponse<never> => ({
   requiredScope: SAP_ADE_REQUIRED_OPERATE_SCOPE,
 });
 
+const sanitizeCoreFailure = (value: unknown): CoreFailure | undefined => {
+  if (!isPlainRecord(value)) return undefined;
+  const code = typeof value.code === "string" && value.code.length > 0 ? value.code : undefined;
+  const effect = value.effect;
+  const retry = value.retry;
+  if (
+    code === undefined ||
+    (effect !== "none" && effect !== "unknown" && effect !== "partial" && effect !== "confirmed") ||
+    (retry !== "none" &&
+      retry !== "safe" &&
+      retry !== "after_reconcile" &&
+      retry !== "after_user_action")
+  ) {
+    return undefined;
+  }
+  const phase = typeof value.phase === "string" && value.phase.length > 0 ? value.phase : undefined;
+  const message = typeof value.message === "string" ? redactSapSecrets(value.message) : undefined;
+  const details = isPlainRecord(value.details)
+    ? (redactSapPayload(value.details) as Record<string, unknown>)
+    : undefined;
+  return {
+    code,
+    effect,
+    retry,
+    ...(phase === undefined ? {} : { phase }),
+    ...(message === undefined ? {} : { message }),
+    ...(details === undefined ? {} : { details }),
+  };
+};
+
 type SapAdeRpcExecutionOutcome = SapAdeRpcOutcome & {
   readonly code?: string | undefined;
+  readonly failure?: CoreFailure | undefined;
   readonly details?: Readonly<Record<string, unknown>> | undefined;
 };
 
@@ -1728,11 +1760,13 @@ const rpcEnvelope = (
   if (outcome.error !== undefined) {
     const code =
       typeof outcome.code === "string" && outcome.code.length > 0 ? outcome.code : "rpc_error";
+    const sanitizedFailure = sanitizeCoreFailure(outcome.failure);
     return {
       ok: false,
       code,
       error: redactSapSecrets(outcome.error),
       ...(outcome.reviewState === undefined ? {} : { reviewState: outcome.reviewState }),
+      ...(sanitizedFailure === undefined ? {} : { failure: sanitizedFailure }),
       ...(outcome.details === undefined ? {} : { details: outcome.details }),
     };
   }
@@ -2197,12 +2231,14 @@ const executeCoreRpc = async (
       : isPlainRecord(response.details)
         ? response.details
         : undefined;
+    const sanitizedFailure = sanitizeCoreFailure(response.failure);
     return {
       error: redactSapSecrets(response.error),
       ...(typeof response.code === "string" && response.code.length > 0
         ? { code: response.code }
         : {}),
       ...(response.reviewState === undefined ? {} : { reviewState: response.reviewState }),
+      ...(sanitizedFailure === undefined ? {} : { failure: sanitizedFailure }),
       ...(rawDetails === undefined ? {} : { details: redactSapPayload(rawDetails) }),
     };
   } catch (error) {

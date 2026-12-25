@@ -21,6 +21,7 @@ describe("SAP PR status", () => {
     ["open", true, "draft", "Add changes with sap_pr_commit"],
     ["merging", false, "merging", "Wait"],
     ["reconciling", false, "reconciling", "Wait"],
+    ["checkpoint_pending", false, "checkpoint_pending", "checkpoint finalization"],
     ["needs_attention", false, "partial", "reconcile or resume"],
     ["merged", false, "merged", "has merged"],
     ["closed", false, "closed", "createNew: true"],
@@ -35,6 +36,44 @@ describe("SAP PR status", () => {
     expect(status.pr?.state).toBe(expected);
     expect(status.pr?.rawState).toBe(state);
     expect(status.next[0]).toContain(action);
+  });
+
+  it("reports checkpoint_pending as SAP-confirmed with pendingCheckpoint metadata (#256)", () => {
+    const status = summarizeSapPrStatus(
+      {
+        ...basePr,
+        state: "checkpoint_pending",
+        sapConfirmedAt: "2026-12-25T10:00:00Z",
+        pendingCheckpoint: {
+          commitOid: "oid-1",
+          transport: "DEVK900123",
+          confirmedAt: "2026-12-25T10:00:00Z",
+          completedSteps: 3,
+          totalSteps: 3,
+          attempts: 2,
+          lastErrorCode: "GIT_INDEX_LOCKED",
+          lastError: "Unable to create .git/index.lock",
+        },
+        reconcileReport: {
+          checkedAt: "2026-12-25T09:59:00Z",
+          recordedSteps: 0,
+          unknownSteps: 1,
+        },
+      },
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+    expect(status.pr?.state).toBe("checkpoint_pending");
+    expect(status.pr?.hasRecordedWrites).toBe(true);
+    expect(status.pr?.sapConfirmedAt).toBe("2026-12-25T10:00:00Z");
+    expect(status.pr?.pendingCheckpoint).toMatchObject({
+      transport: "DEVK900123",
+      attempts: 2,
+      lastErrorCode: "GIT_INDEX_LOCKED",
+    });
+    expect(status.next[0]).toContain("SAP publication is confirmed");
   });
 
   it("handles real Go wire check shapes (id/required/description/log/warning) and missing ATC priorities as null", () => {

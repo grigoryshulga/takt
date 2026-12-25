@@ -324,6 +324,7 @@ export type {
   SapLandscapeCapabilityKey,
   SapLandscapeErrorCode,
   SapPanelTab,
+  SapResolvedEnvironment,
   TableViewDocument,
 } from "./core/models";
 export {
@@ -1026,6 +1027,9 @@ export type {
   SapBugReportsListParams,
   SapSettingsSetBugReportingParams,
   SapSettingsSetBugReportingResult,
+  CoreFailure,
+  CoreFailureEffect,
+  CoreFailureRetryPolicy,
   SapBackgroundJob,
   SapEffectivePrWritingStyle,
   SapInheritedWritingStyle,
@@ -1069,6 +1073,7 @@ export type {
   SapPrMergeProgressEvent,
   SapPrMergeResult,
   SapPrObjectRef,
+  SapPrPendingCheckpoint,
   SapPrPostAtcRerunParams,
   SapPrPostAtcRerunResult,
   SapPrRecheckParams,
@@ -1116,5 +1121,7 @@ export type {
   SapThreadBindingSetParams,
   SapThreadBindingSetResult,
   SapThreadBindingSource,
+  SapVerificationResult,
+  SapVerificationStatus,
 } from "./core/sapRpcTypes";
 export type * from "./core/wave1Contracts";

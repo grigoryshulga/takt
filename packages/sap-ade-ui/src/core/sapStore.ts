@@ -3061,6 +3061,7 @@ export function isPendingSapPrState(state: SapPrStatus | undefined): boolean {
     state === "open" ||
     state === "merging" ||
     state === "reconciling" ||
+    state === "checkpoint_pending" ||
     state === "needs_attention"
   );
 }

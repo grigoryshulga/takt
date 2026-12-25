@@ -7,6 +7,7 @@ import type {
 } from "./models";
 import { parseSapBugReportEvent } from "./sapBugReportStore";
 import type {
+  CoreFailure,
   SapAdeHealthResponse,
   SapAdeRpcErrorCode,
   SapAdeRpcResponse,
@@ -212,6 +213,7 @@ export class SapRpcError extends Error {
   readonly httpStatus: number;
   readonly requiredScope: string | undefined;
   readonly reviewState: "stale" | "unknown" | undefined;
+  readonly failure: CoreFailure | undefined;
   readonly details: JsonObject | undefined;
   /**
    * True only when the server deterministically rejected the call before
@@ -226,6 +228,7 @@ export class SapRpcError extends Error {
     readonly httpStatus: number;
     readonly requiredScope?: string | undefined;
     readonly reviewState?: "stale" | "unknown" | undefined;
+    readonly failure?: CoreFailure | undefined;
     readonly details?: JsonObject | undefined;
     readonly deterministicRejection: boolean;
   }) {
@@ -235,6 +238,7 @@ export class SapRpcError extends Error {
     this.httpStatus = input.httpStatus;
     this.requiredScope = input.requiredScope;
     this.reviewState = input.reviewState;
+    this.failure = input.failure;
     this.details = input.details;
     this.deterministicRejection = input.deterministicRejection;
   }
@@ -433,12 +437,44 @@ interface InFlightSingleflightEntry {
   readonly promise: Promise<unknown>;
 }
 
+function parseCoreFailure(value: unknown): CoreFailure | undefined {
+  if (!isRecord(value)) return undefined;
+  const code = asString(value.code);
+  const effect = value.effect;
+  const retry = value.retry;
+  if (
+    !code ||
+    (effect !== "none" && effect !== "unknown" && effect !== "partial" && effect !== "confirmed") ||
+    (retry !== "none" &&
+      retry !== "safe" &&
+      retry !== "after_reconcile" &&
+      retry !== "after_user_action")
+  ) {
+    return undefined;
+  }
+  const phase = asString(value.phase);
+  const message = asString(value.message);
+  const details = isRecord(value.details) ? (value.details as JsonObject) : undefined;
+  return {
+    code,
+    effect,
+    retry,
+    ...(phase ? { phase } : {}),
+    ...(message ? { message } : {}),
+    ...(details ? { details } : {}),
+  };
+}
+
 function deterministicRejection(
   code: string,
   httpStatus: number,
   reviewState: "stale" | "unknown" | undefined,
   uncertain: boolean | undefined,
+  failure?: CoreFailure | undefined,
 ): boolean {
+  if (failure !== undefined && (failure.effect !== "none" || failure.retry === "after_reconcile")) {
+    return false;
+  }
   if (reviewState === "unknown" || uncertain === true) return false;
   if (UNCERTAIN_RPC_CODES.has(code)) return false;
   if (
@@ -1093,6 +1129,7 @@ export function createSapApiClient(
       const code = normalizeErrorCode(envelope.code);
       const reviewState = envelope.reviewState;
       const uncertain = envelope.uncertain;
+      const failure = parseCoreFailure(envelope.failure);
       const details = isRecord(envelope.details) ? (envelope.details as JsonObject) : undefined;
       throw new SapRpcError({
         message: envelope.error || `Операция не выполнена (HTTP ${response.status}).`,
@@ -1100,12 +1137,14 @@ export function createSapApiClient(
         httpStatus: response.status,
         ...(envelope.requiredScope ? { requiredScope: envelope.requiredScope } : {}),
         ...(reviewState ? { reviewState } : {}),
+        ...(failure ? { failure } : {}),
         ...(details ? { details } : {}),
         deterministicRejection: deterministicRejection(
           code,
           response.status,
           reviewState,
           uncertain,
+          failure,
         ),
       });
     }
@@ -1128,18 +1167,21 @@ export function createSapApiClient(
       const reviewState =
         rawReviewState === "stale" || rawReviewState === "unknown" ? rawReviewState : undefined;
       const uncertain = payload.uncertain;
+      const failure = parseCoreFailure(payload.failure);
       const details = isRecord(payload.details) ? (payload.details as JsonObject) : undefined;
       throw new SapRpcError({
         message: payload.error,
         code,
         httpStatus: response.status,
         ...(reviewState ? { reviewState } : {}),
+        ...(failure ? { failure } : {}),
         ...(details ? { details } : {}),
         deterministicRejection: deterministicRejection(
           code,
           response.status,
           reviewState,
           typeof uncertain === "boolean" ? uncertain : undefined,
+          failure,
         ),
       });
     }

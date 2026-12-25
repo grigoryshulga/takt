@@ -1100,7 +1100,11 @@ function SapPrWorkspaceBody({
         void reconcileAction.run();
       },
     },
-    ...(pr && pr.state !== "closed" && pr.state !== "merged" && data.canOperate
+    ...(pr &&
+    pr.state !== "closed" &&
+    pr.state !== "merged" &&
+    pr.state !== "checkpoint_pending" &&
+    data.canOperate
       ? [
           {
             id: "close-pr",

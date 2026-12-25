@@ -26,6 +26,8 @@ export interface FocusedWorkspaceContext {
 
 export type SapEnvironment = "DEV" | "TEST" | "PRD";
 
+export type SapResolvedEnvironment = SapEnvironment | "UNKNOWN";
+
 export type SapLandscapeAccessMode = "read-write" | "read-only" | "restricted";
 
 export type SapLandscapeCapabilityKey = "st22Dumps" | "stmsStatus" | "se16Read" | "readSource";
@@ -34,7 +36,8 @@ export type SapLandscapeErrorCode =
   | "ENV_POLICY_DENIED"
   | "LANDSCAPE_WRITE_FORBIDDEN"
   | "LANDSCAPE_CAPABILITY_DENIED"
-  | "LANDSCAPE_ENV_NOT_CONFIGURED";
+  | "LANDSCAPE_ENV_NOT_CONFIGURED"
+  | "LANDSCAPE_ENV_UNKNOWN";
 
 export interface SapEnvCapabilities {
   readonly st22Dumps: boolean;
@@ -75,7 +78,7 @@ export interface PublicLandscapeProfile {
   readonly atcGateAction?: SapAtcGateAction;
   readonly defaultCheckVariant?: string;
   readonly credentialMode: "stored" | "files";
-  readonly defaultEnv: SapEnvironment;
+  readonly defaultEnv: SapResolvedEnvironment;
   readonly availableEnvs: readonly SapEnvironment[];
   readonly environments: Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>;
 }
@@ -641,16 +644,17 @@ export interface PendingPolicyRelaxation {
   readonly candidateDigest: string;
   readonly sourcePath: string;
   readonly detectedAt: string;
+  readonly approvedAt?: string;
 }
 
 export interface EnvPolicyStatus {
   readonly workspaceId: string;
-  readonly env: SapEnvironment;
+  readonly env: SapResolvedEnvironment;
   readonly effectivePolicy: EnvPolicyConfig;
   readonly sourcePath: string;
   readonly localFilePresent: boolean;
-  readonly fileDigest: string | null;
-  readonly parseError: string | null;
+  readonly fileDigest?: string | null;
+  readonly parseError?: string | null;
   readonly pendingRelaxations: readonly PendingPolicyRelaxation[];
   readonly approvedRelaxationCount: number;
 }
@@ -881,6 +885,7 @@ export interface BranchOverlapOwnerMetadata {
   readonly ownerWorkspaceId?: string;
   readonly ownerWorktreePath?: string;
   readonly ownerBatchId?: string;
+  readonly ownerDisplayRef?: string;
   readonly ownerBranch?: string;
   readonly ownerName?: string;
 }
@@ -888,13 +893,13 @@ export interface BranchOverlapOwnerMetadata {
 export interface BranchOverlapCollision extends BranchOverlapOwnerMetadata {
   readonly objectType: string;
   readonly objectName: string;
-  readonly objectKey?: string;
+  readonly objectKey: string;
   readonly methods?: readonly string[];
   readonly siblingWorkspaceId: string;
   readonly siblingName: string;
   readonly siblingBranch?: string | null;
   readonly paths: readonly string[];
-  readonly severity?: BranchOverlapSeverity;
+  readonly severity: BranchOverlapSeverity;
 }
 
 export interface BranchOverlapCollisionReport {
@@ -958,8 +963,8 @@ export interface OperationProgressEvent {
   readonly state: OperationProgressState;
   readonly stepIndex: number;
   readonly totalSteps: number;
-  readonly objectName?: string;
-  readonly objectType?: string;
+  readonly objectName: string;
+  readonly objectType: string;
   readonly stepStates?: readonly OperationProgressStepState[];
   readonly pct: number;
   readonly task?: string | null;
@@ -1222,7 +1227,7 @@ export interface HostInitializeParams {
 export interface RpcManifestEntry {
   readonly method: string;
   readonly access: "read-only" | "operate";
-  readonly stateful?: boolean;
+  readonly stateful: boolean;
 }
 
 export interface HostInitializeResult {
@@ -1239,6 +1244,31 @@ export interface HostRpcCallParams {
   readonly caller?: RpcCaller;
 }
 
+export type CoreFailureEffect = "none" | "unknown" | "partial" | "confirmed";
+
+export type CoreFailureRetryPolicy = "none" | "safe" | "after_reconcile" | "after_user_action";
+
+export interface CoreFailure {
+  readonly code: string;
+  readonly phase?: string;
+  readonly effect: CoreFailureEffect;
+  readonly retry: CoreFailureRetryPolicy;
+  readonly message?: string;
+  readonly details?: Record<string, unknown>;
+}
+
+export type SapVerificationStatus = "VERIFIED" | "MISMATCH" | "UNVERIFIABLE";
+
+export interface SapVerificationResult {
+  readonly status: SapVerificationStatus;
+  readonly phase: string;
+  readonly mutationMayHaveOccurred: boolean;
+  readonly expected?: unknown;
+  readonly actual?: unknown;
+  readonly reason?: string;
+  readonly errorCode?: string;
+}
+
 export interface HostRpcCallResult<T = unknown> {
   readonly ok: boolean;
   readonly data?: T;
@@ -1250,6 +1280,7 @@ export interface HostRpcCallResult<T = unknown> {
     | SapBindingErrorCode
     | string;
   readonly error?: string;
+  readonly failure?: CoreFailure;
   readonly reviewState?: "stale" | "unknown" | string;
 }
 
@@ -1342,7 +1373,7 @@ export interface TransportSearchParams {
   readonly workspaceId?: string;
   readonly profileId?: string;
   readonly system?: string;
-  readonly targetEnv?: TargetEnvParam;
+  readonly targetEnv?: SapEnvironment;
   readonly trkorr?: string;
   readonly trkorrs?: readonly string[];
   readonly owner?: string;
@@ -1393,7 +1424,7 @@ export interface TransportInspectParams {
   readonly workspaceId?: string;
   readonly profileId?: string;
   readonly system?: string;
-  readonly targetEnv?: TargetEnvParam;
+  readonly targetEnv?: SapEnvironment;
   readonly trkorr?: string;
   readonly key?: string;
   readonly transport?: string;
@@ -1447,7 +1478,7 @@ export interface TransportInspectResult {
   readonly objectCount: number;
   readonly objectsTruncated: boolean;
   readonly route: readonly TransportStmsStage[];
-  readonly importHistory?: Record<string, unknown> | null;
+  readonly importHistory: Record<string, unknown> | null;
   readonly degraded?: boolean;
   readonly warnings?: readonly string[];
 }
@@ -1470,7 +1501,7 @@ export interface SapPackageInfoParams {
   readonly workspaceId?: string;
   readonly profileId?: string;
   readonly system?: string;
-  readonly targetEnv?: TargetEnvParam;
+  readonly targetEnv?: SapEnvironment;
   readonly objectType?: string;
   readonly objectName?: string;
   readonly packageName?: string;
@@ -1514,7 +1545,7 @@ export interface SapPackageChangeParams {
   readonly workspaceId?: string;
   readonly profileId?: string;
   readonly system?: string;
-  readonly targetEnv?: TargetEnvParam;
+  readonly targetEnv?: SapEnvironment;
   readonly objectType: string;
   readonly objectName: string;
   readonly targetPackage: string;
@@ -1630,7 +1661,7 @@ export interface SapSyncProfile {
   readonly system: string;
   readonly client: string;
   readonly baseUrl: string;
-  readonly defaultEnv: SapEnvironment;
+  readonly defaultEnv: SapResolvedEnvironment;
   readonly allowedNamespaces?: readonly string[];
   readonly git: { readonly projectId: string; readonly baseBranch: string } | null;
   readonly readOnly?: boolean;
@@ -1864,7 +1895,7 @@ export interface SapBugReportCheckGlabResult {
   readonly username?: string;
   readonly gitlabHost?: string;
   readonly gitlabProject?: string;
-  readonly message?: string;
+  readonly message: string;
   readonly hint?: string;
 }
 
@@ -1961,7 +1992,7 @@ export interface SapBugReportResult {
   readonly errorCode?: BugReportErrorCode;
   readonly hint?: string;
   readonly message?: string;
-  readonly transportConfigured?: boolean;
+  readonly transportConfigured: boolean;
   readonly transportKind?: BugReportTransportKind;
   readonly transportErrorCode?: BugReportErrorCode;
   readonly transportHint?: string;
@@ -1994,7 +2025,6 @@ export interface SapBugReportConfirmResult {
   readonly errorCode?: BugReportErrorCode;
   readonly hint?: string;
   readonly message?: string;
-  readonly reason?: string;
   readonly agentSignal?: string;
   readonly record?: BugReportRecord;
 }
@@ -2010,17 +2040,8 @@ export interface SapBugReportRejectResult {
   readonly ok: boolean;
   readonly status: BugReportStatus;
   readonly reportId: string;
-  readonly issueId?: number;
-  readonly issueIid?: number;
-  readonly issueUrl?: string;
-  readonly deduplicated?: boolean;
-  readonly retryAfterSeconds?: number;
-  readonly error?: string;
-  readonly errorCode?: BugReportErrorCode;
-  readonly hint?: string;
-  readonly message?: string;
   readonly reason?: string;
-  readonly agentSignal?: string;
+  readonly agentSignal: string;
   readonly record?: BugReportRecord;
 }
 
@@ -2029,7 +2050,7 @@ export interface SapBugReportListResult {
   readonly reports: readonly BugReportRecord[];
   readonly pendingCount: number;
   readonly config: BugReportingConfig;
-  readonly transportConfigured?: boolean;
+  readonly transportConfigured: boolean;
   readonly transportKind?: BugReportTransportKind;
   readonly transportErrorCode?: BugReportErrorCode;
   readonly transportHint?: string;
@@ -2175,7 +2196,7 @@ export interface SapDatasetFetchResult {
   readonly elapsedMs: number;
   readonly verticalChunks: number;
   readonly inChunks: number;
-  readonly indexCoverage: SapDatasetIndexCoverage;
+  readonly indexCoverage: SapDatasetIndexCoverage | null;
   readonly sampleRows: readonly Readonly<Record<string, unknown>>[];
   readonly warnings: readonly string[];
 }
@@ -2565,6 +2586,7 @@ export type SapPrStatus =
   | "open"
   | "merging"
   | "reconciling"
+  | "checkpoint_pending"
   | "merged"
   | "needs_attention"
   | "closed";
@@ -2711,7 +2733,7 @@ export interface SapPrPostAtcResult {
   readonly variant?: string;
   readonly scope: SapPrPostAtcTarget;
   readonly targetLabel?: string;
-  readonly env?: SapEnvironment;
+  readonly env?: SapResolvedEnvironment;
   readonly system?: string;
   readonly client?: string;
   readonly findings: readonly SapPrPostAtcFinding[];
@@ -2774,7 +2796,7 @@ export type SapPrStepState =
 export interface SapPrCommit {
   readonly oid: string;
   readonly parentOid?: string;
-  readonly contentHash?: string;
+  readonly contentHash: string;
   readonly seq?: number;
   readonly message?: string;
   readonly title?: string;
@@ -2975,13 +2997,14 @@ export interface SapPrReconcileReport {
   readonly inSync?: boolean;
   readonly outcome?:
     | "merged"
+    | "checkpoint_pending"
     | "auto_resuming"
     | "reverted_to_open"
     | "needs_attention"
     | (string & {});
-  readonly driftedObjects?: readonly SapPrObjectRef[];
-  readonly recordedSteps?: number | readonly Readonly<Record<string, unknown>>[];
-  readonly remainingSteps?: number | readonly Readonly<Record<string, unknown>>[];
+  readonly driftedObjects?: readonly string[];
+  readonly recordedSteps?: number;
+  readonly remainingSteps?: number;
   readonly unknownSteps?: number;
   readonly conflictReason?: string;
   readonly summary?: string;
@@ -2990,6 +3013,19 @@ export interface SapPrReconcileReport {
 
 /** Alias aligned with `takt-core` `SapPrReconcileReportSummary`. */
 export type SapPrReconcileReportSummary = SapPrReconcileReport;
+
+/** Durable local checkpoint finalization status after SAP publication is confirmed. */
+export interface SapPrPendingCheckpoint {
+  readonly commitOid?: string;
+  readonly transport?: string;
+  readonly confirmedAt: string;
+  readonly completedSteps?: number;
+  readonly totalSteps?: number;
+  readonly attempts?: number;
+  readonly lastAttemptAt?: string;
+  readonly lastErrorCode?: string;
+  readonly lastError?: string;
+}
 
 /** Full SAP Pull Request model synchronized with `sidecar/internal/sappr/types.go`. */
 export interface SapPullRequest {
@@ -3022,6 +3058,8 @@ export interface SapPullRequest {
   readonly comments?: readonly SapPrComment[];
   readonly reviewThreads?: readonly SapPrThread[];
   readonly activeJobId?: string;
+  readonly sapConfirmedAt?: string;
+  readonly pendingCheckpoint?: SapPrPendingCheckpoint;
   readonly approvalGrant?: SapPrMergeApprovalGrant;
   readonly lastMergeJob?: SapPrMergeJob;
   readonly mergeJob?: SapPrMergeJob;
@@ -3067,6 +3105,7 @@ export type SapJobPhase =
   | "reconciling"
   | "resuming"
   | "syncing_checkpoints"
+  | "checkpoint_pending"
   | "checking_atc"
   | "checking_syntax"
   | "preparing_commit"

@@ -126,6 +126,7 @@ function mapPrState(state: string | undefined): SapPrState {
     case "open":
     case "merging":
     case "reconciling":
+    case "checkpoint_pending":
     case "needs_attention":
     case "merged":
     case "closed":
@@ -300,17 +301,19 @@ function mapReconcileReport(
   report: AdapterPrReconcileReport | undefined,
 ): SapPrReconcileReport | null {
   if (!report) return null;
+  const rawRecorded: unknown = report.recordedSteps;
   const recordedSteps =
-    typeof report.recordedSteps === "number"
-      ? report.recordedSteps
-      : Array.isArray(report.recordedSteps)
-        ? report.recordedSteps.length
+    typeof rawRecorded === "number"
+      ? rawRecorded
+      : Array.isArray(rawRecorded)
+        ? rawRecorded.length
         : undefined;
+  const rawRemaining: unknown = report.remainingSteps;
   const remainingSteps =
-    typeof report.remainingSteps === "number"
-      ? report.remainingSteps
-      : Array.isArray(report.remainingSteps)
-        ? report.remainingSteps.length
+    typeof rawRemaining === "number"
+      ? rawRemaining
+      : Array.isArray(rawRemaining)
+        ? rawRemaining.length
         : undefined;
   return {
     ...(report.outcome === undefined ? {} : { outcome: report.outcome }),
@@ -363,6 +366,10 @@ function mapPullRequestRecord(pr: AdapterPr, fallbackRepository?: string): SapPu
   const mergeJob = mapMergeJob(pr.mergeJob ?? pr.lastMergeJob);
   const reconcileReport = mapReconcileReport(pr.reconcileReport ?? pr.lastReconcile);
   const reviewDecision = mapReviewDecision(pr.reviewDecision);
+  const legacyRecovery = pr as AdapterPr & {
+    readonly recoveryBlock?: SapPullRequestRecord["recoveryBlock"];
+    readonly pendingPublication?: SapPullRequestRecord["pendingPublication"];
+  };
 
   return {
     ...(pr.schemaVersion === undefined ? {} : { schemaVersion: pr.schemaVersion }),
@@ -391,8 +398,12 @@ function mapPullRequestRecord(pr: AdapterPr, fallbackRepository?: string): SapPu
     ...(pr.transportCreateAttemptedAt === undefined
       ? {}
       : { transportCreateAttemptedAt: pr.transportCreateAttemptedAt }),
-    ...(pr.recoveryBlock === undefined ? {} : { recoveryBlock: pr.recoveryBlock }),
-    ...(pr.pendingPublication === undefined ? {} : { pendingPublication: pr.pendingPublication }),
+    ...(legacyRecovery.recoveryBlock === undefined
+      ? {}
+      : { recoveryBlock: legacyRecovery.recoveryBlock }),
+    ...(legacyRecovery.pendingPublication === undefined
+      ? {}
+      : { pendingPublication: legacyRecovery.pendingPublication }),
     headCommitOid,
     commits: commits.map(mapCommit),
     checks: (pr.checks ?? []).map(mapCheck),

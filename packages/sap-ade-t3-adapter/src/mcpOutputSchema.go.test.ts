@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-error-in-effect-failure, effecttsgo/global-fetch-in-effect -- End-to-end MCP outputSchema & structuredContent test against the real bundled Go sap-ade-sidecar binary.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-error-in-effect-failure, effecttsgo/global-fetch-in-effect, effecttsgo/global-fetch -- End-to-end MCP outputSchema & structuredContent test against the real bundled Go sap-ade-sidecar binary.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import type {
   AgentMcpSpilledResult,
@@ -20,6 +20,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -150,6 +151,89 @@ const flagsLayer = () => {
     sapAde: true,
   };
   return Layer.succeed(FeatureFlags.FeatureFlags, flags);
+};
+
+const bindDevProfile = async (
+  handler: (request: Request) => Promise<Response>,
+  worktreePath: string,
+  threadId: string,
+): Promise<void> => {
+  const mockSap = NodeHttp.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/system/systems") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([{ id: "DEV", client: "100", label: "DEV 100" }]));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/ide/transports") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([]));
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: 404 }));
+  });
+  await new Promise<void>((resolve) => mockSap.listen(0, "127.0.0.1", resolve));
+  const addr = mockSap.address();
+  if (addr === null || typeof addr === "string") {
+    mockSap.close();
+    throw new Error("Mock SAP server failed to bind");
+  }
+  const mockSapBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const rpc = async <T>(method: string, params: Record<string, unknown>) => {
+      const res = await handler(
+        new Request(`http://localhost/api/sap-ade/rpc/${method}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            params,
+            caller: {
+              surface: "panel",
+              contributionId: "sap",
+              workspaceId: worktreePath,
+              threadId,
+            },
+          }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        readonly ok: boolean;
+        readonly data?: T;
+        readonly error?: string;
+      };
+    };
+
+    const settings = await rpc<{ readonly revision: number }>("sap.settings", {});
+    expect(settings.ok).toBe(true);
+
+    const saved = await rpc<{
+      readonly profiles?: ReadonlyArray<{ readonly id: string }>;
+    }>("sap.settingsSaveProfile", {
+      revision: settings.data?.revision ?? 0,
+      verify: true,
+      profile: {
+        label: "DEV 100",
+        system: "DEV",
+        client: "100",
+        baseUrl: mockSapBaseUrl,
+        credentials: { user: "DEVUSER", password: "dev-test-password" },
+      },
+    });
+    expect(saved, saved.error ?? "sap.settingsSaveProfile failed").toMatchObject({ ok: true });
+    const profileId = saved.data?.profiles?.[0]?.id;
+    expect(typeof profileId).toBe("string");
+
+    const attached = await rpc("sap.attach", {
+      workspaceId: worktreePath,
+      profileId,
+    });
+    expect(attached, attached.error ?? "sap.attach failed").toMatchObject({ ok: true });
+  } finally {
+    await new Promise<void>((resolve) => mockSap.close(() => resolve()));
+  }
 };
 
 const assertWrappedOutputSchema = (tool: SapAdeAgentToolDefinition): void => {
@@ -454,7 +538,8 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
           expect(blockedMsgClass.error?.code).toBe(-32602);
           expect(blockedMsgClass.error?.message).toContain("sap_read_message_class");
 
-          // 4. tools/call returns structuredContent matching content[0].text for sap_task_context and sap_format
+          // 4. tools/call returns structuredContent matching content[0].text for sap_task_context,
+          //    fails closed on unbound sap_format, runs worker state CAS, and formats once DEV-bound.
           const taskCtxRes = (await postMcp({
             jsonrpc: "2.0",
             id: 20,
@@ -473,6 +558,79 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
             name: expect.any(String),
             branch: expect.any(String),
           });
+
+          // Unbound worktree resolves to UNKNOWN env and fails closed instead of falling back to DEV.
+          const unboundFormatRes = (await postMcp({
+            jsonrpc: "2.0",
+            id: 201,
+            method: "tools/call",
+            params: {
+              name: "sap_format",
+              arguments: { paths: ["zcl_demo.clas.abap"], write: false },
+            },
+          })) as { readonly result: McpToolCallResult<Record<string, unknown>> };
+          expect(unboundFormatRes.result.isError).toBe(true);
+
+          // Transactional worker state tools work even before SAP profile binding.
+          const stateGetInitial = (await postMcp({
+            jsonrpc: "2.0",
+            id: 202,
+            method: "tools/call",
+            params: { name: "state_get", arguments: { key: "sync_step" } },
+          })) as { readonly result: McpToolCallResult<Record<string, unknown>> };
+          expect(stateGetInitial.result.isError).not.toBe(true);
+          expect(stateGetInitial.result.structuredContent).toMatchObject({
+            found: false,
+            key: "sync_step",
+            version: 0,
+          });
+
+          const stateCasCreate = (await postMcp({
+            jsonrpc: "2.0",
+            id: 203,
+            method: "tools/call",
+            params: {
+              name: "state_cas",
+              arguments: { key: "sync_step", value: { phase: "v1.6.0" }, expectedVersion: 0 },
+            },
+          })) as { readonly result: McpToolCallResult<Record<string, unknown>> };
+          expect(stateCasCreate.result.isError).not.toBe(true);
+          expect(stateCasCreate.result.structuredContent).toMatchObject({
+            applied: true,
+            conflict: false,
+            version: 1,
+            currentVersion: 1,
+          });
+
+          const stateCasConflict = (await postMcp({
+            jsonrpc: "2.0",
+            id: 204,
+            method: "tools/call",
+            params: {
+              name: "state_cas",
+              arguments: { key: "sync_step", value: { phase: "stale" }, expectedVersion: 0 },
+            },
+          })) as { readonly result: McpToolCallResult<Record<string, unknown>> };
+          expect(stateCasConflict.result.isError).not.toBe(true);
+          expect(stateCasConflict.result.structuredContent).toMatchObject({
+            applied: false,
+            conflict: true,
+            currentVersion: 1,
+          });
+
+          const stateHistory = (await postMcp({
+            jsonrpc: "2.0",
+            id: 205,
+            method: "tools/call",
+            params: { name: "state_history", arguments: { key: "sync_step", limit: 10 } },
+          })) as { readonly result: McpToolCallResult<Record<string, unknown>> };
+          expect(stateHistory.result.isError).not.toBe(true);
+          expect(stateHistory.result.structuredContent).toMatchObject({
+            key: "sync_step",
+            count: 1,
+          });
+
+          await bindDevProfile(built.handler, projectRoot, thread.id);
 
           const formatRes = (await postMcp({
             jsonrpc: "2.0",
@@ -601,6 +759,22 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
                 workspaceId: expect.any(String),
               });
 
+              await bindDevProfile(
+                (req) =>
+                  fetch(
+                    req.url.replace("http://localhost", `http://${socketHost}:${address.port}`),
+                    {
+                      method: req.method,
+                      headers: req.headers,
+                      body: req.body,
+                      // @ts-expect-error -- Node fetch duplex option for Request stream bodies
+                      duplex: "half",
+                    },
+                  ),
+                projectRoot,
+                thread.id,
+              );
+
               // Inline tools/call: sap_format on local ABAP file
               const formatCall = (await stdio.request(
                 4,
@@ -669,6 +843,22 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
             const bridgeUrl = `http://${socketHost}:${address.port}/mcp/sap-ade`;
 
             yield* Effect.promise(async () => {
+              await bindDevProfile(
+                (req) =>
+                  fetch(
+                    req.url.replace("http://localhost", `http://${socketHost}:${address.port}`),
+                    {
+                      method: req.method,
+                      headers: req.headers,
+                      body: req.body,
+                      // @ts-expect-error -- Node fetch duplex option for Request stream bodies
+                      duplex: "half",
+                    },
+                  ),
+                projectRoot,
+                thread.id,
+              );
+
               const stdio = spawnStdioBridgeClient({
                 cwd: projectRoot,
                 scriptPath: bridge!.scriptPath,

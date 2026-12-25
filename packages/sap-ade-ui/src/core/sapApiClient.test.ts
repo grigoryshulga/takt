@@ -1345,4 +1345,125 @@ describe("sapApiClient WebSocket", () => {
     expect(getCalls).toBe(2);
     expect(third.version).not.toBe(first.version);
   });
+
+  it("parses optional v1.6.0 CoreFailure payloads and keeps deterministicRejection false for unknown/partial effects (#263, #267)", async () => {
+    const unknownEffectClient = createSapApiClient(connection, {
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            ok: false,
+            code: "SAP_READBACK_UNVERIFIABLE",
+            error: "Readback could not confirm object state.",
+            failure: {
+              code: "SAP_READBACK_UNVERIFIABLE",
+              phase: "verify_readback",
+              effect: "unknown",
+              retry: "after_reconcile",
+              message: "Readback could not confirm object state.",
+              details: { objectName: "ZCL_DEMO" },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+
+    await expect(
+      unknownEffectClient.request("sap.pr.merge", { prId: "pr-1" }),
+    ).rejects.toMatchObject({
+      name: "SapRpcError",
+      code: "SAP_READBACK_UNVERIFIABLE",
+      deterministicRejection: false,
+      failure: {
+        code: "SAP_READBACK_UNVERIFIABLE",
+        phase: "verify_readback",
+        effect: "unknown",
+        retry: "after_reconcile",
+        details: { objectName: "ZCL_DEMO" },
+      },
+    });
+
+    const confirmedEffectClient = createSapApiClient(connection, {
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            ok: false,
+            code: "CHECKPOINT_SYNC_FAILED",
+            error: "SAP publish confirmed, local checkpoint failed.",
+            failure: {
+              code: "CHECKPOINT_SYNC_FAILED",
+              phase: "checkpoint_pending",
+              effect: "confirmed",
+              retry: "safe",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+
+    await expect(
+      confirmedEffectClient.request("sap.pr.merge", { prId: "pr-1" }),
+    ).rejects.toMatchObject({
+      name: "SapRpcError",
+      code: "CHECKPOINT_SYNC_FAILED",
+      deterministicRejection: false,
+      failure: {
+        code: "CHECKPOINT_SYNC_FAILED",
+        phase: "checkpoint_pending",
+        effect: "confirmed",
+        retry: "safe",
+      },
+    });
+
+    const deterministicClient = createSapApiClient(connection, {
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            ok: false,
+            code: "LANDSCAPE_ENV_UNKNOWN",
+            error: "Unknown environment.",
+            failure: {
+              code: "LANDSCAPE_ENV_UNKNOWN",
+              effect: "none",
+              retry: "after_user_action",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+
+    await expect(
+      deterministicClient.request("sap.context", { workspaceId: "ws-1" }),
+    ).rejects.toMatchObject({
+      name: "SapRpcError",
+      code: "LANDSCAPE_ENV_UNKNOWN",
+      deterministicRejection: true,
+      failure: {
+        code: "LANDSCAPE_ENV_UNKNOWN",
+        effect: "none",
+        retry: "after_user_action",
+      },
+    });
+
+    // Legacy v1.5.0 envelope without `failure` preserves exact prior behavior
+    const legacyClient = createSapApiClient(connection, {
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            ok: false,
+            code: "ENV_POLICY_DENIED",
+            error: "Blocked by policy.",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+
+    await expect(
+      legacyClient.request("sap.context", { workspaceId: "ws-1" }),
+    ).rejects.toMatchObject({
+      name: "SapRpcError",
+      code: "ENV_POLICY_DENIED",
+      deterministicRejection: true,
+      failure: undefined,
+    });
+  });
 });

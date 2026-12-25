@@ -127,6 +127,9 @@ export function PrPendingCard({
     if (pr.state === "reconciling") {
       return { label: "Сверка", variant: "info" as const };
     }
+    if (pr.state === "checkpoint_pending") {
+      return { label: "Чекпоинт", variant: "info" as const };
+    }
     if (pr.state === "needs_attention") {
       return { label: "Требует внимания", variant: "warning" as const };
     }
@@ -137,7 +140,7 @@ export function PrPendingCard({
   })();
 
   const statusIcon = (() => {
-    if (pr.state === "merging" || pr.state === "reconciling") {
+    if (pr.state === "merging" || pr.state === "reconciling" || pr.state === "checkpoint_pending") {
       return (
         <LoaderCircleIcon
           aria-hidden
@@ -311,6 +314,10 @@ export function PrPendingCard({
       ) : pr.state === "reconciling" ? (
         <p className="text-xs leading-[17px] text-muted-foreground">
           Проверяем фактическое состояние объектов и CTS
+        </p>
+      ) : pr.state === "checkpoint_pending" ? (
+        <p className="text-xs leading-[17px] text-muted-foreground">
+          Публикация в SAP подтверждена; завершаем синхронизацию чекпоинта
         </p>
       ) : pr.state === "needs_attention" ? (
         <p className="line-clamp-2 text-xs leading-[17px] text-warning-foreground">

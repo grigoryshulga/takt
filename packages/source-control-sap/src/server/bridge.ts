@@ -16,6 +16,7 @@ export type SapPrState =
   | "open"
   | "merging"
   | "reconciling"
+  | "checkpoint_pending"
   | "needs_attention"
   | "merged"
   | "closed";

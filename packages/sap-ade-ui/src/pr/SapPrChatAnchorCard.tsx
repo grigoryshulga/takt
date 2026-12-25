@@ -226,6 +226,17 @@ export function SapPrChatAnchorCard({
           label: "Сверка с SAP…",
           toneClass: "text-info-foreground",
         };
+      case "checkpoint_pending":
+        return {
+          icon: (
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3.5 shrink-0 sap-spinner text-info-foreground"
+            />
+          ),
+          label: "Ожидание чекпоинта",
+          toneClass: "text-info-foreground",
+        };
       case "merged":
         return {
           icon: <SapPrGlyph className="size-3.5 shrink-0 text-success-foreground" kind="merged" />,
@@ -372,6 +383,10 @@ export function SapPrChatAnchorCard({
       ) : pr.state === "reconciling" ? (
         <div className="text-xs text-muted-foreground">
           Проверяем фактическое состояние объектов и CTS
+        </div>
+      ) : pr.state === "checkpoint_pending" ? (
+        <div className="text-xs text-muted-foreground">
+          Публикация в SAP подтверждена; завершаем синхронизацию чекпоинта
         </div>
       ) : pr.state === "merged" ? (
         <div className="text-xs text-muted-foreground">

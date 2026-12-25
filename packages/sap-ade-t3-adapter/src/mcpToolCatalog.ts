@@ -390,8 +390,34 @@ const tool = (
   ...(extra._meta === undefined ? {} : { _meta: extra._meta }),
 });
 
+const WORKER_STATE_SCOPE_ENUM: Record<string, unknown> = {
+  type: "string",
+  enum: ["thread", "worktree", "transport"],
+  description:
+    "Optional state isolation scope: thread, worktree, or transport. Defaults to thread (when bound) or worktree.",
+};
+const WORKER_STATE_SCOPE_ID: Record<string, unknown> = text(256, undefined, {
+  description:
+    "Optional scope identifier (thread ID, worktree/workspace ID, or CTS transport number). Defaults to the active thread or worktree scope; required for scopeType=transport.",
+});
+const WORKER_STATE_KEY: Record<string, unknown> = text(256, undefined, {
+  description: "State key name within the scope (e.g. step_counter, ddic_status, atc_findings).",
+});
+const WORKER_STATE_VALUE: Record<string, unknown> = {
+  description:
+    "Arbitrary JSON value (object, array, string, number, boolean, or null) to store atomically.",
+  anyOf: [
+    { type: "object" },
+    { type: "array" },
+    { type: "string", minLength: 0, maxLength: 262144, allowControls: true },
+    { type: "number" },
+    { type: "boolean" },
+    { type: "null" },
+  ],
+};
+
 /**
- * Baseline 47 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 38 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -1518,6 +1544,128 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
       ],
     }),
   ),
+  // Transactional shared worker state tools
+  tool(
+    "state_get",
+    "Read the current versioned value of a shared worker state key within a thread, worktree, or transport scope (respecting TTL expiration). Use the returned version as expectedVersion in state_cas.",
+    objectSchema(
+      {
+        scopeType: WORKER_STATE_SCOPE_ENUM,
+        scopeId: WORKER_STATE_SCOPE_ID,
+        key: WORKER_STATE_KEY,
+      },
+      ["key"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        found: { type: "boolean" },
+        scopeType: { type: "string", enum: ["thread", "worktree", "transport"] },
+        scopeId: { type: "string" },
+        key: { type: "string" },
+        value: {},
+        version: { type: "integer", minimum: 0 },
+        updatedBy: { type: "string" },
+        updatedAt: { type: "integer", minimum: 0 },
+        expiresAt: { type: ["integer", "null"] },
+      },
+      required: ["found", "scopeType", "scopeId", "key", "version"],
+      additionalProperties: false,
+    }),
+    { title: "Get shared worker state" },
+  ),
+  tool(
+    "state_cas",
+    "Atomically update a shared worker state key using optimistic locking (compare-and-swap on expectedVersion) inside a SQLite transaction and append to worker_state_history. Pass expectedVersion=0 to create a new (or expired) key. On version mismatch, returns applied=false, conflict=true with the authoritative currentVersion and currentValue without overwriting.",
+    objectSchema(
+      {
+        scopeType: WORKER_STATE_SCOPE_ENUM,
+        scopeId: WORKER_STATE_SCOPE_ID,
+        key: WORKER_STATE_KEY,
+        value: WORKER_STATE_VALUE,
+        expectedVersion: {
+          ...integer(0, Number.MAX_SAFE_INTEGER),
+          description:
+            "Expected current version for optimistic compare-and-swap (0 to create a new or expired key; >0 to update an existing version).",
+        },
+        author: text(256, undefined, {
+          description:
+            "Optional worker or agent identifier recorded in updatedBy and append-only history. Defaults to the current thread ID or 'agent'.",
+        }),
+        ttlSeconds: {
+          ...integer(0, 31_536_000),
+          description: "Optional time-to-live in seconds (0 or omitted means no expiration).",
+        },
+      },
+      ["key", "value", "expectedVersion"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        applied: { type: "boolean" },
+        conflict: { type: "boolean" },
+        scopeType: { type: "string", enum: ["thread", "worktree", "transport"] },
+        scopeId: { type: "string" },
+        key: { type: "string" },
+        version: { type: "integer", minimum: 0 },
+        currentVersion: { type: "integer", minimum: 0 },
+        currentValue: {},
+        updatedBy: { type: "string" },
+        updatedAt: { type: "integer", minimum: 0 },
+        expiresAt: { type: ["integer", "null"] },
+      },
+      required: ["applied", "conflict", "scopeType", "scopeId", "key", "version", "currentVersion"],
+      additionalProperties: false,
+    }),
+    { title: "Compare-and-swap shared worker state" },
+  ),
+  tool(
+    "state_history",
+    "Read the append-only change history (version, value, author, createdAt) of a shared worker state key within a thread, worktree, or transport scope, ordered newest first.",
+    objectSchema(
+      {
+        scopeType: WORKER_STATE_SCOPE_ENUM,
+        scopeId: WORKER_STATE_SCOPE_ID,
+        key: WORKER_STATE_KEY,
+        limit: {
+          ...integer(1, 500),
+          description:
+            "Maximum number of append-only history entries to return, newest first (default 50, max 500).",
+        },
+      },
+      ["key"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        scopeType: { type: "string", enum: ["thread", "worktree", "transport"] },
+        scopeId: { type: "string" },
+        key: { type: "string" },
+        count: { type: "integer", minimum: 0 },
+        entries: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "integer", minimum: 1 },
+              version: { type: "integer", minimum: 1 },
+              value: {},
+              author: { type: "string" },
+              createdAt: { type: "integer", minimum: 0 },
+            },
+            required: ["id", "version", "value", "author", "createdAt"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["scopeType", "scopeId", "key", "count", "entries"],
+      additionalProperties: false,
+    }),
+    { title: "Read shared worker state history" },
+  ),
 ];
 
 const ALWAYS_READ_ONLY_SAFE_TOOLS: ReadonlySet<string> = new Set(["sap_report_bug"]);
@@ -1529,7 +1677,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
     (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true);
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 41 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 38 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -1615,6 +1763,9 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_report_bug",
     "sap_pr_commit",
     "sap_pr_status",
+    "state_get",
+    "state_cas",
+    "state_history",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([
@@ -1636,6 +1787,9 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_get_object_diff",
     "sap_report_bug",
     "sap_pr_status",
+    "state_get",
+    "state_cas",
+    "state_history",
   ]),
 });
 

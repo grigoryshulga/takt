@@ -268,6 +268,7 @@ function parseFallbackSapPr(
         stateRaw === "open" ||
         stateRaw === "merging" ||
         stateRaw === "reconciling" ||
+        stateRaw === "checkpoint_pending" ||
         stateRaw === "merged" ||
         stateRaw === "needs_attention" ||
         stateRaw === "closed"

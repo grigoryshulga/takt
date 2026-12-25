@@ -1,28 +1,28 @@
 {
   "schemaVersion": 1,
-  "version": "1.5.0",
-  "sourceHash": "2d7e3a7e05a0323b453a2ee97b7d0c85941c0aace7e6baedd4f97cd947edc7b4",
+  "version": "1.6.0",
+  "sourceHash": "3c7ed6177dfcf6cf6a4e22208faf0a2d61ca260896eb168467c0fc6776099d63",
   "packageName": "takt-core-sidecar",
   "gitlabProjectPath": "agents/sap-ade/takt-core",
-  "githubReleaseTag": "takt-core-sidecar-v1.5.0",
+  "githubReleaseTag": "takt-core-sidecar-v1.6.0",
   "targets": {
     "darwin-arm64": {
       "file": "darwin-arm64/sap-ade-sidecar",
       "packageFileName": "sap-ade-sidecar-darwin-arm64",
-      "sha256": "1658c9d4c9cfa629d8972b50bcb5d7519e409dcaa3c687199972d23ca9c3ce12",
-      "size": 26625106
+      "sha256": "4d3ae8f210d363c87703fefb5dc7465016bc3fe4c4092a8333d22de7e117c559",
+      "size": 27165362
     },
     "linux-x64": {
       "file": "linux-x64/sap-ade-sidecar",
       "packageFileName": "sap-ade-sidecar-linux-x64",
-      "sha256": "41098809462135e150b6f5500a3091f945a9808ed1aea0497622cf99e4df82fe",
-      "size": 28037304
+      "sha256": "cc2315124afa1c7338f42e4047273d1d3f2a8f142fbba96513bb7b0140a3f2a3",
+      "size": 28569784
     },
     "win32-x64": {
       "file": "win32-x64/sap-ade-sidecar.exe",
       "packageFileName": "sap-ade-sidecar-win32-x64.exe",
-      "sha256": "f68416b122d0d408e0a304b3d8dbb6f9f89f7187d1215e604fede7fa73ade942",
-      "size": 28588032
+      "sha256": "8ca30f984a54db084b49f17a5779972f293ef87fd422352ab41029f51a427999",
+      "size": 29125632
     }
   }
 }

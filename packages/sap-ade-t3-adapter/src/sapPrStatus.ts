@@ -115,7 +115,9 @@ const isAtcCheck = (check: NormalizedCheckEntry): boolean =>
   check.kind === "atc" || check.kind === "atc_gate" || check.kind.toLowerCase().includes("atc");
 
 const hasActiveRecoveryBlockOf = (pr: SapPullRequestStatusInput): boolean => {
-  if (pr.state === "merged" || pr.state === "closed") return false;
+  if (pr.state === "merged" || pr.state === "closed" || pr.state === "checkpoint_pending") {
+    return false;
+  }
   if (pr.recoveryBlock?.active === true) return true;
   if (pr.pendingPublication === true) return true;
   if (isRecord(pr.pendingPublication) && pr.pendingPublication.active === true) return true;
@@ -228,6 +230,7 @@ const hasRecordedWritesOf = (
   pr: SapPullRequestStatusInput,
   jobs: readonly SapBackgroundJob[],
 ): boolean | null => {
+  if (pr.state === "merged" || pr.state === "checkpoint_pending") return true;
   const reconcile = pr.reconcileReport ?? pr.lastReconcile;
   if (reconcile !== undefined) {
     if (typeof reconcile.recordedSteps === "number" && reconcile.recordedSteps > 0) {
@@ -257,7 +260,6 @@ const hasRecordedWritesOf = (
   if (mergeJob !== undefined && typeof mergeJob.completedSteps === "number") {
     return mergeJob.completedSteps > 0;
   }
-  if (pr.state === "merged") return true;
   if (pr.state === "open" || pr.state === "closed") return false;
   return null;
 };
@@ -638,6 +640,10 @@ export function summarizeSapPrStatus(
     pushNext(sapPrRecovery);
   } else if (state === "merged") {
     pushNext("The SAP PR has merged.");
+  } else if (state === "checkpoint_pending") {
+    pushNext(
+      "SAP publication is confirmed; wait for local checkpoint finalization or ask the developer to reconcile.",
+    );
   } else if (state === "merging" || state === "reconciling") {
     pushNext("Wait for the running SAP job to finish.");
   } else if (state === "partial") {
@@ -686,6 +692,8 @@ export function summarizeSapPrStatus(
             rawState,
             state,
             hasRecordedWrites: hasRecordedWritesOf(pr, jobs),
+            ...(pr.sapConfirmedAt ? { sapConfirmedAt: pr.sapConfirmedAt } : {}),
+            ...(pr.pendingCheckpoint ? { pendingCheckpoint: pr.pendingCheckpoint } : {}),
           },
     binding,
     content: {
