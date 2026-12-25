@@ -233,6 +233,16 @@ NodeTest.describe("resolveSapAdeE2eEnv", () => {
     }
   });
 
+  NodeTest.it("disables T3CODE_BUNDLED_DEV by default on CI even with >= 14 GiB RAM", () => {
+    for (const ciEnv of [{ CI: "true" }, { CI: "1" }, { GITHUB_ACTIONS: "true" }]) {
+      const env = resolveSapAdeE2eEnv(ciEnv, 16 * GIB);
+      NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "0");
+    }
+
+    const explicitOnCi = resolveSapAdeE2eEnv({ CI: "true", T3CODE_BUNDLED_DEV: "1" }, 16 * GIB);
+    NodeAssert.equal(explicitOnCi.T3CODE_BUNDLED_DEV, "1");
+  });
+
   NodeTest.it("respects explicit T3CODE_BUNDLED_DEV overrides regardless of host RAM", () => {
     const enabledOnSmallHost = resolveSapAdeE2eEnv({ T3CODE_BUNDLED_DEV: "1" }, 8 * GIB);
     NodeAssert.equal(enabledOnSmallHost.T3CODE_BUNDLED_DEV, "1");

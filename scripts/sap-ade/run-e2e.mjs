@@ -150,6 +150,12 @@ export function buildSapAdeE2eArgs(
   return ["run", ...(hasExplicitSpecs ? [] : selectedSpecs), ...defaultFlags, ...forwardedArgs];
 }
 
+function isTruthyEnvFlag(raw) {
+  if (typeof raw !== "string") return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === "true" || normalized === "1";
+}
+
 export function resolveSapAdeE2eEnv(baseEnv = {}, totalMemBytes = NodeOS.totalmem()) {
   const existingInherit = (baseEnv.T3_SCENARIO_INHERIT_ENV ?? "")
     .split(",")
@@ -162,10 +168,12 @@ export function resolveSapAdeE2eEnv(baseEnv = {}, totalMemBytes = NodeOS.totalme
     "T3CODE_BUNDLED_DEV",
     "T3CODE_DEV_MEMORY_LIMIT_GB",
   ]);
-  // Default to Vite bundledDev only on hosts with >= 14 GiB RAM (where dev-runner's
-  // floor(totalmem / 2) memory limit is >= 7 GiB); 8 GiB CI runners cap at 3.9 GiB
-  // while bundled-dev uses 4.2-4.8 GiB. Explicit T3CODE_BUNDLED_DEV always wins.
-  const defaultBundledDev = totalMemBytes >= BUNDLED_DEV_MIN_TOTAL_MEM_BYTES ? "1" : "0";
+  // Default to Vite bundledDev only on non-CI hosts with >= 14 GiB RAM.
+  // On CI (including 16 GiB GitHub Actions runners), rolldown-lazy can trigger
+  // mid-test document reloads, while 8 GiB runners hit memory limits; explicit
+  // T3CODE_BUNDLED_DEV always wins.
+  const isCi = isTruthyEnvFlag(baseEnv.CI) || isTruthyEnvFlag(baseEnv.GITHUB_ACTIONS);
+  const defaultBundledDev = !isCi && totalMemBytes >= BUNDLED_DEV_MIN_TOTAL_MEM_BYTES ? "1" : "0";
   const bundledDev =
     typeof baseEnv.T3CODE_BUNDLED_DEV === "string" && baseEnv.T3CODE_BUNDLED_DEV.trim().length > 0
       ? baseEnv.T3CODE_BUNDLED_DEV.trim()

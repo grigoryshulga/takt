@@ -64,6 +64,21 @@ export function prRowNamePattern(title: string, repository: string): RegExp {
   return new RegExp(`(?=.*${escapeRegExp(title)})(?=.*${escapeRegExp(repository)})`, "s");
 }
 
+export async function waitForAppShellReady(browser: Browser, timeout = 30_000): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        (await browser.evaluate(() => {
+          const root = document.querySelector("#root");
+          const hasRootContent = Boolean(root && root.childElementCount > 0);
+          const hasTitle = document.title.trim().length > 0;
+          return document.readyState === "complete" && hasRootContent && hasTitle;
+        })) as boolean,
+      { timeout },
+    )
+    .toBe(true);
+}
+
 export async function installBrowserErrorTrap(browser: Browser): Promise<void> {
   await browser.evaluate(() => {
     const win = globalThis as unknown as {
