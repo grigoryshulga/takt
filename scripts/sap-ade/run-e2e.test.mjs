@@ -209,29 +209,46 @@ NodeTest.test("buildMissingSidecarMessage points at ensure-sidecar for the host 
 });
 
 NodeTest.describe("resolveSapAdeE2eEnv", () => {
-  NodeTest.it("enables T3CODE_BUNDLED_DEV=1 by default and forwards it via inheritEnv", () => {
-    const env = resolveSapAdeE2eEnv({});
+  const GIB = 1024 ** 3;
+
+  NodeTest.it("disables T3CODE_BUNDLED_DEV by default on hosts with < 14 GiB RAM", () => {
+    const env = resolveSapAdeE2eEnv({}, 8 * GIB);
     NodeAssert.equal(env.E2E_TELEMETRY_DISABLED, "1");
     NodeAssert.equal(env.SAP_ADE_ENGINE, "go");
-    NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "1");
+    NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "0");
     NodeAssert.deepEqual(env.T3_SCENARIO_INHERIT_ENV.split(","), [
       "SAP_ADE_ENGINE",
       "SAP_ADE_SIDECAR_PATH",
       "T3CODE_BUNDLED_DEV",
+      "T3CODE_DEV_MEMORY_LIMIT_GB",
     ]);
   });
 
-  NodeTest.it("respects explicit T3CODE_BUNDLED_DEV=0 override and deduplicates inheritEnv", () => {
-    const env = resolveSapAdeE2eEnv({
-      T3CODE_BUNDLED_DEV: "0",
-      T3_SCENARIO_INHERIT_ENV: "CUSTOM_VAR, SAP_ADE_ENGINE, T3CODE_BUNDLED_DEV",
-    });
-    NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "0");
-    NodeAssert.deepEqual(env.T3_SCENARIO_INHERIT_ENV.split(","), [
+  NodeTest.it("enables T3CODE_BUNDLED_DEV=1 by default on hosts with >= 14 GiB RAM", () => {
+    for (const totalMem of [14 * GIB, 16 * GIB, 32 * GIB]) {
+      const env = resolveSapAdeE2eEnv({}, totalMem);
+      NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "1");
+    }
+  });
+
+  NodeTest.it("respects explicit T3CODE_BUNDLED_DEV overrides regardless of host RAM", () => {
+    const enabledOnSmallHost = resolveSapAdeE2eEnv({ T3CODE_BUNDLED_DEV: "1" }, 8 * GIB);
+    NodeAssert.equal(enabledOnSmallHost.T3CODE_BUNDLED_DEV, "1");
+
+    const disabledOnLargeHost = resolveSapAdeE2eEnv(
+      {
+        T3CODE_BUNDLED_DEV: "0",
+        T3_SCENARIO_INHERIT_ENV: "CUSTOM_VAR, SAP_ADE_ENGINE, T3CODE_BUNDLED_DEV",
+      },
+      32 * GIB,
+    );
+    NodeAssert.equal(disabledOnLargeHost.T3CODE_BUNDLED_DEV, "0");
+    NodeAssert.deepEqual(disabledOnLargeHost.T3_SCENARIO_INHERIT_ENV.split(","), [
       "CUSTOM_VAR",
       "SAP_ADE_ENGINE",
       "T3CODE_BUNDLED_DEV",
       "SAP_ADE_SIDECAR_PATH",
+      "T3CODE_DEV_MEMORY_LIMIT_GB",
     ]);
   });
 });

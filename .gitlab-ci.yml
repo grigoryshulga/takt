@@ -751,6 +751,10 @@ sap-ade:web-test:
   # Skip S3 cache restore/save (~90-120s overhead per job);
   # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
   cache: []
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
@@ -962,7 +966,8 @@ sap-ade:e2e:
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-meta"
     E2E_TELEMETRY_DISABLED: "1"
-    T3CODE_BUNDLED_DEV: "1"
+    # 8 GiB runner => 3.9 GiB dev-memory-limit vs 4.2-4.8 GiB bundled-dev.
+    T3CODE_BUNDLED_DEV: "0"
   script:
     - |
       if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] && [ -d /opt/ms-playwright ]; then
