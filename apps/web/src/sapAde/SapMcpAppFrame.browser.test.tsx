@@ -42,6 +42,7 @@ function makeProjectedMcpApp(
 import "~/index.css";
 import { render } from "../../test/render";
 import { sapMcpAppCollapseStore } from "./sapMcpAppCollapseStore";
+import { clearHydratedSapToolResultCache } from "./useHydratedSapToolResult";
 
 const DOCUMENT_PROOF = "sap-document-proof";
 
@@ -79,12 +80,25 @@ const mocks = vi.hoisted(() => ({
     sap_ui_dataset_page: true,
     sap_ui_dataset_export: true,
     sap_ui_benchmark_rerun: true,
+    sap_ui_context_read: true,
     sap_ui_confirm_publish_batch: false,
   } as Record<string, boolean>,
+  callToolResponder: null as ((name: string, args: unknown) => Promise<unknown> | unknown) | null,
+  sapConnection: null as {
+    readonly environmentId: string;
+    readonly httpBaseUrl: string;
+    readonly credentials?: RequestCredentials;
+    readonly getAuthHeaders?: (req: {
+      readonly method: "GET" | "POST";
+      readonly url: string;
+      readonly rejectedAccessToken?: string;
+    }) => Promise<Record<string, string>>;
+  } | null,
 }));
 
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   sapMcpAppCollapseStore.clear();
+  clearHydratedSapToolResultCache();
   mocks.html = html;
   mocks.proof = proof ?? undefined;
   mocks.confirmResult = true;
@@ -95,6 +109,8 @@ const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   mocks.assetUrlCalls = [];
   mocks.visibleTurnItems = [];
   mocks.turnItemDetailById = {};
+  mocks.callToolResponder = null;
+  mocks.sapConnection = null;
 };
 
 vi.mock(import("~/confirmDialog"), () => ({
@@ -104,6 +120,15 @@ vi.mock(import("~/confirmDialog"), () => ({
     return mocks.confirmResult;
   },
 }));
+
+vi.mock(import("~/sapAde/sapRuntime"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    readSapAdeConnection: () => mocks.sapConnection as never,
+    readSapActiveWorkspaceId: () => "ws-hydration-1",
+  };
+});
 
 vi.mock(import("~/sapAde/sapLinks"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -130,10 +155,13 @@ vi.mock(import("~/state/use-atom-command"), () => ({
         };
       }
       if (command.label === "environment-command:mcp-apps:call-tool") {
-        mocks.toolCalls.push({
-          name: String(payload?.input?.name ?? ""),
-          arguments: payload?.input?.arguments,
-        });
+        const name = String(payload?.input?.name ?? "");
+        const args = payload?.input?.arguments;
+        mocks.toolCalls.push({ name, arguments: args });
+        if (mocks.callToolResponder) {
+          const custom = await mocks.callToolResponder(name, args);
+          return custom as never;
+        }
         return {
           _tag: "Success",
           value: { content: [{ type: "text", text: "{}" }], structuredContent: { ok: true } },
@@ -2210,5 +2238,423 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     expect(enhFrame.textContent).toContain("ZENH_FRAME_DEMO");
     expect(enhFrame.textContent).not.toContain("SAP_READ_ENHANCEMENT_IMPLEMENTATION");
     expect(enhFrame.querySelector('[data-sap-env="test"]')).not.toBeNull();
+  });
+
+  it("hydrates spilled sap_inspect_transport and table-preview via sap.context.read RPC with skeleton and never falls back to legacy iframe", async () => {
+    setup("<html><body>legacy-yellow-stub</body></html>");
+    mocks.sapConnection = {
+      environmentId: "env-1",
+      httpBaseUrl: "http://sap-hydration.test",
+    };
+
+    let resolveInspectFetch: ((res: Response) => void) | undefined;
+    const inspectFetchPromise = new Promise<Response>((resolve) => {
+      resolveInspectFetch = resolve;
+    });
+    const rpcCalls: Array<{ readonly url: string; readonly body: Record<string, unknown> }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body =
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : ({} as Record<string, unknown>);
+      rpcCalls.push({ url, body });
+      const filePath = (body.params as { readonly filePath?: string } | undefined)?.filePath;
+      if (filePath === ".sap-ade/context/inspect_s4dk900123.json") {
+        return inspectFetchPromise;
+      }
+      if (filePath === ".sap-ade/context/table_mara.json") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              found: true,
+              filePath,
+              format: "json",
+              data: {
+                table: "MARA",
+                env: "DEV",
+                columns: [
+                  { key: "MATNR", label: "MATNR", link: true },
+                  { key: "MTART", label: "MTART" },
+                ],
+                rows: [
+                  { MATNR: "000000000000100001", MTART: "FERT" },
+                  { MATNR: "000000000000100002", MTART: "ROH" },
+                ],
+                totalRows: 2,
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    try {
+      mocks.turnItemDetailById["item-spilled-inspect"] = {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { trkorr: "S4DK900123" },
+          output: {
+            result: {
+              content: [],
+              _meta: { ui: { resourceUri: "ui://sap-ade/locks-queue", env: "DEV" } },
+              structuredContent: {
+                spilled: true,
+                filePath: ".sap-ade/context/inspect_s4dk900123.json",
+                metadata: { trkorr: "S4DK900123", env: "DEV" },
+              },
+            },
+          },
+        },
+      };
+      mocks.turnItemDetailById["item-spilled-table"] = {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { table: "MARA" },
+          output: {
+            result: {
+              content: [],
+              structuredContent: {
+                spilled: true,
+                filePath: ".sap-ade/context/table_mara.json",
+                metadata: { table: "MARA", env: "DEV" },
+              },
+            },
+          },
+        },
+      };
+
+      const envId = EnvironmentId.make("env-1");
+      const threadId = ThreadId.make("thread-1");
+      await using screen = await render(
+        <div className="flex w-[720px] flex-col gap-3">
+          <SapMcpAppFrame
+            app={{
+              attachmentId: "att-spilled-inspect",
+              server: "sap-ade",
+              tool: "sap_inspect_transport",
+              resourceUri: "ui://sap-ade/locks-queue",
+            }}
+            conversationThreadId={threadId}
+            cwd="/workspace/sap"
+            environmentId={envId}
+            itemId={TurnItemId.make("item-spilled-inspect")}
+            onSendMessage={undefined}
+            revision="1"
+            threadId={threadId}
+          />
+          <SapMcpAppFrame
+            app={{
+              attachmentId: "att-spilled-table",
+              server: "sap-ade",
+              tool: "sap_table_data",
+              resourceUri: "ui://sap-ade/table-preview",
+            }}
+            conversationThreadId={threadId}
+            cwd="/workspace/sap"
+            environmentId={envId}
+            itemId={TurnItemId.make("item-spilled-table")}
+            onSendMessage={undefined}
+            revision="1"
+            threadId={threadId}
+          />
+        </div>,
+      );
+
+      // While sap.context.read is pending, native v1.5.0 skeleton is rendered and zero legacy iframes are created.
+      const lockFrame = screen.container.querySelector<HTMLElement>(
+        '[data-sap-mcp-app-kind="locks-queue"]',
+      )!;
+      expect(lockFrame.getAttribute("data-sap-mcp-app-state")).toBe("loading");
+      expect(lockFrame.querySelector('[data-slot="sap-mcp-app-skeleton"]')).not.toBeNull();
+      expect(screen.container.querySelector("iframe")).toBeNull();
+
+      // Table preview hydrates cleanly into SapMcpAppTableView.
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("000000000000100001");
+      });
+      expect(screen.container.querySelector("iframe")).toBeNull();
+
+      // Resolve sap_inspect_transport with 1000 objects + full STMS route (DEV -> TEST -> PRD).
+      resolveInspectFetch?.(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              found: true,
+              filePath: ".sap-ade/context/inspect_s4dk900123.json",
+              format: "json",
+              data: {
+                env: "DEV",
+                trkorr: "S4DK900123",
+                owner: "OTHERDEV",
+                status: "Released",
+                statusCode: "R",
+                requestTypeLabel: "Workbench",
+                objectCount: 1000,
+                objects: Array.from({ length: 1000 }, (_, idx) => ({
+                  objectType: "CLAS",
+                  objectName: `ZCL_OBJ_${idx}`,
+                  lockFlag: false,
+                })),
+                route: [
+                  { env: "DEV", state: "ok", rc: 0, importedAt: "2026-12-10T09:00:00Z" },
+                  { env: "TEST", state: "warning", rc: 4, importedAt: "2026-12-10T10:00:00Z" },
+                  { env: "PRD", state: "pending", rc: null, importedAt: null },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+
+      await vi.waitFor(() => {
+        const updated = screen.container.querySelector<HTMLElement>(
+          '[data-sap-mcp-app-kind="locks-queue"]',
+        );
+        expect(updated?.getAttribute("data-sap-mcp-app-state")).toBe("ready");
+      });
+
+      const hydratedLock = screen.container.querySelector<HTMLElement>(
+        '[data-sap-mcp-app-kind="locks-queue"]',
+      )!;
+      expect(hydratedLock.textContent).toContain("S4DK900123");
+      expect(hydratedLock.textContent).toContain("Деблокирован");
+      expect(hydratedLock.textContent).not.toContain("ZCL_OBJ_999");
+      expect(
+        hydratedLock
+          .querySelector('[data-trkorr="S4DK900123"] [data-stms-env="DEV"]')
+          ?.getAttribute("data-stms-status"),
+      ).toBe("ok");
+      expect(
+        hydratedLock
+          .querySelector('[data-trkorr="S4DK900123"] [data-stms-env="TEST"]')
+          ?.getAttribute("data-stms-status"),
+      ).toBe("warning");
+      expect(
+        hydratedLock
+          .querySelector('[data-trkorr="S4DK900123"] [data-stms-env="PRD"]')
+          ?.getAttribute("data-stms-status"),
+      ).toBe("pending");
+      expect(screen.container.querySelector("iframe")).toBeNull();
+      expect(mocks.toolCalls.filter((c) => c.name === "sap_ui_context_read")).toHaveLength(0);
+      expect(
+        rpcCalls.some(
+          (c) => c.url === "http://sap-hydration.test/api/sap-ade/rpc/sap.context.read",
+        ),
+      ).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("falls back to sap_ui_context_read when sap.context.read is unavailable and paginates large hydrated lists", async () => {
+    setup("<html><body>legacy-yellow-stub</body></html>");
+    mocks.sapConnection = null;
+    mocks.callToolResponder = async (name) => {
+      if (name === "sap_ui_context_read") {
+        return {
+          _tag: "Success",
+          value: {
+            content: [],
+            structuredContent: {
+              found: true,
+              filePath: ".sap-ade/context/where_used_big.json",
+              format: "json",
+              data: {
+                objectName: "ZCL_BIG_TARGET",
+                env: "DEV",
+                hits: Array.from({ length: 30 }, (_, idx) => ({
+                  objectType: "CLAS",
+                  objectName: `ZCL_CALLER_${String(idx + 1).padStart(2, "0")}`,
+                  line: idx + 10,
+                  snippet: `CALL METHOD zcl_big_target=>run( iv_idx = ${idx + 1} ).`,
+                })),
+              },
+            },
+          },
+        };
+      }
+      return { _tag: "Success", value: { content: [], structuredContent: {} } };
+    };
+
+    mocks.turnItemDetailById["item-spilled-wu"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        input: { objectName: "ZCL_BIG_TARGET" },
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              spilled: true,
+              filePath: ".sap-ade/context/where_used_big.json",
+              metadata: { objectName: "ZCL_BIG_TARGET", env: "DEV" },
+            },
+          },
+        },
+      },
+    };
+
+    const envId = EnvironmentId.make("env-1");
+    const threadId = ThreadId.make("thread-1");
+    await using screen = await render(
+      <div className="w-[720px]">
+        <SapMcpAppFrame
+          app={{
+            attachmentId: "att-spilled-wu",
+            server: "sap-ade",
+            tool: "sap_where_used",
+            resourceUri: "ui://sap-ade/where-used",
+          }}
+          conversationThreadId={threadId}
+          environmentId={envId}
+          itemId={TurnItemId.make("item-spilled-wu")}
+          onSendMessage={undefined}
+          revision="1"
+          threadId={threadId}
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      expect(screen.container.querySelectorAll('[data-slot="sap-where-used-row"]')).toHaveLength(
+        25,
+      );
+    });
+    expect(screen.container.querySelector("iframe")).toBeNull();
+    expect(mocks.toolCalls).toContainEqual({
+      name: "sap_ui_context_read",
+      arguments: { filePath: ".sap-ade/context/where_used_big.json" },
+    });
+
+    const loadMoreBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-mcp-app-load-more"]',
+    )!;
+    expect(loadMoreBtn.textContent).toContain("Показать ещё 5");
+    await userEvent.click(loadMoreBtn);
+    expect(screen.container.querySelectorAll('[data-slot="sap-where-used-row"]')).toHaveLength(30);
+  });
+
+  it("renders a compact 1-line notice inside native cards when a spilled artifact is expired (>24h) without falling back to legacy iframe", async () => {
+    setup("<html><body>legacy-yellow-stub</body></html>");
+    mocks.sapConnection = {
+      environmentId: "env-1",
+      httpBaseUrl: "http://sap-hydration.test",
+    };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          data: {
+            found: false,
+            expired: true,
+            filePath: ".sap-ade/context/expired_artifact.json",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    mocks.callToolResponder = async () => ({
+      _tag: "Success",
+      value: {
+        content: [],
+        structuredContent: {
+          found: false,
+          expired: true,
+          filePath: ".sap-ade/context/expired_artifact.json",
+        },
+      },
+    });
+
+    try {
+      mocks.turnItemDetailById["item-expired-lock"] = {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { trkorr: "S4DK900999" },
+          output: {
+            result: {
+              content: [],
+              structuredContent: {
+                spilled: true,
+                filePath: ".sap-ade/context/expired_artifact.json",
+                metadata: { trkorr: "S4DK900999", env: "DEV" },
+              },
+            },
+          },
+        },
+      };
+      mocks.turnItemDetailById["item-expired-table"] = {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { table: "KNA1" },
+          output: {
+            result: {
+              content: [],
+              structuredContent: {
+                spilled: true,
+                filePath: ".sap-ade/context/expired_artifact.json",
+                metadata: { table: "KNA1", env: "DEV" },
+              },
+            },
+          },
+        },
+      };
+
+      const envId = EnvironmentId.make("env-1");
+      const threadId = ThreadId.make("thread-1");
+      await using screen = await render(
+        <div className="flex w-[720px] flex-col gap-3">
+          <SapMcpAppFrame
+            app={{
+              attachmentId: "att-expired-lock",
+              server: "sap-ade",
+              tool: "sap_inspect_transport",
+              resourceUri: "ui://sap-ade/locks-queue",
+            }}
+            conversationThreadId={threadId}
+            environmentId={envId}
+            itemId={TurnItemId.make("item-expired-lock")}
+            onSendMessage={undefined}
+            revision="1"
+            threadId={threadId}
+          />
+          <SapMcpAppFrame
+            app={{
+              attachmentId: "att-expired-table",
+              server: "sap-ade",
+              tool: "sap_table_data",
+              resourceUri: "ui://sap-ade/table-preview",
+            }}
+            conversationThreadId={threadId}
+            environmentId={envId}
+            itemId={TurnItemId.make("item-expired-table")}
+            onSendMessage={undefined}
+            revision="1"
+            threadId={threadId}
+          />
+        </div>,
+      );
+
+      await vi.waitFor(() => {
+        expect(
+          screen.container.querySelectorAll(
+            '[data-slot="sap-mcp-app-spillover-notice"][data-spillover-state="expired"]',
+          ),
+        ).toHaveLength(2);
+      });
+      expect(screen.container.querySelector("iframe")).toBeNull();
+      expect(screen.container.textContent).toContain(".sap-ade/context");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

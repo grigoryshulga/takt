@@ -15,6 +15,7 @@ export const SAP_VERSION_TIMELINE_ERROR_FALLBACK = "Не удалось загр
 
 export interface SapMcpAppVersionTimelineCardProps {
   readonly payload: SapVersionTimelinePayload;
+  readonly pageSize?: number | undefined;
   readonly state?: "ready" | "loading" | "error" | undefined;
   readonly errorMessage?: string | undefined;
   readonly onRetry?: (() => void) | undefined;
@@ -138,6 +139,7 @@ function renderStatusBadge(version: SapObjectVersionItem) {
 
 export function SapMcpAppVersionTimelineCard({
   payload,
+  pageSize = 25,
   state = "ready",
   errorMessage,
   onRetry,
@@ -150,10 +152,13 @@ export function SapMcpAppVersionTimelineCard({
   className,
 }: SapMcpAppVersionTimelineCardProps) {
   const instanceId = useId();
+  const [visibleCount, setVisibleCount] = useState(pageSize);
   const [selection, setSelection] = useState<{
     readonly versionKey: string;
     readonly ids: ReadonlyArray<string>;
   } | null>(null);
+  const visibleVersions = payload.versions.slice(0, visibleCount);
+  const remainingVersions = payload.versions.length - visibleVersions.length;
   const normalizedEnv = normalizeSapMcpAppEnv(payload.env);
   const effectiveState =
     state !== "ready" ? state : payload.versions.length === 0 ? "empty" : "ready";
@@ -432,7 +437,7 @@ export function SapMcpAppVersionTimelineCard({
       title={SAP_VERSION_TIMELINE_TITLE}
     >
       <div className="divide-y divide-border/50" data-slot="sap-version-list">
-        {payload.versions.map((version) => {
+        {visibleVersions.map((version) => {
           const comparable = isVersionComparable(version);
           const isSelected = comparable && effectiveSelectedIds.includes(version.id);
           const checkboxId = `${instanceId}-ver-${version.id}`.replace(/[^a-zA-Z0-9_-]/g, "-");
@@ -539,6 +544,25 @@ export function SapMcpAppVersionTimelineCard({
             </div>
           );
         })}
+        {remainingVersions > 0 ? (
+          <div
+            className="flex items-center justify-between gap-2 px-2.5 py-2 text-2xs text-muted-foreground"
+            data-slot="sap-version-pagination"
+          >
+            <span className="tabular-nums">
+              Показано {visibleVersions.length} из {payload.versions.length}
+            </span>
+            <Button
+              data-slot="sap-mcp-app-load-more"
+              onClick={() => setVisibleCount((prev) => prev + pageSize)}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              Показать ещё {Math.min(pageSize, remainingVersions)}
+            </Button>
+          </div>
+        ) : null}
       </div>
     </SapMcpAppV150Shell>
   );

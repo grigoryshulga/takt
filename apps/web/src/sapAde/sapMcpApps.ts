@@ -156,6 +156,7 @@ export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "sap_ui_dataset_aggregate",
   "sap_ui_dataset_export",
   "sap_ui_benchmark_rerun",
+  "sap_ui_context_read",
 ]);
 
 export const SAP_MCP_APP_XLSX_MIME_TYPE =
@@ -1025,6 +1026,7 @@ function buildStageTooltip(
 function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTransportStatusStage> {
   const stms = isRecord(entry.stms) ? entry.stms : undefined;
   const res = isRecord(entry.result) ? entry.result : undefined;
+  const importHistory = isRecord(entry.importHistory) ? entry.importHistory : undefined;
   const parentExported =
     entry.exported === true || stms?.exported === true || res?.exported === true;
   const listCandidates: unknown[] = [
@@ -1034,6 +1036,10 @@ function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTra
     entry.stmsRoute,
     entry.route,
     res?.route,
+    importHistory?.systems,
+    importHistory?.imports,
+    importHistory?.history,
+    entry.importHistory,
     entry.systems,
     entry.imports,
     entry.history,
@@ -1066,7 +1072,12 @@ function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTra
         if (raw.imported === false) {
           rc = undefined;
         }
-        if (rawStatus === "error" || rawStatus === "failed" || (rc !== undefined && rc > 4)) {
+        if (
+          rawStatus === "error" ||
+          rawStatus === "err" ||
+          rawStatus === "failed" ||
+          (rc !== undefined && rc > 4)
+        ) {
           status = "error";
         } else if (
           rawStatus === "warning" ||
@@ -1094,7 +1105,12 @@ function extractItemStages(entry: Record<string, unknown>): ReadonlyArray<SapTra
       } else if (raw.imported === false) {
         rc = undefined;
         status = "pending";
-      } else if (rawStatus === "error" || rawStatus === "failed" || (rc !== undefined && rc > 4)) {
+      } else if (
+        rawStatus === "error" ||
+        rawStatus === "err" ||
+        rawStatus === "failed" ||
+        (rc !== undefined && rc > 4)
+      ) {
         status = "error";
       } else if (rawStatus === "warning" || rawStatus === "warn" || (rc !== undefined && rc > 0)) {
         status = "warning";
