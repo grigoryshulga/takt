@@ -5,6 +5,7 @@ import type { SapLaneNavigation } from "../core/laneContracts";
 import {
   formatEnvLabel,
   formatSapLandscapeError,
+  type Profile,
   type SapEnvironment,
   type TargetProfile,
 } from "../core/models";
@@ -17,10 +18,14 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapEnvSwitcher, useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
+import {
+  SapEnvSwitcher,
+  evaluateSapEnvAvailability,
+  resolveDefaultDataEnv,
+  useLandscapeEnvironments,
+} from "../core/ui/SapEnvSwitcher";
 import { SapInput } from "../core/ui/SapInput";
 import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
-import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTabs } from "../core/ui/SapTabs";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
@@ -95,7 +100,7 @@ export interface SapDumpsListPaneProps {
   readonly initialTargetEnv?: SapEnvironment | undefined;
   readonly initialResult?: SapDumpsListResult | undefined;
   readonly profileId?: string | undefined;
-  readonly profile?: TargetProfile | undefined;
+  readonly profile?: Profile | TargetProfile | undefined;
 }
 
 export function SapDumpsListPane({
@@ -105,14 +110,33 @@ export function SapDumpsListPane({
   initialDate,
   initialProgram = "",
   initialUser = "",
-  initialTargetEnv = "DEV",
+  initialTargetEnv,
   initialResult,
   profileId,
   profile,
 }: SapDumpsListPaneProps) {
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
-  const landscapeEnvs = useLandscapeEnvironments(client, slice?.workspace?.profile ?? null);
-  const [targetEnv, setTargetEnv] = useState<SapEnvironment>(initialTargetEnv);
+  const fallbackProfile = profile && "environments" in profile ? (profile as Profile) : null;
+  const landscapeEnvs = useLandscapeEnvironments(
+    client,
+    slice?.workspace?.profile ?? fallbackProfile,
+  );
+  const defaultEnv = resolveDefaultDataEnv(landscapeEnvs, "st22Dumps");
+  const [selectedEnv, setSelectedEnv] = useState<SapEnvironment | null>(initialTargetEnv ?? null);
+  const targetEnv: SapEnvironment = (() => {
+    if (selectedEnv === null) return defaultEnv;
+    if (
+      selectedEnv === "DEV_DATA" &&
+      !evaluateSapEnvAvailability({
+        env: "DEV_DATA",
+        environments: landscapeEnvs,
+        capability: "st22Dumps",
+      }).available
+    ) {
+      return "DEV";
+    }
+    return selectedEnv;
+  })();
   const [sendingDumpKey, setSendingDumpKey] = useState<string | null>(null);
   const sendingDumpRef = useRef<string | null>(null);
   const [dateInput, setDateInput] = useState(() => sapDateToIso(initialDate));
@@ -282,7 +306,7 @@ export function SapDumpsListPane({
             objectName: item.objectName,
           },
           markdown,
-          environment: formatEnvLabel(targetEnv),
+          environment: targetEnv === "DEV_DATA" ? "DEV" : targetEnv,
           explicit: true,
         },
         useSapStore.getState().agentDeliveryMode,
@@ -296,8 +320,6 @@ export function SapDumpsListPane({
     }
   };
 
-  const effectiveProfile =
-    result?.system && result?.client ? { system: result.system, client: result.client } : profile;
   const items = result?.available ? result.items : [];
   const defaultUser = normalizeDumpUserFilter(result?.defaultUser);
   const isAllUsers = appliedFilter.user === "";
@@ -327,7 +349,6 @@ export function SapDumpsListPane({
         <div className="flex min-w-0 items-center gap-1.5">
           <BugIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate font-semibold text-foreground text-xs">Дампы ST22</span>
-          {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}
           {result?.available ? (
             <SapBadge size="sm" variant={items.length > 0 ? "warning" : "outline"}>
               {items.length}
@@ -340,8 +361,9 @@ export function SapDumpsListPane({
             capability="st22Dumps"
             disabled={loading}
             environments={landscapeEnvs}
+            includeDevData
             onChange={(nextEnv) => {
-              setTargetEnv(nextEnv);
+              setSelectedEnv(nextEnv);
               setReloadNonce((n) => n + 1);
             }}
             value={targetEnv}
@@ -357,7 +379,7 @@ export function SapDumpsListPane({
         </div>
       </div>
 
-      {targetEnv !== "DEV" ? (
+      {targetEnv === "TEST" || targetEnv === "PRD" ? (
         <div
           className={cn(
             "flex shrink-0 items-center gap-2 border-border/50 border-b px-3.5 py-1.5 text-2xs",

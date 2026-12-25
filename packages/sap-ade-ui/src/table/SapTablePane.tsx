@@ -31,6 +31,7 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import {
   SapEnvSwitcher,
   evaluateSapEnvAvailability,
+  resolveDefaultDataEnv,
   useLandscapeEnvironments,
 } from "../core/ui/SapEnvSwitcher";
 import { SapInput, SapSearchInput } from "../core/ui/SapInput";
@@ -180,7 +181,7 @@ function TableSession({
   }
   const [where, setWhere] = useState(() => initialWhere(document));
   const [limit, setLimit] = useState(() => initialLimit(document, defaultSe16Limit));
-  const [targetEnv, setTargetEnv] = useState<SapEnvironment>("DEV");
+  const [selectedEnv, setSelectedEnv] = useState<SapEnvironment | null>(null);
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<TableSort | null>(null);
   const [selected, setSelected] = useState<Readonly<Record<string, unknown>> | null>(null);
@@ -188,6 +189,23 @@ function TableSession({
   const [pendingSource, setPendingSource] = useState<"query" | "keys" | "refresh" | "retry" | null>(
     null,
   );
+  const boundProfile = workspace?.profile ?? null;
+  const landscapeEnvs = useLandscapeEnvironments(client, boundProfile);
+  const defaultEnv = resolveDefaultDataEnv(landscapeEnvs, "se16Read");
+  const targetEnv: SapEnvironment = (() => {
+    if (selectedEnv === null) return defaultEnv;
+    if (
+      selectedEnv === "DEV_DATA" &&
+      !evaluateSapEnvAvailability({
+        env: "DEV_DATA",
+        environments: landscapeEnvs,
+        capability: "se16Read",
+      }).available
+    ) {
+      return "DEV";
+    }
+    return selectedEnv;
+  })();
   const tableScopeKey = `${workspaceId}\0${document.tableName}\0${targetEnv}`;
   const errorBanner = useScopedBanner(tableScopeKey);
   const error = errorBanner.value || null;
@@ -200,8 +218,6 @@ function TableSession({
   const notice = noticeBanner.value;
   const setNotice = noticeBanner.set;
   const showDelayedSkeleton = useDelayedLoading(pending);
-  const boundProfile = workspace?.profile ?? null;
-  const landscapeEnvs = useLandscapeEnvironments(client, boundProfile);
   const [readProfileId, setReadProfileId] = useState<string | null>(() => {
     const docProfileId = document.profileId?.trim();
     if (docProfileId && docProfileId !== boundProfile?.id) return docProfileId;
@@ -479,8 +495,9 @@ function TableSession({
               capability="se16Read"
               disabled={pending}
               environments={landscapeEnvs}
+              includeDevData
               onChange={(nextEnv) => {
-                setTargetEnv(nextEnv);
+                setSelectedEnv(nextEnv);
                 setReadProfileId(null);
                 void runQuery({ targetEnv: nextEnv, profileId: null });
               }}
@@ -655,7 +672,7 @@ function TableSession({
         ) : null}
       </div>
 
-      {targetEnv !== "DEV" ? (
+      {targetEnv === "TEST" || targetEnv === "PRD" ? (
         <div
           className={cn(
             "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-border/50 border-b px-3 py-1 text-2xs",

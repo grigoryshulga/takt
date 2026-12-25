@@ -63,18 +63,22 @@ export function isCrossEnvComparableObjectType(objectType: string | null | undef
 
 const ENV_DOT_CLASS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "bg-[var(--sap-env-dev)]",
+  DEV_DATA: "bg-[var(--sap-env-dev)]",
   TEST: "bg-[var(--sap-env-test)]",
   PRD: "bg-[var(--sap-env-prd)]",
 };
 
 const ENV_PILL_CLASS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  DEV_DATA:
+    "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]",
   TEST: "border-[var(--sap-env-test)]/55 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
   PRD: "border-[var(--sap-env-prd)]/55 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
 };
 
 const ENV_ACCESS_DESCRIPTION: Readonly<Record<SapEnvironment, string>> = {
   DEV: "Разработка",
+  DEV_DATA: "Только чтение",
   TEST: "Только чтение",
   PRD: "Ограничено",
 };
@@ -143,13 +147,13 @@ export function resolveCandidateTargetEnvs(
   const seen = new Set<SapEnvironment>();
   const out: SapEnvironment[] = [];
   for (const env of pool) {
-    if (env === sourceEnv || seen.has(env)) continue;
+    if (env === sourceEnv || env === "DEV_DATA" || seen.has(env)) continue;
     seen.add(env);
     out.push(env);
   }
   if (out.length === 0) {
     for (const env of ALL_LANDSCAPE_ENVS) {
-      if (env !== sourceEnv && !seen.has(env)) {
+      if (env !== sourceEnv && env !== "DEV_DATA" && !seen.has(env)) {
         seen.add(env);
         out.push(env);
       }

@@ -178,7 +178,20 @@ describe("Canonical STMS route badges and TransportInspectorCard (#48)", () => {
     expect(normalizeStmsDisplayEnv("PROD")).toBe("PRD");
     expect(normalizeStmsDisplayEnv("DEV")).toBe("DEV");
 
-    const badges = buildCanonicalStmsRoute({ route: SAMPLE_INSPECT.route });
+    const badges = buildCanonicalStmsRoute({
+      route: [
+        ...SAMPLE_INSPECT.route,
+        {
+          env: "DEV_DATA",
+          state: "ok",
+          rc: 0,
+          importedAt: "2026-12-25T10:00:00Z",
+          system: "E01",
+          available: true,
+          capabilityBlocked: false,
+        },
+      ],
+    });
     expect(badges.map((b) => b.label)).toEqual(["DEV", "TEST", "PRD"]);
     expect(badges.map((b) => b.tone)).toEqual(["ok", "warning", "pending"]);
     expect(badges[0]?.tooltip).toContain("RC 0");
@@ -189,6 +202,8 @@ describe("Canonical STMS route badges and TransportInspectorCard (#48)", () => {
     expect(html).toContain(">DEV<");
     expect(html).toContain(">TEST<");
     expect(html).toContain(">PRD<");
+    expect(html).not.toContain("DEV-D");
+    expect(html).not.toContain("DEV_DATA");
     // Hard invariants: zero QAS, zero numeric RC digits inside pill text
     expect(html).not.toContain("QAS");
     expect(html).not.toContain("RC=");

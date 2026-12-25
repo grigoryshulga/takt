@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
-  formatEnvLabel,
   resolveProfileEnvironment,
   type GitChoice,
   type SapEnvironment,
@@ -18,16 +17,11 @@ import {
 } from "../core/models";
 import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
+import { SapContourBadge } from "../core/ui/SapContourBadge";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSettingsGroup } from "./SettingsLayout";
 
-const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "TEST", "PRD"];
-
-const ENV_PILL_CLASSES: Readonly<Record<SapEnvironment, string>> = {
-  DEV: "bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
-  TEST: "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
-  PRD: "bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
-};
+const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
 
 function profileEnvList(profile: SettingsProfile): readonly SapEnvironment[] {
   const configured = ENV_ORDER.filter((env) => {
@@ -311,16 +305,7 @@ export function ProfileListCard({
                     {systemText}
                   </span>
                   {envs.map((env) => (
-                    <span
-                      className={cn(
-                        "inline-flex h-5 shrink-0 items-center rounded-sm border border-border/60 px-1.5 font-mono font-medium text-2xs leading-none tracking-tight",
-                        ENV_PILL_CLASSES[env],
-                      )}
-                      data-sap-env={env.toLowerCase()}
-                      key={env}
-                    >
-                      {formatEnvLabel(env)}
-                    </span>
+                    <SapContourBadge env={env} key={env} />
                   ))}
                 </span>
 

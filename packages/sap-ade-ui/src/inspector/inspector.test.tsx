@@ -2983,4 +2983,95 @@ describe("inspector lane", () => {
     expect(unitCardHtml).toContain('aria-busy="true"');
     expect(unitCardHtml).toContain("Отправка…");
   });
+
+  it("takt #233: defaults ST22 to DEV-D with a single contour pill when DEV_DATA is configured and hides DEV-D in SapInspectorPane", () => {
+    const wsId = "ws-st22-dev-data";
+    const profileWithDevData = {
+      id: "prof-erp-devd",
+      label: "ERP",
+      system: "ERP-DEV",
+      client: "110",
+      environments: {
+        DEV: {
+          env: "DEV" as const,
+          system: "ERP-DEV",
+          client: "110",
+          baseUrl: "https://sap-dev.example.invalid",
+          enabled: true,
+          accessMode: "read-write" as const,
+          writable: true,
+          credentialMode: "stored" as const,
+          capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+        },
+        DEV_DATA: {
+          env: "DEV_DATA" as const,
+          system: "ERP-DEV",
+          client: "210",
+          baseUrl: "https://sap-dev.example.invalid",
+          enabled: true,
+          accessMode: "read-only" as const,
+          writable: false,
+          credentialMode: "stored" as const,
+          capabilities: { st22Dumps: true, stmsStatus: false, se16Read: true, readSource: true },
+        },
+        TEST: {
+          env: "TEST" as const,
+          system: "ERP-TEST",
+          client: "220",
+          baseUrl: "https://sap-test.example.invalid",
+          enabled: true,
+          accessMode: "read-only" as const,
+          writable: false,
+          credentialMode: "stored" as const,
+          capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+        },
+      },
+    };
+    useSapStore.getState().setActiveWorkspace(wsId);
+    useSapStore.setState((state) => ({
+      byWorkspaceId: {
+        ...state.byWorkspaceId,
+        [wsId]: {
+          ...state.byWorkspaceId[wsId]!,
+          workspace: {
+            workspaceId: wsId,
+            profile: profileWithDevData,
+            transports: [],
+          },
+        },
+      },
+    }));
+    try {
+      const dumpsHtml = renderToStaticMarkup(
+        <SapDumpsListPane
+          client={stubClient()}
+          nav={stubNav()}
+          profile={profileWithDevData}
+          workspaceId={wsId}
+        />,
+      );
+      expect(dumpsHtml).toContain('data-active="true" data-env-option="DEV_DATA"');
+      expect(dumpsHtml).toContain("DEV-D");
+      expect(dumpsHtml).toContain("lucide-database");
+      expect(dumpsHtml).not.toContain('data-slot="sap-target-badge"');
+      expect(dumpsHtml).not.toContain('data-slot="sap-dumps-env-status"');
+      expect(dumpsHtml.match(/DEV-D/g)?.length).toBe(1);
+      expect(dumpsHtml.replace(/<[^>]+>/g, " ")).not.toContain("210");
+
+      const inspectorHtml = renderToStaticMarkup(
+        <SapInspectorPane
+          client={stubClient()}
+          document={classDocument}
+          nav={stubNav()}
+          workspaceId={wsId}
+        />,
+      );
+      expect(inspectorHtml).toContain('data-slot="sap-env-chip"');
+      expect(inspectorHtml).toContain('data-env="DEV"');
+      expect(inspectorHtml).not.toContain("DEV-D");
+      expect(inspectorHtml).not.toContain("DEV_DATA");
+    } finally {
+      useSapStore.getState().disposeWorkspace(wsId);
+    }
+  });
 });

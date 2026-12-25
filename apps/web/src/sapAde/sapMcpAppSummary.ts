@@ -8,14 +8,16 @@ import {
   type SapMcpAppMetadata,
 } from "./sapMcpApps";
 
-export type SapMcpAppEnv = "DEV" | "TEST" | "PRD";
+export type SapMcpAppEnv = "DEV" | "DEV_DATA" | "TEST" | "PRD";
+
+export type SapMcpAppStmsEnv = "DEV" | "TEST" | "PRD";
 
 export type SapMcpAppHeaderTone = "neutral" | "error" | "warning" | "loading";
 
 export type SapMcpAppStmsStageStatus = "ok" | "warning" | "error" | "pending";
 
 export interface SapMcpAppStmsStageSummary {
-  readonly env: SapMcpAppEnv;
+  readonly env: SapMcpAppStmsEnv;
   readonly status: SapMcpAppStmsStageStatus;
   readonly tooltip: string;
 }
@@ -57,7 +59,7 @@ interface SummaryContext {
   readonly hasError: boolean;
 }
 
-const CANONICAL_STMS_ENVS: ReadonlyArray<SapMcpAppEnv> = ["DEV", "TEST", "PRD"];
+const CANONICAL_STMS_ENVS: ReadonlyArray<SapMcpAppStmsEnv> = ["DEV", "TEST", "PRD"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -109,6 +111,12 @@ export function normalizeSapMcpAppEnv(raw: unknown): SapMcpAppEnv | undefined {
     .toUpperCase()
     .split(/[^A-Z0-9]+/)
     .filter(Boolean);
+  if (
+    tokens.includes("DEVDATA") ||
+    (tokens.includes("DEV") && (tokens.includes("DATA") || tokens.includes("D")))
+  ) {
+    return "DEV_DATA";
+  }
   if (tokens.some((t) => t === "PRD" || t === "PROD" || t === "PRODUCTION")) {
     return "PRD";
   }
@@ -262,7 +270,7 @@ function resolveStmsStageStatus(
 }
 
 function formatStmsTooltip(
-  env: SapMcpAppEnv,
+  env: SapMcpAppStmsEnv,
   status: SapMcpAppStmsStageStatus,
   rc: number | undefined,
   timestamp: string | undefined,
@@ -310,7 +318,7 @@ function extractStmsStages(
   const rawList = listCandidates.find((entry) => Array.isArray(entry) && entry.length > 0);
   if (!Array.isArray(rawList) || rawList.length === 0) return undefined;
 
-  const byEnv = new Map<SapMcpAppEnv, SapMcpAppStmsStageSummary>();
+  const byEnv = new Map<SapMcpAppStmsEnv, SapMcpAppStmsStageSummary>();
   for (const item of rawList) {
     if (!isRecord(item)) continue;
     const env =
@@ -320,7 +328,7 @@ function extractStmsStages(
       normalizeSapMcpAppEnv(item.system) ??
       normalizeSapMcpAppEnv(item.sysname) ??
       normalizeSapMcpAppEnv(item.targetSystem);
-    if (!env || byEnv.has(env)) continue;
+    if (!env || env === "DEV_DATA" || byEnv.has(env)) continue;
 
     const rc =
       asFiniteNumber(item.maxRc) ?? asFiniteNumber(item.rc) ?? asFiniteNumber(item.retcode);

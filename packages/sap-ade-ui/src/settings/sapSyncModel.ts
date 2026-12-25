@@ -90,7 +90,7 @@ export interface SapMixedFieldState {
 
 export type SapMixedFieldsMap = Readonly<Partial<Record<SapSettingFieldKey, SapMixedFieldState>>>;
 
-const ENV_DISPLAY_ORDER: readonly SapEnvironment[] = ["DEV", "TEST", "PRD"];
+const ENV_DISPLAY_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
 
 const ABAP_UNIT_LABELS: Readonly<Record<SapWorkflowSettings["abapUnitGateMode"], string>> = {
   off: "Выкл",

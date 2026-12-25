@@ -1,4 +1,6 @@
+import { DatabaseIcon } from "lucide-react";
 import {
+  isDevDataTarget,
   targetLabel,
   targetTitle,
   targetTone,
@@ -24,6 +26,9 @@ const envBadgeClasses: Readonly<Record<TargetTone, string>> = {
   warning: "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)] border-transparent",
 };
 
+const devDataBadgeClass =
+  "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]";
+
 const envDotClasses: Readonly<Record<TargetTone, string>> = {
   danger: "bg-[var(--sap-env-prd)]",
   neutral: "bg-muted-foreground/60",
@@ -48,27 +53,35 @@ export function SapTargetBadge({
   hideDot = false,
   className,
 }: SapTargetBadgeProps) {
-  const tone: TargetTone = targetTone(`${profile.system} ${profile.label ?? ""}`);
-  const envAttr = envAttrByTone[tone];
+  const devData = isDevDataTarget(profile);
+  const tone: TargetTone = devData
+    ? "success"
+    : targetTone(`${profile.system} ${profile.label ?? ""}`);
+  const envAttr = devData ? "dev_data" : envAttrByTone[tone];
   const prd = tone === "danger";
-  const showDot = !hideDot && (statusDotClassName !== undefined || envAttr !== undefined);
+  const showDot =
+    !devData && !hideDot && (statusDotClassName !== undefined || envAttr !== undefined);
   const dotClass = statusDotClassName ?? envDotClasses[tone];
   return (
     <SapTooltip label={targetTitle(profile)}>
       <span
         className={cn("inline-flex max-w-full min-w-0 shrink-0", className)}
+        data-readonly={devData ? "true" : undefined}
         data-sap-env={envAttr}
         data-slot="sap-target-badge"
       >
         <SapBadge
           className={cn(
-            "h-4.5 gap-1.5 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tabular-nums tracking-tight",
-            envBadgeClasses[tone],
+            "h-4.5 whitespace-nowrap rounded-sm px-1.5 font-medium text-3xs leading-none tabular-nums tracking-tight",
+            devData ? "gap-1 font-mono" : "gap-1.5 font-sans",
+            devData ? devDataBadgeClass : envBadgeClasses[tone],
             prd && emphasizePrd && "border-[var(--sap-env-prd)]",
           )}
           variant="outline"
         >
-          {showDot ? (
+          {devData ? (
+            <DatabaseIcon aria-hidden className="size-2.5 shrink-0" />
+          ) : showDot ? (
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
           ) : null}
           <span className="sap-cap-trim leading-none">

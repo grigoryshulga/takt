@@ -1566,4 +1566,110 @@ describe("sap.settingsTest single-env keyring regression (#172)", () => {
     expect(payload).not.toHaveProperty("userFile");
     expect(payload).not.toHaveProperty("passwordFile");
   });
+
+  it("prefills DEV_DATA draft URL and system from DEV, keeps client empty, and hides DEV_DATA by default until configured", () => {
+    const devDataDraft = createContourDraft(storedProfile, "DEV_DATA", null, true);
+    expect(devDataDraft.baseUrl).toBe(storedProfile.environments.DEV.baseUrl);
+    expect(devDataDraft.system).toBe(storedProfile.environments.DEV.system);
+    expect(devDataDraft.client).toBe("");
+    expect(devDataDraft.capabilities.stmsStatus).toBe(false);
+    expect(devDataDraft.capabilities.se16Read).toBe(true);
+    expect(devDataDraft.capabilities.st22Dumps).toBe(true);
+
+    const baseSnapshot: SapSettingsSnapshot = {
+      revision: 1,
+      timeoutSeconds: 45,
+      agentMcp: true,
+      keyringAvailable: true,
+      defaultGit: null,
+      legacyCount: 0,
+      legacyError: null,
+      projects: [],
+      projectsTruncated: false,
+      profiles: [storedProfile],
+      protection: { backend: "safeStorage", protected: true },
+    };
+
+    const testClient = createSapApiClient({
+      environmentId: "test",
+      httpBaseUrl: "https://t3.example.invalid",
+    });
+
+    const hiddenHtml = renderToStaticMarkup(
+      <SapProfileDetailScreen
+        client={testClient}
+        credentialPolicy="allowed"
+        disabled={false}
+        onBack={() => {}}
+        onDeleteContour={() => {}}
+        onDeleteProfile={() => {}}
+        onDuplicate={() => {}}
+        onError={() => {}}
+        onFeedback={() => {}}
+        onSetDefault={() => {}}
+        onSnapshot={() => {}}
+        profile={storedProfile}
+        savingEnv={null}
+        snapshot={baseSnapshot}
+        storedAllowed
+      />,
+    );
+    expect(hiddenHtml).toContain('data-slot="sap-add-dev-data-button"');
+    expect(hiddenHtml).toContain("Добавить DEV Данные");
+    expect(hiddenHtml).not.toContain('data-sap-landscape-env="DEV_DATA"');
+    expect(hiddenHtml).toContain('data-slot="sap-profile-stms-route"');
+    const stmsMatch = hiddenHtml.match(/data-slot="sap-profile-stms-route"[\s\S]*?<\/div>/);
+    expect(stmsMatch?.[0]).toContain("DEV");
+    expect(stmsMatch?.[0]).toContain("TEST");
+    expect(stmsMatch?.[0]).toContain("PRD");
+    expect(stmsMatch?.[0]).not.toContain("DEV-D");
+
+    const profileWithDevData = {
+      ...storedProfile,
+      environments: {
+        ...storedProfile.environments,
+        DEV_DATA: {
+          env: "DEV_DATA" as const,
+          system: "sbx-dev",
+          client: "210",
+          baseUrl: "https://sap-dev.example.invalid",
+          enabled: true,
+          credentialMode: "stored" as const,
+          user: "DATA_RO_USER",
+          verification: "verified" as const,
+          accessMode: "read-only" as const,
+          writable: false,
+          capabilities: defaultEnvCapabilities("DEV_DATA"),
+        },
+      },
+    };
+    const configuredHtml = renderToStaticMarkup(
+      <SapProfileDetailScreen
+        client={testClient}
+        credentialPolicy="allowed"
+        disabled={false}
+        onBack={() => {}}
+        onDeleteContour={() => {}}
+        onDeleteProfile={() => {}}
+        onDuplicate={() => {}}
+        onError={() => {}}
+        onFeedback={() => {}}
+        onSetDefault={() => {}}
+        onSnapshot={() => {}}
+        profile={profileWithDevData}
+        savingEnv={null}
+        snapshot={{ ...baseSnapshot, profiles: [profileWithDevData] }}
+        storedAllowed
+      />,
+    );
+    expect(configuredHtml).toContain('data-sap-landscape-env="DEV_DATA"');
+    expect(configuredHtml).toContain('data-slot="sap-dev-data-readonly-badge"');
+    expect(configuredHtml).toContain("Только чтение");
+    expect(configuredHtml).toContain("Удалить контур DEV Данные");
+    expect(configuredHtml).not.toContain('data-slot="sap-add-dev-data-button"');
+    const configuredStms = configuredHtml.match(
+      /data-slot="sap-profile-stms-route"[\s\S]*?<\/div>/,
+    );
+    expect(configuredStms?.[0]).not.toContain("DEV-D");
+  });
 });

@@ -24,7 +24,7 @@ export interface FocusedWorkspaceContext {
   readonly hostId?: "local" | string;
 }
 
-export type SapEnvironment = "DEV" | "TEST" | "PRD";
+export type SapEnvironment = "DEV" | "DEV_DATA" | "TEST" | "PRD";
 
 export type SapResolvedEnvironment = SapEnvironment | "UNKNOWN";
 
@@ -631,7 +631,7 @@ export interface EnvPolicyRuleSet {
 
 export interface EnvPolicyConfig {
   readonly schemaVersion: 1;
-  readonly environments: Readonly<Record<SapEnvironment, EnvPolicyRuleSet>>;
+  readonly environments: Readonly<Partial<Record<SapEnvironment, EnvPolicyRuleSet>>>;
 }
 
 export interface PendingPolicyRelaxation {

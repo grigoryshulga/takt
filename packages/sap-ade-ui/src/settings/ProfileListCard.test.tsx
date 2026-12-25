@@ -81,4 +81,99 @@ describe("ProfileListCard duplicate label warning", () => {
     expect(html).not.toContain("Настроить");
     expect(html).not.toContain("·");
   });
+
+  it("renders outlined DEV-D contour badge with database icon when DEV_DATA is configured and hides it by default", () => {
+    const html = renderToStaticMarkup(
+      <ProfileListCard
+        defaultGit={null}
+        disabled={false}
+        legacyCount={0}
+        legacyError={null}
+        onCreate={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onEdit={vi.fn()}
+        onImport={vi.fn()}
+        onSetDefault={vi.fn()}
+        profiles={[
+          makeProfile({
+            id: "erp-with-data",
+            label: "SAP ERP",
+            system: "ERP-DEV",
+            client: "110",
+            availableEnvs: ["DEV", "DEV_DATA", "TEST"],
+            environments: {
+              DEV: {
+                env: "DEV",
+                system: "ERP-DEV",
+                client: "110",
+                baseUrl: "https://sap-dev.example.invalid",
+                enabled: true,
+                accessMode: "read-write",
+                writable: true,
+                credentialMode: "stored",
+                capabilities: {
+                  st22Dumps: true,
+                  stmsStatus: true,
+                  se16Read: true,
+                  readSource: true,
+                },
+              },
+              DEV_DATA: {
+                env: "DEV_DATA",
+                system: "ERP-DEV",
+                client: "210",
+                baseUrl: "https://sap-dev.example.invalid",
+                enabled: true,
+                accessMode: "read-only",
+                writable: false,
+                credentialMode: "stored",
+                capabilities: {
+                  st22Dumps: true,
+                  stmsStatus: false,
+                  se16Read: true,
+                  readSource: true,
+                },
+              },
+              TEST: {
+                env: "TEST",
+                system: "ERP-TEST",
+                client: "220",
+                baseUrl: "https://sap-test.example.invalid",
+                enabled: true,
+                accessMode: "read-only",
+                writable: false,
+                credentialMode: "stored",
+                capabilities: {
+                  st22Dumps: true,
+                  stmsStatus: true,
+                  se16Read: true,
+                  readSource: true,
+                },
+              },
+            },
+          }),
+          makeProfile({
+            id: "sbx-only-dev",
+            label: "SAP Sandbox",
+            system: "SBX-DEV",
+            client: "100",
+          }),
+        ]}
+      />,
+    );
+
+    expect(html).toContain('data-sap-env="dev_data"');
+    expect(html).toContain('data-readonly="true"');
+    expect(html).toContain("DEV-D");
+    expect(html).toContain("DEV Данные (только чтение)");
+    expect(html).toContain("lucide-database");
+    expect(html).toContain("border-[var(--sap-env-dev)]/50");
+    expect(html).not.toContain("border-l-");
+    const visibleText = html.replace(/<[^>]+>/g, " ");
+    expect(visibleText).not.toContain("110");
+    expect(visibleText).not.toContain("210");
+    expect(visibleText).not.toContain("220");
+    expect(html.match(/DEV-D/g)?.length).toBe(1);
+  });
 });

@@ -497,11 +497,20 @@ export interface TargetProfile {
   readonly system: string;
   readonly client: string;
   readonly label?: string | null | undefined;
+  readonly env?: SapEnvironment | undefined;
 }
 
 const prdPattern = /(^|[-_\s])(prd|prod|production)([-_\s]|$)/i;
 const testPattern = /(^|[-_\s])(qas|qa|test|preprod|stg)([-_\s]|$)/i;
+const devDataPattern = /(^|[-_\s/])(dev[-_\s]?data|dev[-_\s]d)([-_\s/]|$)/i;
 const devPattern = /(^|[-_\s])(dev|sandbox|sbx)([-_\s]|$)/i;
+
+export const DEV_DATA_TOOLTIP = "DEV Данные (только чтение)";
+
+export function isDevDataTarget(profile: TargetProfile): boolean {
+  if (profile.env === "DEV_DATA") return true;
+  return devDataPattern.test(`${profile.system} ${profile.label ?? ""}`);
+}
 
 function stripLandscapeClient(raw: string): string {
   return raw
@@ -517,6 +526,7 @@ function stripLandscapeClient(raw: string): string {
 function normalizeLandscapeSystem(system: string): string {
   const cleaned = stripLandscapeClient(system);
   if (!cleaned) return "";
+  if (devDataPattern.test(cleaned)) return "DEV-D";
   if (prdPattern.test(cleaned)) return "PRD";
   if (testPattern.test(cleaned)) return "TEST";
   if (devPattern.test(cleaned)) return "DEV";
@@ -527,12 +537,16 @@ function normalizeLandscapeDisplay(raw: string): string {
   const cleaned = stripLandscapeClient(raw);
   if (!cleaned) return "";
   const upper = cleaned.toUpperCase();
+  if (upper === "DEV_DATA" || upper === "DEV-DATA" || upper === "DEV-D" || upper === "DEV_D") {
+    return "DEV-D";
+  }
   if (upper === "QAS") return "TEST";
   if (upper === "PROD" || upper === "PRD") return "PRD";
   return cleaned.replace(/\bQAS\b/gi, "TEST").replace(/\bPROD\b/gi, "PRD");
 }
 
 export function targetTone(system: string): TargetTone {
+  if (devDataPattern.test(system)) return "success";
   if (prdPattern.test(system)) return "danger";
   if (testPattern.test(system)) return "warning";
   if (devPattern.test(system)) return "success";
@@ -544,11 +558,13 @@ export function formatTarget(profile: TargetProfile): string {
 }
 
 export function targetLabel(profile: TargetProfile): string {
+  if (isDevDataTarget(profile)) return "DEV-D";
   const label = profile.label ? normalizeLandscapeDisplay(profile.label) : "";
   return label || normalizeLandscapeSystem(profile.system);
 }
 
 export function targetTitle(profile: TargetProfile): string {
+  if (isDevDataTarget(profile)) return DEV_DATA_TOOLTIP;
   const label = targetLabel(profile);
   const system = normalizeLandscapeSystem(profile.system);
   if (!system || label.toLocaleLowerCase() === system.toLocaleLowerCase()) {
@@ -3861,10 +3877,16 @@ export function normalizeSapObjectDetails(raw: SapObjectDetails): SapObjectDetai
   };
 }
 
-export type SapEnvironment = "DEV" | "TEST" | "PRD";
+export type SapEnvironment = "DEV" | "DEV_DATA" | "TEST" | "PRD";
 
-export function formatEnvLabel(env: SapEnvironment): "DEV" | "TEST" | "PRD" {
-  return env;
+export type SapEnvDisplayLabel = "DEV" | "DEV-D" | "TEST" | "PRD";
+
+export function formatEnvLabel(env: SapEnvironment): SapEnvDisplayLabel {
+  return env === "DEV_DATA" ? "DEV-D" : env;
+}
+
+export function formatEnvFullLabel(env: SapEnvironment): string {
+  return env === "DEV_DATA" ? DEV_DATA_TOOLTIP : formatEnvLabel(env);
 }
 
 export function defaultEnvCapabilities(env: SapEnvironment): SapEnvCapabilities {
@@ -3874,6 +3896,14 @@ export function defaultEnvCapabilities(env: SapEnvironment): SapEnvCapabilities 
       stmsStatus: true,
       se16Read: false,
       readSource: false,
+    };
+  }
+  if (env === "DEV_DATA") {
+    return {
+      st22Dumps: true,
+      stmsStatus: false,
+      se16Read: true,
+      readSource: true,
     };
   }
   return {
@@ -3886,7 +3916,7 @@ export function defaultEnvCapabilities(env: SapEnvironment): SapEnvCapabilities 
 
 export function defaultEnvAccessMode(env: SapEnvironment): SapLandscapeAccessMode {
   if (env === "DEV") return "read-write";
-  if (env === "TEST") return "read-only";
+  if (env === "DEV_DATA" || env === "TEST") return "read-only";
   return "restricted";
 }
 
@@ -3947,6 +3977,15 @@ export function formatSapLandscapeError(
 export function normalizeSapEnvironment(value: unknown): SapEnvironment {
   if (typeof value !== "string") return "DEV";
   const upper = value.trim().toUpperCase();
+  if (
+    upper === "DEV_DATA" ||
+    upper === "DEV-DATA" ||
+    upper === "DEV-D" ||
+    upper === "DEV_D" ||
+    upper === "DEVDATA"
+  ) {
+    return "DEV_DATA";
+  }
   if (upper === "PRD" || upper === "PROD") return "PRD";
   if (upper === "TEST" || upper === "QAS") return "TEST";
   return "DEV";
@@ -3983,7 +4022,7 @@ export interface EnvPolicyRuleSet {
 
 export interface EnvPolicyConfig {
   readonly schemaVersion: 1;
-  readonly environments: Readonly<Record<SapEnvironment, EnvPolicyRuleSet>>;
+  readonly environments: Readonly<Partial<Record<SapEnvironment, EnvPolicyRuleSet>>>;
 }
 
 export interface PendingPolicyRelaxation {

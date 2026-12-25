@@ -28,24 +28,28 @@ const PROD_CAPABILITY_OPTIONS: readonly {
 
 const ENV_DESCRIPTIONS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "Код, активация, CTS, SE16, ST22, ATC и ABAP Unit.",
+  DEV_DATA: "Только чтение: SE16 и ST22. Не участвует в маршруте STMS.",
   TEST: "Только чтение: SE16, ST22, просмотр кода и статусы STMS.",
   PRD: "Запись заблокирована на сервере. Доступны только отмеченные чтения:",
 };
 
 const ENV_ROLE_LABELS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "Чтение и запись",
+  DEV_DATA: "Только чтение",
   TEST: "Только чтение",
   PRD: "Ограничено",
 };
 
 const ENV_DOT_CLASS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "bg-[var(--sap-env-dev)]",
+  DEV_DATA: "bg-[var(--sap-env-dev)]",
   TEST: "bg-[var(--sap-env-test)]",
   PRD: "bg-[var(--sap-env-prd)]",
 };
 
 const ENV_ROLE_TEXT_CLASS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "text-[var(--sap-env-dev-fg)]",
+  DEV_DATA: "text-[var(--sap-env-dev-fg)]",
   TEST: "text-[var(--sap-env-test-fg)]",
   PRD: "text-[var(--sap-env-prd-fg)]",
 };
@@ -99,6 +103,7 @@ export function LandscapeProfileCard({
   onToggleProdCapability,
 }: LandscapeProfileCardProps) {
   const devEnv = resolveProfileEnvironment(profile, "DEV");
+  const devDataEnv = resolveProfileEnvironment(profile, "DEV_DATA");
   const testEnv = resolveProfileEnvironment(profile, "TEST");
   const prodEnv = resolveProfileEnvironment(profile, "PRD");
   const rows: readonly {
@@ -106,6 +111,9 @@ export function LandscapeProfileCard({
     readonly config: PublicLandscapeEnvironment | null;
   }[] = [
     { env: "DEV", config: devEnv },
+    ...(devDataEnv && devDataEnv.enabled !== false
+      ? [{ env: "DEV_DATA" as const, config: devDataEnv }]
+      : []),
     { env: "TEST", config: testEnv },
     { env: "PRD", config: prodEnv },
   ];

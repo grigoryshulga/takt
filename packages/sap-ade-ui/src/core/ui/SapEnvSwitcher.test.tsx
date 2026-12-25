@@ -3,11 +3,15 @@ import { TestSapHostProvider } from "../../host/testHost";
 
 import { describe, expect, it } from "vite-plus/test";
 import { defaultEnvCapabilities } from "../models";
+import { SapContourBadge } from "./SapContourBadge";
 import {
   SapEnvSwitcher,
   evaluateSapEnvAvailability,
+  isDevDataConfigured,
+  resolveDefaultDataEnv,
   type SapLandscapeEnvironmentsMap,
 } from "./SapEnvSwitcher";
+import { SapTargetBadge } from "./SapTargetBadge";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
@@ -126,5 +130,72 @@ describe("SapEnvSwitcher", () => {
     expect(html).toContain(">PRD<");
     expect(html).not.toContain(">DEV<");
     expect(html).toContain('data-env-option="PRD" data-locked="true" disabled=""');
+  });
+
+  it("shows outlined DEV-D with database icon only when includeDevData is enabled and DEV_DATA is configured, and hides it in Diff/Inspector by default", () => {
+    const withDevData: SapLandscapeEnvironmentsMap = {
+      ...fullLandscape,
+      DEV_DATA: {
+        env: "DEV_DATA",
+        system: "erp-dev",
+        client: "210",
+        baseUrl: "https://sap-dev.local",
+        enabled: true,
+        accessMode: "read-only",
+        writable: false,
+        credentialMode: "stored",
+        capabilities: defaultEnvCapabilities("DEV_DATA"),
+      },
+    };
+
+    expect(isDevDataConfigured(fullLandscape)).toBe(false);
+    expect(isDevDataConfigured(withDevData)).toBe(true);
+    expect(resolveDefaultDataEnv(fullLandscape, "se16Read")).toBe("DEV");
+    expect(resolveDefaultDataEnv(withDevData, "se16Read")).toBe("DEV_DATA");
+    expect(resolveDefaultDataEnv(withDevData, "st22Dumps")).toBe("DEV_DATA");
+    expect(defaultEnvCapabilities("DEV_DATA").stmsStatus).toBe(false);
+
+    // SE16 / ST22 switcher opts into DEV-D
+    const se16Html = renderToStaticMarkup(
+      <SapEnvSwitcher
+        capability="se16Read"
+        environments={withDevData}
+        includeDevData
+        onChange={() => {}}
+        value="DEV_DATA"
+      />,
+    );
+    expect(se16Html).toContain('data-env-option="DEV_DATA"');
+    expect(se16Html).toContain('data-readonly="true"');
+    expect(se16Html).toContain(">DEV-D<");
+    expect(se16Html).toContain("lucide-database");
+    expect(se16Html).toContain("DEV Данные (только чтение)");
+    expect(se16Html.replace(/<[^>]+>/g, " ")).not.toContain("210");
+
+    // Diff / Inspector switchers omit includeDevData -> DEV-D stays hidden
+    const diffHtml = renderToStaticMarkup(
+      <SapEnvSwitcher
+        capability="readSource"
+        environments={withDevData}
+        onChange={() => {}}
+        value="DEV"
+      />,
+    );
+    expect(diffHtml).not.toContain("DEV-D");
+    expect(diffHtml).not.toContain('data-env-option="DEV_DATA"');
+
+    // SapContourBadge & SapTargetBadge render outlined DEV-D with DatabaseIcon and read-only tooltip
+    const badgeHtml = renderToStaticMarkup(
+      <>
+        <SapContourBadge env="DEV_DATA" />
+        <SapTargetBadge profile={{ env: "DEV_DATA", system: "erp-dev", client: "210" }} />
+      </>,
+    );
+    expect(badgeHtml).toContain('data-sap-env="dev_data"');
+    expect(badgeHtml).toContain("DEV-D");
+    expect(badgeHtml).toContain("DEV Данные (только чтение)");
+    expect(badgeHtml).toContain("lucide-database");
+    expect(badgeHtml).not.toContain("border-l-");
+    expect(badgeHtml.replace(/<[^>]+>/g, " ")).not.toContain("210");
   });
 });

@@ -83,8 +83,9 @@ export function EnvironmentEditorForm({
   onSave,
   onDelete,
 }: EnvironmentEditorFormProps) {
-  const envLabel = formatEnvLabel(editor.env);
+  const envLabel = editor.env === "DEV_DATA" ? "DEV Данные" : formatEnvLabel(editor.env);
   const isProd = editor.env === "PRD";
+  const isDevData = editor.env === "DEV_DATA";
   const hasSavedSecret =
     editor.existing?.credentialMode === "stored" || editor.existing?.credentialMode === "files";
   const [replacingSecret, setReplacingSecret] = useState(!hasSavedSecret);
@@ -103,7 +104,9 @@ export function EnvironmentEditorForm({
       description={
         isProd
           ? "Запись заблокирована на сервере. Укажите подключение и разрешённые виды чтения."
-          : "Только чтение: SE16, ST22, просмотр кода и статусы STMS."
+          : isDevData
+            ? "Только чтение: таблицы SE16 и дампы ST22. Запись, активация и STMS заблокированы."
+            : "Только чтение: SE16, ST22, просмотр кода и статусы STMS."
       }
       headerAction={
         <SapButton onClick={onBack} size="xs" variant="ghost">
@@ -133,7 +136,13 @@ export function EnvironmentEditorForm({
               onChange={(event) =>
                 onChange({ ...editor, baseUrl: event.currentTarget.value, tested: false })
               }
-              placeholder={isProd ? "https://sap-prd.example.com" : "https://sap-test.example.com"}
+              placeholder={
+                isProd
+                  ? "https://sap-prd.example.com"
+                  : isDevData
+                    ? "https://sap-dev.example.com"
+                    : "https://sap-test.example.com"
+              }
               value={editor.baseUrl}
             />
           </SapField>
@@ -146,7 +155,7 @@ export function EnvironmentEditorForm({
               onChange={(event) =>
                 onChange({ ...editor, system: event.currentTarget.value, tested: false })
               }
-              placeholder={isProd ? "S4P" : "S4T"}
+              placeholder={isProd ? "S4P" : isDevData ? "S4D" : "S4T"}
               value={editor.system}
             />
           </SapField>
@@ -160,7 +169,7 @@ export function EnvironmentEditorForm({
               onChange={(event) =>
                 onChange({ ...editor, client: event.currentTarget.value, tested: false })
               }
-              placeholder="100"
+              placeholder={isDevData ? "3 цифры" : "100"}
               value={editor.client}
             />
           </SapField>

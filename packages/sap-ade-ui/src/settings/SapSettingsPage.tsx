@@ -116,20 +116,26 @@ function createEditor(
   };
 }
 
+function formatEnvSettingsName(env: SapEnvironment): string {
+  return env === "DEV_DATA" ? "DEV Данные" : formatEnvLabel(env);
+}
+
 function createEnvEditor(
   profile: SettingsProfile,
   env: Exclude<SapEnvironment, "DEV">,
   _snapshot: Snapshot | null,
 ): EnvironmentEditorState {
   const existing = resolveProfileEnvironment(profile, env);
+  const devFallback = env === "DEV_DATA" ? resolveProfileEnvironment(profile, "DEV") : null;
   return {
     profileId: profile.id,
     profileLabel: profile.label,
     env,
     existing,
-    system: existing?.system ?? "",
+    system:
+      existing?.system ?? (env === "DEV_DATA" ? (devFallback?.system ?? profile.system ?? "") : ""),
     client: existing?.client ?? "",
-    baseUrl: existing?.baseUrl ?? profile.baseUrl ?? defaultGateway,
+    baseUrl: existing?.baseUrl ?? devFallback?.baseUrl ?? profile.baseUrl ?? defaultGateway,
     credentialMode: existing?.credentialMode ?? "stored",
     files: {
       userFile: existing?.userFile ?? "",
@@ -467,7 +473,11 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       let loadedProjectSettings: SapProjectSettings | null = null;
       if (settingsResult.status === "fulfilled") {
         loadedSnapshot = settingsResult.value;
-        setSnapshot(loadedSnapshot);
+        setSnapshot((current) =>
+          current && loadedSnapshot && loadedSnapshot.revision < current.revision
+            ? current
+            : loadedSnapshot,
+        );
         const firstProfileId =
           (props.initialProfileId &&
             loadedSnapshot.profiles?.some((item) => item.id === props.initialProfileId) &&
@@ -1517,7 +1527,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     const errors = validateEnvEditor(envEditor);
     setEnvFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
-    const envLabel = formatEnvLabel(envEditor.env);
+    const envLabel = formatEnvSettingsName(envEditor.env);
     run(`Сохраняем контур ${envLabel}`, async () => {
       const next = await client.request("sap.settingsSaveEnvironment", {
         revision: snapshot.revision,
@@ -1549,7 +1559,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
 
   const confirmDeleteEnv = () => {
     if (!deleteEnvTarget || !snapshot) return;
-    const envLabel = formatEnvLabel(deleteEnvTarget.env);
+    const envLabel = formatEnvSettingsName(deleteEnvTarget.env);
     run(`Удаляем контур ${envLabel}`, async () => {
       const next = await client.request("sap.settingsDeleteEnvironment", {
         revision: snapshot.revision,
@@ -1803,7 +1813,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         return {
           title: "Профили и ландшафт",
           description:
-            "Системы SAP и контуры DEV, TEST, PRD. Учётные данные хранятся в системном Keyring.",
+            "Системы SAP и контуры DEV, DEV-D, TEST, PRD. Учётные данные хранятся в системном Keyring.",
         };
       case "checks":
         return {
@@ -2452,11 +2462,11 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       <SapConfirmDialog
         busy={Boolean(pending)}
         confirmLabel={
-          deleteEnvTarget ? `Удалить ${formatEnvLabel(deleteEnvTarget.env)}` : "Удалить"
+          deleteEnvTarget ? `Удалить ${formatEnvSettingsName(deleteEnvTarget.env)}` : "Удалить"
         }
         description={
           deleteEnvTarget
-            ? `Контур ${formatEnvLabel(deleteEnvTarget.env)} будет удалён из профиля «${deleteEnvTarget.profileLabel}».`
+            ? `Контур ${formatEnvSettingsName(deleteEnvTarget.env)} будет удалён из профиля «${deleteEnvTarget.profileLabel}».`
             : ""
         }
         onConfirm={confirmDeleteEnv}

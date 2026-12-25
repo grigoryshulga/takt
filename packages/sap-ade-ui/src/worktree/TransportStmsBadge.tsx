@@ -170,6 +170,19 @@ export function formatCanonicalStmsStageTooltip(stage: {
   return parts.join(" · ");
 }
 
+function isNonStmsEnv(raw: string | null | undefined): boolean {
+  const upper = String(raw ?? "")
+    .trim()
+    .toUpperCase();
+  return (
+    upper === "DEV_DATA" ||
+    upper === "DEV-DATA" ||
+    upper === "DEV-D" ||
+    upper === "DEV_D" ||
+    upper === "DEVDATA"
+  );
+}
+
 export function buildCanonicalStmsRoute(input: {
   readonly route?: readonly SapTransportStmsStage[] | null | undefined;
   readonly importHistory?: SapTransportImportHistoryResult | null | undefined;
@@ -191,6 +204,7 @@ export function buildCanonicalStmsRoute(input: {
   if (Array.isArray(input.route) && input.route.length > 0) {
     for (const raw of input.route) {
       if (!raw || typeof raw !== "object") continue;
+      if (isNonStmsEnv(raw.env)) continue;
       const env = normalizeStmsDisplayEnv(raw.env);
       if (byEnv.has(env)) continue;
       const state: SapTransportStmsState = raw.capabilityBlocked
@@ -222,6 +236,7 @@ export function buildCanonicalStmsRoute(input: {
   ) {
     for (const sys of input.importHistory.systems) {
       if (!sys) continue;
+      if (isNonStmsEnv(sys.role) || isNonStmsEnv(sys.system)) continue;
       const env = normalizeStmsDisplayEnv(sys.role || sys.system);
       if (byEnv.has(env)) continue;
       const tone = resolveStmsSystemTone(sys);

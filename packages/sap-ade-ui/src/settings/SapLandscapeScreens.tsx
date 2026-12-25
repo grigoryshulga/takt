@@ -3,10 +3,13 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CopyIcon,
+  DatabaseIcon,
+  LockIcon,
   MoreHorizontalIcon,
   PlusIcon,
   StarIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -31,6 +34,7 @@ import { cn } from "../core/ui/cn";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
+import { SapContourBadge } from "../core/ui/SapContourBadge";
 import { SapField, SapInput } from "../core/ui/SapInput";
 import { GitFields } from "./ProfileEditorForm";
 import { SapMixedIndicator } from "./SapMixedIndicator";
@@ -39,19 +43,19 @@ import type { CredentialStoragePolicy } from "./SecretProtectionBanner";
 import { SapSettingsGroup } from "./SettingsLayout";
 import { settingsErrorMessage as messageOf } from "./settingsError";
 
-const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "TEST", "PRD"];
-
-const ENV_PILL_CLASSES: Readonly<Record<SapEnvironment, string>> = {
-  DEV: "bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
-  TEST: "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
-  PRD: "bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
-};
+const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
+const STMS_ROUTE_ENVS: readonly ("DEV" | "TEST" | "PRD")[] = ["DEV", "TEST", "PRD"];
 
 const ENV_ROLE_LABELS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "Чтение и запись",
+  DEV_DATA: "Только чтение",
   TEST: "Только чтение",
   PRD: "Ограничено",
 };
+
+function formatContourDisplayName(env: SapEnvironment): string {
+  return env === "DEV_DATA" ? "DEV Данные" : formatEnvLabel(env);
+}
 
 const PROD_SWITCH_OPTIONS: readonly {
   readonly key: SapLandscapeCapabilityKey;
@@ -233,6 +237,21 @@ export function createContourDraft(
       userFile: existing?.userFile ?? profile.userFile ?? "",
       passwordFile: existing?.passwordFile ?? profile.passwordFile ?? "",
       capabilities: existing?.capabilities ?? defaultEnvCapabilities("DEV"),
+    };
+  }
+  if (env === "DEV_DATA") {
+    const devEnv = resolveProfileEnvironment(profile, "DEV");
+    return {
+      baseUrl: existing?.baseUrl ?? devEnv?.baseUrl ?? profile.baseUrl ?? defaultGateway,
+      client: existing?.client ?? "",
+      system: existing?.system ?? devEnv?.system ?? profile.system ?? "",
+      credentialMode: existing?.credentialMode ?? "stored",
+      user: existing?.user ?? "",
+      password: "",
+      replaceSecret: existing === null,
+      userFile: existing?.userFile ?? "",
+      passwordFile: existing?.passwordFile ?? "",
+      capabilities: existing?.capabilities ?? defaultEnvCapabilities("DEV_DATA"),
     };
   }
   return {
@@ -447,7 +466,12 @@ interface LandscapeEnvironmentSectionProps {
   readonly onToggleExpand: () => void;
   readonly onDraftChange: (next: ContourDraft) => void;
   readonly onTest: () => void;
+  readonly onDismissTestError?: (() => void) | undefined;
   readonly onDeleteContour?: (() => void) | undefined;
+  readonly onAddDevData?: (() => void) | undefined;
+  readonly onCancelAdd?: (() => void) | undefined;
+  readonly onSaveSingleContour?: (() => void) | undefined;
+  readonly prefilledFromDev?: { readonly baseUrl: boolean; readonly system: boolean } | undefined;
 }
 
 function LandscapeEnvironmentSection({
@@ -474,11 +498,18 @@ function LandscapeEnvironmentSection({
   onToggleExpand,
   onDraftChange,
   onTest,
+  onDismissTestError,
   onDeleteContour,
+  onAddDevData,
+  onCancelAdd,
+  onSaveSingleContour,
+  prefilledFromDev,
 }: LandscapeEnvironmentSectionProps) {
   const isProd = env === "PRD";
   const isDev = env === "DEV";
+  const isDevData = env === "DEV_DATA";
   const envLabel = formatEnvLabel(env);
+  const envDisplayName = formatContourDisplayName(env);
   const prdFileFallbackBlocked = credentialPolicy === "file-fallback" && isProd;
   const effectiveStoredAllowed = storedAllowed && !prdFileFallbackBlocked;
   const busy = disabled || saving;
@@ -513,7 +544,7 @@ function LandscapeEnvironmentSection({
     }
     if (!configured && !isDev) {
       return {
-        label: "Не настроено",
+        label: isDevData ? "Не проверено" : "Не настроено",
         dotClass: "bg-muted-foreground/50",
         textClass: "text-muted-foreground",
       };
@@ -530,7 +561,7 @@ function LandscapeEnvironmentSection({
       };
     }
     return {
-      label: "Не настроено",
+      label: isDevData ? "Не проверено" : "Не настроено",
       dotClass: "bg-muted-foreground/50",
       textClass: "text-muted-foreground",
     };
@@ -544,15 +575,10 @@ function LandscapeEnvironmentSection({
     >
       <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
-          <span
-            className={cn(
-              "inline-flex h-5 shrink-0 items-center rounded-sm border border-border/60 px-1.5 font-mono font-medium text-2xs leading-none tracking-tight",
-              ENV_PILL_CLASSES[env],
-            )}
-            data-sap-env={env.toLowerCase()}
-          >
-            {envLabel}
-          </span>
+          <SapContourBadge env={env} />
+          {isDevData ? (
+            <span className="shrink-0 font-medium text-foreground text-xs">DEV Данные</span>
+          ) : null}
           {!expanded && (configured || isDev) && draft.baseUrl ? (
             <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground sm:inline">
               {draft.baseUrl}
@@ -570,9 +596,19 @@ function LandscapeEnvironmentSection({
             />
             <span className="truncate">{statusInfo.label}</span>
           </span>
-          <span className="hidden shrink-0 text-muted-foreground text-2xs sm:inline">
-            {ENV_ROLE_LABELS[env]}
-          </span>
+          {isDevData ? (
+            <span
+              className="hidden h-5 shrink-0 items-center gap-1 rounded-sm border border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)]/50 px-1.5 font-medium text-2xs text-[var(--sap-env-dev-fg)] leading-none sm:inline-flex"
+              data-slot="sap-dev-data-readonly-badge"
+            >
+              <LockIcon aria-hidden className="size-2.5 shrink-0" />
+              <span>Только чтение</span>
+            </span>
+          ) : (
+            <span className="hidden shrink-0 text-muted-foreground text-2xs sm:inline">
+              {ENV_ROLE_LABELS[env]}
+            </span>
+          )}
           {isDev ? (
             <SapMixedIndicator
               busy={busy || mixedBusy}
@@ -588,7 +624,7 @@ function LandscapeEnvironmentSection({
           {!configured && !isDev && !expanded ? (
             <SapButton disabled={busy} onClick={onToggleExpand} size="xs" variant="outline">
               <PlusIcon aria-hidden className="size-3" />
-              <span className="hidden sm:inline">{`Добавить контур ${envLabel}`}</span>
+              <span className="hidden sm:inline">{`Добавить контур ${envDisplayName}`}</span>
               <span className="sm:hidden">{`Добавить ${envLabel}`}</span>
             </SapButton>
           ) : (
@@ -606,7 +642,9 @@ function LandscapeEnvironmentSection({
               <button
                 aria-expanded={expanded}
                 aria-label={
-                  expanded ? `Свернуть контур ${envLabel}` : `Развернуть контур ${envLabel}`
+                  expanded
+                    ? `Свернуть контур ${envDisplayName}`
+                    : `Развернуть контур ${envDisplayName}`
                 }
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={onToggleExpand}
@@ -624,9 +662,19 @@ function LandscapeEnvironmentSection({
       </div>
 
       {testError ? (
-        <div className="px-3 pb-2.5 sm:px-4">
-          <div className="rounded-lg border border-error/45 bg-error-surface px-3 py-2 font-mono text-2xs text-error-foreground break-words">
-            {testError}
+        <div className="px-3 pb-2.5 sm:px-4" data-slot="sap-contour-test-error">
+          <div className="flex items-start justify-between gap-2 rounded-lg border border-error/45 bg-error-surface px-3 py-2 font-mono text-2xs text-error-foreground break-words">
+            <span className="min-w-0 flex-1">{testError}</span>
+            {onDismissTestError ? (
+              <button
+                aria-label="Скрыть ошибку подключения"
+                className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-error-foreground/80 outline-none hover:bg-error/15 hover:text-error-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={onDismissTestError}
+                type="button"
+              >
+                <XIcon aria-hidden className="size-3" />
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -637,7 +685,21 @@ function LandscapeEnvironmentSection({
             <SapField
               className="col-span-2 sm:col-span-1"
               error={fieldErrors.baseUrl}
-              label="URL системы"
+              label={
+                prefilledFromDev?.baseUrl ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>URL системы</span>
+                    <span
+                      className="rounded-xs bg-[var(--sap-env-dev-surface)] px-1 py-0.5 font-mono text-3xs font-medium text-[var(--sap-env-dev-fg)] leading-none"
+                      data-slot="sap-prefill-tag"
+                    >
+                      из DEV
+                    </span>
+                  </span>
+                ) : (
+                  "URL системы"
+                )
+              }
             >
               <SapInput
                 aria-label={`URL системы ${envLabel}`}
@@ -657,7 +719,24 @@ function LandscapeEnvironmentSection({
                 value={draft.baseUrl}
               />
             </SapField>
-            <SapField error={fieldErrors.system} label="Система">
+            <SapField
+              error={fieldErrors.system}
+              label={
+                prefilledFromDev?.system ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>Система</span>
+                    <span
+                      className="rounded-xs bg-[var(--sap-env-dev-surface)] px-1 py-0.5 font-mono text-3xs font-medium text-[var(--sap-env-dev-fg)] leading-none"
+                      data-slot="sap-prefill-tag"
+                    >
+                      из DEV
+                    </span>
+                  </span>
+                ) : (
+                  "Система"
+                )
+              }
+            >
               <SapInput
                 aria-label={`ID системы ${envLabel}`}
                 className="font-mono text-xs"
@@ -676,7 +755,7 @@ function LandscapeEnvironmentSection({
                 invalid={Boolean(fieldErrors.client)}
                 maxLength={3}
                 onChange={(event) => onDraftChange({ ...draft, client: event.currentTarget.value })}
-                placeholder="100"
+                placeholder={isDevData ? "3 цифры" : "100"}
                 value={draft.client}
               />
             </SapField>
@@ -813,17 +892,94 @@ function LandscapeEnvironmentSection({
         </div>
       ) : null}
 
+      {expanded && isDevData && !configured ? (
+        <div className="space-y-2 border-t border-border/50 px-3 py-2.5 sm:px-4">
+          <p className="text-muted-foreground text-2xs leading-snug">
+            Запись, активация и транспортные операции в «DEV Данные» заблокированы. Доступны только
+            чтение SE16 и дампы ST22.
+          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {onCancelAdd ? (
+              <SapButton
+                data-slot="sap-cancel-add-dev-data"
+                disabled={busy}
+                onClick={onCancelAdd}
+                size="xs"
+                variant="ghost"
+              >
+                Отмена
+              </SapButton>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-1.5">
+              <SapButton
+                disabled={busy || testing}
+                onClick={onTest}
+                pending={testing}
+                pendingLabel="Проверяем…"
+                size="xs"
+                variant="outline"
+              >
+                Проверить
+              </SapButton>
+              {onSaveSingleContour ? (
+                <SapButton
+                  data-slot="sap-save-dev-data-contour"
+                  disabled={busy}
+                  loading={saving}
+                  onClick={onSaveSingleContour}
+                  size="xs"
+                  variant="default"
+                >
+                  Сохранить контур
+                </SapButton>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {expanded && !isDev && existing && onDeleteContour ? (
-        <div className="flex items-center border-t border-border/50 px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 px-3 py-2 sm:px-4">
           <SapButton
             className="text-error-foreground hover:bg-error-surface/60 hover:text-error-foreground"
+            data-slot={isDevData ? "sap-delete-dev-data-button" : undefined}
             disabled={busy}
             onClick={onDeleteContour}
             size="xs"
             variant="ghost"
           >
             <Trash2Icon aria-hidden className="size-3.5" />
-            {`Удалить контур ${envLabel}`}
+            {`Удалить контур ${envDisplayName}`}
+          </SapButton>
+          {isDevData ? (
+            <span className="text-muted-foreground text-2xs">
+              Выбирается по умолчанию в SE16 и ST22
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {isDev && onAddDevData ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 px-3 py-2 sm:px-4"
+          data-slot="sap-dev-data-discovery"
+        >
+          <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+            <DatabaseIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">Отдельный мандант для чтения таблиц SE16 и дампов ST22</span>
+          </span>
+          <SapButton
+            className="shrink-0 border-[var(--sap-env-dev)]/50 text-[var(--sap-env-dev-fg)]"
+            data-slot="sap-add-dev-data-button"
+            disabled={busy}
+            onClick={onAddDevData}
+            size="xs"
+            variant="outline"
+          >
+            <PlusIcon aria-hidden className="size-3" />
+            Добавить DEV Данные
           </SapButton>
         </div>
       ) : null}
@@ -895,10 +1051,12 @@ export function SapProfileDetailScreen({
   const [expandedEnvs, setExpandedEnvs] = useState<Readonly<Record<SapEnvironment, boolean>>>(
     () => ({
       DEV: true,
+      DEV_DATA: Boolean(profile && isEnvConfigured(profile, "DEV_DATA")),
       TEST: false,
       PRD: Boolean(profile && resolveProfileEnvironment(profile, "PRD")),
     }),
   );
+  const [addingDevData, setAddingDevData] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [metaDraft, setMetaDraft] = useState<ProfileMetaDraft | null>(null);
   const [metaErrors, setMetaErrors] = useState<ProfileMetaErrors>({});
@@ -910,20 +1068,33 @@ export function SapProfileDetailScreen({
   const [prevConfigured, setPrevConfigured] = useState<
     Readonly<Record<Exclude<SapEnvironment, "DEV">, boolean>>
   >(() => ({
+    DEV_DATA: isEnvConfigured(profile, "DEV_DATA"),
     TEST: isEnvConfigured(profile, "TEST"),
     PRD: isEnvConfigured(profile, "PRD"),
   }));
   const [savingAll, setSavingAll] = useState(false);
 
   if (profile) {
+    const nextDevData = isEnvConfigured(profile, "DEV_DATA");
     const nextTest = isEnvConfigured(profile, "TEST");
     const nextPrd = isEnvConfigured(profile, "PRD");
-    if (nextTest !== prevConfigured.TEST || nextPrd !== prevConfigured.PRD) {
+    if (
+      nextDevData !== prevConfigured.DEV_DATA ||
+      nextTest !== prevConfigured.TEST ||
+      nextPrd !== prevConfigured.PRD
+    ) {
       const removedEnvs: Exclude<SapEnvironment, "DEV">[] = [];
+      if (prevConfigured.DEV_DATA && !nextDevData) removedEnvs.push("DEV_DATA");
       if (prevConfigured.TEST && !nextTest) removedEnvs.push("TEST");
       if (prevConfigured.PRD && !nextPrd) removedEnvs.push("PRD");
-      setPrevConfigured({ TEST: nextTest, PRD: nextPrd });
+      setPrevConfigured({ DEV_DATA: nextDevData, TEST: nextTest, PRD: nextPrd });
+      if (nextDevData && addingDevData) {
+        setAddingDevData(false);
+      }
       if (removedEnvs.length > 0) {
+        if (removedEnvs.includes("DEV_DATA")) {
+          setAddingDevData(false);
+        }
         setDrafts((current) => {
           const copy = { ...current };
           for (const env of removedEnvs) delete copy[env];
@@ -994,18 +1165,158 @@ export function SapProfileDetailScreen({
 
   const draftFor = (env: SapEnvironment): ContourDraft => drafts[env] ?? initialFor(env);
 
+  const devDataConfigured = isEnvConfigured(profile, "DEV_DATA");
+  const showDevDataRow = devDataConfigured || addingDevData;
+  const visibleEnvs: readonly SapEnvironment[] = showDevDataRow
+    ? ENV_ORDER
+    : (["DEV", "TEST", "PRD"] as const);
+
   const configuredEnvs = ENV_ORDER.filter((env) => {
     if (env === "DEV") return true;
+    if (env === "DEV_DATA" && addingDevData) return true;
     const entry = resolveProfileEnvironment(profile, env);
     return entry !== null && entry.enabled !== false;
   });
 
   const dirtyEnvs = ENV_ORDER.filter((env) => {
+    if (env === "DEV_DATA" && !showDevDataRow) return false;
     const current = drafts[env];
     return current ? isContourDraftDirty(current, initialFor(env), env) : false;
   });
 
   const anyDirty = isMetaDirty || dirtyEnvs.length > 0;
+
+  const handleStartAddDevData = () => {
+    const devDraft = draftFor("DEV");
+    setAddingDevData(true);
+    setDrafts((current) => ({
+      ...current,
+      DEV_DATA: {
+        baseUrl: devDraft.baseUrl,
+        client: "",
+        system: devDraft.system,
+        credentialMode: "stored",
+        user: "",
+        password: "",
+        replaceSecret: true,
+        userFile: "",
+        passwordFile: "",
+        capabilities: defaultEnvCapabilities("DEV_DATA"),
+      },
+    }));
+    setFieldErrorsByEnv((current) => {
+      const copy = { ...current };
+      delete copy.DEV_DATA;
+      return copy;
+    });
+    setTestState((current) => {
+      const copy = { ...current };
+      delete copy.DEV_DATA;
+      return copy;
+    });
+    setExpandedEnvs((current) => ({ ...current, DEV: false, DEV_DATA: true }));
+  };
+
+  const handleCancelAddDevData = () => {
+    setAddingDevData(false);
+    setDrafts((current) => {
+      const copy = { ...current };
+      delete copy.DEV_DATA;
+      return copy;
+    });
+    setFieldErrorsByEnv((current) => {
+      const copy = { ...current };
+      delete copy.DEV_DATA;
+      return copy;
+    });
+    setTestState((current) => {
+      const copy = { ...current };
+      delete copy.DEV_DATA;
+      return copy;
+    });
+    setExpandedEnvs((current) => ({ ...current, DEV_DATA: false }));
+  };
+
+  const saveSingleNonDevContour = (env: Exclude<SapEnvironment, "DEV">) => {
+    if (savingAll || disabled) return;
+    const draft = draftFor(env);
+    const initial = initialFor(env);
+    const hasStoredSecret = hasStoredSecretFor(env);
+    const errors = validateContourDraft(draft, initial, hasStoredSecret);
+    setFieldErrorsByEnv((current) => ({ ...current, [env]: errors }));
+    if (Object.keys(errors).length > 0) {
+      setExpandedEnvs((current) => ({ ...current, [env]: true }));
+      return;
+    }
+    const effectiveMode = effectiveCredentialModeFor(draft, initial);
+    const isProd = env === "PRD";
+    const prdBlocked = credentialPolicy === "file-fallback" && isProd;
+    const effectiveAllowed = storedAllowed && !prdBlocked;
+    const willWriteStored =
+      effectiveMode === "stored" && shouldSendStoredCredentials(draft, initial, hasStoredSecret);
+    if (willWriteStored && !effectiveAllowed) {
+      setExpandedEnvs((current) => ({ ...current, [env]: true }));
+      onError(storageBlockMessage(credentialPolicy, isProd));
+      return;
+    }
+    setSavingAll(true);
+    onError("");
+    void (async () => {
+      try {
+        const sendCredentials =
+          effectiveMode === "stored" &&
+          shouldSendStoredCredentials(draft, initial, hasStoredSecret) &&
+          draft.password.length > 0;
+        const next = await client.request("sap.settingsSaveEnvironment", {
+          revision: snapshot.revision,
+          profileId: profile.id,
+          env,
+          environment: {
+            system: draft.system.trim() || env,
+            client: draft.client.trim(),
+            baseUrl: draft.baseUrl.trim(),
+            enabled: true,
+            credentialMode: effectiveMode,
+            ...(effectiveMode === "files"
+              ? {
+                  userFile: draft.userFile.trim(),
+                  passwordFile: draft.passwordFile.trim(),
+                }
+              : sendCredentials
+                ? {
+                    credentials: {
+                      user: draft.user.trim(),
+                      password: draft.password,
+                    },
+                  }
+                : {}),
+            capabilities: draft.capabilities,
+          },
+          verify: false,
+        });
+        onSnapshot(next);
+        if (env === "DEV_DATA") {
+          setAddingDevData(false);
+          setExpandedEnvs((current) => ({ ...current, DEV_DATA: true }));
+        }
+        setDrafts((current) => {
+          const copy = { ...current };
+          delete copy[env];
+          return copy;
+        });
+        setFieldErrorsByEnv((current) => {
+          const copy = { ...current };
+          delete copy[env];
+          return copy;
+        });
+        onFeedback(`Контур ${formatContourDisplayName(env)} сохранён.`);
+      } catch (failure) {
+        onError(messageOf(failure, "Не удалось сохранить изменения профиля."));
+      } finally {
+        setSavingAll(false);
+      }
+    })();
+  };
 
   const hasStoredSecretFor = (env: SapEnvironment): boolean => {
     const existing = resolveProfileEnvironment(profile, env);
@@ -1211,6 +1522,7 @@ export function SapProfileDetailScreen({
           });
           currentRevision = next.revision;
           onSnapshot(next);
+          if (env === "DEV_DATA") setAddingDevData(false);
           setDrafts((current) => {
             const copy = { ...current };
             delete copy[env];
@@ -1221,7 +1533,7 @@ export function SapProfileDetailScreen({
             delete copy[env];
             return copy;
           });
-          savedLabels.push(formatEnvLabel(env));
+          savedLabels.push(formatContourDisplayName(env));
         }
 
         onFeedback(
@@ -1280,16 +1592,7 @@ export function SapProfileDetailScreen({
             </span>
             <div className="flex shrink-0 items-center gap-1">
               {configuredEnvs.map((env) => (
-                <span
-                  className={cn(
-                    "inline-flex h-5 items-center rounded-sm border border-border/60 px-1.5 font-mono font-medium text-2xs leading-none tracking-tight",
-                    ENV_PILL_CLASSES[env],
-                  )}
-                  data-sap-env={env.toLowerCase()}
-                  key={env}
-                >
-                  {formatEnvLabel(env)}
-                </span>
+                <SapContourBadge env={env} key={env} />
               ))}
             </div>
           </div>
@@ -1314,19 +1617,49 @@ export function SapProfileDetailScreen({
             />
           </div>
         </div>
+
+        <div
+          className="flex flex-wrap items-center gap-1.5 pt-0.5 text-2xs text-muted-foreground"
+          data-slot="sap-profile-stms-route"
+        >
+          <span>Маршрут переносов STMS:</span>
+          {STMS_ROUTE_ENVS.map((stageEnv, idx) => (
+            <span className="inline-flex items-center gap-1.5" key={stageEnv}>
+              {idx > 0 ? (
+                <span aria-hidden className="text-muted-foreground/70">
+                  →
+                </span>
+              ) : null}
+              <SapContourBadge env={stageEnv} size="sm" />
+            </span>
+          ))}
+        </div>
       </div>
 
       <SapSettingsGroup>
-        {ENV_ORDER.map((env) => {
+        {visibleEnvs.map((env) => {
           const existing = resolveProfileEnvironment(profile, env);
           const configured = env === "DEV" || (existing !== null && existing.enabled !== false);
           const ts = testState[env];
+          const devDraft = draftFor("DEV");
+          const currentDraft = draftFor(env);
+          const prefilledFromDev =
+            env === "DEV_DATA" && addingDevData
+              ? {
+                  baseUrl:
+                    Boolean(devDraft.baseUrl.trim()) &&
+                    currentDraft.baseUrl.trim() === devDraft.baseUrl.trim(),
+                  system:
+                    Boolean(devDraft.system.trim()) &&
+                    currentDraft.system.trim() === devDraft.system.trim(),
+                }
+              : undefined;
           return (
             <LandscapeEnvironmentSection
               configured={configured}
               credentialPolicy={credentialPolicy}
               disabled={disabled || savingAll}
-              draft={draftFor(env)}
+              draft={currentDraft}
               env={env}
               existing={existing}
               expanded={expandedEnvs[env]}
@@ -1335,8 +1668,17 @@ export function SapProfileDetailScreen({
               key={env}
               mixedBusy={mixedBusy}
               mixedLandscape={env === "DEV" ? mixedLandscape : undefined}
+              onAddDevData={env === "DEV" && !showDevDataRow ? handleStartAddDevData : undefined}
               onApplyMixedToAll={onApplyMixedToAll}
+              onCancelAdd={env === "DEV_DATA" && addingDevData ? handleCancelAddDevData : undefined}
               onDeleteContour={env === "DEV" ? undefined : () => onDeleteContour(env)}
+              onDismissTestError={() =>
+                setTestState((current) => {
+                  const copy = { ...current };
+                  delete copy[env];
+                  return copy;
+                })
+              }
               onDraftChange={(next) => {
                 setDrafts((current) => ({ ...current, [env]: next }));
                 setFieldErrorsByEnv((current) => {
@@ -1347,11 +1689,17 @@ export function SapProfileDetailScreen({
                 });
               }}
               onResetMixed={onResetMixed}
+              onSaveSingleContour={
+                env === "DEV_DATA" && addingDevData
+                  ? () => saveSingleNonDevContour("DEV_DATA")
+                  : undefined
+              }
               onSelectScopeEnvironment={onSelectScopeEnvironment}
               onTest={() => void testContour(env)}
               onToggleExpand={() =>
                 setExpandedEnvs((current) => ({ ...current, [env]: !current[env] }))
               }
+              prefilledFromDev={prefilledFromDev}
               profile={profile}
               saving={savingAll || savingEnv === env}
               storedAllowed={storedAllowed}

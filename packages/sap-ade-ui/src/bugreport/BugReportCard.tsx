@@ -55,6 +55,8 @@ function environmentPillClass(env: SapEnvironment): string {
   switch (env) {
     case "DEV":
       return "border-[var(--sap-env-dev)]/30 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]";
+    case "DEV_DATA":
+      return "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]";
     case "TEST":
       return "border-[var(--sap-env-test)]/30 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]";
     case "PRD":
@@ -65,6 +67,7 @@ function environmentPillClass(env: SapEnvironment): string {
 function environmentDotClass(env: SapEnvironment): string {
   switch (env) {
     case "DEV":
+    case "DEV_DATA":
       return "bg-[var(--sap-env-dev)]";
     case "TEST":
       return "bg-[var(--sap-env-test)]";

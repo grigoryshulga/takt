@@ -46,9 +46,11 @@ export type AutoSettleBlockReason =
   | "pending_approvals"
   | "dirty_worktree";
 
+export type AutoSettleTargetEnv = "TEST" | "PRD";
+
 export interface AutoSettleTriggerCheck {
   readonly satisfied: boolean;
-  readonly targetEnv: Exclude<SapEnvironment, "DEV"> | null;
+  readonly targetEnv: AutoSettleTargetEnv | null;
   readonly rc: number | null;
   readonly reason?: "trigger_off" | "stms_not_reached" | "stms_rc_exceeded" | undefined;
 }
@@ -58,7 +60,7 @@ export type AutoSettleDecision =
       readonly eligible: true;
       readonly blocked: false;
       readonly action: SapAutoSettleAction;
-      readonly targetEnv: Exclude<SapEnvironment, "DEV">;
+      readonly targetEnv: AutoSettleTargetEnv;
       readonly rc: number;
       readonly groupId: string | null;
       readonly trkorr: string | null;
@@ -84,7 +86,7 @@ export interface AutoSettleUndoRecord {
   readonly token: string;
   readonly executedAt: string;
   readonly action: SapAutoSettleAction;
-  readonly targetEnv: Exclude<SapEnvironment, "DEV">;
+  readonly targetEnv: AutoSettleTargetEnv;
   readonly rc: number;
   readonly groupId: string | null;
   readonly trkorr: string | null;
@@ -117,7 +119,7 @@ export function evaluateAutoSettleStmsTrigger(
   if (trigger === "off") {
     return { satisfied: false, targetEnv: null, rc: null, reason: "trigger_off" };
   }
-  const targetEnv: Exclude<SapEnvironment, "DEV"> = trigger === "after_prod" ? "PRD" : "TEST";
+  const targetEnv: AutoSettleTargetEnv = trigger === "after_prod" ? "PRD" : "TEST";
   const stage = route.find((item) => item.env === targetEnv);
   if (!stage || stage.available === false || stage.capabilityBlocked === true) {
     return { satisfied: false, targetEnv, rc: null, reason: "stms_not_reached" };
