@@ -20,6 +20,7 @@ import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
 import { AtcChecksPane } from "../atc/index";
+import { SapDataExplorer } from "../dataset/index";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
 import { ObjectDefinitionView, ObjectHistoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
@@ -59,6 +60,7 @@ function descriptorObjectType(descriptor: SapViewDescriptor): string | null {
     case "whereUsed":
       return descriptor.objectType ?? null;
     case "table":
+    case "dataset":
       return "TABL";
     case "dumpsList":
     case "dump":
@@ -87,6 +89,8 @@ function hydrationStatusMessage(descriptor: SapViewDescriptor): string {
       return `Загружаем CTS-запрос ${descriptor.trkorr}…`;
     case "ddic":
       return `Загружаем определение ${descriptor.objectName} из SAP…`;
+    case "dataset":
+      return "Загружаем выборку данных SAP…";
     default:
       return "Загружаем представление SAP…";
   }
@@ -144,13 +148,16 @@ export function SapViewSurfacePane({
   const attemptKey = viewScopeKey ? `${viewScopeKey}:${retryNonce}` : "";
   const restoreError =
     attemptKey && restoreErrorState?.key === attemptKey ? restoreErrorState.message : null;
-  const needsHydration = viewNeedsHydration(resolvedView) && hydratedKey !== attemptKey;
+  const needsHydration =
+    descriptor?.kind !== "dataset" &&
+    viewNeedsHydration(resolvedView) &&
+    hydratedKey !== attemptKey;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates persisted or shell-only sap-view tabs when their payload has not been loaded yet
   useEffect(() => {
     if (!canonicalKey || !workspaceId || !needsHydration) return;
     const parsed = parseSapViewKey(canonicalKey);
-    if (!parsed) return;
+    if (!parsed || parsed.kind === "dataset") return;
     let active = true;
     const currentAttemptKey = `${workspaceId}:${canonicalKey}:${retryNonce}`;
     void hydrateSapViewDescriptor(client, workspaceId, parsed)
@@ -193,6 +200,25 @@ export function SapViewSurfacePane({
         hidden={!visible}
       >
         <SapEmptyState compact title="Каталог не выбран" />
+      </div>
+    );
+  }
+
+  if (descriptor.kind === "dataset") {
+    return (
+      <div
+        className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground"
+        data-sap-view-key={descriptor.viewKey}
+        data-slot="sap-view-surface"
+        hidden={!visible}
+      >
+        <SapDataExplorer
+          client={client}
+          datasetId={descriptor.datasetId}
+          key={`${workspaceId}|${descriptor.viewKey}`}
+          surface="panel"
+          workspaceId={workspaceId}
+        />
       </div>
     );
   }

@@ -19,6 +19,7 @@ import type {
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OBJECT_TYPE_RE = /^[A-Z0-9_]{2,10}$/;
+const DATASET_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
 const SAP_DATE_RE = /^\d{8}$/;
 const SAP_TIME_RE = /^\d{6}$/;
 
@@ -133,7 +134,20 @@ export type SapViewDescriptor =
       readonly objectType: string;
       readonly objectName: string;
       readonly profileId?: string | undefined;
+    }
+  | {
+      readonly kind: "dataset";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly datasetId: string;
+      readonly profileId?: string | undefined;
     };
+
+export interface SapDatasetOpenTarget {
+  readonly datasetId: string;
+  readonly title?: string | null | undefined;
+  readonly profileId?: string | null | undefined;
+}
 
 export interface SapTransportOpenTarget {
   readonly trkorr: string;
@@ -318,6 +332,7 @@ export type SapDumpViewDescriptor = Extract<SapViewDescriptor, { readonly kind: 
 export type SapAtcViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "atc" }>;
 export type SapTransportViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "transport" }>;
 export type SapDdicViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "ddic" }>;
+export type SapDatasetViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dataset" }>;
 
 export function describeInspectorView(
   rawDoc: InspectorViewDocument,
@@ -593,6 +608,21 @@ export function describeDdicView(
   };
 }
 
+export function describeDatasetView(input: SapDatasetOpenTarget): SapDatasetViewDescriptor | null {
+  const datasetId = input.datasetId.trim();
+  if (!DATASET_ID_RE.test(datasetId)) return null;
+  const profileId = cleanProfileId(input.profileId);
+  const suffix = profileSuffix(profileId);
+  const customTitle = input.title?.trim();
+  return {
+    kind: "dataset",
+    viewKey: `dataset:${datasetId}${suffix}`,
+    title: customTitle || "Данные SAP",
+    datasetId,
+    ...(profileId ? { profileId } : {}),
+  };
+}
+
 export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
   if (typeof rawViewKey !== "string" || !rawViewKey || CONTROL_CHAR_RE.test(rawViewKey)) {
     return null;
@@ -666,6 +696,15 @@ export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
     if (!isSafeObjectName(trkorr)) return null;
     return describeTransportView({
       trkorr,
+      ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  if (kind === "dataset") {
+    const datasetId = rest.trim();
+    if (!DATASET_ID_RE.test(datasetId)) return null;
+    return describeDatasetView({
+      datasetId,
       ...(profileId ? { profileId } : {}),
     });
   }
@@ -959,6 +998,9 @@ export async function restoreSapViewFromDescriptor(
         target: { type: descriptor.objectType, name: descriptor.objectName },
         ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
       };
+
+    case "dataset":
+      throw new Error("Dataset views hydrate directly inside SapDataExplorer.");
 
     case "table": {
       const opened = await trackHydrationViewOpen(workspaceId, descriptor.viewKey, () =>
