@@ -216,6 +216,7 @@ NodeTest.describe("resolveSapAdeE2eEnv", () => {
     NodeAssert.equal(env.E2E_TELEMETRY_DISABLED, "1");
     NodeAssert.equal(env.SAP_ADE_ENGINE, "go");
     NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "0");
+    NodeAssert.equal(env.T3CODE_DEV_MEMORY_LIMIT_GB, "0");
     NodeAssert.deepEqual(env.T3_SCENARIO_INHERIT_ENV.split(","), [
       "SAP_ADE_ENGINE",
       "SAP_ADE_SIDECAR_PATH",
@@ -228,6 +229,7 @@ NodeTest.describe("resolveSapAdeE2eEnv", () => {
     for (const totalMem of [14 * GIB, 16 * GIB, 32 * GIB]) {
       const env = resolveSapAdeE2eEnv({}, totalMem);
       NodeAssert.equal(env.T3CODE_BUNDLED_DEV, "1");
+      NodeAssert.equal(env.T3CODE_DEV_MEMORY_LIMIT_GB, "0");
     }
   });
 
@@ -251,4 +253,28 @@ NodeTest.describe("resolveSapAdeE2eEnv", () => {
       "T3CODE_DEV_MEMORY_LIMIT_GB",
     ]);
   });
+
+  NodeTest.it(
+    "respects explicit T3CODE_DEV_MEMORY_LIMIT_GB overrides and falls back to 0 on blank values",
+    () => {
+      const explicit = resolveSapAdeE2eEnv(
+        {
+          T3CODE_DEV_MEMORY_LIMIT_GB: " 7 ",
+          T3_SCENARIO_INHERIT_ENV: "CUSTOM_VAR, T3CODE_DEV_MEMORY_LIMIT_GB",
+        },
+        8 * GIB,
+      );
+      NodeAssert.equal(explicit.T3CODE_DEV_MEMORY_LIMIT_GB, "7");
+      NodeAssert.deepEqual(explicit.T3_SCENARIO_INHERIT_ENV.split(","), [
+        "CUSTOM_VAR",
+        "T3CODE_DEV_MEMORY_LIMIT_GB",
+        "SAP_ADE_ENGINE",
+        "SAP_ADE_SIDECAR_PATH",
+        "T3CODE_BUNDLED_DEV",
+      ]);
+
+      const blank = resolveSapAdeE2eEnv({ T3CODE_DEV_MEMORY_LIMIT_GB: "   " }, 8 * GIB);
+      NodeAssert.equal(blank.T3CODE_DEV_MEMORY_LIMIT_GB, "0");
+    },
+  );
 });

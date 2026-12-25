@@ -170,12 +170,20 @@ export function resolveSapAdeE2eEnv(baseEnv = {}, totalMemBytes = NodeOS.totalme
     typeof baseEnv.T3CODE_BUNDLED_DEV === "string" && baseEnv.T3CODE_BUNDLED_DEV.trim().length > 0
       ? baseEnv.T3CODE_BUNDLED_DEV.trim()
       : defaultBundledDev;
+  // Disable dev-runner's half-RAM watchdog by default for short-lived E2E runs: the
+  // container cgroup already bounds memory, while 8 GiB hosts otherwise cap Vite at 3.9 GiB.
+  const devMemoryLimitGb =
+    typeof baseEnv.T3CODE_DEV_MEMORY_LIMIT_GB === "string" &&
+    baseEnv.T3CODE_DEV_MEMORY_LIMIT_GB.trim().length > 0
+      ? baseEnv.T3CODE_DEV_MEMORY_LIMIT_GB.trim()
+      : "0";
 
   return {
     ...baseEnv,
     E2E_TELEMETRY_DISABLED: "1",
     SAP_ADE_ENGINE: "go",
     T3CODE_BUNDLED_DEV: bundledDev,
+    T3CODE_DEV_MEMORY_LIMIT_GB: devMemoryLimitGb,
     T3_SCENARIO_INHERIT_ENV: [...inheritSet].join(","),
   };
 }
