@@ -41,19 +41,23 @@ Usage:
   node scripts/sap-ade/release.mjs tag [--version <X.Y.Z>] [--upstream <X.Y.Z>] [--yes] [--dry-run]
   node scripts/sap-ade/release.mjs ship --version <X.Y.Z> [--upstream <X.Y.Z>] [--notes <path>] [--yes] [--dry-run]
   node scripts/sap-ade/release.mjs sync [--tag <sap-ade-v...>] [--wait] [--dry-run]
+  node scripts/sap-ade/release.mjs render-docs --version <X.Y.Z> [--tag <sap-ade-v...>] --docs-dir <path> [--assets <csv>] [--dry-run]
 
 Commands:
-  status    Show git tags, unreleased commits, and live GitLab GPR feed manifests.
-  prepare   Create release branch, draft docs/sap-ade/releases/<X.Y.Z>.md and update CHANGELOG.md.
-  tag       Verify release notes on main, create annotated tag, push to origin + github.
-  ship      One-step release on main: validate/draft notes, commit [ci skip], tag, and push.
-  sync      Pull GitHub Release (Windows + Linux) and publish into GitLab GPR + latest feed + Release.
+  status       Show git tags, unreleased commits, and live GitLab GPR feed manifests.
+  prepare      Create release branch, draft docs/sap-ade/releases/<X.Y.Z>.md and update CHANGELOG.md.
+  tag          Verify release notes on main (or detached HEAD == origin/main), create annotated tag, push to origin + github.
+  ship         One-step release on main: validate/draft notes, commit [ci skip], tag, and push.
+  sync         Pull GitHub Release (Windows + Linux) and publish into GitLab GPR + latest feed + Release.
+  render-docs  Update takt-docs releaseMeta.ts, getting-started.md, and ChangelogFeed.vue for a release.
 
 Options:
   --version <X.Y.Z>    Clean SemVer release version (e.g. 0.5.0). Prompted if interactive.
   --upstream <X.Y.Z>   Upstream T3 Code base version (default: from .gitlab-ci.yml SAP_ADE_BASE_TAG).
   --notes <path>       For ship: path to release notes Markdown file.
-  --tag <name>         Explicit release tag for sync (default: latest sap-ade-v* tag).
+  --tag <name>         Explicit release tag for sync / render-docs (default: latest sap-ade-v* tag).
+  --docs-dir <path>    For render-docs: path to local takt-docs repository checkout.
+  --assets <csv>       For render-docs: comma-separated release asset filenames (skips gh release view).
   --no-branch          For prepare: write files on the current branch without creating a release branch.
   --wait               For sync: wait for GitHub Release assets to appear before downloading.
   --yes, -y            Skip interactive confirmations.
@@ -260,6 +264,8 @@ export function parseArgs(argv) {
     upstream: undefined,
     notesPath: undefined,
     tag: undefined,
+    docsDir: undefined,
+    assets: undefined,
     noBranch: false,
     wait: false,
     yes: false,
@@ -267,7 +273,14 @@ export function parseArgs(argv) {
   };
   if (config.help) return config;
 
-  const valueOptions = new Set(["--version", "--upstream", "--notes", "--tag"]);
+  const valueOptions = new Set([
+    "--version",
+    "--upstream",
+    "--notes",
+    "--tag",
+    "--docs-dir",
+    "--assets",
+  ]);
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index];
     if (token === "--help" || token === "-h") {
@@ -302,6 +315,8 @@ export function parseArgs(argv) {
     else if (token === "--upstream") config.upstream = value;
     else if (token === "--notes") config.notesPath = value;
     else if (token === "--tag") config.tag = value;
+    else if (token === "--docs-dir") config.docsDir = value;
+    else if (token === "--assets") config.assets = value;
   }
   return config;
 }
@@ -582,15 +597,35 @@ function assertCleanWorktree(message) {
   }
 }
 
-function assertMainSyncedWithOrigin() {
+export function assertTagRefPolicy({ branch, headSha, originMainSha }) {
+  const normalizedBranch = String(branch ?? "").trim();
+  if (normalizedBranch !== "main" && normalizedBranch !== "") {
+    throw new UsageError(
+      `Releases must be tagged from main or a detached HEAD equal to origin/main (currently on "${normalizedBranch}").`,
+    );
+  }
+  const local = String(headSha ?? "").trim();
+  const remote = String(originMainSha ?? "").trim();
+  if (!local || !remote) {
+    throw new UsageError("Cannot verify HEAD against origin/main (missing commit SHA).");
+  }
+  if (local !== remote) {
+    if (normalizedBranch === "") {
+      throw new UsageError(
+        `Detached HEAD (${local.slice(0, 8)}) differs from origin/main (${remote.slice(0, 8)}). Checkout main or origin/main before tagging.`,
+      );
+    }
+    throw new UsageError(
+      `Local main (${local.slice(0, 8)}) differs from origin/main (${remote.slice(0, 8)}). Pull/merge first.`,
+    );
+  }
+}
+
+function assertMainSyncedWithOrigin(branch = "main") {
   runGit(["fetch", "origin", "main"], { inherit: true });
   const localSha = runGit(["rev-parse", "HEAD"]).stdout.trim();
   const remoteSha = runGit(["rev-parse", "origin/main"]).stdout.trim();
-  if (localSha !== remoteSha) {
-    throw new UsageError(
-      `Local main (${localSha.slice(0, 8)}) differs from origin/main (${remoteSha.slice(0, 8)}). Pull/merge first.`,
-    );
-  }
+  assertTagRefPolicy({ branch, headSha: localSha, originMainSha: remoteSha });
 }
 
 export function validateReleaseSidecarLock(repoRoot = REPO_ROOT) {
@@ -686,8 +721,10 @@ async function runTag(config) {
   assertCleanWorktree("Working tree is not clean. Commit or stash changes before tagging.");
 
   const branch = runGit(["branch", "--show-current"]).stdout.trim();
-  if (branch !== "main" && !config.dryRun) {
-    throw new UsageError(`Releases must be tagged from main (currently on "${branch}").`);
+  if (branch !== "main" && branch !== "" && !config.dryRun) {
+    throw new UsageError(
+      `Releases must be tagged from main or a detached HEAD equal to origin/main (currently on "${branch}").`,
+    );
   }
 
   const upstream = config.upstream ?? parseUpstreamBaseVersion();
@@ -730,7 +767,7 @@ async function runTag(config) {
   }
 
   if (!config.dryRun) {
-    assertMainSyncedWithOrigin();
+    assertMainSyncedWithOrigin(branch);
   }
 
   const ok = await confirm(
@@ -985,6 +1022,369 @@ async function runShip(config) {
   );
 }
 
+function escapeTsSingleQuoted(value) {
+  return String(value ?? "")
+    .replaceAll("\\", "\\\\")
+    .replaceAll("'", "\\'")
+    .replace(/\r?\n/g, " ");
+}
+
+export function parseUserFacingReleaseNotes(markdownText) {
+  const userFacing = String(markdownText ?? "").split(/<details\b/i)[0] ?? "";
+  const lines = userFacing
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trim());
+
+  let summary = "";
+  const bullets = [];
+
+  for (const line of lines) {
+    if (!line) continue;
+    if (!summary) {
+      const headlineMatch = /^\*\*v?\d+\.\d+\.\d+\*\*\s*[·—–-]\s*(.+)$/.exec(line);
+      if (headlineMatch?.[1]) {
+        summary = headlineMatch[1].trim();
+        continue;
+      }
+    }
+    if (line.startsWith("- ")) {
+      const raw = line.slice(2).trim();
+      const boldLead = /^\*\*([^*]+?)\*\*\.?\s*(.*)$/.exec(raw);
+      if (boldLead) {
+        const title = boldLead[1].replace(/\.$/, "").trim();
+        const body = boldLead[2].trim();
+        const combined = body ? `${title}: ${body}` : title;
+        bullets.push(combined.replaceAll("**", "").replaceAll("`", ""));
+      } else {
+        bullets.push(raw.replaceAll("**", "").replaceAll("`", ""));
+      }
+    }
+  }
+
+  return { summary, bullets };
+}
+
+export function renderReleaseMetaTs(existingContent, { version }) {
+  const cleanVersion = String(version ?? "")
+    .trim()
+    .replace(/^v/, "");
+  if (!SEMVER_PATTERN.test(cleanVersion)) {
+    throw new UsageError(`Invalid release version "${version}" for releaseMeta.ts.`);
+  }
+  const updated = String(existingContent).replace(
+    /(export\s+const\s+TAKT_VERSION\s*=\s*['"])v?\d+\.\d+\.\d+(['"])/,
+    `$1v${cleanVersion}$2`,
+  );
+  if (
+    updated === existingContent &&
+    !existingContent.includes(`'v${cleanVersion}'`) &&
+    !existingContent.includes(`"v${cleanVersion}"`)
+  ) {
+    throw new UsageError("Could not locate TAKT_VERSION constant in releaseMeta.ts.");
+  }
+  return updated;
+}
+
+export function renderGettingStartedMd(
+  existingContent,
+  { version, tag, upstreamVersion, sidecarVersion, assets = [], githubRepo = DEFAULT_GITHUB_REPO },
+) {
+  const cleanVersion = String(version).trim().replace(/^v/, "");
+  const downloadBase = `https://github.com/${githubRepo}/releases/download/${tag}`;
+  const releaseUrl = `https://github.com/${githubRepo}/releases/tag/${tag}`;
+
+  const winExe = assets.find((name) => /\.exe$/i.test(name)) ?? `T3-Code-${cleanVersion}-x64.exe`;
+  const linuxAppImage = assets.find((name) => /\.AppImage$/i.test(name));
+  const linuxDeb = assets.find((name) => /\.deb$/i.test(name));
+  const linuxParts = [];
+  if (linuxAppImage) {
+    linuxParts.push(`[\`${linuxAppImage}\`](${downloadBase}/${linuxAppImage})`);
+  }
+  if (linuxDeb) {
+    linuxParts.push(`[\`${linuxDeb}\`](${downloadBase}/${linuxDeb})`);
+  }
+  if (linuxParts.length === 0) {
+    linuxParts.push(
+      `[\`T3-Code-x86_64.AppImage\`](${downloadBase}/T3-Code-x86_64.AppImage)`,
+      `[\`T3-Code-${cleanVersion}-amd64.deb\`](${downloadBase}/T3-Code-${cleanVersion}-amd64.deb)`,
+    );
+  }
+
+  const macDmg = assets.find((name) => /\.dmg$/i.test(name));
+  const macRow = macDmg
+    ? `| **macOS arm64** | [\`${macDmg}\`](${downloadBase}/${macDmg}) | Apple Silicon DMG-образ со встроенным \`sap-ade-core\`, автообновление по \`latest-mac.yml\`. |`
+    : "| **macOS arm64** | Опциональная сборка (не выпускается для patch-релизов) | См. последний доступный `.dmg` на странице релизов. |";
+
+  const checksumAssets = assets
+    .filter((name) => /^SHA256SUMS.*\.txt$/i.test(name))
+    .toSorted((a, b) => a.localeCompare(b));
+  const checksumList =
+    checksumAssets.length > 0
+      ? checksumAssets
+      : macDmg
+        ? ["SHA256SUMS-win-x64.txt", "SHA256SUMS-linux-x64.txt", "SHA256SUMS-mac-arm64.txt"]
+        : ["SHA256SUMS-win-x64.txt", "SHA256SUMS-linux-x64.txt"];
+  const checksumText = checksumList.map((name) => `\`${name}\``).join(", ");
+
+  const sidecarSuffix = sidecarVersion
+    ? `, со встроенным Go sidecar \`sap-ade-core v${String(sidecarVersion).replace(/^v/, "")}\``
+    : "";
+
+  const newSection = [
+    `## Установка клиента (\`v${cleanVersion}\`)`,
+    "",
+    `Скачайте актуальный релиз **[Takt \`v${cleanVersion}\` на GitHub Releases](${releaseUrl})** (база T3 Code \`${upstreamVersion}\`${sidecarSuffix}):`,
+    "",
+    `| Платформа | Установочный пакет (\`v${cleanVersion}\`) | Особенности установки и автообновления |`,
+    "| --- | --- | --- |",
+    `| **Windows x64** | [\`${winExe}\`](${downloadBase}/${winExe}) | NSIS-установщик без прав администратора, встроенный \`sap-ade-core.exe\`, автообновление по \`latest.yml\`. |`,
+    `| **Linux x64** | ${linuxParts.join(" · ")} | Для \`.AppImage\` выполните \`chmod +x\` (автообновление через \`latest-linux.yml\`). Пакет \`.deb\` добавляет ярлык в меню приложений. |`,
+    macRow,
+    "",
+    `Контрольные суммы лежат рядом с пакетами (${checksumText}). Отдельно запускать \`sap-ade-core\` не нужно — клиент поднимает его на \`127.0.0.1\` и автоматически передаёт в MCP-конфигурацию агентов и субагентов.`,
+  ].join("\n");
+
+  const sectionPattern = /## Установка клиента[^\n]*\n[\s\S]*?(?=\n## |\s*$)/;
+  if (!sectionPattern.test(existingContent)) {
+    throw new UsageError('Could not locate "## Установка клиента" section in getting-started.md.');
+  }
+  return existingContent.replace(sectionPattern, `${newSection}\n`);
+}
+
+export function renderChangelogFeedVue(
+  existingContent,
+  {
+    version,
+    tag,
+    previousVersion,
+    sidecarVersion,
+    summary,
+    bullets,
+    githubRepo = DEFAULT_GITHUB_REPO,
+  },
+) {
+  const cleanVersion = String(version).trim().replace(/^v/, "");
+  const releaseUrl = `https://github.com/${githubRepo}/releases/tag/${tag}`;
+  if (
+    existingContent.includes(releaseUrl) ||
+    existingContent.includes(`title: 'Takt ${cleanVersion}:`)
+  ) {
+    throw new UsageError(
+      `ChangelogFeed.vue already contains an entry for Takt ${cleanVersion} (${tag}).`,
+    );
+  }
+
+  const arrayMarker = "const releases: ReleaseItem[] = [\n";
+  const markerIndex = existingContent.indexOf(arrayMarker);
+  if (markerIndex === -1) {
+    throw new UsageError("Could not locate releases array in ChangelogFeed.vue.");
+  }
+
+  const head = existingContent.slice(0, markerIndex + arrayMarker.length);
+  let tail = existingContent.slice(markerIndex + arrayMarker.length);
+
+  const normalizedPrev = previousVersion
+    ? `v${String(previousVersion).trim().replace(/^v/, "")}`
+    : null;
+  if (normalizedPrev) {
+    tail = tail.replace(/version:\s*TAKT_VERSION,/, `version: '${normalizedPrev}',`);
+  }
+  tail = tail.replace(/subtitle:\s*'Актуальная версия',/, "subtitle: 'Предыдущая версия',");
+  tail = tail.replace(/isCurrent:\s*true,/, "isCurrent: false,");
+
+  const cleanSidecar = sidecarVersion ? String(sidecarVersion).trim().replace(/^v/, "") : "";
+  const metaText = cleanSidecar
+    ? `Takt ${cleanVersion}  ·  Sidecar v${cleanSidecar}`
+    : `Takt ${cleanVersion}`;
+  const titleText = summary
+    ? `Takt ${cleanVersion}: ${summary}`
+    : `Takt ${cleanVersion}: обновления и исправления`;
+  const effectiveBullets =
+    bullets && bullets.length > 0
+      ? bullets
+      : [`Технический релиз и обновления сборки для Takt ${cleanVersion}.`];
+
+  const entryLines = [
+    "  {",
+    "    version: TAKT_VERSION,",
+    "    subtitle: 'Актуальная версия',",
+    `    meta: '${escapeTsSingleQuoted(metaText)}',`,
+    `    title: '${escapeTsSingleQuoted(titleText)}',`,
+    `    releaseUrl: '${escapeTsSingleQuoted(releaseUrl)}',`,
+    "    isCurrent: true,",
+    "    bullets: [",
+    ...effectiveBullets.map((item) => `      '${escapeTsSingleQuoted(item)}',`),
+    "    ],",
+    "  },",
+    "",
+  ].join("\n");
+
+  return `${head}${entryLines}${tail}`;
+}
+
+export async function renderDocsFiles({
+  version,
+  tag,
+  upstreamVersion,
+  docsDir,
+  assets,
+  repoRoot = REPO_ROOT,
+  githubRepo = DEFAULT_GITHUB_REPO,
+  dryRun = false,
+}) {
+  const cleanVersion = String(version ?? "")
+    .trim()
+    .replace(/^v/, "");
+  if (!SEMVER_PATTERN.test(cleanVersion)) {
+    throw new UsageError(`Invalid release version "${version}". Expected clean SemVer X.Y.Z.`);
+  }
+  if (!docsDir) {
+    throw new UsageError("render-docs requires --docs-dir <path>.");
+  }
+  const resolvedDocsDir = NodePath.resolve(docsDir);
+  const resolvedUpstream = upstreamVersion ?? parseUpstreamBaseVersion(repoRoot);
+  const resolvedTag = tag ?? formatReleaseTag(cleanVersion, resolvedUpstream);
+
+  const notesPath = NodePath.join(repoRoot, "docs", "sap-ade", "releases", `${cleanVersion}.md`);
+  if (!NodeFS.existsSync(notesPath)) {
+    throw new UsageError(
+      `Missing release notes at ${NodePath.relative(repoRoot, notesPath)} for version ${cleanVersion}.`,
+    );
+  }
+  const notesMarkdown = await NodeFS.promises.readFile(notesPath, "utf8");
+  const { summary, bullets } = parseUserFacingReleaseNotes(notesMarkdown);
+
+  let sidecarVersion;
+  try {
+    sidecarVersion = validateReleaseSidecarLock(repoRoot).version;
+  } catch {
+    sidecarVersion = undefined;
+  }
+
+  const releaseMetaPath = NodePath.join(
+    resolvedDocsDir,
+    "docs",
+    ".vitepress",
+    "theme",
+    "releaseMeta.ts",
+  );
+  const gettingStartedPath = NodePath.join(resolvedDocsDir, "docs", "guide", "getting-started.md");
+  const changelogFeedPath = NodePath.join(
+    resolvedDocsDir,
+    "docs",
+    ".vitepress",
+    "theme",
+    "components",
+    "ChangelogFeed.vue",
+  );
+
+  for (const filePath of [releaseMetaPath, gettingStartedPath, changelogFeedPath]) {
+    if (!NodeFS.existsSync(filePath)) {
+      throw new UsageError(`Expected docs file not found: ${filePath}`);
+    }
+  }
+
+  const [existingMeta, existingGettingStarted, existingChangelogFeed] = await Promise.all([
+    NodeFS.promises.readFile(releaseMetaPath, "utf8"),
+    NodeFS.promises.readFile(gettingStartedPath, "utf8"),
+    NodeFS.promises.readFile(changelogFeedPath, "utf8"),
+  ]);
+
+  const prevVersionMatch = /TAKT_VERSION\s*=\s*['"](v?\d+\.\d+\.\d+)['"]/.exec(existingMeta);
+  const previousVersion = prevVersionMatch?.[1];
+
+  const nextMeta = renderReleaseMetaTs(existingMeta, { version: cleanVersion });
+  const nextGettingStarted = renderGettingStartedMd(existingGettingStarted, {
+    version: cleanVersion,
+    tag: resolvedTag,
+    upstreamVersion: resolvedUpstream,
+    sidecarVersion,
+    assets,
+    githubRepo,
+  });
+  const nextChangelogFeed = renderChangelogFeedVue(existingChangelogFeed, {
+    version: cleanVersion,
+    tag: resolvedTag,
+    previousVersion,
+    sidecarVersion,
+    summary,
+    bullets,
+    githubRepo,
+  });
+
+  if (!dryRun) {
+    await Promise.all([
+      NodeFS.promises.writeFile(releaseMetaPath, nextMeta, "utf8"),
+      NodeFS.promises.writeFile(gettingStartedPath, nextGettingStarted, "utf8"),
+      NodeFS.promises.writeFile(changelogFeedPath, nextChangelogFeed, "utf8"),
+    ]);
+  }
+
+  return {
+    version: cleanVersion,
+    tag: resolvedTag,
+    previousVersion,
+    dryRun,
+    files: [releaseMetaPath, gettingStartedPath, changelogFeedPath],
+  };
+}
+
+function resolveReleaseAssetsForDocs({ tag, assetsCsv, githubRepo = DEFAULT_GITHUB_REPO }) {
+  if (assetsCsv !== undefined) {
+    return String(assetsCsv)
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  const result = NodeChildProcess.spawnSync(
+    "gh",
+    ["release", "view", tag, "--repo", githubRepo, "--json", "assets"],
+    { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (result.error) {
+    throw new Error(`Failed to execute gh: ${result.error.message}`, { cause: result.error });
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `Could not fetch assets for ${tag} from ${githubRepo} via gh (pass --assets <csv> to run offline): ${(result.stderr || result.stdout || "").trim()}`,
+    );
+  }
+  const parsed = JSON.parse(result.stdout || "{}");
+  return Array.isArray(parsed.assets)
+    ? parsed.assets.map((entry) => entry?.name).filter((name) => typeof name === "string")
+    : [];
+}
+
+async function runRenderDocs(config) {
+  if (!config.version) {
+    throw new UsageError("render-docs requires --version <X.Y.Z>.");
+  }
+  if (!config.docsDir) {
+    throw new UsageError("render-docs requires --docs-dir <path>.");
+  }
+  const upstream = config.upstream ?? parseUpstreamBaseVersion();
+  const tag = config.tag ?? formatReleaseTag(config.version, upstream);
+  const assets = resolveReleaseAssetsForDocs({
+    tag,
+    assetsCsv: config.assets,
+    githubRepo: DEFAULT_GITHUB_REPO,
+  });
+  const outcome = await renderDocsFiles({
+    version: config.version,
+    tag,
+    upstreamVersion: upstream,
+    docsDir: config.docsDir,
+    assets,
+    dryRun: config.dryRun,
+  });
+  const prefix = config.dryRun ? "[dry-run] " : "";
+  NodeProcess.stdout.write(
+    `${prefix}Updated takt-docs for v${outcome.version} (${outcome.tag}):\n` +
+      outcome.files.map((filePath) => `  - ${filePath}\n`).join(""),
+  );
+}
+
 async function main() {
   const config = parseArgs(NodeProcess.argv.slice(2));
   if (config.help) {
@@ -997,6 +1397,7 @@ async function main() {
   if (config.command === "tag") return runTag(config);
   if (config.command === "ship") return runShip(config);
   if (config.command === "sync") return runSync(config);
+  if (config.command === "render-docs") return runRenderDocs(config);
 
   throw new UsageError(`Unknown command "${config.command}". Run with --help for usage.`);
 }

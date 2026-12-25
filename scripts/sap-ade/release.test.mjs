@@ -8,6 +8,7 @@ import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
 import {
+  assertTagRefPolicy,
   buildShipCommands,
   buildTagPushCommands,
   bumpPatchVersion,
@@ -18,8 +19,10 @@ import {
   listCommitsIfBaseExists,
   parseArgs,
   parseConventionalCommits,
+  parseUserFacingReleaseNotes,
   renderChangelogEntry,
   renderDesktopReleaseNotes,
+  renderDocsFiles,
 } from "./release.mjs";
 
 const RELEASE_SCRIPT = NodeURL.fileURLToPath(new URL("./release.mjs", import.meta.url));
@@ -417,5 +420,241 @@ NodeTest.test(
       "--format=%h%x09%s",
       "v0.1.16..HEAD",
     ]);
+  },
+);
+
+NodeTest.test(
+  "assertTagRefPolicy allows main or detached HEAD matching origin/main and fails closed otherwise",
+  () => {
+    const sha = "a".repeat(40);
+    const otherSha = "b".repeat(40);
+
+    NodeAssert.doesNotThrow(() =>
+      assertTagRefPolicy({ branch: "main", headSha: sha, originMainSha: sha }),
+    );
+    NodeAssert.doesNotThrow(() =>
+      assertTagRefPolicy({ branch: "", headSha: sha, originMainSha: sha }),
+    );
+
+    NodeAssert.throws(
+      () => assertTagRefPolicy({ branch: "", headSha: sha, originMainSha: otherSha }),
+      /Detached HEAD.*differs from origin\/main/,
+    );
+    NodeAssert.throws(
+      () => assertTagRefPolicy({ branch: "main", headSha: sha, originMainSha: otherSha }),
+      /Local main.*differs from origin\/main/,
+    );
+    NodeAssert.throws(
+      () => assertTagRefPolicy({ branch: "feature/x", headSha: sha, originMainSha: sha }),
+      /main or a detached HEAD/,
+    );
+  },
+);
+
+NodeTest.test("parseArgs supports render-docs with --docs-dir, --tag, and --assets", () => {
+  const parsed = parseArgs([
+    "render-docs",
+    "--version",
+    "1.7.2",
+    "--tag",
+    "sap-ade-v1.7.2-t3.0.1.17",
+    "--docs-dir",
+    "/tmp/takt-docs",
+    "--assets",
+    "T3-Code-1.7.2-x64.exe,T3-Code-x86_64.AppImage",
+    "--dry-run",
+  ]);
+  NodeAssert.equal(parsed.command, "render-docs");
+  NodeAssert.equal(parsed.version, "1.7.2");
+  NodeAssert.equal(parsed.tag, "sap-ade-v1.7.2-t3.0.1.17");
+  NodeAssert.equal(parsed.docsDir, "/tmp/takt-docs");
+  NodeAssert.equal(parsed.assets, "T3-Code-1.7.2-x64.exe,T3-Code-x86_64.AppImage");
+  NodeAssert.equal(parsed.dryRun, true);
+});
+
+NodeTest.test(
+  "renderDocsFiles updates releaseMeta.ts, getting-started.md (with/without macOS dmg), and ChangelogFeed.vue",
+  async () => {
+    const tmpRoot = await NodeFS.promises.mkdtemp(
+      NodePath.join(NodeOS.tmpdir(), "sap-ade-render-docs-"),
+    );
+    try {
+      const fakeRepo = NodePath.join(tmpRoot, "takt");
+      const fakeDocs = NodePath.join(tmpRoot, "takt-docs");
+
+      await NodeFS.promises.mkdir(NodePath.join(fakeRepo, "docs", "sap-ade", "releases"), {
+        recursive: true,
+      });
+      await NodeFS.promises.writeFile(
+        NodePath.join(fakeRepo, "docs", "sap-ade", "releases", "1.7.2.md"),
+        [
+          "**v1.7.2** · Надёжные релизы и защита контрольных сумм",
+          "",
+          "- **Чистые контрольные суммы.** Убраны конфликтующие отладочные файлы из релизных архивов.",
+          "- **Устойчивые обновления.** Скачивание пакетов автоматически продолжается после обрыва связи.",
+          "",
+          "<details>",
+          "<summary>Full changelog</summary>",
+          "",
+          "- INTERNAL_SECRET_DO_NOT_LEAK_INTO_CHANGELOG_FEED",
+          "",
+          "</details>",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      const writeDocsFixture = async (dir) => {
+        await NodeFS.promises.mkdir(
+          NodePath.join(dir, "docs", ".vitepress", "theme", "components"),
+          {
+            recursive: true,
+          },
+        );
+        await NodeFS.promises.mkdir(NodePath.join(dir, "docs", "guide"), { recursive: true });
+
+        await NodeFS.promises.writeFile(
+          NodePath.join(dir, "docs", ".vitepress", "theme", "releaseMeta.ts"),
+          "export const TAKT_VERSION = 'v1.7.1'\nexport const TAKT_RELEASES_URL = 'https://github.com/grigoryshulga/takt/releases'\n",
+          "utf8",
+        );
+        await NodeFS.promises.writeFile(
+          NodePath.join(dir, "docs", "guide", "getting-started.md"),
+          [
+            "# Быстрый старт",
+            "",
+            "## Установка клиента (`v1.7.1`)",
+            "",
+            "Старый блок установки.",
+            "",
+            "## Настройка в `Settings / SAP`",
+            "",
+            "Сохраняемый текст.",
+            "",
+          ].join("\n"),
+          "utf8",
+        );
+        await NodeFS.promises.writeFile(
+          NodePath.join(dir, "docs", ".vitepress", "theme", "components", "ChangelogFeed.vue"),
+          [
+            '<script setup lang="ts">',
+            "import { TAKT_RELEASES_URL, TAKT_VERSION } from '../releaseMeta'",
+            "",
+            "const releases: ReleaseItem[] = [",
+            "  {",
+            "    version: TAKT_VERSION,",
+            "    subtitle: 'Актуальная версия',",
+            "    meta: 'Takt 1.7.1',",
+            "    title: 'Takt 1.7.1: предыдущий релиз',",
+            "    releaseUrl: 'https://github.com/grigoryshulga/takt/releases/tag/sap-ade-v1.7.1-t3.0.1.17',",
+            "    isCurrent: true,",
+            "    bullets: ['Старый пункт.'],",
+            "  },",
+            "]",
+            "</script>",
+            "",
+          ].join("\n"),
+          "utf8",
+        );
+      };
+
+      // Case 1: patch release without macOS .dmg
+      await writeDocsFixture(fakeDocs);
+      const resultNoMac = await renderDocsFiles({
+        version: "1.7.2",
+        tag: "sap-ade-v1.7.2-t3.0.1.17",
+        upstreamVersion: "0.1.17",
+        docsDir: fakeDocs,
+        repoRoot: fakeRepo,
+        assets: [
+          "T3-Code-1.7.2-x64.exe",
+          "T3-Code-x86_64.AppImage",
+          "T3-Code-1.7.2-amd64.deb",
+          "SHA256SUMS-linux-x64.txt",
+          "SHA256SUMS-win-x64.txt",
+        ],
+      });
+      NodeAssert.equal(resultNoMac.version, "1.7.2");
+      NodeAssert.equal(resultNoMac.previousVersion, "v1.7.1");
+
+      const meta = await NodeFS.promises.readFile(
+        NodePath.join(fakeDocs, "docs", ".vitepress", "theme", "releaseMeta.ts"),
+        "utf8",
+      );
+      NodeAssert.match(meta, /export const TAKT_VERSION = 'v1\.7\.2'/);
+
+      const gettingStarted = await NodeFS.promises.readFile(
+        NodePath.join(fakeDocs, "docs", "guide", "getting-started.md"),
+        "utf8",
+      );
+      NodeAssert.match(gettingStarted, /## Установка клиента \(`v1\.7\.2`\)/);
+      NodeAssert.match(gettingStarted, /T3-Code-1\.7\.2-x64\.exe/);
+      NodeAssert.match(gettingStarted, /T3-Code-x86_64\.AppImage/);
+      NodeAssert.match(gettingStarted, /Опциональная сборка/);
+      NodeAssert.match(gettingStarted, /## Настройка в `Settings \/ SAP`/);
+      NodeAssert.match(gettingStarted, /Сохраняемый текст\./);
+
+      const changelog = await NodeFS.promises.readFile(
+        NodePath.join(fakeDocs, "docs", ".vitepress", "theme", "components", "ChangelogFeed.vue"),
+        "utf8",
+      );
+      NodeAssert.match(
+        changelog,
+        /title: 'Takt 1\.7\.2: Надёжные релизы и защита контрольных сумм'/,
+      );
+      NodeAssert.match(
+        changelog,
+        /Чистые контрольные суммы: Убраны конфликтующие отладочные файлы/,
+      );
+      NodeAssert.doesNotMatch(changelog, /INTERNAL_SECRET_DO_NOT_LEAK_INTO_CHANGELOG_FEED/);
+      // Previous entry demoted
+      NodeAssert.match(changelog, /version: 'v1\.7\.1',\n\s*subtitle: 'Предыдущая версия',/);
+      NodeAssert.equal((changelog.match(/isCurrent: true,/g) ?? []).length, 1);
+      NodeAssert.equal((changelog.match(/isCurrent: false,/g) ?? []).length, 1);
+
+      // Duplicate version is rejected
+      await NodeAssert.rejects(
+        () =>
+          renderDocsFiles({
+            version: "1.7.2",
+            tag: "sap-ade-v1.7.2-t3.0.1.17",
+            upstreamVersion: "0.1.17",
+            docsDir: fakeDocs,
+            repoRoot: fakeRepo,
+            assets: ["T3-Code-1.7.2-x64.exe"],
+          }),
+        /already contains an entry/,
+      );
+
+      // Case 2: release with macOS .dmg
+      const fakeDocsMac = NodePath.join(tmpRoot, "takt-docs-mac");
+      await writeDocsFixture(fakeDocsMac);
+      await renderDocsFiles({
+        version: "1.7.2",
+        tag: "sap-ade-v1.7.2-t3.0.1.17",
+        upstreamVersion: "0.1.17",
+        docsDir: fakeDocsMac,
+        repoRoot: fakeRepo,
+        assets: ["T3-Code-1.7.2-x64.exe", "T3-Code-x86_64.AppImage", "T3-Code-1.7.2-arm64.dmg"],
+      });
+      const gettingStartedMac = await NodeFS.promises.readFile(
+        NodePath.join(fakeDocsMac, "docs", "guide", "getting-started.md"),
+        "utf8",
+      );
+      NodeAssert.match(
+        gettingStartedMac,
+        /\[`T3-Code-1\.7\.2-arm64\.dmg`\]\(https:\/\/github\.com\/grigoryshulga\/takt\/releases\/download\/sap-ade-v1\.7\.2-t3\.0\.1\.17\/T3-Code-1\.7\.2-arm64\.dmg\)/,
+      );
+      NodeAssert.doesNotMatch(gettingStartedMac, /Опциональная сборка/);
+
+      // parseUserFacingReleaseNotes ignores details block
+      const parsedNotes = parseUserFacingReleaseNotes(
+        "**v1.7.2** · Краткий итог\n\n- **Фича.** Описание.\n\n<details>\n- Техническая строка\n</details>\n",
+      );
+      NodeAssert.equal(parsedNotes.summary, "Краткий итог");
+      NodeAssert.deepEqual(parsedNotes.bullets, ["Фича: Описание."]);
+    } finally {
+      await NodeFS.promises.rm(tmpRoot, { recursive: true, force: true });
+    }
   },
 );

@@ -1,4 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -13,8 +14,10 @@ import {
   parseManifestReferencedFiles,
   publishArtifacts,
   resolveBuildVersionFromRef,
+  resolveGitLabAuth,
   runWithConcurrency,
   sanitizeArchiveVersion,
+  verifyDirectoryChecksums,
 } from "./publish-gitlab-updates.mjs";
 
 NodeTest.test("resolveBuildVersionFromRef extracts clean SemVer from SAP ADE tags", () => {
@@ -660,3 +663,160 @@ NodeTest.test(
     }
   },
 );
+
+NodeTest.test(
+  "downloadGitHubReleaseAssets retries mid-stream errors with Range resume up to 5 attempts",
+  async () => {
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "sap-ade-gh-resume-"));
+    try {
+      const fullPayload = Buffer.from("0123456789abcdefghij");
+      const delays = [];
+      const seenRanges = [];
+      let assetAttempt = 0;
+
+      const fetchFn = async (url, init) => {
+        if (url.includes("/releases/tags/")) {
+          return new Response(
+            JSON.stringify({
+              assets: [
+                {
+                  name: "T3-Code-1.7.2-x64.exe",
+                  size: fullPayload.length,
+                  browser_download_url:
+                    "https://github.com/owner/repo/releases/download/v1.7.2/T3-Code-1.7.2-x64.exe",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        assetAttempt += 1;
+        seenRanges.push(init?.headers?.Range ?? null);
+
+        if (assetAttempt === 1) {
+          // Stream first 6 bytes then abort mid-stream on next read
+          let sentFirstChunk = false;
+          const stream = new ReadableStream({
+            pull(controller) {
+              if (!sentFirstChunk) {
+                sentFirstChunk = true;
+                controller.enqueue(fullPayload.subarray(0, 6));
+                return;
+              }
+              controller.error(new TypeError("terminated"));
+            },
+          });
+          return new Response(stream, { status: 200 });
+        }
+        if (assetAttempt === 2 || assetAttempt === 3) {
+          throw new TypeError("fetch failed");
+        }
+        if (assetAttempt === 4) {
+          return new Response("Service Unavailable", { status: 503 });
+        }
+        // Attempt 5: resume from byte 6 with 206 Partial Content
+        NodeAssert.equal(init?.headers?.Range, "bytes=6-");
+        return new Response(fullPayload.subarray(6), { status: 206 });
+      };
+
+      await downloadGitHubReleaseAssets({
+        repo: "owner/repo",
+        tag: "v1.7.2",
+        targetDir: dir,
+        env: {},
+        resolveGhToken: () => null,
+        fetchFn,
+        sleepFn: async (ms) => {
+          delays.push(ms);
+        },
+        retryBaseDelayMs: 100,
+      });
+
+      NodeAssert.equal(assetAttempt, 5);
+      NodeAssert.deepEqual(seenRanges, [null, "bytes=6-", "bytes=6-", "bytes=6-", "bytes=6-"]);
+      NodeAssert.deepEqual(delays, [100, 200, 400, 800]);
+      NodeAssert.deepEqual(
+        await NodeFS.promises.readFile(NodePath.join(dir, "T3-Code-1.7.2-x64.exe")),
+        fullPayload,
+      );
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(dir, "T3-Code-1.7.2-x64.exe.part")), false);
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "verifyDirectoryChecksums validates SHA256SUMS, ignores legacy builder-debug.yml, and blocks corrupt uploads",
+  async () => {
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "sap-ade-sha-"));
+    try {
+      const sha256 = (text) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+      const exeContent = "fake-exe-binary";
+      const ymlContent = "version: 1.7.2\nfiles: []\n";
+
+      await NodeFS.promises.writeFile(NodePath.join(dir, "T3-Code-1.7.2-x64.exe"), exeContent);
+      await NodeFS.promises.writeFile(NodePath.join(dir, "latest.yml"), ymlContent);
+      await NodeFS.promises.writeFile(
+        NodePath.join(dir, "builder-debug.yml"),
+        "overwritten-by-win",
+      );
+      await NodeFS.promises.writeFile(
+        NodePath.join(dir, "SHA256SUMS-win-x64.txt"),
+        [
+          `${sha256(exeContent)}  T3-Code-1.7.2-x64.exe`,
+          `${sha256(ymlContent)}  latest.yml`,
+          `${"0".repeat(64)}  builder-debug.yml`,
+        ].join("\r\n") + "\r\n",
+      );
+
+      const ok = await verifyDirectoryChecksums(dir);
+      NodeAssert.equal(ok.verified, 2);
+      NodeAssert.deepEqual(ok.skipped, ["builder-debug.yml"]);
+      NodeAssert.deepEqual(ok.checksumFiles, ["SHA256SUMS-win-x64.txt"]);
+
+      // Corrupt binary and verify publishArtifacts fails BEFORE any upload call
+      await NodeFS.promises.writeFile(NodePath.join(dir, "T3-Code-1.7.2-x64.exe"), "corrupted");
+      let uploadCalled = false;
+      await NodeAssert.rejects(
+        () =>
+          publishArtifacts({
+            dir,
+            archiveVersion: "sap-ade-v1.7.2-t3.0.1.17",
+            channel: "latest",
+            updateFeed: true,
+            packageName: "t3code-sap-ade",
+            client: {
+              async uploadGenericFile() {
+                uploadCalled = true;
+              },
+            },
+            log: () => {},
+          }),
+        /Checksum verification failed.*T3-Code-1\.7\.2-x64\.exe/,
+      );
+      NodeAssert.equal(uploadCalled, false, "must not upload any artifact when checksum fails");
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test("resolveGitLabAuth prefers explicit GitLab token over CI_JOB_TOKEN", () => {
+  NodeAssert.deepEqual(
+    resolveGitLabAuth({ SAP_ADE_GITLAB_TOKEN: "pat-1", CI_JOB_TOKEN: "job-1" }),
+    { mode: "fetch", headerName: "PRIVATE-TOKEN", token: "pat-1" },
+  );
+  NodeAssert.deepEqual(resolveGitLabAuth({ GITLAB_TOKEN: "pat-2", CI_JOB_TOKEN: "job-1" }), {
+    mode: "fetch",
+    headerName: "PRIVATE-TOKEN",
+    token: "pat-2",
+  });
+  NodeAssert.deepEqual(resolveGitLabAuth({ CI_JOB_TOKEN: "job-1" }), {
+    mode: "fetch",
+    headerName: "JOB-TOKEN",
+    token: "job-1",
+  });
+  NodeAssert.deepEqual(resolveGitLabAuth({}), { mode: "glab" });
+});
