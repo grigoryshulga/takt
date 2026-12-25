@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-25 (T3 Code 0.1.17)
+
+### Added
+
+- feat(sap-ade): expose sap_pr_update lifecycle tool from takt-core v1.6.1 (#276)
+
+### Fixed
+
+- fix(server): route sap-pr/* MCP pull_request tools to SAP PR backend (#275)
+- fix(release): add fetch retry and gh auth token fallback in publish-gitlab-updates
+- fix(ci): ensure SAP ADE sidecar before gates test in release workflow
+
+### Changed
+
+- chore(sap-ade): sync takt-core v1.6.1 sidecar lock and skill bundle
+- chore(skills): document worker self-ping and workflow orchestrator push
+- chore(skills): document tiered worker model routing and opt-in self-review
+- chore(sap-ade): sync takt-core v1.6.0 contracts, sidecar lock, and 2x2 compatibility (#267)
+- docs(skills): forbid [ci skip] on release-notes merge commits before tagging
+- ci(sap-ade): make E2E smoke job a blocking CI gate (#269)
+- docs(skills): record 6-slot parallelism, remote safety net, release-notes gate, and core MR checklist
+- chore(sap-ade): закрепить итоговый потолок бюджета upstream-шва 606 и зафиксировать репетицию sync (#250)
+
 ## [1.5.1] - 2026-12-25 (T3 Code 0.1.17)
 
 Sidecar: `takt-core v1.5.0` (без изменений)
