@@ -39,6 +39,7 @@ import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSy
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
+import { locateSapPr } from "../../../sapAde/sapPullRequestTools.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
@@ -787,6 +788,8 @@ const make = Effect.gen(function* () {
               (targetRepository === undefined ||
                 link.repository.toLowerCase() === targetRepository.toLowerCase()),
           );
+    const sap = locateSapPr(input, thread, project, links, branchPullRequest, matchedLinks);
+    if (sap !== null) return sap;
     // A known PR's own URL names its host, which a project without a recognised remote cannot.
     const known =
       input.number === undefined

@@ -268,7 +268,7 @@ function pickUniqueProfileId(records: ReadonlyArray<SapPullRequestRecord>): stri
   return null;
 }
 
-export const resolveSapPullRequestUrlTarget = Effect.fn(
+const resolveSapPullRequestUrlTarget = Effect.fn(
   "PullRequestService.sapCoexistence.resolveSapPullRequestUrlTarget",
 )(function* (
   input: {
@@ -378,6 +378,61 @@ export const resolveSapPullRequestUrlTarget = Effect.fn(
       host: SAP_PR_HOST,
       repository,
       number: parsed.number,
+      url,
+    }),
+    url,
+  } satisfies ResolvedTarget;
+});
+
+export const resolveSapPullRequestTarget = Effect.fn(
+  "PullRequestService.sapCoexistence.resolveSapPullRequestTarget",
+)(function* <E>(
+  input: {
+    readonly url?: string | undefined;
+    readonly repository?: string | undefined;
+    readonly number?: number | undefined;
+    readonly host?: string | undefined;
+  },
+  project: OrchestrationProjectShell | undefined,
+  InvalidUrlError: new (args: Record<string, never>) => E,
+): Effect.fn.Return<ResolvedTarget | null, E> {
+  if (input.url !== undefined) {
+    const resolved = yield* resolveSapPullRequestUrlTarget(input, project);
+    if (resolved === "invalid") return yield* Effect.fail(new InvalidUrlError({}));
+    return resolved;
+  }
+
+  const normalizedHost = input.host?.trim().toLowerCase();
+  if (normalizedHost !== undefined && normalizedHost !== "" && normalizedHost !== SAP_PR_HOST) {
+    return null;
+  }
+
+  const isSapHost = normalizedHost === SAP_PR_HOST;
+  const isSapRepo =
+    input.repository !== undefined &&
+    input.repository.trim().toLowerCase().startsWith(SAP_PR_REPOSITORY_PREFIX);
+  if ((!isSapHost && !isSapRepo) || input.number === undefined) {
+    return null;
+  }
+
+  const profileId = isSapRepo
+    ? parseSapPrProfileId(input.repository!)
+    : extractExplicitProfileFromRepository(input.repository);
+  if (!profileId) {
+    return null;
+  }
+
+  const repository = sapPrRepositoryForProfile(profileId);
+  const url = sapPullRequestUrl(repository, input.number);
+  if (!repository || url === null) {
+    return null;
+  }
+
+  return {
+    ...normalizeThreadPullRequestKey({
+      host: SAP_PR_HOST,
+      repository,
+      number: input.number,
       url,
     }),
     url,

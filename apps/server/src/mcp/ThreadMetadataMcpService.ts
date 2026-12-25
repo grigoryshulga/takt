@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { type LinkedPullRequestThread, resolveLinkedPullRequest } from "./linkedPullRequest.ts";
+import { resolveLinkedPullRequest } from "./linkedPullRequest.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { threadNotFound } from "./threadAccess.ts";
@@ -91,8 +91,7 @@ function resultFromThread(input: {
   readonly thread: Pick<
     OrchestrationV2AppThread,
     "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
-  > &
-    LinkedPullRequestThread;
+  >;
 }): ThreadMetadataMcpUpdateResult {
   return {
     threadId: input.thread.id,
