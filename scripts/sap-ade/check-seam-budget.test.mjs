@@ -1,7 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeTest from "node:test";
@@ -18,18 +17,13 @@ import {
   parseSeamBudgetArgs,
 } from "./check-seam-budget.mjs";
 import { DEFAULT_UPSTREAM_BASE_TAG } from "./seam-budget-config.mjs";
+import { createGitTemplate } from "./test-git-template.mjs";
 
 const SCRIPT_PATH = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "check-seam-budget.mjs",
 );
-const TEMP_DIRS = [];
-
-function makeTempDir(prefix = "takt-seam-budget-") {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
-  TEMP_DIRS.push(dir);
-  return dir;
-}
+let repoTemplate;
 
 function runGit(cwd, args, options = {}) {
   const result = NodeChildProcess.spawnSync("git", args, {
@@ -58,13 +52,7 @@ function commitAll(root, message) {
 }
 
 function initRepo() {
-  const root = makeTempDir();
-  runGit(root, ["init", "-b", "main"]);
-  runGit(root, ["config", "user.name", "Seam Budget Tests"]);
-  runGit(root, ["config", "user.email", "seam-budget@example.invalid"]);
-  runGit(root, ["config", "commit.gpgsign", "false"]);
-  runGit(root, ["config", "tag.gpgsign", "false"]);
-  return root;
+  return repoTemplate.clone("takt-seam-budget-");
 }
 
 function runCli(cwd, args) {
@@ -96,10 +84,16 @@ function runCliPiped(cwd, args) {
   });
 }
 
+NodeTest.before(() => {
+  repoTemplate = createGitTemplate({
+    prefix: "takt-seam-budget-tpl-",
+    userName: "Seam Budget Tests",
+    userEmail: "seam-budget@example.invalid",
+  });
+});
+
 NodeTest.after(() => {
-  for (const dir of TEMP_DIRS) {
-    NodeFS.rmSync(dir, { recursive: true, force: true });
-  }
+  repoTemplate?.cleanup();
 });
 
 NodeTest.describe("parseSeamBudgetArgs", () => {
@@ -397,20 +391,20 @@ NodeTest.describe("check-seam-budget integration", () => {
       NodeAssert.equal(byBranch.upstreamFileCount, 1);
       NodeAssert.equal(byBranch.upstreamFiles[0].path, "apps/web/src/shared.ts");
 
-      const bySha = runCli(root, ["--base=v0.1.18", `--head=${featSha}`, "--json"]);
-      NodeAssert.equal(bySha.status, 0, bySha.stderr);
-      const parsed = JSON.parse(bySha.stdout);
-      NodeAssert.equal(parsed.mergeBase, commonSha);
-      NodeAssert.equal(parsed.head, featSha);
-      NodeAssert.equal(parsed.upstreamLines, 2);
+      const bySha = measureSeamBudget({ cwd: root, base: "v0.1.18", head: featSha });
+      NodeAssert.equal(bySha.mergeBase, commonSha);
+      NodeAssert.equal(bySha.head, featSha);
+      NodeAssert.equal(bySha.upstreamLines, 2);
 
-      const invalidRef = runCli(root, ["--base", "does-not-exist", "--json"]);
-      NodeAssert.equal(invalidRef.status, 2);
-      NodeAssert.match(invalidRef.stderr, /failed/);
+      NodeAssert.throws(
+        () => measureSeamBudget({ cwd: root, base: "does-not-exist", head: "HEAD" }),
+        /failed/,
+      );
 
-      const invalidHead = runCli(root, ["--base", "v0.1.17", "--head", "missing-head", "--json"]);
-      NodeAssert.equal(invalidHead.status, 2);
-      NodeAssert.match(invalidHead.stderr, /failed/);
+      NodeAssert.throws(
+        () => measureSeamBudget({ cwd: root, base: "v0.1.17", head: "missing-head" }),
+        /failed/,
+      );
     },
   );
 

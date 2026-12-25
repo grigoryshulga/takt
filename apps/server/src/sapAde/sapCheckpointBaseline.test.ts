@@ -11,7 +11,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { describe, expect } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 
 import {
   checkpointCapturedEvent,
@@ -54,8 +54,10 @@ function runGit(cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEn
   return result.stdout.trim();
 }
 
-function initTempRepo(): string {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-git-baseline-"));
+let baseRepoTemplateDir: string | undefined;
+
+function createBaseRepoTemplate(): string {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-git-baseline-tpl-"));
   runGit(dir, ["init", "-b", "main"]);
   runGit(dir, ["config", "user.name", "Test User"]);
   runGit(dir, ["config", "user.email", "test@example.com"]);
@@ -66,6 +68,15 @@ function initTempRepo(): string {
   return dir;
 }
 
+function initTempRepo(): string {
+  if (baseRepoTemplateDir === undefined) {
+    baseRepoTemplateDir = createBaseRepoTemplate();
+  }
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-git-baseline-"));
+  NodeFS.cpSync(baseRepoTemplateDir, dir, { recursive: true });
+  return dir;
+}
+
 function writeFile(root: string, relPath: string, content: string): void {
   const fullPath = NodePath.join(root, relPath);
   NodeFS.mkdirSync(NodePath.dirname(fullPath), { recursive: true });
@@ -73,6 +84,16 @@ function writeFile(root: string, relPath: string, content: string): void {
 }
 
 describe("sapCheckpointBaseline", () => {
+  beforeAll(() => {
+    baseRepoTemplateDir = createBaseRepoTemplate();
+  });
+
+  afterAll(() => {
+    if (baseRepoTemplateDir !== undefined) {
+      NodeFS.rmSync(baseRepoTemplateDir, { recursive: true, force: true });
+      baseRepoTemplateDir = undefined;
+    }
+  });
   it("re-baselines large sap_checkout commits so only agent edits remain", () => {
     const repo = initTempRepo();
     try {
