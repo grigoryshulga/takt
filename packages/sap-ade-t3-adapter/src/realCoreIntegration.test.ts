@@ -253,9 +253,9 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
           const toolNames = listBody.result.tools.map((entry) => entry.name);
           expect(toolNames).toContain("sap_task_context");
           expect(toolNames).toContain("sap_pr_commit");
+          expect(toolNames).toContain("sap_pr_update");
           expect(toolNames).toContain("sap_pr_status");
           expect(toolNames).not.toContain("sap_propose_publish_batch");
-          expect(toolNames).not.toContain("sap_pr_update");
           expect(toolNames).not.toContain("sap_pr_reply");
           expect(toolNames).not.toContain("sap_pr_close");
           expect(toolNames).toContain("sap_format");

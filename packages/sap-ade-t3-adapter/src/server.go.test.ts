@@ -1018,7 +1018,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
 
     // tools/list filtering across full, read-only, abap-author, cts-ops
     const fullList = await postMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(58);
+    expect(fullList.result?.tools).toHaveLength(59);
 
     const readOnlyList = await postMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
@@ -1039,7 +1039,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       { jsonrpc: "2.0", id: 3, method: "tools/list" },
       "abap-author",
     );
-    expect(authorList.result?.tools).toHaveLength(53);
+    expect(authorList.result?.tools).toHaveLength(54);
 
     const ctsList = await postMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
     const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);

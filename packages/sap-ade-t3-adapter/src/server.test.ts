@@ -982,7 +982,7 @@ describe("SAP ADE HTTP layer", () => {
 
     // tools/list across all 4 profiles
     const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(58);
+    expect(fullList.result?.tools).toHaveLength(59);
 
     const readOnlyList = await callMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
@@ -1005,7 +1005,7 @@ describe("SAP ADE HTTP layer", () => {
       "abap-author",
     );
     const authorNames = new Set(authorList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(authorNames.size).toBe(53);
+    expect(authorNames.size).toBe(54);
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name)).toBe(true);
     }
@@ -1776,7 +1776,6 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
     };
 
     for (const removed of [
-      "sap_pr_update",
       "sap_pr_reply",
       "sap_pr_close",
       "sap_propose_publish_batch",
