@@ -53,6 +53,7 @@ export interface SapPrWakePrLike {
   readonly lastReconcile?: { readonly conflictReason?: string | undefined } | undefined;
   readonly mergeJob?: SapPrWakeMergeJobLike | null | undefined;
   readonly lastMergeJob?: SapPrWakeMergeJobLike | null | undefined;
+  readonly errors?: ReadonlyArray<{ readonly message?: string | null | undefined }> | undefined;
 }
 
 export interface SapPrWakeInlineCommentLike {
@@ -89,6 +90,7 @@ export interface SapPrAgentWakeReactorHandle {
 const TERMINAL_OR_ATTENTION_STATES = new Set(["merged", "closed", "needs_attention"]);
 const MAX_TRACKED_PRS = 1_000;
 const MAX_SEEN_KEYS = 4_000;
+const MAX_ATTENTION_ERROR_MESSAGE_LENGTH = 320;
 
 function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
   if (map.has(key)) {
@@ -159,6 +161,52 @@ function prRefLabel(prId: string, prNumber: number | undefined): string {
   return prNumber !== undefined ? `[PR#${prNumber}](sap://pr/${prNumber})` : `SAP PR (${prId})`;
 }
 
+function normalizeAttentionErrorMessage(
+  rawMessage: string | undefined,
+  errorCode: string | undefined,
+): string | undefined {
+  if (!rawMessage) return undefined;
+  let normalized = rawMessage.replace(/\s+/gu, " ").trim();
+  if (!normalized) return undefined;
+
+  const httpMatch = errorCode?.match(/^HTTP_(\d{3})$/u);
+  if (httpMatch?.[1]) {
+    normalized = normalized
+      .replace(
+        new RegExp(`^SAP\\s+REST\\s+request\\s+returned\\s+HTTP\\s+${httpMatch[1]}\\s*:\\s*`, "iu"),
+        "",
+      )
+      .trim();
+  }
+  if (!normalized) return undefined;
+  if (errorCode && normalized.toUpperCase() === errorCode.toUpperCase()) {
+    return undefined;
+  }
+  if (normalized.length > MAX_ATTENTION_ERROR_MESSAGE_LENGTH) {
+    normalized = `${normalized.slice(0, MAX_ATTENTION_ERROR_MESSAGE_LENGTH - 1).trimEnd()}…`;
+  }
+  return normalized;
+}
+
+function formatAttentionReason(input: {
+  readonly reason?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly errorMessage?: string | undefined;
+}): string | undefined {
+  const code = asString(input.errorCode)?.toUpperCase();
+  const message = normalizeAttentionErrorMessage(input.errorMessage, code);
+  if (code && message) {
+    // oxlint-disable-next-line t3code/no-em-dash-copy -- #292 requires "errorCode — errorMessage" in Russian wake copy.
+    return `${code} — ${message}`;
+  }
+  const explicitReason = normalizeAttentionErrorMessage(input.reason, code);
+  if (code && explicitReason) {
+    // oxlint-disable-next-line t3code/no-em-dash-copy -- #292 requires "errorCode — reason" in Russian wake copy.
+    return `${code} — ${explicitReason}`;
+  }
+  return explicitReason ?? message ?? code;
+}
+
 function formatStateChangedMessage(input: {
   readonly prId: string;
   readonly prNumber?: number | undefined;
@@ -166,6 +214,8 @@ function formatStateChangedMessage(input: {
   readonly title?: string | undefined;
   readonly transport?: string | undefined;
   readonly reason?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly errorMessage?: string | undefined;
 }): string {
   const ref = prRefLabel(input.prId, input.prNumber);
   const titleSuffix = input.title ? ` «${input.title}»` : "";
@@ -174,8 +224,16 @@ function formatStateChangedMessage(input: {
     return `SAP ${ref}${titleSuffix} опубликован в SAP${trSuffix}.`;
   }
   if (input.state === "needs_attention") {
-    const reasonSuffix = input.reason ? `: ${input.reason}` : "";
-    return `SAP ${ref}${titleSuffix} требует внимания${reasonSuffix}.`;
+    const detail = formatAttentionReason({
+      reason: input.reason,
+      errorCode: input.errorCode,
+      errorMessage: input.errorMessage,
+    });
+    if (!detail) {
+      return `SAP ${ref}${titleSuffix} требует внимания.`;
+    }
+    const punctuation = /[.…]$/u.test(detail) ? "" : ".";
+    return `SAP ${ref}${titleSuffix} требует внимания: ${detail}${punctuation}`;
   }
   const reasonSuffix = input.reason ? `: ${input.reason}` : "";
   return `SAP ${ref}${titleSuffix} закрыт без публикации${reasonSuffix}.`;
@@ -337,6 +395,7 @@ function extractAttentionMeta(
 ): {
   readonly jobId?: string | undefined;
   readonly errorCode?: string | undefined;
+  readonly errorMessage?: string | undefined;
   readonly updatedAtMs?: number | undefined;
 } {
   const payloadMergeJob = asRecord(payload.mergeJob);
@@ -355,13 +414,20 @@ function extractAttentionMeta(
     asString(pr?.mergeJob?.errorCode) ??
     asString(pr?.lastMergeJob?.errorCode);
   const errorCode = rawErrorCode?.toUpperCase();
+  const rawErrorMessage =
+    asString(payload.errorMessage) ??
+    asString(payloadMergeJob?.errorMessage) ??
+    asString(pr?.mergeJob?.errorMessage) ??
+    asString(pr?.lastMergeJob?.errorMessage) ??
+    asString(pr?.errors?.[0]?.message);
+  const errorMessage = normalizeAttentionErrorMessage(rawErrorMessage, errorCode);
   const updatedAtMs =
     asTimestampMs(payload.updatedAt) ??
     asTimestampMs(payloadMergeJob?.updatedAt) ??
     asTimestampMs(pr?.updatedAt) ??
     asTimestampMs(pr?.mergeJob?.updatedAt) ??
     asTimestampMs(pr?.lastMergeJob?.updatedAt);
-  return { jobId, errorCode, updatedAtMs };
+  return { jobId, errorCode, errorMessage, updatedAtMs };
 }
 
 function attentionDedupKey(
@@ -614,10 +680,7 @@ export function createSapPrAgentWakeReactor(
           const reason =
             asString(payload.reason) ??
             asString(rawPr?.reconcileReport?.conflictReason) ??
-            asString(rawPr?.lastReconcile?.conflictReason) ??
-            asString(rawPr?.mergeJob?.errorMessage) ??
-            asString(rawPr?.lastMergeJob?.errorMessage) ??
-            attentionMeta?.errorCode;
+            asString(rawPr?.lastReconcile?.conflictReason);
           const transport =
             asString(rawPr?.resolvedTransport) ??
             asString(rawPr?.transport) ??
@@ -629,6 +692,8 @@ export function createSapPrAgentWakeReactor(
             title: asString(rawPr?.title) ?? asString(prevMeta?.title),
             transport,
             reason,
+            errorCode: attentionMeta?.errorCode,
+            errorMessage: attentionMeta?.errorMessage,
           });
           yield* dispatchWake({ threadId, key: stateKey, text });
         }

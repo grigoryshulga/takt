@@ -272,6 +272,8 @@ export type SapAgentActionEvent =
       readonly title?: string | undefined;
       readonly transport?: string | undefined;
       readonly reason?: string | undefined;
+      readonly errorCode?: string | undefined;
+      readonly errorMessage?: string | undefined;
     })
   | (SapAgentActionBase & {
       readonly kind: "sap_pr_checks_failed";
@@ -356,6 +358,54 @@ export interface SapUiModelContext {
 }
 
 export const WORKTREE_COLLISION_DEDUP_WINDOW_MS = 60_000;
+
+const MAX_ATTENTION_ERROR_MESSAGE_LENGTH = 320;
+
+function normalizeAttentionErrorMessage(
+  rawMessage: string | undefined,
+  errorCode: string | undefined,
+): string | undefined {
+  if (!rawMessage) return undefined;
+  let normalized = rawMessage.replace(/\s+/gu, " ").trim();
+  if (!normalized) return undefined;
+
+  const httpMatch = errorCode?.match(/^HTTP_(\d{3})$/u);
+  if (httpMatch?.[1]) {
+    normalized = normalized
+      .replace(
+        new RegExp(`^SAP\\s+REST\\s+request\\s+returned\\s+HTTP\\s+${httpMatch[1]}\\s*:\\s*`, "iu"),
+        "",
+      )
+      .trim();
+  }
+  if (!normalized) return undefined;
+  if (errorCode && normalized.toUpperCase() === errorCode.toUpperCase()) {
+    return undefined;
+  }
+  if (normalized.length > MAX_ATTENTION_ERROR_MESSAGE_LENGTH) {
+    normalized = `${normalized.slice(0, MAX_ATTENTION_ERROR_MESSAGE_LENGTH - 1).trimEnd()}…`;
+  }
+  return normalized;
+}
+
+function formatAttentionReason(input: {
+  readonly reason?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly errorMessage?: string | undefined;
+}): string | undefined {
+  const code = input.errorCode?.trim().toUpperCase() || undefined;
+  const message = normalizeAttentionErrorMessage(input.errorMessage, code);
+  if (code && message) {
+    // oxlint-disable-next-line t3code/no-em-dash-copy -- #292 requires "errorCode — errorMessage" in Russian wake copy.
+    return `${code} — ${message}`;
+  }
+  const explicitReason = normalizeAttentionErrorMessage(input.reason, code);
+  if (code && explicitReason) {
+    // oxlint-disable-next-line t3code/no-em-dash-copy -- #292 requires "errorCode — reason" in Russian wake copy.
+    return `${code} — ${explicitReason}`;
+  }
+  return explicitReason ?? message ?? code;
+}
 
 function envTag(env: SapLandscapeEnv | undefined): string {
   return env ? `[${env}] ` : "";
@@ -669,8 +719,16 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
         return `SAP ${ref}${titleSuffix} опубликован в SAP${trSuffix}.`;
       }
       if (event.state === "needs_attention") {
-        const reasonSuffix = event.reason?.trim() ? `: ${event.reason.trim()}` : "";
-        return `SAP ${ref}${titleSuffix} требует внимания${reasonSuffix}.`;
+        const detail = formatAttentionReason({
+          reason: event.reason,
+          errorCode: event.errorCode,
+          errorMessage: event.errorMessage,
+        });
+        if (!detail) {
+          return `SAP ${ref}${titleSuffix} требует внимания.`;
+        }
+        const punctuation = /[.…]$/u.test(detail) ? "" : ".";
+        return `SAP ${ref}${titleSuffix} требует внимания: ${detail}${punctuation}`;
       }
       const reasonSuffix = event.reason?.trim() ? `: ${event.reason.trim()}` : "";
       return `SAP ${ref}${titleSuffix} закрыт без публикации${reasonSuffix}.`;

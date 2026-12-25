@@ -1125,4 +1125,190 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
         reactor.dispose();
       }),
   );
+
+  it.effect(
+    "formats needs_attention wake with compact ABAP errorMessage, strips HTTP prefix, truncates >320 chars, avoids double dots, and keeps (jobId, errorCode) dedup (#292)",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-sap-292");
+        const projectId = ProjectId.make("proj-sap-292");
+        const listeners = new Set<(event: SapPrBridgeEvent) => void>();
+        const dispatched: Array<{ readonly text: string }> = [];
+        const emit = (event: SapPrBridgeEvent) => {
+          for (const listener of listeners) listener(event);
+        };
+
+        const reactor = createSapPrAgentWakeReactor({
+          prBridge: {
+            listPrs: vi.fn(async () => ({
+              prs: [
+                {
+                  id: "pr-292",
+                  number: 42,
+                  repository: "sap-pr/dev",
+                  workspaceId: "ws-292",
+                  worktreePath: "/worktrees/sap-292",
+                  profileId: "dev",
+                  baseEnv: "DEV" as const,
+                  title: "Fix pricing",
+                  state: "open" as const,
+                  headCommitOid: "c1",
+                  commits: [
+                    {
+                      oid: "c1",
+                      contentHash: "hash-c1",
+                      additions: 1,
+                      deletions: 0,
+                      changedFiles: 1,
+                    },
+                  ],
+                  checks: [],
+                  createdAt: "2026-12-21T05:00:00.000Z",
+                  updatedAt: "2026-12-21T05:00:00.000Z",
+                },
+              ],
+            })),
+            subscribePrEvents: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+          },
+          orchestrator: {
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command as { readonly text: string });
+                return {} as never;
+              }),
+          },
+          projections: {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [
+                  {
+                    id: threadId,
+                    projectId,
+                    branch: "feat/sap-292",
+                    worktreePath: "/worktrees/sap-292",
+                    archivedAt: null,
+                    deletedAt: null,
+                    pullRequests: [],
+                  },
+                ],
+              } as never),
+          },
+          canonicalizePath: (rawPath) => rawPath.replace(/\/+$/u, ""),
+        });
+
+        yield* reactor.start();
+
+        // 1. HTTP_409 with duplicated REST prefix, newlines, and trailing period
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-292",
+            prNumber: 42,
+            state: "needs_attention",
+            jobId: "job-409-1",
+            errorCode: "HTTP_409",
+            errorMessage:
+              "SAP REST request returned HTTP 409:\n  Include ZCL_PRICING===CM001, line 18:\n  Field LV_TOTAL is unknown.",
+            pr: {
+              id: "pr-292",
+              number: 42,
+              worktreePath: "/worktrees/sap-292",
+              title: "Fix pricing",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T11:00:00.000Z",
+            },
+          } as never,
+        });
+
+        // 2. Same (prId, jobId, errorCode) with slightly different errorMessage MUST still deduplicate
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-292",
+            prNumber: 42,
+            state: "needs_attention",
+            jobId: "job-409-1",
+            errorCode: "HTTP_409",
+            errorMessage: "Different wording for same job",
+            pr: {
+              id: "pr-292",
+              number: 42,
+              worktreePath: "/worktrees/sap-292",
+              title: "Fix pricing",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T11:00:05.000Z",
+            },
+          } as never,
+        });
+
+        // 3. Long errorMessage (>320 chars) from pr.errors[0].message -> truncated with "…" and no trailing dot
+        const longError = `Syntax error in ZCL_PRICING: ${"A".repeat(350)}`;
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-292",
+            prNumber: 42,
+            state: "needs_attention",
+            pr: {
+              id: "pr-292",
+              number: 42,
+              worktreePath: "/worktrees/sap-292",
+              title: "Fix pricing",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T11:01:00.000Z",
+              lastMergeJob: {
+                jobId: "job-409-2",
+                errorCode: "HTTP_409",
+              },
+              errors: [{ message: longError }],
+            },
+          } as never,
+        });
+
+        // 4. errorMessage equal to errorCode -> no "HTTP_409 — HTTP_409" duplication
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-292",
+            prNumber: 42,
+            state: "needs_attention",
+            pr: {
+              id: "pr-292",
+              number: 42,
+              worktreePath: "/worktrees/sap-292",
+              title: "Fix pricing",
+              state: "needs_attention",
+              updatedAt: "2026-12-21T11:02:00.000Z",
+              mergeJob: {
+                jobId: "job-409-3",
+                errorCode: "HTTP_409",
+                errorMessage: "HTTP_409",
+              },
+            },
+          } as never,
+        });
+
+        yield* Effect.promise(() => reactor.drain());
+        expect(dispatched).toHaveLength(3);
+        expect(dispatched[0]?.text).toBe(
+          "SAP [PR#42](sap://pr/42) «Fix pricing» требует внимания: HTTP_409 — Include ZCL_PRICING===CM001, line 18: Field LV_TOTAL is unknown.",
+        );
+        expect(dispatched[1]?.text).toMatch(
+          /^SAP \[PR#42\]\(sap:\/\/pr\/42\) «Fix pricing» требует внимания: HTTP_409 — Syntax error in ZCL_PRICING: A+…$/u,
+        );
+        expect(dispatched[1]?.text.endsWith("….")).toBe(false);
+        const extractedMsg = dispatched[1]?.text.split("HTTP_409 — ")[1] ?? "";
+        expect(extractedMsg.length).toBeLessThanOrEqual(320);
+        expect(dispatched[2]?.text).toBe(
+          "SAP [PR#42](sap://pr/42) «Fix pricing» требует внимания: HTTP_409.",
+        );
+
+        reactor.dispose();
+      }),
+  );
 });
