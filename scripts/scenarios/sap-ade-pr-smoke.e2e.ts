@@ -32,6 +32,7 @@ import {
   triggerHumanMergeInDetailPanel,
   uninstallPrPerfTracker,
   verifyGoSidecarHealth,
+  waitForAppShellReady,
   waitForBarrier,
   type SapJobsListOutput,
   type SapPrCommitOutput,
@@ -102,6 +103,7 @@ test(
       await drainDiagnostics(false).catch(() => {});
       diagnosticPhase = nextPhase;
       await t3.open(target);
+      await waitForAppShellReady(browser);
       await installBrowserErrorTrap(browser);
     };
 
@@ -583,6 +585,7 @@ test(
       await drainDiagnostics(false).catch(() => {});
       diagnosticPhase = nextPhase;
       await t3.open(target);
+      await waitForAppShellReady(browser);
       await installBrowserErrorTrap(browser);
     };
 
