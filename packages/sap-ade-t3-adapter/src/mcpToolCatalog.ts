@@ -417,7 +417,7 @@ const WORKER_STATE_VALUE: Record<string, unknown> = {
 };
 
 /**
- * Baseline 39 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 43 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -1737,6 +1737,184 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     }),
     { title: "Read shared worker state history" },
   ),
+  // App-only spilled context hydration tool (v1.7.0)
+  tool(
+    "sap_ui_context_read",
+    "Read a spilled SAP ADE context artifact from .sap-ade/context/ for interactive MCP App widget hydration without spending LLM tokens.",
+    objectSchema(
+      {
+        filePath: text(512, undefined, {
+          description:
+            "Worktree-relative path (.sap-ade/context/<filename>) or artifact filename returned by a spilled tool result.",
+        }),
+      },
+      ["filePath"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        found: { type: "boolean" },
+        expired: { type: "boolean" },
+        filePath: { type: "string" },
+        format: { type: "string", enum: ["json", "abap", "md", "txt"] },
+        sizeBytes: { type: "integer" },
+        data: {},
+        content: { type: "string" },
+      },
+      required: ["found", "filePath"],
+      additionalProperties: false,
+    }),
+    {
+      title: "Read spilled context artifact",
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ),
+  // Phase 1A DEV-only ABAP code execution tools (v1.7.0)
+  tool(
+    "sap_code_execute",
+    'Propose or run Phase 1A DEV-only ABAP code execution (mode="call") with forced ROLLBACK WORK, HITL approval, and secret/contextual-PII redaction.',
+    objectSchema(
+      {
+        mode: {
+          type: "string",
+          enum: ["call", "snippet"],
+          description:
+            'Phase 1A supports mode="call" (existing FM or class method chain with forced ROLLBACK WORK).',
+        },
+        purpose: {
+          type: "string",
+          minLength: 5,
+          maxLength: 240,
+          description:
+            "Concise human-readable explanation shown on the DEV execution approval card.",
+        },
+        dryRun: {
+          type: "boolean",
+          default: false,
+          description:
+            "When true, runs policy and preflight validation without requesting HITL approval or executing in SAP.",
+        },
+        commit: {
+          type: "boolean",
+          default: false,
+          description:
+            "Defaults to false (forced ROLLBACK WORK). commit=true requires explicit DEV profile opt-in (allowCodeExecutionCommit=true) and double confirmation.",
+        },
+        timeoutMs: {
+          type: "integer",
+          minimum: 1000,
+          maximum: 30_000,
+          default: 15_000,
+        },
+        functionName: {
+          type: "string",
+          maxLength: 40,
+          description: 'RFC function module name for single-FM mode="call".',
+        },
+        parameters: {
+          type: "object",
+          description: "Input IMPORTING/CHANGING/TABLES parameters for functionName.",
+        },
+        steps: {
+          type: "array",
+          maxItems: 10,
+          description: "Ordered Z_MCP_EXEC_CALL step chain for class/method/FM execution.",
+          items: { type: "object" },
+        },
+        targetEnv: {
+          type: "string",
+          description:
+            "Optional explicit target contour; only DEV is permitted (non-DEV fails closed).",
+        },
+      },
+      ["mode", "purpose"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema(),
+    {
+      title: "Execute ABAP code in DEV (Phase 1A)",
+      _meta: {
+        ui: {
+          resourceUri: "ui://sap-ade/code-exec",
+          visibility: ["model"],
+        },
+      },
+    },
+  ),
+  tool(
+    "sap_ui_confirm_code_execute",
+    "Confirm and execute a pending DEV ABAP code execution plan using its one-time widget confirmation token.",
+    objectSchema(
+      {
+        executionId: text(128),
+        effectiveCodeDigest: {
+          type: "string",
+          minLength: 16,
+          maxLength: 128,
+        },
+        confirmationToken: {
+          type: "string",
+          minLength: 16,
+          maxLength: 128,
+        },
+        acknowledgeDbCommit: {
+          type: "boolean",
+          default: false,
+          description:
+            "Required (true) when confirming a commit=true execution on an opted-in DEV profile.",
+        },
+        grantObjectAllowance: {
+          type: "boolean",
+          default: false,
+          description:
+            "Optional 15-minute per-object ROLLBACK-only allowance in this thread (commit=false only).",
+        },
+      },
+      ["executionId", "effectiveCodeDigest", "confirmationToken"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema(),
+    {
+      title: "Confirm DEV ABAP execution",
+      _meta: {
+        ui: {
+          resourceUri: "ui://sap-ade/code-exec",
+          visibility: ["app"],
+        },
+      },
+    },
+  ),
+  tool(
+    "sap_ui_dismiss_code_execute",
+    "Dismiss a pending DEV ABAP code execution plan and burn its widget confirmation token.",
+    objectSchema(
+      {
+        executionId: text(128),
+        confirmationToken: {
+          type: "string",
+          minLength: 16,
+          maxLength: 128,
+        },
+        reason: {
+          type: "string",
+          maxLength: 240,
+        },
+      },
+      ["executionId", "confirmationToken"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema(),
+    {
+      title: "Dismiss DEV ABAP execution",
+      _meta: {
+        ui: {
+          resourceUri: "ui://sap-ade/code-exec",
+          visibility: ["app"],
+        },
+      },
+    },
+  ),
 ];
 
 const ALWAYS_READ_ONLY_SAFE_TOOLS: ReadonlySet<string> = new Set(["sap_report_bug"]);
@@ -1748,7 +1926,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
     (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true);
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 39 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 43 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -1838,6 +2016,10 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "state_get",
     "state_cas",
     "state_history",
+    "sap_ui_context_read",
+    "sap_code_execute",
+    "sap_ui_confirm_code_execute",
+    "sap_ui_dismiss_code_execute",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([
@@ -1862,6 +2044,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "state_get",
     "state_cas",
     "state_history",
+    "sap_ui_context_read",
   ]),
 });
 

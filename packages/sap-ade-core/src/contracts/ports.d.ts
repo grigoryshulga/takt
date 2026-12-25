@@ -26,6 +26,9 @@ export interface FocusedWorkspaceContext {
 
 export type SapEnvironment = "DEV" | "DEV_DATA" | "TEST" | "PRD";
 
+/** Canonical 3-stage STMS transport route environments (DEV -> TEST -> PRD; DEV_DATA is never an STMS stage). */
+export type SapStmsEnvironment = "DEV" | "TEST" | "PRD";
+
 export type SapResolvedEnvironment = SapEnvironment | "UNKNOWN";
 
 export type SapLandscapeAccessMode = "read-write" | "read-only" | "restricted";
@@ -1135,6 +1138,24 @@ export interface AgentMcpSpilledResult {
   readonly hint: string;
 }
 
+/** Request payload for the read-only `sap.context.read` sidecar RPC. */
+export interface SapContextReadParams {
+  readonly workspaceId?: string;
+  readonly workspaceRoot?: string;
+  readonly filePath: string;
+}
+
+/** Result payload returned by `sap_ui_context_read` and `sap.context.read`. */
+export interface SapContextReadResult {
+  readonly found: boolean;
+  readonly expired?: boolean;
+  readonly filePath: string;
+  readonly format?: "json" | "abap" | "md" | "txt";
+  readonly sizeBytes?: number;
+  readonly data?: unknown;
+  readonly content?: string;
+}
+
 export type StructuredContentTruncationReason =
   | "structured_content_limit_exceeded"
   | "frame_size_limit";
@@ -1357,7 +1378,7 @@ export type TransportStmsState = "ok" | "warning" | "error" | "pending";
 
 /** One landscape stage (strictly DEV / TEST / PRD) in the STMS transport route. */
 export interface TransportStmsStage {
-  readonly env: SapEnvironment;
+  readonly env: SapStmsEnvironment;
   readonly state: TransportStmsState;
   readonly rc: number | null;
   readonly importedAt: string | null;
@@ -2113,6 +2134,8 @@ export type SapDataEngineErrorCode =
 /** Column schema descriptor stored in a local ephemeral SQLite dataset. */
 export interface SapDatasetColumnSchema {
   readonly name: string;
+  readonly label?: string;
+  readonly description?: string;
   readonly sapType: string;
   readonly sqliteType: "INTEGER" | "REAL" | "TEXT";
   readonly length: number;
@@ -2125,6 +2148,68 @@ export interface SapDatasetSource {
   readonly env?: SapEnvironment;
   readonly datasetId?: string;
   readonly alias?: string;
+}
+
+/** Source node in a structured dataset execution/lineage QueryPlan. */
+export interface SapDatasetQueryPlanNode {
+  readonly alias?: string;
+  readonly table: string;
+  readonly env?: SapEnvironment;
+  readonly datasetId?: string;
+  readonly rowCount: number;
+  readonly where?: string;
+  readonly inFilterSummary?: string;
+  readonly indexCoverage?: SapDatasetIndexCoverage;
+  readonly subPlan?: SapDatasetQueryPlan;
+}
+
+/** Equality join key pair in a structured QueryPlan join edge. */
+export interface SapDatasetQueryPlanJoinKey {
+  readonly leftColumn: string;
+  readonly rightColumn: string;
+}
+
+/** Join edge between two source aliases in a structured QueryPlan. */
+export interface SapDatasetQueryPlanJoin {
+  readonly type: "inner" | "left" | "cross" | "right" | "full" | (string & {});
+  readonly leftAlias: string;
+  readonly rightAlias: string;
+  readonly keys?: readonly SapDatasetQueryPlanJoinKey[];
+}
+
+/** Structured execution and lineage plan persisted in DatasetMetadata. */
+export interface SapDatasetQueryPlan {
+  readonly kind: "fetch" | "compose" | "query" | (string & {});
+  readonly nodes: readonly SapDatasetQueryPlanNode[];
+  readonly joins?: readonly SapDatasetQueryPlanJoin[];
+  readonly where?: readonly string[];
+  readonly groupBy?: readonly string[];
+  readonly aggregations?: readonly string[];
+  readonly having?: readonly string[];
+  readonly orderBy?: readonly string[];
+  readonly generatedSql?: string;
+}
+
+/** Full dataset metadata returned by the direct `sap.dataset.meta` sidecar RPC. */
+export interface SapDatasetMetadata {
+  readonly datasetId: string;
+  readonly workspaceId: string;
+  readonly tableName: string;
+  readonly title?: string;
+  readonly env: SapEnvironment;
+  readonly schema: readonly SapDatasetColumnSchema[];
+  readonly primaryKey: readonly string[];
+  readonly rowCount: number;
+  readonly rfcCalls: number;
+  readonly elapsedMs: number;
+  readonly indexCoverage?: SapDatasetIndexCoverage;
+  readonly sources?: readonly SapDatasetSource[];
+  readonly queryPlan?: SapDatasetQueryPlan;
+  readonly derivedFrom?: readonly string[];
+  readonly derivedKind?: string;
+  readonly createdAt: string;
+  readonly lastAccessedAt: string;
+  readonly sizeBytes: number;
 }
 
 /** One DDIC index entry returned by pre-flight DD12L/DD17S index inspection. */
@@ -2181,6 +2266,8 @@ export interface SapDatasetFetchParams extends TargetEnvParam {
   readonly inFilter?: SapDatasetInFilter;
   readonly maxRows?: number;
   readonly refreshIndexMetadata?: boolean;
+  readonly columnLabels?: Readonly<Record<string, string>>;
+  readonly showWidget?: boolean;
   readonly suppressWidget?: boolean;
 }
 
@@ -2216,6 +2303,8 @@ export interface SapDatasetQueryParams {
   readonly materialize?: boolean;
   readonly title?: string;
   readonly maxRows?: number;
+  readonly columnLabels?: Readonly<Record<string, string>>;
+  readonly showWidget?: boolean;
   readonly suppressWidget?: boolean;
 }
 
@@ -2293,12 +2382,14 @@ export interface SapDatasetComposeSelectItem {
   readonly source?: string;
   readonly column: string;
   readonly alias?: string;
+  readonly label?: string;
 }
 
 /** Validated read-only computed SQL expression column in `sap_dataset_compose`. */
 export interface SapDatasetComposeComputedColumn {
   readonly alias: string;
   readonly expr: string;
+  readonly label?: string;
 }
 
 /** GROUP BY reference item in `sap_dataset_compose` (either `{ source?, column }` or `'alias.col'`/`'col'`). */
@@ -2325,6 +2416,7 @@ export interface SapDatasetComposeAggregation {
   readonly source?: string;
   readonly column?: string;
   readonly alias?: string;
+  readonly label?: string;
   readonly separator?: string;
 }
 
@@ -2371,6 +2463,8 @@ export interface SapDatasetComposeParams {
   readonly maxRows?: number;
   readonly title?: string;
   readonly materialize?: boolean;
+  readonly columnLabels?: Readonly<Record<string, string>>;
+  readonly showWidget?: boolean;
   readonly suppressWidget?: boolean;
 }
 
@@ -2392,26 +2486,32 @@ export interface SapDatasetComposeResult {
   readonly warnings: readonly string[];
 }
 
-/** Supported widget filter operators for app-only dataset tools. */
+/** Supported widget filter operators for app-only dataset tools and direct `sap.dataset.*` RPCs. */
 export type SapUIDatasetFilterOp =
   | "eq"
   | "neq"
   | "contains"
   | "starts_with"
+  | "ends_with"
   | "gt"
   | "gte"
   | "lt"
   | "lte"
+  | "between"
   | "in"
+  | "not_in"
   | "is_null"
-  | "not_null";
+  | "not_null"
+  | "is_empty"
+  | "is_not_empty";
 
-/** Structured column filter passed from the SAP Data Explorer widget. */
+/** Structured column filter passed from the SAP Data Explorer widget or direct `sap.dataset.*` RPCs. */
 export interface SapUIDatasetFilter {
   readonly field: string;
   readonly op: SapUIDatasetFilterOp;
   readonly value?: string | number | boolean;
   readonly values?: readonly (string | number | boolean)[];
+  readonly valueTo?: string | number | boolean;
 }
 
 /** Input parameters for the app-only `sap_ui_dataset_page` tool. */
@@ -2486,9 +2586,11 @@ export interface SapUIDatasetExportParams {
   readonly sortBy?: string;
   readonly sortDir?: "asc" | "desc";
   readonly maxBytes?: number;
+  readonly columns?: readonly string[];
+  readonly useLabels?: boolean;
 }
 
-/** Base64-encoded export response returned by `sap_ui_dataset_export`. */
+/** Base64-encoded export response returned by `sap_ui_dataset_export` and `sap.dataset.export`. */
 export interface SapUIDatasetExportResult {
   readonly datasetId: string;
   readonly format: SapUIDatasetExportFormat;
@@ -2500,6 +2602,59 @@ export interface SapUIDatasetExportResult {
   readonly totalFiltered: number;
   readonly truncated: boolean;
   readonly elapsedMs: number;
+}
+
+/** Request payload for the direct read-only `sap.dataset.meta` sidecar RPC. */
+export interface SapDatasetMetaParams {
+  readonly workspaceId?: string;
+  readonly workspaceRoot?: string;
+  readonly datasetId: string;
+}
+
+/** Request payload for the direct read-only `sap.dataset.page` sidecar RPC. */
+export interface SapDatasetPageParams extends SapUIDatasetPageParams {
+  readonly workspaceId?: string;
+  readonly workspaceRoot?: string;
+}
+
+/** Request payload for the direct read-only `sap.dataset.aggregate` sidecar RPC. */
+export interface SapDatasetAggregateParams extends SapUIDatasetAggregateParams {
+  readonly workspaceId?: string;
+  readonly workspaceRoot?: string;
+}
+
+/** Request payload for the direct read-only `sap.dataset.distinct` sidecar RPC. */
+export interface SapDatasetDistinctParams {
+  readonly workspaceId?: string;
+  readonly workspaceRoot?: string;
+  readonly datasetId: string;
+  readonly field: string;
+  readonly filters?: readonly SapUIDatasetFilter[];
+  readonly globalSearch?: string;
+  readonly search?: string;
+  readonly limit?: number;
+}
+
+/** One distinct column value and its row count returned by `sap.dataset.distinct`. */
+export interface SapDatasetDistinctValue {
+  readonly value: unknown;
+  readonly count: number;
+}
+
+/** Faceted distinct-values response returned by `sap.dataset.distinct`. */
+export interface SapDatasetDistinctResult {
+  readonly datasetId: string;
+  readonly field: string;
+  readonly values: readonly SapDatasetDistinctValue[];
+  readonly totalDistinct: number;
+  readonly truncated: boolean;
+  readonly elapsedMs: number;
+}
+
+/** Request payload for the direct read-only `sap.dataset.export` sidecar RPC. */
+export interface SapDatasetExportParams extends SapUIDatasetExportParams {
+  readonly workspaceId?: string;
+  readonly workspaceRoot?: string;
 }
 
 /** Mode for SAP Pull Request writing style instructions. */
