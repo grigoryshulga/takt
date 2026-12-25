@@ -25,11 +25,13 @@ import type {
   SapPullRequest,
   SapUnitRunResult,
 } from "../core/sapRpcTypes";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
+import { SapMarkdown } from "../core/ui/SapMarkdown";
 import { SapPrListSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
@@ -77,6 +79,7 @@ import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
 import { SapPrHeaderProgressBadge } from "./SapPrProgressPills";
 import { SapPrRecoveryCard, type SapPrRecoveryStepItem } from "./SapPrRecoveryCard";
 import { SapPrReviewPopover } from "./SapPrReviewPopover";
+import { EMPTY_SAP_PR_REVIEW_DRAFTS, buildSapPrReviewDraftKey } from "./sapPrReviewDrafts";
 import { SapPrStaleBanner } from "./SapPrStaleBanner";
 import { SapPrTestsTab, type SapPrUnitRunProgress } from "./SapPrTestsTab";
 import {
@@ -466,6 +469,19 @@ function SapPrWorkspaceBody({
   const pr = data.view?.pr ?? null;
   const activeJob = data.view?.activeJob ?? null;
   const resolvedEnvId = data.environmentId ?? environmentId ?? host.environment.environmentId;
+  const prDraftKey = buildSapPrReviewDraftKey({
+    environmentId: resolvedEnvId,
+    repository,
+    prNumber,
+  });
+  const pendingReviewDrafts = useSapStore(
+    (state) => state.sapPrReviewDraftsByKey[prDraftKey] ?? EMPTY_SAP_PR_REVIEW_DRAFTS,
+  );
+  const pendingDraftCount = pendingReviewDrafts.length;
+  const addSapPrReviewDraft = useSapStore((state) => state.addSapPrReviewDraft);
+  const updateSapPrReviewDraft = useSapStore((state) => state.updateSapPrReviewDraft);
+  const removeSapPrReviewDraft = useSapStore((state) => state.removeSapPrReviewDraft);
+  const removeSapPrReviewDrafts = useSapStore((state) => state.removeSapPrReviewDrafts);
   const resolvedWorkspaceId = workspaceId ?? pr?.workspaceId ?? "";
   const effectiveDiff = initialDiff !== undefined ? initialDiff : data.diff;
   const patch = effectiveDiff?.patch ?? "";
@@ -964,14 +980,32 @@ function SapPrWorkspaceBody({
       readonly body?: string | undefined;
     }) => {
       if (!pr) return;
+      const submittedDrafts =
+        useSapStore.getState().sapPrReviewDraftsByKey[prDraftKey] ?? EMPTY_SAP_PR_REVIEW_DRAFTS;
       // Server-side SapPrAgentWakeReactor owns waking on sap.pr.reviewSubmitted.
       await data.operations.submitReview({
         verdict: input.verdict,
         ...(input.body ? { body: input.body } : {}),
+        ...(submittedDrafts.length > 0
+          ? {
+              comments: submittedDrafts.map((draft) => ({
+                path: draft.path,
+                line: draft.line,
+                side: draft.side,
+                body: draft.body,
+              })),
+            }
+          : {}),
       });
+      if (submittedDrafts.length > 0) {
+        removeSapPrReviewDrafts(
+          prDraftKey,
+          submittedDrafts.map((draft) => draft.id),
+        );
+      }
       onActed?.("review");
     },
-    [data.operations, onActed, pr],
+    [data.operations, onActed, pr, prDraftKey, removeSapPrReviewDrafts],
   );
 
   const handleSelectUnitMethodFromDiff = useCallback(
@@ -1288,11 +1322,17 @@ function SapPrWorkspaceBody({
           <SapPrReviewPopover
             disabled={!data.canOperate}
             hasOwnerThread={hasOwnerThread}
+            onRemoveDraft={(draftId) => removeSapPrReviewDraft(prDraftKey, draftId)}
             onSubmitReview={handleSubmitReview}
+            pendingDrafts={pendingReviewDrafts}
             trigger={
               <SapButton disabled={!data.canOperate} size="xs" variant="outline">
                 <MessageSquareTextIcon aria-hidden className="size-3.5" />
-                <span>Оставить ревью</span>
+                <span>
+                  {pendingDraftCount > 0
+                    ? `Оставить ревью (${pendingDraftCount})`
+                    : "Оставить ревью"}
+                </span>
               </SapButton>
             }
           />
@@ -1672,19 +1712,31 @@ function SapPrWorkspaceBody({
             disabled={!data.canOperate}
             hasOwnerThread={hasOwnerThread}
             onOpenChange={setReviewPopoverOpen}
+            onRemoveDraft={(draftId) => removeSapPrReviewDraft(prDraftKey, draftId)}
             onSubmitReview={handleSubmitReview}
             open={reviewPopoverOpen}
+            pendingDrafts={pendingReviewDrafts}
             trigger={
               <SapButton
-                aria-label="Ревью"
+                aria-label={pendingDraftCount > 0 ? `Ревью (${pendingDraftCount})` : "Ревью"}
                 className="shrink-0"
                 data-slot="sap-pr-review-trigger"
                 disabled={!data.canOperate}
                 size="xs"
-                variant="outline"
+                variant={pendingDraftCount > 0 ? "secondary" : "outline"}
               >
                 <MessageSquareTextIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="hidden @[26rem]/pr-workspace:inline">Ревью</span>
+                <span className="hidden tabular-nums @[26rem]/pr-workspace:inline">
+                  {pendingDraftCount > 0 ? `Ревью (${pendingDraftCount})` : "Ревью"}
+                </span>
+                {pendingDraftCount > 0 ? (
+                  <span
+                    className="font-mono text-2xs tabular-nums @[26rem]/pr-workspace:hidden"
+                    data-slot="sap-pr-review-draft-count"
+                  >
+                    {pendingDraftCount}
+                  </span>
+                ) : null}
               </SapButton>
             }
           />
@@ -1706,9 +1758,11 @@ function SapPrWorkspaceBody({
               <section className="flex min-w-0 flex-col gap-1" data-slot="sap-pr-description">
                 <h3 className="font-medium text-muted-foreground text-xs">Описание</h3>
                 {pr?.body?.trim() ? (
-                  <p className="whitespace-pre-wrap break-words text-foreground text-xs leading-relaxed">
-                    {pr.body}
-                  </p>
+                  <SapMarkdown
+                    className="text-xs text-foreground leading-relaxed"
+                    data-slot="sap-pr-description-body"
+                    text={pr.body}
+                  />
                 ) : (
                   <p className="text-muted-foreground text-xs">Описание не указано.</p>
                 )}
@@ -1820,29 +1874,20 @@ function SapPrWorkspaceBody({
             atcResult={atcResult}
             commitOid={selectedCommitOid}
             commits={data.view?.commits ?? []}
+            diffScopeKey={prDraftKey}
             error={data.diffError}
             FileDiffComponent={FileDiffComponent}
             hideTestFiles={hideTestFiles}
             jumpTarget={jumpTarget}
             loading={initialDiff === undefined ? data.diffLoading : false}
-            onClearCommitFilter={() => setSelectedCommitOid(null)}
-            onCreateInlineComment={
+            onAddReviewDraft={
               pr
-                ? async (input) => {
-                    await data.operations.submitReview({
-                      verdict: "comment",
-                      comments: [
-                        {
-                          path: input.path,
-                          line: input.line,
-                          side: input.side,
-                          body: input.body,
-                        },
-                      ],
-                    });
+                ? (input) => {
+                    addSapPrReviewDraft(prDraftKey, input);
                   }
                 : undefined
             }
+            onClearCommitFilter={() => setSelectedCommitOid(null)}
             onDeleteInlineComment={
               data.operations.deleteInlineComment
                 ? async (input) => {
@@ -1854,6 +1899,18 @@ function SapPrWorkspaceBody({
             onDismissCleanRunBanner={() => setCleanBannerDismissed(true)}
             onFixAtcWithAgent={handleFixAtcWithAgent}
             onHideTestFilesChange={setHideTestFiles}
+            onLoadDiffFileContents={
+              pr
+                ? (params) =>
+                    data.operations.loadDiffFileContents({
+                      path: params.path,
+                      ...(params.commitOid ? { commitOid: params.commitOid } : {}),
+                    })
+                : undefined
+            }
+            onRemoveReviewDraft={
+              pr ? (draftId) => removeSapPrReviewDraft(prDraftKey, draftId) : undefined
+            }
             onReplyThread={
               pr
                 ? async (input) => {
@@ -1885,8 +1942,12 @@ function SapPrWorkspaceBody({
                   }
                 : onUpdateInlineComment
             }
+            onUpdateReviewDraft={
+              pr ? (input) => updateSapPrReviewDraft(prDraftKey, input.id, input.body) : undefined
+            }
             outlineNodesByPath={outlineNodesByPath}
             patch={patch}
+            pendingReviewComments={pendingReviewDrafts}
             reviewThreads={data.view?.reviewThreads ?? []}
             showCleanRunBanner={showCleanRunBanner}
             unitResult={unitResult}

@@ -135,6 +135,14 @@ function extractFallbackMethodAnchors(
     });
   };
 
+  if (!fileDiff.isPartial && additionLines.length > 0) {
+    for (let i = 0; i < additionLines.length; i += 1) {
+      const methodName = parseMethodHeaderFromLine(additionLines[i] ?? "");
+      if (methodName) pushAnchor(methodName, i + 1);
+    }
+    return anchors;
+  }
+
   if (hunks.length > 0) {
     for (const hunk of hunks) {
       let addLine = hunk.additionStart;

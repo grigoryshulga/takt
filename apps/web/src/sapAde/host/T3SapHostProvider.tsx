@@ -23,6 +23,7 @@ import {
   type SapHostControls,
   type SapHostDialogProps,
   type SapHostDropdownMenuProps,
+  type SapHostMarkdownProps,
   type SapHostPopoverProps,
   type SapHostEnvironment,
   type SapHostI18n,
@@ -37,7 +38,7 @@ import {
   type SapHostTooltipProps,
 } from "@sap-ade/ui";
 import { useLocale, useMessages } from "gt-react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, Suspense, lazy, type ReactNode } from "react";
 
 import {
   AlertDialog,
@@ -626,6 +627,47 @@ function T3ConfirmDialog({
   );
 }
 
+// Lazy-load ChatMarkdown so mounting T3SapHostProvider without Markdown never pulls in
+// the full chat/environment runtime graph or starts background environment discovery.
+const LazyChatMarkdown = lazy(() => import("~/components/ChatMarkdown"));
+
+function T3Markdown({
+  text,
+  className,
+  lineBreaks = true,
+  "data-slot": dataSlot,
+}: SapHostMarkdownProps) {
+  const host = useOptionalSapHost();
+  const envId = host?.environment.environmentId
+    ? toEnvironmentId(host.environment.environmentId)
+    : null;
+  return (
+    <div className="min-w-0 max-w-full" data-slot={dataSlot}>
+      <Suspense
+        fallback={
+          <p
+            className={cn(
+              "min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed",
+              className,
+            )}
+          >
+            {text}
+          </p>
+        }
+      >
+        <LazyChatMarkdown
+          className={cn("text-xs", className)}
+          cwd={undefined}
+          {...(envId ? { environmentId: envId } : {})}
+          headingLevelOffset={2}
+          lineBreaks={lineBreaks}
+          text={text}
+        />
+      </Suspense>
+    </div>
+  );
+}
+
 export const T3_SAP_HOST_CONTROLS: SapHostControls = {
   Button: T3Button,
   Badge: T3Badge,
@@ -637,6 +679,7 @@ export const T3_SAP_HOST_CONTROLS: SapHostControls = {
   Tooltip: T3Tooltip,
   DropdownMenu: T3DropdownMenu,
   Popover: T3Popover,
+  Markdown: T3Markdown,
   Tabs: T3Tabs,
   ToggleGroup: T3ToggleGroup,
   Dialog: T3Dialog,

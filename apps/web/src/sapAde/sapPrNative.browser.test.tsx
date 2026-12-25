@@ -317,9 +317,9 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
     await expect.element(trigger).toBeVisible();
     await userEvent.click(trigger);
 
-    await expect.element(screen.getByRole("menuitemradio", { name: "All" })).toBeVisible();
-    await expect.element(screen.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
-    const sapItem = screen.getByRole("menuitemradio", { name: "SAP PR" });
+    await expect.element(page.getByRole("menuitemradio", { name: "All" })).toBeVisible();
+    await expect.element(page.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
+    const sapItem = page.getByRole("menuitemradio", { name: "SAP PR" });
     await expect.element(sapItem).toBeVisible();
     await userEvent.click(sapItem);
     expect(onChange).toHaveBeenCalledWith("sap-pr.local");

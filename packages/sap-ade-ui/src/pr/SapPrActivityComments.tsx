@@ -4,6 +4,7 @@ import type { SapPrComment } from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
+import { SapMarkdown } from "../core/ui/SapMarkdown";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   classifySapPrGeneralComments,
@@ -82,9 +83,11 @@ export function SapPrActivityComments({
           {formatSapPrListTimestamp(node.comment.createdAt)}
         </span>
       </div>
-      <p className="whitespace-pre-wrap text-xs text-foreground leading-relaxed">
-        {node.comment.body}
-      </p>
+      <SapMarkdown
+        className="text-xs text-foreground leading-relaxed"
+        data-slot="sap-pr-comment-body"
+        text={node.comment.body}
+      />
       {onSubmitComment ? (
         <div className="pt-0.5">
           <button
@@ -143,9 +146,11 @@ export function SapPrActivityComments({
               ) : null}
             </div>
 
-            <p className="whitespace-pre-wrap text-xs text-foreground leading-relaxed">
-              {item.comment.body}
-            </p>
+            <SapMarkdown
+              className="text-xs text-foreground leading-relaxed"
+              data-slot="sap-pr-comment-body"
+              text={item.comment.body}
+            />
 
             {item.directReplies.length > 0 ? (
               <div className="flex flex-col gap-1.5 pl-3">

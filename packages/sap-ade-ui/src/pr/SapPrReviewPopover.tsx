@@ -1,10 +1,12 @@
-import { CheckCircle2Icon, MessageSquareTextIcon } from "lucide-react";
+import { CheckCircle2Icon, MessageSquareTextIcon, Trash2Icon } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import type { SapPrReviewVerdict } from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { useSapHost } from "../host/SapHostContext";
+import { parseSapDiffObjectLabel } from "./sapDiffObjectLabel";
+import { EMPTY_SAP_PR_REVIEW_DRAFTS, type SapPrReviewDraftComment } from "./sapPrReviewDrafts";
 
 export interface SapPrReviewPopoverProps {
   readonly open?: boolean | undefined;
@@ -14,6 +16,8 @@ export interface SapPrReviewPopoverProps {
   readonly trigger?: ReactElement | undefined;
   readonly align?: "start" | "center" | "end" | undefined;
   readonly side?: "top" | "right" | "bottom" | "left" | undefined;
+  readonly pendingDrafts?: readonly SapPrReviewDraftComment[] | undefined;
+  readonly onRemoveDraft?: ((draftId: string) => void) | undefined;
   readonly onSubmitReview: (input: {
     readonly verdict: SapPrReviewVerdict;
     readonly body?: string | undefined;
@@ -23,6 +27,13 @@ export interface SapPrReviewPopoverProps {
     | void;
   readonly onReviewSubmitted?: ((verdict: SapPrReviewVerdict) => void) | undefined;
   readonly className?: string | undefined;
+}
+
+function formatDraftLocationLabel(draft: SapPrReviewDraftComment): string {
+  const parsed = parseSapDiffObjectLabel(draft.path);
+  const name =
+    parsed.kind === "sap-object" ? parsed.name : (draft.path.split("/").pop() ?? draft.path);
+  return `${name}:${draft.line}`;
 }
 
 const VERDICT_OPTIONS: readonly {
@@ -75,6 +86,8 @@ export function SapPrReviewPopover({
   trigger,
   align = "end",
   side = "bottom",
+  pendingDrafts = EMPTY_SAP_PR_REVIEW_DRAFTS,
+  onRemoveDraft,
   onSubmitReview,
   onReviewSubmitted,
   className,
@@ -83,6 +96,7 @@ export function SapPrReviewPopover({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const [verdict, setVerdict] = useState<SapPrReviewVerdict>("approve");
   const [body, setBody] = useState("");
+  const draftCount = pendingDrafts.length;
 
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = (next: boolean) => {
@@ -93,7 +107,7 @@ export function SapPrReviewPopover({
   const submitAction = useAsyncAction(async () => {
     if (disabled) return;
     const trimmed = body.trim();
-    if (verdict !== "approve" && !trimmed) return;
+    if (verdict !== "approve" && !trimmed && draftCount === 0) return;
     const result = await onSubmitReview({
       verdict,
       ...(trimmed ? { body: trimmed } : {}),
@@ -113,7 +127,7 @@ export function SapPrReviewPopover({
     setOpen(false);
   });
 
-  const canSubmit = verdict === "approve" || body.trim().length > 0;
+  const canSubmit = verdict === "approve" || body.trim().length > 0 || draftCount > 0;
 
   const triggerElement = trigger ?? (
     <SapButton
@@ -124,16 +138,56 @@ export function SapPrReviewPopover({
       variant="outline"
     >
       <MessageSquareTextIcon aria-hidden className="size-3.5" />
-      <span>Ревью</span>
+      <span>{draftCount > 0 ? `Ревью (${draftCount})` : "Ревью"}</span>
     </SapButton>
   );
 
   const formContent = (
     <div className="flex min-w-0 flex-col gap-2.5 p-1" data-slot="sap-pr-review-form">
-      <div className="flex items-center gap-1.5 font-medium text-foreground text-xs">
-        <CheckCircle2Icon aria-hidden className="size-3.5 text-muted-foreground" />
-        <span>Отправить ревью</span>
+      <div className="flex items-center justify-between gap-2 font-medium text-foreground text-xs">
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <CheckCircle2Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span>{draftCount > 0 ? `Отправить ревью (${draftCount})` : "Отправить ревью"}</span>
+        </span>
       </div>
+
+      {draftCount > 0 ? (
+        <div
+          className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border/60 bg-muted/30 p-2"
+          data-slot="sap-pr-review-drafts-summary"
+        >
+          <span className="font-medium text-2xs text-muted-foreground tabular-nums">
+            {`Черновики комментариев (${draftCount})`}
+          </span>
+          <ul className="flex max-h-32 min-w-0 flex-col gap-1 overflow-y-auto" role="list">
+            {pendingDrafts.map((draft) => (
+              <li
+                className="flex min-w-0 items-start justify-between gap-1.5 rounded-sm border border-border/50 bg-background px-2 py-1 text-2xs"
+                data-draft-id={draft.id}
+                data-slot="sap-pr-review-draft-summary-item"
+                key={draft.id}
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate font-mono text-muted-foreground tabular-nums">
+                    {formatDraftLocationLabel(draft)}
+                  </span>
+                  <span className="line-clamp-1 break-words text-foreground">{draft.body}</span>
+                </div>
+                {onRemoveDraft ? (
+                  <button
+                    aria-label="Удалить черновик комментария"
+                    className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                    onClick={() => onRemoveDraft(draft.id)}
+                    type="button"
+                  >
+                    <Trash2Icon aria-hidden className="size-3" />
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <host.controls.ToggleGroup
         aria-label="Вердикт ревью"
@@ -172,7 +226,9 @@ export function SapPrReviewPopover({
         placeholder={
           verdict === "approve"
             ? "Необязательный комментарий к одобрению…"
-            : "Опишите замечания или необходимые правки…"
+            : draftCount > 0
+              ? "Необязательный общий комментарий к ревью…"
+              : "Опишите замечания или необходимые правки…"
         }
         rows={3}
         size="sm"
@@ -208,7 +264,9 @@ export function SapPrReviewPopover({
             ? "Одобрить"
             : verdict === "request-changes"
               ? "Запросить правки"
-              : "Отправить"}
+              : draftCount > 0
+                ? "Отправить ревью"
+                : "Отправить"}
         </SapButton>
       </div>
     </div>

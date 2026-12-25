@@ -278,6 +278,13 @@ export interface SapHostToggleGroupProps {
   readonly "data-testid"?: string | undefined;
 }
 
+export interface SapHostMarkdownProps {
+  readonly text: string;
+  readonly className?: string | undefined;
+  readonly lineBreaks?: boolean | undefined;
+  readonly "data-slot"?: string | undefined;
+}
+
 export interface SapHostControls {
   readonly Button: ComponentType<SapHostButtonProps>;
   readonly Badge: ComponentType<SapHostBadgeProps>;
@@ -289,6 +296,7 @@ export interface SapHostControls {
   readonly Tooltip: ComponentType<SapHostTooltipProps>;
   readonly DropdownMenu: ComponentType<SapHostDropdownMenuProps>;
   readonly Popover?: ComponentType<SapHostPopoverProps> | undefined;
+  readonly Markdown?: ComponentType<SapHostMarkdownProps> | undefined;
   readonly Tabs: ComponentType<SapHostTabsProps>;
   readonly ToggleGroup: ComponentType<SapHostToggleGroupProps>;
   readonly Dialog: ComponentType<SapHostDialogProps>;

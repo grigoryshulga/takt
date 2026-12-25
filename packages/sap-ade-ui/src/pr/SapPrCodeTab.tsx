@@ -30,8 +30,10 @@ import type {
 } from "../core/sapRpcTypes";
 import { useSapHost } from "../host/SapHostContext";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapMarkdown } from "../core/ui/SapMarkdown";
 import { SapDiffSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
@@ -63,7 +65,14 @@ import {
   normalizeSapUnifiedDiffHunks,
   parseSapDiffObjectLabel,
 } from "./sapDiffObjectLabel";
+import {
+  SAP_DIFF_EXPAND_FAILED_CSS,
+  createSapDiffExpandFailureTracker,
+  createSapDiffFileContentsLoader,
+  type SapPrLoadDiffFileContents,
+} from "./sapPrDiffExpansion";
 import { formatSapPrTime, resolveCommitTitle } from "./sapPrFormatting";
+import { EMPTY_SAP_PR_REVIEW_DRAFTS, type SapPrReviewDraftComment } from "./sapPrReviewDrafts";
 
 export interface SapPrCodeJumpTarget {
   readonly path?: string | undefined;
@@ -81,7 +90,22 @@ export interface SapPrCodeTabProps {
   readonly onSelectCommitOid?: ((oid: string | null) => void) | undefined;
   readonly onClearCommitFilter?: (() => void) | undefined;
   readonly onRetryDiff?: (() => Promise<void> | void) | undefined;
+  readonly diffScopeKey?: string | undefined;
+  readonly onLoadDiffFileContents?: SapPrLoadDiffFileContents | undefined;
   readonly reviewThreads: readonly SapPrThread[];
+  readonly pendingReviewComments?: readonly SapPrReviewDraftComment[] | undefined;
+  readonly onAddReviewDraft?:
+    | ((input: {
+        readonly path: string;
+        readonly line: number;
+        readonly side: "LEFT" | "RIGHT";
+        readonly body: string;
+      }) => void)
+    | undefined;
+  readonly onUpdateReviewDraft?:
+    | ((input: { readonly id: string; readonly body: string }) => void)
+    | undefined;
+  readonly onRemoveReviewDraft?: ((id: string) => void) | undefined;
   readonly atcResult: SapAtcCheckResult | null;
   readonly atcLoading?: boolean | undefined;
   readonly atcError?: string | null | undefined;
@@ -131,6 +155,7 @@ export interface SapPrCodeTabProps {
 
 interface PrInlineCommentAnnotation {
   readonly threads: readonly SapPrThread[];
+  readonly pendingDrafts: readonly SapPrReviewDraftComment[];
   readonly hasDraft: boolean;
   readonly lineNumber: number;
 }
@@ -149,6 +174,7 @@ const PR_CODE_UNSAFE_CSS = `
   outline-offset: -2px;
 }
 ${DIFF_DIAGNOSTICS_UNSAFE_CSS}
+${SAP_DIFF_EXPAND_FAILED_CSS}
 `;
 
 export function formatSapPrTestClassesToggleLabel(
@@ -241,7 +267,13 @@ export function SapPrCodeTab({
   onSelectCommitOid,
   onClearCommitFilter,
   onRetryDiff,
+  diffScopeKey,
+  onLoadDiffFileContents,
   reviewThreads,
+  pendingReviewComments = EMPTY_SAP_PR_REVIEW_DRAFTS,
+  onAddReviewDraft,
+  onUpdateReviewDraft,
+  onRemoveReviewDraft,
   atcResult,
   atcLoading = false,
   atcError,
@@ -290,10 +322,21 @@ export function SapPrCodeTab({
     readonly line: number;
     readonly side: "LEFT" | "RIGHT";
   } | null>(null);
+  const [hydratedPaths, setHydratedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandFailures] = useState(createSapDiffExpandFailureTracker);
+  const hydratedFilesRef = useRef<WeakSet<FileDiffMetadata>>(new WeakSet());
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledJumpNonceRef = useRef<number | null>(null);
 
   const files = useMemo(() => parseFiles(patch), [patch]);
+  const expandScopeKey = `${diffScopeKey ?? "sap-pr"}:${commitOid ?? "all"}:${patch.length}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears diff expand failure state when diff scope/patch changes or unmounts
+  useEffect(() => {
+    expandFailures.clear(expandScopeKey);
+    return () => {
+      expandFailures.clear(expandScopeKey);
+    };
+  }, [expandFailures, expandScopeKey]);
   const testFileCount = useMemo(
     () => files.filter((file) => isSapTestClassPath(fileDisplayPath(file))).length,
     [files],
@@ -335,8 +378,9 @@ export function SapPrCodeTab({
     files.forEach((file, fileIndex) => {
       const path = fileDisplayPath(file);
       if (isSapTestClassPath(path)) return;
+      const isHydrated = hydratedPaths.has(path) || !file.isPartial;
       const anchors = extractAbapMethodAnchors({
-        fileDiff: file,
+        fileDiff: isHydrated ? file : file,
         outlineNodes: outlineNodesByPath?.[path],
       });
       const matched = matchUnitTestsToMethods({ anchors, unitResult: normalizedUnit });
@@ -345,7 +389,7 @@ export function SapPrCodeTab({
       }
     });
     return result;
-  }, [files, normalizedUnit, outlineNodesByPath]);
+  }, [files, hydratedPaths, normalizedUnit, outlineNodesByPath]);
 
   const totalAtc = atcMap.orderedFindings.length;
   const clampedAtcIndex =
@@ -432,6 +476,26 @@ export function SapPrCodeTab({
     normalizedUnit.summary.failed === 0 &&
     cleanPassedTests > 0;
 
+  const canCommentInline = Boolean(onAddReviewDraft || onCreateInlineComment);
+
+  const loadDiffFiles = useMemo(() => {
+    if (!onLoadDiffFileContents) return undefined;
+    const baseLoader = createSapDiffFileContentsLoader(onLoadDiffFileContents, {
+      commitOid,
+      cacheKey: expandScopeKey,
+    });
+    return expandFailures.wrapLoader(expandScopeKey, baseLoader, {
+      fallbackMessage: "Не удалось загрузить содержимое файла.",
+      onFailure: (message) => {
+        host.toast.add({
+          type: "error",
+          title: "Не удалось раскрыть контекст файла",
+          description: message,
+        });
+      },
+    });
+  }, [commitOid, expandFailures, expandScopeKey, host.toast, onLoadDiffFileContents]);
+
   const baseOptions = useMemo<
     Omit<FileDiffOptions<PrInlineCommentAnnotation, undefined>, "onPostRender">
   >(
@@ -445,15 +509,17 @@ export function SapPrCodeTab({
       disableFileHeader: true,
       lineDiffType: "word",
       diffIndicators: "classic",
+      hunkSeparators: "line-info",
       unsafeCSS: PR_CODE_UNSAFE_CSS,
-      ...(onCreateInlineComment
+      ...(loadDiffFiles ? { loadDiffFiles } : {}),
+      ...(canCommentInline
         ? {
             enableLineSelection: true,
             enableGutterUtility: true,
           }
         : {}),
     }),
-    [diffThemes, layout, onCreateInlineComment, themeType],
+    [canCommentInline, diffThemes, layout, loadDiffFiles, themeType],
   );
 
   const TypedFileDiff = FileDiffComponent as (
@@ -824,6 +890,9 @@ export function SapPrCodeTab({
             const fileThreads = reviewThreads.filter(
               (thread) => thread.path.toLowerCase() === path.toLowerCase(),
             );
+            const filePendingDrafts = pendingReviewComments.filter(
+              (draft) => draft.path.toLowerCase() === path.toLowerCase(),
+            );
             const fileAtcMarkers: ReadonlyMap<number, LineAtcMarker> | undefined =
               atcMap.markersByFileIndex.get(fileIndex);
             const fileMethodBadges: ReadonlyMap<number, MethodUnitBadgeSummary> | undefined =
@@ -835,12 +904,13 @@ export function SapPrCodeTab({
 
             const lineAnnotations = buildPrInlineAnnotations({
               threads: fileThreads,
+              pendingDrafts: filePendingDrafts,
               draft: fileDraft,
             });
 
             const fileOptions: FileDiffOptions<PrInlineCommentAnnotation, undefined> = {
               ...baseOptions,
-              ...(onCreateInlineComment
+              ...(canCommentInline
                 ? {
                     onGutterUtilityClick: (range: SelectedLineRange | null) => {
                       if (!range) return;
@@ -852,11 +922,22 @@ export function SapPrCodeTab({
                     },
                   }
                 : {}),
-              onPostRender: (node, _instance, phase) => {
+              onPostRender: (node, instance, phase) => {
+                const hostNode = node as HTMLElement | null;
+                if (hostNode) {
+                  expandFailures.apply(hostNode, instance?.fileDiff ?? file, expandScopeKey, phase);
+                }
                 if (phase === "unmount") return;
-                const section = (node as HTMLElement | null)?.closest?.(
-                  `#sap-pr-diff-file-${fileIndex}`,
-                );
+                if (!file.isPartial && !hydratedFilesRef.current.has(file)) {
+                  hydratedFilesRef.current.add(file);
+                  setHydratedPaths((prev) => {
+                    if (prev.has(path)) return prev;
+                    const next = new Set(prev);
+                    next.add(path);
+                    return next;
+                  });
+                }
+                const section = hostNode?.closest?.(`#sap-pr-diff-file-${fileIndex}`);
                 if (!section) return;
                 const isJumpFile = Boolean(jumpTarget && jumpFileIndex === fileIndex);
                 const shouldScroll =
@@ -929,9 +1010,10 @@ export function SapPrCodeTab({
                         ) : null}
                       </span>
                     ) : null}
-                    {onCreateInlineComment ? (
+                    {canCommentInline ? (
                       <SapIconButton
                         aria-label={`Добавить комментарий к ${path}`}
+                        data-slot="sap-pr-add-file-comment"
                         icon={MessageSquarePlusIcon}
                         label="Добавить комментарий к строке"
                         onClick={() =>
@@ -970,19 +1052,37 @@ export function SapPrCodeTab({
                           thread={thread}
                         />
                       ))}
-                      {annotation.metadata.hasDraft && fileDraft && onCreateInlineComment ? (
+                      {annotation.metadata.pendingDrafts.map((draft) => (
+                        <PrPendingDraftCard
+                          draft={draft}
+                          key={draft.id}
+                          onRemove={onRemoveReviewDraft}
+                          onUpdate={onUpdateReviewDraft}
+                        />
+                      ))}
+                      {annotation.metadata.hasDraft && fileDraft && canCommentInline ? (
                         <PrInlineCommentComposer
                           lineNumber={fileDraft.line}
                           onCancel={() => setDraftAnchor(null)}
                           onSubmit={async (body) => {
-                            await onCreateInlineComment({
-                              path: fileDraft.path,
-                              line: fileDraft.line,
-                              side: fileDraft.side,
-                              body,
-                            });
+                            if (onAddReviewDraft) {
+                              onAddReviewDraft({
+                                path: fileDraft.path,
+                                line: fileDraft.line,
+                                side: fileDraft.side,
+                                body,
+                              });
+                            } else if (onCreateInlineComment) {
+                              await onCreateInlineComment({
+                                path: fileDraft.path,
+                                line: fileDraft.line,
+                                side: fileDraft.side,
+                                body,
+                              });
+                            }
                             setDraftAnchor(null);
                           }}
+                          submitLabel={onAddReviewDraft ? "Добавить в ревью" : "Добавить"}
                         />
                       ) : null}
                     </div>
@@ -1011,6 +1111,7 @@ export function SapPrCodeTab({
 
 function buildPrInlineAnnotations(input: {
   readonly threads: readonly SapPrThread[];
+  readonly pendingDrafts: readonly SapPrReviewDraftComment[];
   readonly draft: {
     readonly path: string;
     readonly line: number;
@@ -1027,7 +1128,7 @@ function buildPrInlineAnnotations(input: {
     const existing = groups.get(key) ?? {
       side,
       lineNumber,
-      metadata: { threads: [], hasDraft: false, lineNumber },
+      metadata: { threads: [], pendingDrafts: [], hasDraft: false, lineNumber },
     };
     groups.set(key, { ...existing, metadata: update(existing.metadata) });
   };
@@ -1041,12 +1142,133 @@ function buildPrInlineAnnotations(input: {
     }));
   }
 
+  for (const pendingDraft of input.pendingDrafts) {
+    const side = pendingDraft.side === "LEFT" ? "deletions" : "additions";
+    const lineNumber = pendingDraft.line > 0 ? pendingDraft.line : 1;
+    upsert(side, lineNumber, (meta) => ({
+      ...meta,
+      pendingDrafts: [...meta.pendingDrafts, pendingDraft],
+    }));
+  }
+
   if (input.draft) {
     const side = input.draft.side === "LEFT" ? "deletions" : "additions";
     upsert(side, input.draft.line, (meta) => ({ ...meta, hasDraft: true }));
   }
 
   return [...groups.values()];
+}
+
+function PrPendingDraftCard({
+  draft,
+  onUpdate,
+  onRemove,
+}: {
+  readonly draft: SapPrReviewDraftComment;
+  readonly onUpdate?: SapPrCodeTabProps["onUpdateReviewDraft"];
+  readonly onRemove?: SapPrCodeTabProps["onRemoveReviewDraft"];
+}) {
+  const [editing, setEditing] = useState(false);
+  const [editingBody, setEditingBody] = useState(draft.body);
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5 rounded-md border border-dashed border-border/80 bg-card px-2.5 py-2 text-xs text-foreground"
+      data-draft-id={draft.id}
+      data-slot="sap-pr-draft-comment"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <SapBadge data-slot="sap-pr-draft-badge" size="sm" variant="warning">
+            Черновик
+          </SapBadge>
+          <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+            {`Строка ${draft.line}`}
+          </span>
+          <span className="text-2xs text-muted-foreground">Будет отправлен при отправке ревью</span>
+        </div>
+
+        {!editing ? (
+          <div className="flex shrink-0 items-center gap-0.5">
+            {onUpdate ? (
+              <SapIconButton
+                aria-label="Редактировать черновик комментария"
+                data-slot="sap-pr-draft-edit"
+                icon={PencilIcon}
+                label="Редактировать черновик"
+                onClick={() => {
+                  setEditingBody(draft.body);
+                  setEditing(true);
+                }}
+                size="icon-sm"
+              />
+            ) : null}
+            {onRemove ? (
+              <SapIconButton
+                aria-label="Удалить черновик комментария"
+                data-slot="sap-pr-draft-delete"
+                icon={Trash2Icon}
+                label="Удалить черновик"
+                onClick={() => onRemove(draft.id)}
+                size="icon-sm"
+              />
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {editing ? (
+        <div className="flex flex-col gap-1.5">
+          <textarea
+            aria-label="Редактировать черновик комментария"
+            className="min-h-12 w-full rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-slot="sap-pr-draft-edit-input"
+            onChange={(event) => setEditingBody(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                const body = editingBody.trim();
+                if (!body || !onUpdate) return;
+                event.preventDefault();
+                onUpdate({ id: draft.id, body });
+                setEditing(false);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setEditing(false);
+              }
+            }}
+            value={editingBody}
+          />
+          <div className="flex justify-end gap-1.5">
+            <SapButton onClick={() => setEditing(false)} size="xs" variant="ghost">
+              Отмена
+            </SapButton>
+            <SapButton
+              data-slot="sap-pr-draft-edit-save"
+              disabled={editingBody.trim().length === 0}
+              onClick={() => {
+                const body = editingBody.trim();
+                if (!body || !onUpdate) return;
+                onUpdate({ id: draft.id, body });
+                setEditing(false);
+              }}
+              size="xs"
+              variant="default"
+            >
+              <CheckIcon aria-hidden className="size-3" />
+              <span>Сохранить</span>
+            </SapButton>
+          </div>
+        </div>
+      ) : (
+        <SapMarkdown
+          className="min-w-0 text-xs leading-relaxed"
+          data-slot="sap-pr-draft-body"
+          text={draft.body}
+        />
+      )}
+    </div>
+  );
 }
 
 function PrInlineThreadCard({
@@ -1160,9 +1382,11 @@ function PrInlineThreadCard({
                 </div>
               </div>
             ) : (
-              <p className="min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed">
-                {comment.body}
-              </p>
+              <SapMarkdown
+                className="min-w-0 text-xs leading-relaxed"
+                data-slot="sap-pr-inline-comment-body"
+                text={comment.body}
+              />
             )}
           </div>
         );
@@ -1213,10 +1437,12 @@ function PrInlineThreadCard({
 
 function PrInlineCommentComposer({
   lineNumber,
+  submitLabel = "Добавить в ревью",
   onSubmit,
   onCancel,
 }: {
   readonly lineNumber: number;
+  readonly submitLabel?: string | undefined;
   readonly onSubmit: (body: string) => Promise<void>;
   readonly onCancel: () => void;
 }) {
@@ -1237,6 +1463,7 @@ function PrInlineCommentComposer({
         aria-label={`Комментарий к строке ${lineNumber}`}
         autoFocus
         className="min-h-14 w-full rounded-md border border-input bg-card px-2 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        data-slot="sap-pr-inline-composer-input"
         onChange={(event) => setText(event.currentTarget.value)}
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -1256,14 +1483,15 @@ function PrInlineCommentComposer({
           Отмена
         </SapButton>
         <SapButton
+          data-slot="sap-pr-inline-composer-submit"
           disabled={text.trim().length === 0}
           onClick={() => void submitAction.run()}
           pending={submitAction.pending}
-          pendingLabel="Отправка…"
+          pendingLabel="Сохранение…"
           size="xs"
           variant="default"
         >
-          Добавить
+          {submitLabel}
         </SapButton>
       </div>
     </div>

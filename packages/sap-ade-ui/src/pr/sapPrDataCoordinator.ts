@@ -456,8 +456,15 @@ export async function submitSapPrReviewCore(
     const result = client.prSubmitReview
       ? await client.prSubmitReview(params, { caller })
       : await client.request("sap.pr.submitReview", params, { caller });
-    hydrateMutationResponse(target.environmentId, result);
-    await refreshPrIfOmittedAndInvalidate(target, result.pr ?? null);
+    const nextPr =
+      result.pr &&
+      result.threads &&
+      result.threads.length > 0 &&
+      (!result.pr.reviewThreads || result.pr.reviewThreads.length === 0)
+        ? { ...result.pr, reviewThreads: result.threads }
+        : result.pr;
+    hydrateMutationResponse(target.environmentId, nextPr ? { pr: nextPr } : {});
+    await refreshPrIfOmittedAndInvalidate(target, nextPr ?? null);
     return result;
   } catch (error) {
     target.deps.notifyError?.("Не удалось отправить ревью SAP PR", error, "Ошибка отправки ревью.");

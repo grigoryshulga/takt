@@ -1,3 +1,18 @@
+export {
+  EMPTY_SAP_PR_REVIEW_DRAFTS,
+  buildSapPrReviewDraftKey,
+  nextSapPrReviewDraftId,
+  type SapPrReviewDraftComment,
+} from "./sapPrReviewDrafts";
+export {
+  SAP_DIFF_EXPAND_FAILED_CSS,
+  applySapExpandFailure,
+  createSapDiffExpandFailureTracker,
+  createSapDiffFileContentsLoader,
+  reproducesSapPatch,
+  type SapDiffExpandFailureTracker,
+  type SapPrLoadDiffFileContents,
+} from "./sapPrDiffExpansion";
 export { SapPrChatAnchorCard, type SapPrChatAnchorCardProps } from "./SapPrChatAnchorCard";
 export { SapPrMergeStatusBanner, type SapPrMergeStatusBannerProps } from "./SapPrMergeStatusBanner";
 export { SapPrStaleBanner, type SapPrStaleBannerProps } from "./SapPrStaleBanner";

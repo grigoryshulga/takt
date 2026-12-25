@@ -11,6 +11,7 @@ import type {
   SapHostControls,
   SapHostDialogProps,
   SapHostDropdownMenuProps,
+  SapHostMarkdownProps,
   SapHostPopoverProps,
   SapHostEnvironment,
   SapHostI18n,
@@ -475,6 +476,25 @@ function TestConfirmDialog({
   );
 }
 
+function TestMarkdown({
+  text,
+  className,
+  "data-slot": dataSlot = "host-markdown",
+}: SapHostMarkdownProps) {
+  return (
+    <p
+      className={
+        className
+          ? `min-w-0 whitespace-pre-wrap break-words ${className}`
+          : "min-w-0 whitespace-pre-wrap break-words"
+      }
+      data-slot={dataSlot}
+    >
+      {text}
+    </p>
+  );
+}
+
 export const TEST_SAP_HOST_CONTROLS: SapHostControls = {
   Button: TestButton,
   Badge: TestBadge,
@@ -486,6 +506,7 @@ export const TEST_SAP_HOST_CONTROLS: SapHostControls = {
   Tooltip: TestTooltip,
   DropdownMenu: TestDropdownMenu,
   Popover: TestPopover,
+  Markdown: TestMarkdown,
   Tabs: TestTabs,
   ToggleGroup: TestToggleGroup,
   Dialog: TestDialog,
