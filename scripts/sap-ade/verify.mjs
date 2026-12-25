@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 import { DEFAULT_UPSTREAM_BASE_TAG } from "./seam-budget-config.mjs";
+import { ALL_SEAM_TESTS, selectSeamTestsForChangedPaths } from "./seam-tests-manifest.mjs";
 
 const REPO_ROOT = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -36,50 +37,33 @@ const SAP_ADE_PACKAGES = [
   { name: "@sap-ade/ui", dir: "packages/sap-ade-ui" },
 ];
 
-const SERVER_SEAM_TESTS = [
-  "apps/server/src/sapAde.seam.test.ts",
-  "packages/shared/src/FeatureFlags.test.ts",
-  "apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts",
-  "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
-  "apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts",
-  "apps/server/src/orchestration-v2/Adapters/openCode2McpApps.test.ts",
-  "apps/server/src/sapAde/antigravityForkArtifacts.test.ts",
-  "apps/server/src/sapAde/antigravityMaintenance.test.ts",
-  "apps/server/src/sapAde/codexThreadLifecycle.test.ts",
-  "apps/server/src/sapAde/previewTypingGuard.test.ts",
-  "apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts",
-  "apps/server/src/sapAde/sapBranchNameFallback.test.ts",
-  "apps/server/src/sapAde/sapCheckpointBaseline.test.ts",
-  "apps/server/src/sapAde/sapEventPipeline.invariant.test.ts",
-  "apps/server/src/sapAde/sapProviderMcpCapabilities.test.ts",
-  "apps/server/src/sapAde/sapTodoListSettle.test.ts",
-  "apps/server/src/sourceControl/sapSourceControlRegistration.test.ts",
-  "packages/provider-opencode/src/server/binaryDiscovery.test.ts",
-  "packages/provider-opencode/src/server/v2/mcpApps.test.ts",
-  "packages/provider-opencode/src/server/v2/mcpAppsFlags.test.ts",
-];
+const SCRIPT_TEST_CONCURRENCY = "4";
 
-const ISSUE_TRACKER_SAP_TESTS = [
-  "packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts",
-  "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
-];
+const SCRIPT_SHARED_HELPER_TESTS = Object.freeze({
+  "scripts/sap-ade/seam-budget-config.mjs": [
+    "scripts/sap-ade/check-seam-budget.test.mjs",
+    "scripts/sap-ade/verify.test.mjs",
+  ],
+  "scripts/sap-ade/seam-tests-manifest.mjs": ["scripts/sap-ade/verify.test.mjs"],
+  "scripts/sap-ade/sidecar-lock.mjs": [
+    "scripts/sap-ade/ensure-sidecar.test.mjs",
+    "scripts/sap-ade/sync-core.test.mjs",
+    "scripts/sap-ade/verify-desktop-packaging.test.mjs",
+  ],
+  "scripts/sap-ade/skillsBundle.mjs": ["scripts/sap-ade/sync-core.test.mjs"],
+  "scripts/sap-ade/sap-mock-server.d.mts": ["scripts/sap-ade/sap-mock-server.test.mjs"],
+});
 
-const SOURCE_CONTROL_SAP_TESTS = [
-  "packages/source-control-sap/src/server/SapPullRequestProvider.test.ts",
-  "apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts",
-  "apps/server/src/sourceControl/sapSourceControlRegistration.test.ts",
-];
+const SCRIPT_SUBDIR_TESTS = Object.freeze([
+  { prefix: "scripts/sap-ade/docs-assets/", tests: ["scripts/sap-ade/docs-assets.test.mjs"] },
+  { prefix: "scripts/sap-ade/staging-qa/", tests: ["scripts/sap-ade/run-staging-qa.test.mjs"] },
+]);
 
-const DESKTOP_SAP_TESTS = ["apps/desktop/src/updates/DesktopUpdates.sapAde.test.ts"];
+const SCRIPT_NON_TESTED_RE =
+  /^scripts\/sap-ade\/(?:README\.md|AGENTS\.md|\.gitignore|knip\.json|e2e-image\/.*)$/;
 
-const FULL_SEAM_TESTS = [
-  ...new Set([
-    ...SERVER_SEAM_TESTS,
-    ...ISSUE_TRACKER_SAP_TESTS,
-    ...SOURCE_CONTROL_SAP_TESTS,
-    ...DESKTOP_SAP_TESTS,
-  ]),
-];
+const VITEST_GLOBAL_CONFIG_RE =
+  /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|vite\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|apps\/(?:web|server)\/vite\.config\.[cm]?[jt]s|packages\/sap-ade-ui\/vitest\.config\.[cm]?[jt]s|scripts\/sap-ade\/seam-tests-manifest\.mjs)$/;
 
 const WEB_UNIT_SAP_TARGETS = [
   "src/sapAde",
@@ -155,7 +139,7 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
       typecheckPackages: SAP_ADE_PACKAGES.map((pkg) => pkg.name),
       unitTestPackages: SAP_ADE_PACKAGES.map((pkg) => pkg.name),
       runSeamTests: true,
-      seamTestFiles: [...FULL_SEAM_TESTS],
+      seamTestFiles: [...ALL_SEAM_TESTS],
       runWebUnitTests: true,
       runBrowserTests: runUi,
       knipWorkspaces: SAP_ADE_PACKAGES.map((pkg) => pkg.dir),
@@ -202,29 +186,7 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
     unitTestPackageSet.has(name),
   );
 
-  const seamTestFileSet = new Set();
-  if (
-    paths.some(
-      (p) =>
-        p.startsWith("apps/server/") ||
-        p.startsWith("packages/provider-opencode/") ||
-        p.startsWith("packages/shared/") ||
-        p.startsWith("packages/sap-ade-core/") ||
-        p.startsWith("packages/sap-ade-t3-adapter/"),
-    )
-  ) {
-    for (const file of SERVER_SEAM_TESTS) seamTestFileSet.add(file);
-  }
-  if (paths.some((p) => p.startsWith("packages/issue-tracker-sap-transport/"))) {
-    for (const file of ISSUE_TRACKER_SAP_TESTS) seamTestFileSet.add(file);
-  }
-  if (paths.some((p) => p.startsWith("packages/source-control-sap/"))) {
-    for (const file of SOURCE_CONTROL_SAP_TESTS) seamTestFileSet.add(file);
-  }
-  if (paths.some((p) => p.startsWith("apps/desktop/"))) {
-    for (const file of DESKTOP_SAP_TESTS) seamTestFileSet.add(file);
-  }
-  const seamTestFiles = FULL_SEAM_TESTS.filter((file) => seamTestFileSet.has(file));
+  const seamTestFiles = selectSeamTestsForChangedPaths(paths);
   const runSeamTests = seamTestFiles.length > 0;
   const runWebUnitTests = paths.some(
     (p) => p.startsWith("apps/web/") || p.startsWith("packages/sap-ade-ui/"),
@@ -246,6 +208,162 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
     runBrowserTests: runUi,
     knipWorkspaces,
   };
+}
+
+export function resolveScriptTestTargets(
+  rawChangedPaths = [],
+  availableTestFiles = [],
+  { mode = "changed" } = {},
+) {
+  const normalizedAvailable = [...new Set(availableTestFiles.map(normalizeRelPath))].sort((a, b) =>
+    a.localeCompare(b, "en"),
+  );
+  if (mode === "full") {
+    return normalizedAvailable;
+  }
+  if (mode === "ui") {
+    return [];
+  }
+
+  const scriptPaths = rawChangedPaths
+    .map(normalizeRelPath)
+    .filter((p) => p.startsWith("scripts/sap-ade/"));
+  if (scriptPaths.length === 0) {
+    return [];
+  }
+
+  const availableSet = new Set(normalizedAvailable);
+  const selected = new Set();
+
+  for (const p of scriptPaths) {
+    if (SCRIPT_NON_TESTED_RE.test(p)) {
+      continue;
+    }
+    if (p.endsWith(".test.mjs")) {
+      if (availableSet.has(p)) selected.add(p);
+      continue;
+    }
+    const sharedTargets = SCRIPT_SHARED_HELPER_TESTS[p];
+    if (sharedTargets) {
+      for (const target of sharedTargets) {
+        if (availableSet.has(target)) selected.add(target);
+      }
+      continue;
+    }
+    const subdirMatch = SCRIPT_SUBDIR_TESTS.find((entry) => p.startsWith(entry.prefix));
+    if (subdirMatch) {
+      for (const target of subdirMatch.tests) {
+        if (availableSet.has(target)) selected.add(target);
+      }
+      continue;
+    }
+    const mjsMatch = p.match(/^scripts\/sap-ade\/([^/]+)\.mjs$/);
+    if (mjsMatch) {
+      const siblingTest = `scripts/sap-ade/${mjsMatch[1]}.test.mjs`;
+      if (availableSet.has(siblingTest)) {
+        selected.add(siblingTest);
+        continue;
+      }
+    }
+    // Unmapped script/fixture change: run the full script test suite to stay safe.
+    return normalizedAvailable;
+  }
+
+  return [...selected].sort((a, b) => a.localeCompare(b, "en"));
+}
+
+export function shouldUseVitestChanged(
+  rawChangedPaths = [],
+  { mode = "changed", mergeBase = "" } = {},
+) {
+  if (mode !== "changed" || !mergeBase) {
+    return false;
+  }
+  return !rawChangedPaths.map(normalizeRelPath).some((p) => VITEST_GLOBAL_CONFIG_RE.test(p));
+}
+
+export function buildVitestTestCommands(
+  plan,
+  { repoRoot = REPO_ROOT, useChanged = false, mergeBase = "" } = {},
+) {
+  const changedArgs = useChanged && mergeBase ? ["--changed", mergeBase, "--passWithNoTests"] : [];
+  const commands = [];
+
+  if (plan.unitTestPackages.includes("@sap-ade/ui")) {
+    commands.push({
+      name: "@sap-ade/ui",
+      cwd: NodePath.join(repoRoot, "packages", "sap-ade-ui"),
+      cmd: "vp",
+      args: ["test", "run", "--no-isolate", "--config", "./vitest.config.ts", ...changedArgs],
+    });
+  }
+  if (plan.unitTestPackages.includes("@sap-ade/t3-adapter")) {
+    commands.push({
+      name: "@sap-ade/t3-adapter",
+      cwd: NodePath.join(repoRoot, "packages", "sap-ade-t3-adapter"),
+      cmd: "vp",
+      args: [
+        "test",
+        "run",
+        "--no-isolate",
+        "--config",
+        "../../vite.config.ts",
+        "--dir",
+        ".",
+        ...changedArgs,
+      ],
+    });
+  }
+  if (plan.unitTestPackages.includes("@sap-ade/core")) {
+    commands.push({
+      name: "@sap-ade/core",
+      cwd: NodePath.join(repoRoot, "packages", "sap-ade-core"),
+      cmd: "vp",
+      args: [
+        "test",
+        "run",
+        ...(changedArgs.length > 0 ? changedArgs : ["--passWithNoTests"]),
+        "--config",
+        "../../vite.config.ts",
+        "--dir",
+        ".",
+      ],
+    });
+  }
+  if (plan.seamTestFiles.length > 0) {
+    commands.push({
+      name: "seam-tests",
+      cwd: repoRoot,
+      cmd: "vp",
+      args: ["test", "run", "--fileParallelism", ...changedArgs, ...plan.seamTestFiles],
+    });
+  }
+  if (plan.runWebUnitTests) {
+    commands.push({
+      name: "web-unit",
+      cwd: NodePath.join(repoRoot, "apps", "web"),
+      cmd: "vp",
+      args: [
+        "test",
+        "run",
+        "--project",
+        "unit",
+        "--no-isolate",
+        ...changedArgs,
+        ...WEB_UNIT_SAP_TARGETS,
+      ],
+    });
+  }
+  if (plan.runBrowserTests) {
+    commands.push({
+      name: "web-browser",
+      cwd: NodePath.join(repoRoot, "apps", "web"),
+      cmd: "vp",
+      args: ["test", "run", "--project", "browser", ...changedArgs, "src/sapAde"],
+    });
+  }
+
+  return commands;
 }
 
 function isFlatUiTarget(filePath) {
@@ -509,35 +627,44 @@ function collectGitChanges(repoRoot, baseRef) {
     }
   }
 
-  return { changedPaths, diffText, untrackedFiles, deletedPaths };
+  return { mergeBase, changedPaths, diffText, untrackedFiles, deletedPaths };
 }
 
-function runCommand(command, args, { cwd, env, quiet }) {
-  const result = NodeChildProcess.spawnSync(command, args, {
-    cwd,
-    env,
-    encoding: "utf8",
-    shell: NodeProcess.platform === "win32",
-    stdio: quiet ? "pipe" : "inherit",
-    maxBuffer: 32 * 1024 * 1024,
+function runCommandAsync(command, args, { cwd, env }) {
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(command, args, {
+      cwd,
+      env,
+      shell: NodeProcess.platform === "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    child.stdout?.on("data", (chunk) => stdoutChunks.push(chunk));
+    child.stderr?.on("data", (chunk) => stderrChunks.push(chunk));
+    child.on("error", (error) => {
+      resolve({
+        ok: false,
+        detail: error.message,
+        output: error.message,
+      });
+    });
+    child.on("close", (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
+      const combined = `${stdout}\n${stderr}`.trim();
+      if (code !== 0) {
+        const firstLine = combined.split(/\r?\n/).find((line) => line.trim().length > 0);
+        resolve({
+          ok: false,
+          detail: firstLine ?? `${command} exited with code ${code}`,
+          output: combined,
+        });
+        return;
+      }
+      resolve({ ok: true, detail: "", output: `${stdout}${stderr}` });
+    });
   });
-  if (result.error) {
-    return {
-      ok: false,
-      detail: result.error.message,
-      output: result.error.message,
-    };
-  }
-  if (result.status !== 0) {
-    const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
-    const firstLine = combined.split(/\r?\n/).find((line) => line.trim().length > 0);
-    return {
-      ok: false,
-      detail: firstLine ?? `${command} exited with code ${result.status}`,
-      output: combined,
-    };
-  }
-  return { ok: true, detail: "", output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
 function listScriptTests(repoRoot) {
@@ -552,18 +679,19 @@ function existingPaths(repoRoot, relPaths) {
   return relPaths.filter((relPath) => NodeFS.existsSync(NodePath.join(repoRoot, relPath)));
 }
 
-function runStep(name, fn) {
+async function runStepAsync(name, fn) {
   const startedAt = Date.now();
-  const result = fn();
+  const result = await fn();
   return {
     name,
     status: result.status,
     durationMs: Date.now() - startedAt,
     detail: result.detail ?? "",
+    output: result.output ?? "",
   };
 }
 
-function main() {
+async function main() {
   let options;
   try {
     options = parseVerifyArgs(NodeProcess.argv.slice(2));
@@ -596,180 +724,149 @@ function main() {
     mode: options.mode,
     runUi: options.runUi,
   });
+  const useVitestChanged = shouldUseVitestChanged(gitChanges.changedPaths, {
+    mode: options.mode,
+    mergeBase: gitChanges.mergeBase,
+  });
 
-  const stepDefs = [
+  const gatesOutcome = await runStepAsync("gates", async () => {
+    const commands = [
+      [
+        NodeProcess.execPath,
+        ["scripts/sap-ade/check-seam-budget.mjs", "--base", seamBaseTag, "--json"],
+      ],
+      [NodeProcess.execPath, ["packages/sap-ade-t3-adapter/scripts/sync-skills.mjs", "--check"]],
+      [NodeProcess.execPath, ["scripts/sap-ade/verify-desktop-packaging.mjs", "--json"]],
+    ];
+    const gateResults = await Promise.all(
+      commands.map(([cmd, args]) => runCommandAsync(cmd, args, { cwd: REPO_ROOT, env })),
+    );
+    const failedGate = gateResults.find((res) => !res.ok);
+    if (failedGate) {
+      return { status: "FAIL", detail: failedGate.detail, output: failedGate.output };
+    }
+    const hygiene = scanAddedDiffHygiene({
+      diffText: gitChanges.diffText,
+      changedPaths: gitChanges.changedPaths,
+      untrackedFiles: gitChanges.untrackedFiles,
+      deletedPaths: gitChanges.deletedPaths,
+    });
+    if (!hygiene.ok) {
+      const first = hygiene.violations[0];
+      const output = hygiene.violations
+        .map((violation) => {
+          const loc = violation.line ? `${violation.file}:${violation.line}` : violation.file;
+          return `[${violation.rule}] ${loc}: ${violation.detail}`;
+        })
+        .join("\n");
+      return {
+        status: "FAIL",
+        detail: `${first.rule} in ${first.file}: ${first.detail}`,
+        output,
+      };
+    }
+    return { status: "PASS" };
+  });
+
+  const parallelStepDefs = [
     {
-      name: "gates",
-      run: () => {
-        const commands = [
-          [
-            NodeProcess.execPath,
-            ["scripts/sap-ade/check-seam-budget.mjs", "--base", seamBaseTag, "--json"],
-          ],
-          [
-            NodeProcess.execPath,
-            ["packages/sap-ade-t3-adapter/scripts/sync-skills.mjs", "--check"],
-          ],
-          [NodeProcess.execPath, ["scripts/sap-ade/verify-desktop-packaging.mjs", "--json"]],
-        ];
-        for (const [cmd, args] of commands) {
-          const res = runCommand(cmd, args, { cwd: REPO_ROOT, env, quiet: true });
-          if (!res.ok) {
-            if (!options.json && res.output) {
-              NodeProcess.stderr.write(`${res.output}\n`);
-            }
-            return { status: "FAIL", detail: res.detail };
-          }
-        }
-        const hygiene = scanAddedDiffHygiene({
-          diffText: gitChanges.diffText,
-          changedPaths: gitChanges.changedPaths,
-          untrackedFiles: gitChanges.untrackedFiles,
-          deletedPaths: gitChanges.deletedPaths,
+      name: "script-tests",
+      run: async () => {
+        if (!plan.runScriptTests) return { status: "SKIP" };
+        const testFiles = resolveScriptTestTargets(
+          gitChanges.changedPaths,
+          listScriptTests(REPO_ROOT),
+          { mode: options.mode },
+        );
+        if (testFiles.length === 0) return { status: "SKIP" };
+        const res = await runCommandAsync(
+          NodeProcess.execPath,
+          ["--test", `--test-concurrency=${SCRIPT_TEST_CONCURRENCY}`, ...testFiles],
+          { cwd: REPO_ROOT, env },
+        );
+        return res.ok
+          ? { status: "PASS" }
+          : { status: "FAIL", detail: res.detail, output: res.output };
+      },
+    },
+    {
+      name: "fmt",
+      run: async () => {
+        const targets = existingPaths(REPO_ROOT, plan.fmtTargets);
+        if (targets.length === 0) return { status: "SKIP" };
+        const res = await runCommandAsync("vp", ["fmt", "--check", ...targets], {
+          cwd: REPO_ROOT,
+          env,
         });
-        if (!hygiene.ok) {
-          const first = hygiene.violations[0];
-          if (!options.json) {
-            for (const violation of hygiene.violations) {
-              const loc = violation.line ? `${violation.file}:${violation.line}` : violation.file;
-              NodeProcess.stderr.write(`[${violation.rule}] ${loc}: ${violation.detail}\n`);
-            }
-          }
+        return res.ok
+          ? { status: "PASS" }
+          : { status: "FAIL", detail: res.detail, output: res.output };
+      },
+    },
+    {
+      name: "lint",
+      run: async () => {
+        const targets = existingPaths(REPO_ROOT, plan.lintTargets);
+        if (targets.length === 0) return { status: "SKIP" };
+        const res = await runCommandAsync(
+          "effect-tsgo",
+          ["vp", "lint", "--report-unused-disable-directives", ...targets],
+          { cwd: REPO_ROOT, env },
+        );
+        return res.ok
+          ? { status: "PASS" }
+          : { status: "FAIL", detail: res.detail, output: res.output };
+      },
+    },
+    {
+      name: "typecheck",
+      run: async () => {
+        if (plan.typecheckPackages.length === 0) return { status: "SKIP" };
+        const filterArgs = plan.typecheckPackages.flatMap((pkg) => ["--filter", pkg]);
+        const res = await runCommandAsync("vp", ["run", "--parallel", ...filterArgs, "typecheck"], {
+          cwd: REPO_ROOT,
+          env,
+        });
+        return res.ok
+          ? { status: "PASS" }
+          : { status: "FAIL", detail: res.detail, output: res.output };
+      },
+    },
+    {
+      name: "tests",
+      run: async () => {
+        const commands = buildVitestTestCommands(plan, {
+          repoRoot: REPO_ROOT,
+          useChanged: useVitestChanged,
+          mergeBase: gitChanges.mergeBase,
+        });
+        if (commands.length === 0) return { status: "SKIP" };
+        const outcomes = await Promise.all(
+          commands.map(async (item) => ({
+            name: item.name,
+            res: await runCommandAsync(item.cmd, item.args, { cwd: item.cwd, env }),
+          })),
+        );
+        const failed = outcomes.filter((entry) => !entry.res.ok);
+        if (failed.length > 0) {
+          const combinedOutput = failed
+            .map((entry) => `--- ${entry.name} ---\n${entry.res.output}`)
+            .join("\n\n");
           return {
             status: "FAIL",
-            detail: `${first.rule} in ${first.file}: ${first.detail}`,
+            detail: `${failed[0].name}: ${failed[0].res.detail}`,
+            output: combinedOutput,
           };
         }
         return { status: "PASS" };
       },
     },
     {
-      name: "script-tests",
-      run: () => {
-        if (!plan.runScriptTests) return { status: "SKIP" };
-        const testFiles = listScriptTests(REPO_ROOT);
-        if (testFiles.length === 0) return { status: "SKIP" };
-        const res = runCommand(NodeProcess.execPath, ["--test", ...testFiles], {
-          cwd: REPO_ROOT,
-          env,
-          quiet: options.json,
-        });
-        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
-      },
-    },
-    {
-      name: "fmt",
-      run: () => {
-        const targets = existingPaths(REPO_ROOT, plan.fmtTargets);
-        if (targets.length === 0) return { status: "SKIP" };
-        const res = runCommand("vp", ["fmt", "--check", ...targets], {
-          cwd: REPO_ROOT,
-          env,
-          quiet: options.json,
-        });
-        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
-      },
-    },
-    {
-      name: "lint",
-      run: () => {
-        const targets = existingPaths(REPO_ROOT, plan.lintTargets);
-        if (targets.length === 0) return { status: "SKIP" };
-        const res = runCommand(
-          "effect-tsgo",
-          ["vp", "lint", "--report-unused-disable-directives", ...targets],
-          { cwd: REPO_ROOT, env, quiet: options.json },
-        );
-        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
-      },
-    },
-    {
-      name: "typecheck",
-      run: () => {
-        if (plan.typecheckPackages.length === 0) return { status: "SKIP" };
-        const filterArgs = plan.typecheckPackages.flatMap((pkg) => ["--filter", pkg]);
-        const res = runCommand("vp", ["run", "--parallel", ...filterArgs, "typecheck"], {
-          cwd: REPO_ROOT,
-          env,
-          quiet: options.json,
-        });
-        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
-      },
-    },
-    {
-      name: "tests",
-      run: () => {
-        const commands = [];
-        if (plan.unitTestPackages.includes("@sap-ade/ui")) {
-          commands.push({
-            cwd: NodePath.join(REPO_ROOT, "packages", "sap-ade-ui"),
-            cmd: "vp",
-            args: ["test", "run", "--no-isolate", "--config", "./vitest.config.ts"],
-          });
-        }
-        if (plan.unitTestPackages.includes("@sap-ade/t3-adapter")) {
-          commands.push({
-            cwd: NodePath.join(REPO_ROOT, "packages", "sap-ade-t3-adapter"),
-            cmd: "vp",
-            args: ["test", "run", "--no-isolate", "--config", "../../vite.config.ts", "--dir", "."],
-          });
-        }
-        if (plan.unitTestPackages.includes("@sap-ade/core")) {
-          commands.push({
-            cwd: NodePath.join(REPO_ROOT, "packages", "sap-ade-core"),
-            cmd: "vp",
-            args: [
-              "test",
-              "run",
-              "--passWithNoTests",
-              "--config",
-              "../../vite.config.ts",
-              "--dir",
-              ".",
-            ],
-          });
-        }
-        if (plan.seamTestFiles.length > 0) {
-          commands.push({
-            cwd: REPO_ROOT,
-            cmd: "vp",
-            args: ["test", "run", ...plan.seamTestFiles],
-          });
-        }
-        if (plan.runWebUnitTests) {
-          commands.push({
-            cwd: NodePath.join(REPO_ROOT, "apps", "web"),
-            cmd: "vp",
-            args: ["test", "run", "--project", "unit", "--no-isolate", ...WEB_UNIT_SAP_TARGETS],
-          });
-        }
-        if (plan.runBrowserTests) {
-          commands.push({
-            cwd: NodePath.join(REPO_ROOT, "apps", "web"),
-            cmd: "vp",
-            args: ["test", "run", "--project", "browser", "src/sapAde"],
-          });
-        }
-        if (commands.length === 0) return { status: "SKIP" };
-        for (const item of commands) {
-          const res = runCommand(item.cmd, item.args, {
-            cwd: item.cwd,
-            env,
-            quiet: options.json,
-          });
-          if (!res.ok) {
-            return { status: "FAIL", detail: res.detail };
-          }
-        }
-        return { status: "PASS" };
-      },
-    },
-    {
       name: "knip",
-      run: () => {
+      run: async () => {
         if (plan.knipWorkspaces.length === 0) return { status: "SKIP" };
         const workspaceArgs = plan.knipWorkspaces.flatMap((ws) => ["--workspace", ws]);
-        const res = runCommand(
+        const res = await runCommandAsync(
           "knip",
           [
             "--config",
@@ -779,29 +876,51 @@ function main() {
             "--no-config-hints",
             ...workspaceArgs,
           ],
-          { cwd: REPO_ROOT, env, quiet: options.json },
+          { cwd: REPO_ROOT, env },
         );
-        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
+        return res.ok
+          ? { status: "PASS" }
+          : { status: "FAIL", detail: res.detail, output: res.output };
       },
     },
   ];
 
-  const results = [];
-  let failed = false;
-  for (const step of stepDefs) {
-    if (failed) {
-      results.push({ name: step.name, status: "SKIP", durationMs: 0, detail: "" });
-      continue;
-    }
-    const outcome = runStep(step.name, step.run);
-    results.push(outcome);
-    if (outcome.status === "FAIL") {
-      failed = true;
-    }
+  let allOutcomes;
+  if (gatesOutcome.status === "FAIL") {
+    allOutcomes = [
+      gatesOutcome,
+      ...parallelStepDefs.map((step) => ({
+        name: step.name,
+        status: "SKIP",
+        durationMs: 0,
+        detail: "",
+        output: "",
+      })),
+    ];
+  } else {
+    const parallelOutcomes = await Promise.all(
+      parallelStepDefs.map((step) => runStepAsync(step.name, step.run)),
+    );
+    allOutcomes = [gatesOutcome, ...parallelOutcomes];
   }
 
+  const results = allOutcomes.map(({ name, status, durationMs, detail }) => ({
+    name,
+    status,
+    durationMs,
+    detail,
+  }));
+  const failedOutcomes = allOutcomes.filter((outcome) => outcome.status === "FAIL");
   const totalMs = Date.now() - startedAt;
-  const ok = !failed;
+  const ok = failedOutcomes.length === 0;
+
+  if (!options.json && failedOutcomes.length > 0) {
+    for (const outcome of failedOutcomes) {
+      if (outcome.output) {
+        NodeProcess.stderr.write(`\n[${outcome.name}]\n${outcome.output}\n`);
+      }
+    }
+  }
 
   if (options.json) {
     NodeProcess.stdout.write(
@@ -819,5 +938,5 @@ const isEntrypoint =
   import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href;
 
 if (isEntrypoint) {
-  main();
+  await main();
 }

@@ -38,6 +38,7 @@ import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTr
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { v2PullRequestThread } from "../../testkit/PullRequestFixtures.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -295,6 +296,10 @@ function makeIssueLayer(input: {
   );
   return IssueService.layer.pipe(Layer.provide(deps));
 }
+
+const lightLiveThreadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+  getThreadShell: (threadId) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(threadId)),
+});
 
 function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
@@ -738,7 +743,7 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
                 Effect.as({ alreadyLinked: false }),
               ),
           }),
-          McpToolAccessTestkit.liveThreadsLayer,
+          lightLiveThreadsLayer,
         );
 
         const scope: McpInvocationContext.McpInvocationScope = {
@@ -917,7 +922,7 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
                 Effect.as({ alreadyLinked: false }),
               ),
           }),
-          McpToolAccessTestkit.liveThreadsLayer,
+          lightLiveThreadsLayer,
         );
 
         const scope: McpInvocationContext.McpInvocationScope = {
@@ -1289,7 +1294,7 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
                 Effect.as({ alreadyLinked: false }),
               ),
           }),
-          McpToolAccessTestkit.liveThreadsLayer,
+          lightLiveThreadsLayer,
         );
 
         const scope: McpInvocationContext.McpInvocationScope = {
@@ -1688,7 +1693,7 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
                 Effect.as({ alreadyLinked: false }),
               ),
           }),
-          McpToolAccessTestkit.liveThreadsLayer,
+          lightLiveThreadsLayer,
         );
 
         const scope: McpInvocationContext.McpInvocationScope = {

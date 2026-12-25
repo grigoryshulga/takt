@@ -6,11 +6,19 @@ import * as NodeTest from "node:test";
 
 import { DEFAULT_UPSTREAM_BASE_TAG } from "./seam-budget-config.mjs";
 import {
+  ALL_SEAM_TESTS,
+  getSeamTestsForSubsystems,
+  SEAM_TEST_SUBSYSTEMS,
+} from "./seam-tests-manifest.mjs";
+import {
+  buildVitestTestCommands,
   classifyChangedPaths,
   formatVerifySummary,
   parseVerifyArgs,
   readSeamBaseTag,
+  resolveScriptTestTargets,
   scanAddedDiffHygiene,
+  shouldUseVitestChanged,
 } from "./verify.mjs";
 
 NodeTest.describe("parseVerifyArgs", () => {
@@ -83,18 +91,14 @@ NodeTest.describe("classifyChangedPaths", () => {
       ]);
       NodeAssert.equal(issuePlan.runSeamTests, true);
       NodeAssert.deepEqual(issuePlan.seamTestFiles, [
-        "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
         "packages/issue-tracker-sap-transport/src/server/SapTransportIssueTracker.test.ts",
+        "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
       ]);
       NodeAssert.equal(issuePlan.runWebUnitTests, false);
 
       const scPlan = classifyChangedPaths(["packages/source-control-sap/src/server/driver.ts"]);
       NodeAssert.equal(scPlan.runSeamTests, true);
-      NodeAssert.deepEqual(scPlan.seamTestFiles, [
-        "apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts",
-        "apps/server/src/sourceControl/sapSourceControlRegistration.test.ts",
-        "packages/source-control-sap/src/server/SapPullRequestProvider.test.ts",
-      ]);
+      NodeAssert.deepEqual(scPlan.seamTestFiles, [...SEAM_TEST_SUBSYSTEMS["pull-request"]]);
 
       const desktopPlan = classifyChangedPaths(["apps/desktop/src/updates/DesktopUpdates.ts"]);
       NodeAssert.equal(desktopPlan.runSeamTests, true);
@@ -123,12 +127,114 @@ NodeTest.describe("classifyChangedPaths", () => {
     const plan = classifyChangedPaths([], { mode: "full", runUi: false });
     NodeAssert.equal(plan.runScriptTests, true);
     NodeAssert.equal(plan.runSeamTests, true);
-    NodeAssert.equal(plan.seamTestFiles.length, 23);
+    NodeAssert.equal(plan.seamTestFiles.length, ALL_SEAM_TESTS.length);
     NodeAssert.equal(plan.runWebUnitTests, true);
     NodeAssert.equal(plan.runBrowserTests, false);
     NodeAssert.equal(plan.typecheckPackages.length, 3);
     NodeAssert.equal(plan.unitTestPackages.length, 3);
     NodeAssert.equal(plan.knipWorkspaces.length, 3);
+  });
+});
+
+NodeTest.describe("resolveScriptTestTargets", () => {
+  const available = [
+    "scripts/sap-ade/check-seam-budget.test.mjs",
+    "scripts/sap-ade/ensure-sidecar.test.mjs",
+    "scripts/sap-ade/verify.test.mjs",
+  ];
+
+  NodeTest.it("maps a changed script directly to its sibling .test.mjs in changed mode", () => {
+    NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/verify.mjs"], available, { mode: "changed" }),
+      ["scripts/sap-ade/verify.test.mjs"],
+    );
+    NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/ensure-sidecar.test.mjs"], available, {
+        mode: "changed",
+      }),
+      ["scripts/sap-ade/ensure-sidecar.test.mjs"],
+    );
+  });
+
+  NodeTest.it("maps shared helpers and falls back to all tests for unmapped helpers", () => {
+    NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/seam-tests-manifest.mjs"], available, {
+        mode: "changed",
+      }),
+      ["scripts/sap-ade/verify.test.mjs"],
+    );
+    NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/unknown-helper.mjs"], available, {
+        mode: "changed",
+      }),
+      available,
+    );
+    NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/README.md"], available, { mode: "changed" }),
+      [],
+    );
+  });
+
+  NodeTest.it("returns all tests in --full mode and none in --ui mode", () => {
+    NodeAssert.deepEqual(resolveScriptTestTargets([], available, { mode: "full" }), available);
+    NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/verify.mjs"], available, { mode: "ui" }),
+      [],
+    );
+  });
+});
+
+NodeTest.describe("buildVitestTestCommands and seam-tests-manifest", () => {
+  NodeTest.it("passes --fileParallelism and --changed <mergeBase> including --ui mode", () => {
+    const plan = classifyChangedPaths(
+      ["packages/sap-ade-t3-adapter/src/index.ts", "apps/web/src/sapAde/foo.tsx"],
+      { mode: "changed", runUi: true },
+    );
+    NodeAssert.equal(
+      shouldUseVitestChanged(["packages/sap-ade-t3-adapter/src/index.ts"], {
+        mode: "changed",
+        mergeBase: "abc1234",
+      }),
+      true,
+    );
+    NodeAssert.equal(
+      shouldUseVitestChanged(["package.json"], { mode: "changed", mergeBase: "abc1234" }),
+      false,
+    );
+
+    const commands = buildVitestTestCommands(plan, {
+      repoRoot: "/repo",
+      useChanged: true,
+      mergeBase: "abc1234",
+    });
+    const seamCmd = commands.find((cmd) => cmd.name === "seam-tests");
+    NodeAssert.ok(seamCmd);
+    NodeAssert.equal(seamCmd.args.includes("--fileParallelism"), true);
+    NodeAssert.equal(seamCmd.args.includes("--changed"), true);
+    NodeAssert.equal(seamCmd.args.includes("abc1234"), true);
+
+    const browserCmd = commands.find((cmd) => cmd.name === "web-browser");
+    NodeAssert.ok(browserCmd);
+    NodeAssert.deepEqual(browserCmd.args, [
+      "test",
+      "run",
+      "--project",
+      "browser",
+      "--changed",
+      "abc1234",
+      "--passWithNoTests",
+      "src/sapAde",
+    ]);
+  });
+
+  NodeTest.it("deduplicates subsystem seam tests and validates subsystem names", () => {
+    const combined = getSeamTestsForSubsystems(["issue-tracker", "jira"]);
+    NodeAssert.equal(new Set(combined).size, combined.length);
+    NodeAssert.equal(
+      combined.includes("apps/server/src/issue/IssueService.sapCoexistence.test.ts"),
+      true,
+    );
+    NodeAssert.throws(() => getSeamTestsForSubsystems(["nonexistent"]), /Unknown seam test/);
   });
 });
 
