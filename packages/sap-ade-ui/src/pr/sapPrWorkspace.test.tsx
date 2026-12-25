@@ -1,3 +1,4 @@
+import { parsePatchFiles } from "@pierre/diffs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -5,6 +6,11 @@ import type { SapPrDiffResult, SapPullRequest } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import { SapHostProvider } from "../host/SapHostContext";
 import { createTestSapHost } from "../host/testHost";
+import {
+  createSapDiffExpandFailureTracker,
+  createSapDiffFileContentsLoader,
+} from "./sapPrDiffExpansion";
+import { buildSapPrReviewDraftKey } from "./sapPrReviewDrafts";
 import { SapPrStaleBanner } from "./SapPrStaleBanner";
 import { SapPrReviewPopover, formatSapPrReviewToastCopy } from "./SapPrReviewPopover";
 import { SapPrWorkspace } from "./SapPrWorkspace";
@@ -359,5 +365,197 @@ describe("SapPrWorkspace (#236, #237, #238)", () => {
     expect(html).toContain("Синхронизировать с SAP");
     expect(html).not.toMatch(FORBIDDEN_BORDER);
     expect(html).not.toMatch(FORBIDDEN_PALETTE);
+  });
+
+  it("reproduces #270: wires loadDiffFiles + hunkSeparators on FileDiff, delegates PR body & activity comments to host.controls.Markdown, and supports batched review drafts", async () => {
+    const pr = makePr();
+    const prKey = buildSapPrReviewDraftKey({
+      environmentId: "env-236",
+      repository: pr.repository!,
+      prNumber: pr.number,
+    });
+    const otherPrKey = buildSapPrReviewDraftKey({
+      environmentId: "env-236",
+      repository: pr.repository!,
+      prNumber: 999,
+    });
+    useSapStore.getState().clearSapPrReviewDrafts(prKey);
+    useSapStore.getState().clearSapPrReviewDrafts(otherPrKey);
+
+    try {
+      const capturedOptions: Array<Record<string, unknown>> = [];
+      const StubFileDiff = ((props: { options?: Record<string, unknown> }) => {
+        if (props.options) capturedOptions.push(props.options);
+        return <div data-stub-file-diff="true" />;
+      }) as never;
+
+      const codeHtml = renderWorkspace(pr, {
+        initialTab: "code",
+        FileDiffComponent: StubFileDiff,
+      });
+      expect(codeHtml).toContain('data-stub-file-diff="true"');
+      expect(capturedOptions.length).toBeGreaterThan(0);
+      expect(capturedOptions[0]?.hunkSeparators).toBe("line-info");
+      expect(typeof capturedOptions[0]?.loadDiffFiles).toBe("function");
+
+      // Validate diff file-contents loader: success, binary error, stale mismatch, failure tracker.
+      const parsedFile = parsePatchFiles(samplePatch).flatMap((g) => g.files)[0]!;
+      const beforeContent = [
+        "CLASS zcl_billing_sync IMPLEMENTATION.",
+        "  METHOD run.",
+        "    rv_ok = abap_false.",
+        "  ENDMETHOD.",
+        "",
+      ].join("\n");
+      const afterContent = [
+        "CLASS zcl_billing_sync IMPLEMENTATION.",
+        "  METHOD run.",
+        "    rv_ok = abap_true.",
+        "    ev_msg = 'OK'.",
+        "  ENDMETHOD.",
+        "",
+      ].join("\n");
+
+      const okLoader = createSapDiffFileContentsLoader(
+        async ({ path }) => ({
+          path,
+          beforeContent,
+          afterContent,
+        }),
+        { cacheKey: "test-cache" },
+      );
+      const loaded = await okLoader(parsedFile);
+      expect(loaded.oldFile?.contents).toBe(beforeContent);
+      expect(loaded.newFile.contents).toBe(afterContent);
+
+      const binaryLoader = createSapDiffFileContentsLoader(
+        async ({ path }) => ({ path, beforeContent: "", afterContent: "", binary: true }),
+        { cacheKey: "test-binary" },
+      );
+      await expect(binaryLoader(parsedFile)).rejects.toThrow("бинарного файла");
+
+      const staleLoader = createSapDiffFileContentsLoader(
+        async ({ path }) => ({
+          path,
+          beforeContent: "DIFFERENT LINE.\n",
+          afterContent: "DIFFERENT LINE.\n",
+        }),
+        { cacheKey: "test-stale" },
+      );
+      await expect(staleLoader(parsedFile)).rejects.toThrow("изменился с момента загрузки диффа");
+
+      const tracker = createSapDiffExpandFailureTracker();
+      const onFailure = vi.fn();
+      const wrappedFailing = tracker.wrapLoader(
+        "scope-1",
+        async () => {
+          throw new Error("ADT timeout");
+        },
+        { fallbackMessage: "fallback", onFailure },
+      );
+      await expect(wrappedFailing(parsedFile)).rejects.toThrow("ADT timeout");
+      expect(tracker.getFailure("scope-1", parsedFile)).toBe("ADT timeout");
+      expect(onFailure).toHaveBeenCalledTimes(1);
+      tracker.clear();
+      expect(tracker.getFailure("scope-1", parsedFile)).toBeNull();
+
+      // Batched review drafts: store isolation per PR + review trigger counter + popover summary
+      useSapStore.getState().addSapPrReviewDraft(prKey, {
+        path: "src/zcl_billing_sync.clas.abap",
+        line: 3,
+        side: "RIGHT",
+        body: "Первый черновик",
+      });
+      useSapStore.getState().addSapPrReviewDraft(prKey, {
+        path: "src/zcl_billing_sync.clas.abap",
+        line: 4,
+        side: "RIGHT",
+        body: "Второй черновик",
+      });
+
+      const withDraftsHtml = renderWorkspace(pr, { initialTab: "code" });
+      expect(withDraftsHtml).toContain("Ревью (2)");
+      const otherPrHtml = renderWorkspace(makePr({ id: "pr-999", number: 999 }), {
+        initialTab: "code",
+      });
+      expect(otherPrHtml).not.toContain("Ревью (2)");
+
+      const host = createTestSapHost();
+      const drafts = useSapStore.getState().sapPrReviewDraftsByKey[prKey]!;
+      const popoverHtml = renderToStaticMarkup(
+        <SapHostProvider value={host}>
+          <SapPrReviewPopover
+            hasOwnerThread
+            onSubmitReview={() => {}}
+            open
+            pendingDrafts={drafts}
+          />
+        </SapHostProvider>,
+      );
+      expect(popoverHtml).toContain('data-slot="sap-pr-review-drafts-summary"');
+      expect(popoverHtml).toContain("Черновики комментариев (2)");
+      expect(popoverHtml).toContain("ZCL_BILLING_SYNC:3");
+      expect(popoverHtml).toContain("Первый черновик");
+      expect(popoverHtml).not.toMatch(FORBIDDEN_BORDER);
+      expect(popoverHtml.replace(/<[^>]+>/g, " ")).not.toMatch(FORBIDDEN_MIDDOT);
+
+      // Markdown rendering delegation via host.controls.Markdown for pr.body & activity comments
+      const renderedMarkdownTexts: string[] = [];
+      const customHost = createTestSapHost({
+        controls: {
+          Markdown: ({ text, "data-slot": dataSlot }) => {
+            renderedMarkdownTexts.push(text);
+            return (
+              <div data-custom-markdown="true" data-slot={dataSlot}>
+                {text}
+              </div>
+            );
+          },
+        },
+        environment: {
+          environmentId: "env-236",
+          readConnection: () => ({ environmentId: "env-236", httpBaseUrl: "" }),
+          createClient: () => ({
+            environmentId: "env-236",
+            request: vi.fn(async () => ({})) as never,
+            getHealth: vi.fn() as never,
+            subscribeEvents: () => () => {},
+          }),
+          hasOperateScope: () => true,
+        },
+      });
+      const prWithMd = makePr({
+        body: "## Заголовок\n\n- Пункт `ZCL_TEST`",
+      });
+      useSapStore.getState().hydratePrs([prWithMd], { environmentId: "env-236" });
+      const useSyncSpy = vi
+        .spyOn(React, "useSyncExternalStore")
+        .mockImplementation((_subscribe, getSnapshot) => getSnapshot());
+      let summaryHtml = "";
+      try {
+        summaryHtml = renderToStaticMarkup(
+          <SapHostProvider value={customHost}>
+            <SapPrWorkspace
+              environmentId="env-236"
+              initialDiff={sampleDiff}
+              initialTab="summary"
+              prNumber={prWithMd.number}
+              repository={prWithMd.repository ?? "sap-pr/dev-main"}
+              workspaceId={prWithMd.workspaceId}
+            />
+          </SapHostProvider>,
+        );
+      } finally {
+        useSyncSpy.mockRestore();
+      }
+      expect(summaryHtml).toContain('data-custom-markdown="true"');
+      expect(summaryHtml).toContain('data-slot="sap-pr-description-body"');
+      expect(summaryHtml).toContain('data-slot="sap-pr-comment-body"');
+      expect(renderedMarkdownTexts).toContain("## Заголовок\n\n- Пункт `ZCL_TEST`");
+      expect(renderedMarkdownTexts).toContain("Проверьте адаптивную вёрстку.");
+    } finally {
+      useSapStore.getState().clearSapPrReviewDrafts(prKey);
+      useSapStore.getState().clearSapPrReviewDrafts(otherPrKey);
+    }
   });
 });

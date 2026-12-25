@@ -72,6 +72,11 @@ import {
   type SapNavigationSurfaceSnapshot,
 } from "../navigation/navigationHistory";
 import { resolveAtcGatePolicy } from "../settings/atcGatePolicy";
+import {
+  EMPTY_SAP_PR_REVIEW_DRAFTS,
+  nextSapPrReviewDraftId,
+  type SapPrReviewDraftComment,
+} from "../pr/sapPrReviewDrafts";
 
 export type SapSurfaceMode =
   | "worktree"
@@ -418,12 +423,22 @@ export interface SapStoreState {
   readonly byWorkspaceId: Readonly<Record<string, WorkspaceSapSlice>>;
   /** Global SAP Pull Requests keyed by `sapPrStoreKey(repository, number, environmentId?)` (survives tab unmount). */
   readonly sapPrByKey: Readonly<Record<string, SapPullRequest>>;
+  /** Pending inline review comment drafts keyed by `buildSapPrReviewDraftKey(...)` (isolated per PR, survives tab switch). */
+  readonly sapPrReviewDraftsByKey: Readonly<Record<string, readonly SapPrReviewDraftComment[]>>;
   /** Global SAP background jobs keyed by `sapJobStoreKey(job.id, environmentId?)` (survives tab unmount). */
   readonly jobsById: Readonly<Record<string, SapBackgroundJob>>;
   readonly agentDeliveryMode: SapAgentDeliveryMode;
   readonly autoNotifyChat: boolean;
   readonly uiPreferences: SapUiPreferences;
   readonly workflowSettings: SapWorkflowSettings;
+  addSapPrReviewDraft(
+    prKey: string,
+    draft: Omit<SapPrReviewDraftComment, "id"> & { readonly id?: string | undefined },
+  ): SapPrReviewDraftComment;
+  updateSapPrReviewDraft(prKey: string, draftId: string, body: string): void;
+  removeSapPrReviewDraft(prKey: string, draftId: string): void;
+  removeSapPrReviewDrafts(prKey: string, draftIds: readonly string[]): void;
+  clearSapPrReviewDrafts(prKey: string): void;
   hydratePrs(
     prs: readonly SapPullRequest[],
     scope?: {
@@ -1085,11 +1100,100 @@ export function createSapStore() {
       activeWorkspaceId: null,
       byWorkspaceId: {},
       sapPrByKey: {},
+      sapPrReviewDraftsByKey: {},
       jobsById: {},
       agentDeliveryMode: initialDeliveryMode,
       autoNotifyChat: initialDeliveryMode !== "draft",
       uiPreferences: initialUiPreferences,
       workflowSettings: initialWorkflowSettings,
+
+      addSapPrReviewDraft(prKey, draft) {
+        const created: SapPrReviewDraftComment = {
+          id: draft.id?.trim() || nextSapPrReviewDraftId(),
+          path: draft.path,
+          line: draft.line,
+          side: draft.side,
+          body: draft.body,
+        };
+        set((state) => ({
+          sapPrReviewDraftsByKey: {
+            ...state.sapPrReviewDraftsByKey,
+            [prKey]: [
+              ...(state.sapPrReviewDraftsByKey[prKey] ?? EMPTY_SAP_PR_REVIEW_DRAFTS),
+              created,
+            ],
+          },
+        }));
+        return created;
+      },
+
+      updateSapPrReviewDraft(prKey, draftId, body) {
+        set((state) => {
+          const existing = state.sapPrReviewDraftsByKey[prKey];
+          if (!existing || existing.length === 0) return state;
+          let changed = false;
+          const nextList = existing.map((item) => {
+            if (item.id !== draftId || item.body === body) return item;
+            changed = true;
+            return { ...item, body };
+          });
+          if (!changed) return state;
+          return {
+            sapPrReviewDraftsByKey: {
+              ...state.sapPrReviewDraftsByKey,
+              [prKey]: nextList,
+            },
+          };
+        });
+      },
+
+      removeSapPrReviewDraft(prKey, draftId) {
+        set((state) => {
+          const existing = state.sapPrReviewDraftsByKey[prKey];
+          if (!existing || existing.length === 0) return state;
+          const remaining = existing.filter((item) => item.id !== draftId);
+          if (remaining.length === existing.length) return state;
+          if (remaining.length > 0) {
+            return {
+              sapPrReviewDraftsByKey: {
+                ...state.sapPrReviewDraftsByKey,
+                [prKey]: remaining,
+              },
+            };
+          }
+          const { [prKey]: _removed, ...rest } = state.sapPrReviewDraftsByKey;
+          return { sapPrReviewDraftsByKey: rest };
+        });
+      },
+
+      removeSapPrReviewDrafts(prKey, draftIds) {
+        if (draftIds.length === 0) return;
+        const removedSet = new Set(draftIds);
+        set((state) => {
+          const existing = state.sapPrReviewDraftsByKey[prKey];
+          if (!existing || existing.length === 0) return state;
+          const remaining = existing.filter((item) => !removedSet.has(item.id));
+          if (remaining.length === existing.length) return state;
+          if (remaining.length > 0) {
+            return {
+              sapPrReviewDraftsByKey: {
+                ...state.sapPrReviewDraftsByKey,
+                [prKey]: remaining,
+              },
+            };
+          }
+          const { [prKey]: _removed, ...rest } = state.sapPrReviewDraftsByKey;
+          return { sapPrReviewDraftsByKey: rest };
+        });
+      },
+
+      clearSapPrReviewDrafts(prKey) {
+        set((state) => {
+          if (!(prKey in state.sapPrReviewDraftsByKey)) return state;
+          const { [prKey]: _removed, ...rest } = state.sapPrReviewDraftsByKey;
+          return { sapPrReviewDraftsByKey: rest };
+        });
+      },
 
       hydratePrs(prs, scope) {
         const scopedEnvironmentId = normalizeStoreEnvironmentId(scope?.environmentId);

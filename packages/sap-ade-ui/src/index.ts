@@ -75,6 +75,7 @@ export {
   type SapSwitchProps,
 } from "./core/ui/SapCheckbox";
 export { SapEmptyState, type SapEmptyStateProps } from "./core/ui/SapEmptyState";
+export { SapMarkdown, type SapMarkdownProps } from "./core/ui/SapMarkdown";
 export {
   SapField,
   SapInput,
@@ -147,6 +148,7 @@ export {
   type SapHostDialogProps,
   type SapHostDropdownMenuItem,
   type SapHostDropdownMenuProps,
+  type SapHostMarkdownProps,
   type SapHostPopoverProps,
   type SapHostEnvironment,
   type SapHostI18n,
@@ -354,6 +356,8 @@ export {
 export {
   DEFAULT_SAP_PR_LIST_FILTERS,
   EMPTY_DRAFT_TRANSPORT_HINT,
+  EMPTY_SAP_PR_REVIEW_DRAFTS,
+  SAP_DIFF_EXPAND_FAILED_CSS,
   SAP_PR_CHECKS_FILTER_LABELS,
   SAP_PR_SORT_LABELS,
   SAP_PR_STATE_FILTER_LABELS,
@@ -372,8 +376,14 @@ export {
   SapPrTestsTab,
   SapPrVersionCompareCard,
   SapPrWorkspace,
+  applySapExpandFailure,
+  buildSapPrReviewDraftKey,
+  createSapDiffExpandFailureTracker,
+  createSapDiffFileContentsLoader,
   formatSapPrReviewToastCopy,
   formatSapPrTestClassesToggleLabel,
+  nextSapPrReviewDraftId,
+  reproducesSapPatch,
   resolvePrReviewerLabel,
   TRANSPORT_UNRESOLVED_HINT,
   classifySapPrGeneralComments,
@@ -411,6 +421,7 @@ export {
   type RecoveryPresentation,
   type RecoveryTone,
   type SapDiffClassPart,
+  type SapDiffExpandFailureTracker,
   type SapDiffFileLabel,
   type SapDiffObjectLabel,
   type SapPrActivityCommentsProps,
@@ -420,6 +431,8 @@ export {
   type SapPrCodeJumpTarget,
   type SapPrCodeTabProps,
   type SapPrCommitsTabProps,
+  type SapPrLoadDiffFileContents,
+  type SapPrReviewDraftComment,
   type SapPrTestsTabProps,
   type SapPrUnitRunProgress,
   type SapPrWorkspaceProps,
