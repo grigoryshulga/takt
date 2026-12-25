@@ -26,6 +26,7 @@ import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwrigh
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
+import { createPreviewTypingGuard } from "../sapAde/previewTypingGuard.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
@@ -980,8 +981,7 @@ type FocusCandidate = EventTarget & {
   readonly isContentEditable?: boolean;
   readonly parentElement?: FocusCandidate | null;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
-  readonly isConnected?: boolean;
-  readonly focus?: (options?: { readonly preventScroll?: boolean }) => void;
+  readonly focus?: () => void;
   closest(selector: string): { readonly control?: FocusCandidate | null } | null;
   getRootNode(): { readonly activeElement?: FocusCandidate | null };
   contains(other: FocusCandidate): boolean;
@@ -1059,12 +1059,10 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
   }
   const events = new AbortController();
   const signal = AbortSignal.any([events.signal, AbortSignal.timeout(timeout)]);
-  let lost = Promise.withResolvers<void>();
+  const lost = Promise.withResolvers<void>();
   const view = globalThis as unknown as EventTarget;
   let blocked = false;
   let blurred = false;
-  let armed = false;
-  let blurAbort: AbortController | null = null;
   const editable = () => !blurred && field != null && !field.disabled && !field.readOnly;
   const preventRedirect = (event: Event) => {
     if (!event.isTrusted || editable()) return;
@@ -1074,51 +1072,30 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
     lost.resolve();
   };
   const options = { capture: true, signal };
-  const watchBlur = () => {
-    blurAbort?.abort();
-    blurAbort = new AbortController();
+  // Only watch for edits once fill has focused the target. Other inputs may
+  // still be in use while Playwright waits for the field to become actionable.
+  const arm = () => {
+    view.addEventListener("keydown", preventRedirect, options);
+    // A keydown that removes the field drops its character without a beforeinput.
+    view.addEventListener("keypress", preventRedirect, options);
+    view.addEventListener("beforeinput", preventRedirect, options);
     field?.addEventListener(
       "blur",
       () => {
         blurred = true;
         lost.resolve();
       },
-      { capture: true, once: true, signal: AbortSignal.any([signal, blurAbort.signal]) },
+      { ...options, once: true },
     );
-  };
-  // Only watch for edits once fill has focused the target. Other inputs may
-  // still be in use while Playwright waits for the field to become actionable.
-  const arm = () => {
-    if (armed) return;
-    armed = true;
-    view.addEventListener("keydown", preventRedirect, options);
-    // A keydown that removes the field drops its character without a beforeinput.
-    view.addEventListener("keypress", preventRedirect, options);
-    view.addEventListener("beforeinput", preventRedirect, options);
-    watchBlur();
   };
   const focused = () => field != null && field.getRootNode().activeElement === field;
   if (focused()) arm();
   else field?.addEventListener("focus", arm, { ...options, once: true });
   signal.addEventListener("abort", () => lost.resolve(), { once: true });
   return {
-    get lost() {
-      return lost.promise;
-    },
+    lost: lost.promise,
     ready: () => !blocked && !signal.aborted && editable() && focused(),
-    refocus: () => {
-      if (blocked || signal.aborted || field == null || field.isConnected === false) return false;
-      if (field.disabled || field.readOnly || typeof field.focus !== "function") return false;
-      blurred = false;
-      lost = Promise.withResolvers<void>();
-      field.focus({ preventScroll: true });
-      if (!focused()) return false;
-      arm();
-      watchBlur();
-      return editable();
-    },
     stop: () => {
-      blurAbort?.abort();
       events.abort();
       return blocked;
     },
@@ -1166,21 +1143,14 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   }
 
   const guardTimeout = remaining();
-  await using guard = await pageAnswer(
-    field.evaluateHandle(guardTyping, guardTimeout),
-    guardTimeout,
-  );
-  let lostGeneration = 0;
-  let interrupted = false;
-  const watchLost = () => {
-    const generation = ++lostGeneration;
-    interrupted = false;
-    const onLost = () => {
-      if (generation === lostGeneration) interrupted = true;
-    };
-    void guard.evaluate((g) => g.lost).then(onLost, onLost);
-  };
-  watchLost();
+  await using guard = await createPreviewTypingGuard({
+    field,
+    guardTyping,
+    pageAnswer,
+    remaining,
+    allowRefocus: Boolean(input.clear),
+    timeout: guardTimeout,
+  });
   let sent = 0;
   const progress = () =>
     `Sent ${sent} of ${input.text.length} UTF-16 code units. Check the field before retrying.`;
@@ -1198,27 +1168,13 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       });
     }
   };
-  let refocused = false;
   const requireFocus = async () => {
     checkDeadline();
-    let ready = await pageAnswer(
-      guard.evaluate((g) => g.ready()),
-      remaining(),
-    );
-    if (!ready && input.clear && !refocused) {
-      refocused = true;
-      ready = await pageAnswer(
-        guard.evaluate((g) => g.refocus()),
-        remaining(),
-      );
-      if (ready) {
-        watchLost();
-      }
-    }
+    const ready = await guard.ensureReady();
     if (!ready) throw lostFocus();
   };
 
-  const stop = () => guard.evaluate((g) => g.stop());
+  const stop = () => guard.stop();
   try {
     if (input.clear && locator !== null) {
       await element.fill("", { timeout: remaining() });
@@ -1235,7 +1191,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       // A document cannot intercept events routed to a different frame.
       if (sent === 0 || page.frames().length > 1) await requireFocus();
       else checkDeadline();
-      if (interrupted) throw lostFocus();
+      if (guard.isInterrupted()) throw lostFocus();
       if (key[0] === "\r" || key[0] === "\n") await page.keyboard.insertText(key);
       else await page.keyboard.type(key);
       sent += key.length;
