@@ -1046,14 +1046,14 @@ describe("SAP ADE HTTP layer", () => {
 
     // tools/list across all 4 profiles
     const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(59);
+    expect(fullList.result?.tools).toHaveLength(63);
 
     const readOnlyList = await callMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
       "read-only",
     );
     const readOnlyNames = new Set(readOnlyList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(readOnlyNames.size).toBe(50);
+    expect(readOnlyNames.size).toBe(51);
     expect(readOnlyNames.has("sap_context_pack")).toBe(true);
     expect(readOnlyNames.has("sap_report_bug")).toBe(true);
     expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
@@ -1069,14 +1069,14 @@ describe("SAP ADE HTTP layer", () => {
       "abap-author",
     );
     const authorNames = new Set(authorList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(authorNames.size).toBe(54);
+    expect(authorNames.size).toBe(58);
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name)).toBe(true);
     }
 
     const ctsList = await callMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
     const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(ctsNames.size).toBe(21);
+    expect(ctsNames.size).toBe(22);
     expect(ctsNames.has("sap_system_info")).toBe(true);
     expect(ctsNames.has("sap_transport_import_history")).toBe(true);
     expect(ctsNames.has("sap_get_object_versions")).toBe(true);

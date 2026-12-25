@@ -816,7 +816,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                   method: "tools/call",
                   params: {
                     name: "sap_where_used",
-                    arguments: { name: "ZCL_DEMO" },
+                    arguments: { name: "ZCL_DEMO", showWidget: true },
                     task: { ttl: 60_000 },
                   },
                 },
