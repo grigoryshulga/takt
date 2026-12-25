@@ -3,8 +3,9 @@
 
 export const DEFAULT_UPSTREAM_BASE_TAG = "v0.1.17";
 
-// Exact measured upstream seam count after Wave 3 D2 cleanup (zero RED_ZONE, no added exemptions).
-export const UPSTREAM_LINE_BUDGET = 905;
+// Exact measured floor after D2 isolation without hacks or new exemptions (zero RED_ZONE;
+// includes shared PR UI pending-state and diff-expand fixes alongside thin SAP ADE seams).
+export const UPSTREAM_LINE_BUDGET = 606;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

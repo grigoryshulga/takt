@@ -1,12 +1,12 @@
 # Матрица интеграционных и нагрузочных проверок D2 (`#249`)
 
-Базовая линия стабильности и производительности Takt после завершения рефакторингов D2 (`#243`–`#248`, upstream-шов `606 / 905` строк, `0` `RED_ZONE`, Go-sidecar `v1.5.0`).
+Базовая линия стабильности и производительности Takt после завершения программы D2 (`#243`–`#250`, upstream-шов `606 / 606` строк, `0` `RED_ZONE`, Go-sidecar `v1.5.0`).
 
 ## 1. Интеграционная матрица
 
 | Контур                                | Набор проверок                                                                                                                                                             | Результат                                                                               |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| **Гейты и упаковка**                  | `check-seam-budget.mjs`, `check-upstream-drift.mjs`, `verify-desktop-packaging.mjs --require-binary`, `sync-skills.mjs --check`, `scripts/sap-ade/*.test.mjs`              | `PASS` (`606 / 905` строк, `0` `RED_ZONE`, `179` script-тестов)                         |
+| **Гейты и упаковка**                  | `check-seam-budget.mjs`, `check-upstream-drift.mjs`, `verify-desktop-packaging.mjs --require-binary`, `sync-skills.mjs --check`, `scripts/sap-ade/*.test.mjs`              | `PASS` (`606 / 606` строк, `0` `RED_ZONE`, `179` script-тестов)                         |
 | **SAP ADE пакеты**                    | `@sap-ade/core`, `@sap-ade/t3-adapter`, `@sap-ade/ui` (typecheck, lint, fmt, knip, unit)                                                                                   | `PASS` (`108` файлов, `1 073` теста)                                                    |
 | **Web (Chromium + unit)**             | `apps/web/src/sapAde` unit + Chromium browser tests + `pullRequestActionPending.browser.test.tsx`                                                                          | `PASS` (`18` unit + `27` browser файлов SAP ADE)                                        |
 | **Web Real-Browser E2E (Go sidecar)** | `pnpm run sap-ade:e2e -- --workers 1 ... scenarios/sap-ade-smoke.e2e.ts scenarios/sap-ade-pr-smoke.e2e.ts`                                                                 | `PASS` (`2` файла, `4 / 4` сценария, `70.35s`)                                          |
