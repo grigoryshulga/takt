@@ -235,7 +235,7 @@ variables:
       export CACHE_STAMP="${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/.lock-hash"
       export CACHE_STAMP_EXPECTED="${LOCK_HASH}-${PNPM_VERSION}"
       export NODE_MODULES_STAMP="${CI_CACHE_SCOPE}-${CACHE_STAMP_EXPECTED}"
-      # Keep v2-* as CACHE_BASE_URL for untouched legacy gzip uploaders (sap-ade:test, sap-ade:web-test).
+      # Keep v2-* as CACHE_BASE_URL read-only for backward-compatible fallback until v3-zstd-* bundles are populated.
       export CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v2-${CI_CACHE_BUNDLE_NAME}-${CACHE_STAMP_EXPECTED}"
       export CACHE_MANIFEST_URL="${CACHE_BASE_URL}/manifest.txt"
       export ZSTD_CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v3-zstd-${CI_CACHE_BUNDLE_NAME}-${CACHE_STAMP_EXPECTED}"
@@ -498,7 +498,7 @@ sap-ade:test:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
-    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
     - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
     - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
@@ -582,22 +582,32 @@ sap-ade:test:
         lint_paths="$lint_paths packages/issue-tracker-jira"
         fmt_paths="$fmt_paths packages/issue-tracker-jira"
       fi
+      static_pids=""
       if [ -n "$typecheck_filters" ]; then
         # shellcheck disable=SC2086
-        vp run --parallel $typecheck_filters typecheck
+        (vp run --parallel $typecheck_filters typecheck) &
+        static_pids="$static_pids $!"
       fi
       if [ "$run_jira_tracker" -eq 1 ]; then
-        effect-tsgo tsrs --noEmit -p packages/issue-tracker-jira/tsconfig.json
+        (effect-tsgo tsrs --noEmit -p packages/issue-tracker-jira/tsconfig.json) &
+        static_pids="$static_pids $!"
       fi
       if [ -n "$lint_paths" ]; then
         # Only the Effect build of Oxlint knows the effecttsgo plugin, so lint runs through effect-tsgo.
         # shellcheck disable=SC2086
-        effect-tsgo vp lint --report-unused-disable-directives $lint_paths
+        (effect-tsgo vp lint --report-unused-disable-directives $lint_paths) &
+        static_pids="$static_pids $!"
       fi
       if [ -n "$fmt_paths" ]; then
         # shellcheck disable=SC2086
-        vp fmt --check $fmt_paths
+        (vp fmt --check $fmt_paths) &
+        static_pids="$static_pids $!"
       fi
+      static_failed=0
+      for pid in $static_pids; do
+        wait "$pid" || static_failed=1
+      done
+      [ "$static_failed" -eq 0 ] || exit 1
       pids=""
       if [ "$run_ui" -eq 1 ]; then
         # shellcheck disable=SC2086
@@ -663,39 +673,8 @@ sap-ade:test:
       done
     - |
       if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
-        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
-          part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
-          rm -rf "$part_dir" && mkdir -p "$part_dir"
-          tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
-            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
-            | gzip -1 \
-            | split -b 50m - "${part_dir}/part-"
-          upload_ok=1
-          : > "${part_dir}/manifest.txt"
-          for f in "${part_dir}"/part-*; do
-            name="$(basename "$f")"
-            if curl -fsS --connect-timeout 5 --max-time 120 \
-                 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-                 --upload-file "$f" \
-                 "${CACHE_BASE_URL}/${name}"; then
-              echo "$name" >> "${part_dir}/manifest.txt"
-            else
-              upload_ok=0
-              break
-            fi
-          done
-          if [ "$upload_ok" -eq 1 ]; then
-            curl -fsS --connect-timeout 5 --max-time 30 \
-              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-              --upload-file "${part_dir}/manifest.txt" \
-              "$CACHE_MANIFEST_URL" \
-              && echo "Uploaded chunked cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
-              || echo "Cache manifest upload skipped"
-          else
-            echo "Cache bundle upload skipped"
-          fi
-          rm -rf "$part_dir"
-        fi
+        gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
+          pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
       fi
 
 # Web SAP ADE unit + Chromium browser tests (`apps/web/src/sapAde/*.test.*` and coexistence unit tests).
@@ -747,7 +726,6 @@ sap-ade:web-test:
     CI_CACHE_BUNDLE_NAME: "sap-ade-web-test"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/pnpm-meta"
-    PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/ms-playwright"
   script:
     - |
       if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] && [ -d /opt/ms-playwright ]; then
@@ -755,6 +733,11 @@ sap-ade:web-test:
         export PATH="/opt/pnpm/bin:/opt/pnpm/node_modules/.bin:${PATH}"
         echo "Using prebaked E2E image (skipping apt-get install-deps and browser download)"
       else
+        if [ -n "${PLAYWRIGHT_VERSION:-}" ]; then
+          export PLAYWRIGHT_BROWSERS_PATH="${CI_PROJECT_DIR}/.ci-cache/ms-playwright/${PLAYWRIGHT_VERSION}"
+        else
+          export PLAYWRIGHT_BROWSERS_PATH="${CI_PROJECT_DIR}/.ci-cache/web-test-v1/ms-playwright"
+        fi
         mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
       fi
     - |
@@ -790,6 +773,14 @@ sap-ade:web-test:
       fi
       if [ "$run_browser" -eq 1 ]; then
         if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
+          if [ -n "${PLAYWRIGHT_VERSION:-}" ] \
+             && ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
+            if gpr_download_and_extract "$PLAYWRIGHT_CACHE_BASE_URL" "zstd" "${CI_PROJECT_DIR}/.ci-cache/ms-playwright"; then
+              echo "Playwright browser hit (GitLab GPR zstd bundle): ${PLAYWRIGHT_VERSION}"
+            else
+              echo "Playwright browser miss (GitLab GPR): ${PLAYWRIGHT_VERSION}"
+            fi
+          fi
           apps/web/node_modules/.bin/playwright install-deps chromium
         fi
         if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
@@ -805,44 +796,17 @@ sap-ade:web-test:
         pnpm --filter @t3tools/web exec vp test run --project browser $web_changed_args src/sapAde src/components/pullRequest/pullRequestActionPending.browser.test.tsx
       fi
     - |
-      if [ -d "$pnpm_config_store_dir" ] \
-         && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ] \
-         && find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
-        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
-          mkdir -p "${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/ms-playwright"
-          part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
-          rm -rf "$part_dir" && mkdir -p "$part_dir"
-          tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
-            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
-            "${CI_CACHE_SCOPE}/ms-playwright" \
-            | gzip -1 \
-            | split -b 50m - "${part_dir}/part-"
-          upload_ok=1
-          : > "${part_dir}/manifest.txt"
-          for f in "${part_dir}"/part-*; do
-            name="$(basename "$f")"
-            if curl -fsS --connect-timeout 5 --max-time 120 \
-                 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-                 --upload-file "$f" \
-                 "${CACHE_BASE_URL}/${name}"; then
-              echo "$name" >> "${part_dir}/manifest.txt"
-            else
-              upload_ok=0
-              break
-            fi
-          done
-          if [ "$upload_ok" -eq 1 ]; then
-            curl -fsS --connect-timeout 5 --max-time 30 \
-              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-              --upload-file "${part_dir}/manifest.txt" \
-              "$CACHE_MANIFEST_URL" \
-              && echo "Uploaded chunked web-test cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
-              || echo "Cache manifest upload skipped"
-          else
-            echo "Cache bundle upload skipped"
-          fi
-          rm -rf "$part_dir"
-        fi
+      if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+        gpr_pack_and_upload_zstd "$ZSTD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" \
+          pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
+      fi
+    - |
+      if [ "${run_browser:-0}" -eq 1 ] \
+         && [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ] \
+         && [ -n "${PLAYWRIGHT_VERSION:-}" ] \
+         && find "${CI_PROJECT_DIR}/.ci-cache/ms-playwright/${PLAYWRIGHT_VERSION}" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit 2>/dev/null | grep -q .; then
+        gpr_pack_and_upload_zstd "$PLAYWRIGHT_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache/ms-playwright" \
+          "${PLAYWRIGHT_VERSION}"
       fi
 
 # Real-browser SAP ADE workbench E2E against the compiled Go sidecar
@@ -971,7 +935,7 @@ sap-ade:e2e:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
-    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
     - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
     - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
@@ -1056,7 +1020,7 @@ sap-ade:package-linux:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
-    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
     - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
     - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
