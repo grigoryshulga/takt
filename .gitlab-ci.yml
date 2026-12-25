@@ -284,7 +284,11 @@ variables:
       fi
     - |
       if [ "$NODE_MODULES_HIT" != "true" ]; then
-        if [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
+        if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] \
+           && [ "$(cat /opt/pnpm/.version 2>/dev/null || true)" = "${PNPM_VERSION}" ] \
+           && [ -x /opt/pnpm/node_modules/.bin/pnpm ]; then
+          export PATH="/opt/pnpm/bin:/opt/pnpm/node_modules/.bin:${PATH}"
+        elif [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
           rm -rf "${PNPM_HOME}"
           mkdir -p "${PNPM_HOME}"
           npm install --prefix "${PNPM_HOME}" --no-audit --no-fund "pnpm@${PNPM_VERSION}"
@@ -816,6 +820,7 @@ sap-ade:e2e:
   image: $E2E_IMAGE
   stage: test
   needs: []
+  timeout: 30m
   # Skip S3 cache restore/save (~4m53s overhead per shard in baseline job 3610540);
   # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
   cache: []
@@ -823,72 +828,35 @@ sap-ade:e2e:
     max: 2
     when:
       - runner_system_failure
-      - stuck_or_timeout_failure
   parallel:
     matrix:
       - E2E_SHARD: "smoke"
         E2E_SPECS: "scenarios/sap-ade-smoke.e2e.ts scenarios/sap-ade-pr-smoke.e2e.ts"
         E2E_WORKERS: "1"
   rules:
-    # Tag commits are already validated on main; primary E2E runs in GitHub Actions
-    # (sap-ade-ci.yml on push to main and sap-ade-release.yml as a release gate).
-    # Keep GitLab E2E manual to avoid fleeting-common runner_system_failure noise.
+    # Tag commits are already validated on main (and by the separate GitHub Actions
+    # release gate in sap-ade-release.yml); never duplicate E2E on sap-ade-v* tags.
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
     - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
-      when: manual
-      allow_failure: true
-    - if: $CI_COMMIT_BRANCH == "main"
-      when: manual
-      allow_failure: true
+    - if: $CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         - apps/server/**/*
         - apps/web/**/*
         - packages/sap-ade-core/**/*
         - packages/sap-ade-t3-adapter/**/*
         - packages/sap-ade-ui/**/*
+        - packages/source-control-sap/**/*
+        - packages/issue-tracker-sap-transport/**/*
         - packages/shared/**/*
         - packages/contracts/**/*
         - packages/client-runtime/**/*
+        - scripts/e2e.config.ts
+        - scripts/package.json
         - scripts/scenarios/**/*
         - scripts/sap-ade/run-e2e.mjs
-        - scripts/sap-ade/e2e-image/**/*
-        - package.json
-        - pnpm-lock.yaml
-        - pnpm-workspace.yaml
-        - .gitlab-ci.yml
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      when: manual
-      allow_failure: true
-      changes:
-        - apps/server/**/*
-        - apps/web/**/*
-        - packages/sap-ade-core/**/*
-        - packages/sap-ade-t3-adapter/**/*
-        - packages/sap-ade-ui/**/*
-        - packages/shared/**/*
-        - packages/contracts/**/*
-        - packages/client-runtime/**/*
-        - scripts/scenarios/**/*
-        - scripts/sap-ade/run-e2e.mjs
-        - scripts/sap-ade/e2e-image/**/*
-        - package.json
-        - pnpm-lock.yaml
-        - pnpm-workspace.yaml
-        - .gitlab-ci.yml
-    - when: manual
-      allow_failure: true
-      changes:
-        - apps/server/**/*
-        - apps/web/**/*
-        - packages/sap-ade-core/**/*
-        - packages/sap-ade-t3-adapter/**/*
-        - packages/sap-ade-ui/**/*
-        - packages/shared/**/*
-        - packages/contracts/**/*
-        - packages/client-runtime/**/*
-        - scripts/scenarios/**/*
-        - scripts/sap-ade/run-e2e.mjs
+        - scripts/sap-ade/ensure-sidecar.mjs
+        - scripts/sap-ade/fixtures/**/*
         - scripts/sap-ade/e2e-image/**/*
         - package.json
         - pnpm-lock.yaml
