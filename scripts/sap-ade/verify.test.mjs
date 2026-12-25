@@ -17,6 +17,7 @@ import {
   parseVerifyArgs,
   readSeamBaseTag,
   resolveScriptTestTargets,
+  SAP_BROWSER_VITEST_CONFIG,
   scanAddedDiffHygiene,
   shouldUseVitestChanged,
 } from "./verify.mjs";
@@ -164,6 +165,12 @@ NodeTest.describe("resolveScriptTestTargets", () => {
       ["scripts/sap-ade/verify.test.mjs"],
     );
     NodeAssert.deepEqual(
+      resolveScriptTestTargets(["scripts/sap-ade/vitest.sap-browser.config.ts"], available, {
+        mode: "changed",
+      }),
+      ["scripts/sap-ade/verify.test.mjs"],
+    );
+    NodeAssert.deepEqual(
       resolveScriptTestTargets(["scripts/sap-ade/unknown-helper.mjs"], available, {
         mode: "changed",
       }),
@@ -201,6 +208,13 @@ NodeTest.describe("buildVitestTestCommands and seam-tests-manifest", () => {
       shouldUseVitestChanged(["package.json"], { mode: "changed", mergeBase: "abc1234" }),
       false,
     );
+    NodeAssert.equal(
+      shouldUseVitestChanged(["scripts/sap-ade/vitest.sap-browser.config.ts"], {
+        mode: "changed",
+        mergeBase: "abc1234",
+      }),
+      false,
+    );
 
     const commands = buildVitestTestCommands(plan, {
       repoRoot: "/repo",
@@ -218,8 +232,8 @@ NodeTest.describe("buildVitestTestCommands and seam-tests-manifest", () => {
     NodeAssert.deepEqual(browserCmd.args, [
       "test",
       "run",
-      "--project",
-      "browser",
+      "--config",
+      SAP_BROWSER_VITEST_CONFIG,
       "--changed",
       "abc1234",
       "--passWithNoTests",
