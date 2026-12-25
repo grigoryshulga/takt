@@ -56,6 +56,11 @@ Coordinate Takt (SAP ADE) development natively inside T3 Code using worktree thr
      - `neon-low` — medium tasks (wave specs/briefs, MR acceptance + fast-merge, workflow script edits, targeted fixes).
      - `neon-medium` — complex tasks (multi-file changes, tricky CI root-cause analysis, complex coordination/reviews).
      - `carbon-high` — deep research (codebase audits, architectural investigations, RFC/ADR design).
+   - **Worker (`t3_thread_launch`) model matrix (default to cheapest sufficient tier — do NOT default to `neon-high`):**
+     - `helium-high` (or `neon-low`) — mechanical/routine work (`sync-core`, version bumps, `SKILL.md` / `takt-docs` updates, simple `.gitlab-ci.yml` tweaks, small copy/i18n). Always include **"без `/code-review`"** in the worker brief.
+     - `neon-low` (1–2 file obvious fixes) / `neon-medium` (localized bugfixes with known root cause, standard features/tests, 1–4 files). Always include **"без `/code-review`"** in the worker brief unless security/contract/concurrency risk exists.
+     - `neon-high` — complex logic, concurrency/FSM, security/contracts, tight `UPSTREAM_LINE_BUDGET` seams, major UI features, and optional `/code-review`.
+     - `carbon-high` — deep codebase/thread forensic audits, Security RFCs, architectural Blueprints, deep visual/UX critiques.
 4. **Linked environment host routing:**
    - Check reachable machines via `t3_environment_links`.
    - During daytime working hours (before `20:00` local time), route heavy builds, E2E, and coding threads to the linked high-compute workstation environment when reachable; after `20:00`, when offline, or on explicit user override, run on the primary always-on host.
@@ -67,6 +72,7 @@ Coordinate Takt (SAP ADE) development natively inside T3 Code using worktree thr
    - **Self-healing `main` (fix forward):** if post-merge `main` CI turns `red` or `masked_red`, `takt-ci-diagnose` handles it immediately — auto-retrying confirmed infra flakes once or dispatching a fast fix worker targeting `main`, escalating to **Needs you** only on conflict or repeated failure.
 5. **Selective verification & code review:**
    - Code review is **optional**, not mandatory on every change: skip `/code-review` for docs, skills, CI/config tweaks, trivial fixes, or whenever the user waives it.
+   - Workers must obey **"без `/code-review`"** in the orchestrator brief and never automatically spawn 2–3 Tier-3 review subagents on routine, simple, or medium tasks.
    - When review is warranted (non-trivial features, contracts, publication FSM, cross-module or seam-sensitive changes), run `/code-review` on **`antigravity` / `gemini-4-neon` (`thought_level: "high"`)**.
    - Call `orchestrator_capabilities` once per thread before delegating (`delegate_task`), and reserve cross-provider delegates for cases that genuinely benefit (e.g., optional 2nd-echelon visual/design critique).
    - Enforce `takt-ui-design` Figma Design Gate before UI implementation whenever a task adds or reshapes screens, cards, toolbars, or MCP Apps.

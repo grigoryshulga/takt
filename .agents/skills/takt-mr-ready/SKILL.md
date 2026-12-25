@@ -34,7 +34,8 @@ Run quality gates, diff hygiene checks, risk-tiered review, and Russian MR publi
    _Done when:_ diff inspection confirms zero leaks, forbidden patterns, or stray artifacts.
 
 4. **Run optional `/code-review` on `antigravity` / `gemini-4-neon` (`thought_level: "high"`) only when warranted:**
-   - **Skip review** for docs, skills, CI/config edits, small atomic fixes, or whenever the user waives review.
+   - **Honor `"без /code-review"` strictly:** if the orchestrator brief or user says **"без `/code-review`"** (or otherwise waives review), skip this step completely — do **not** spawn internal review subagents automatically on mechanical, simple, or medium tasks.
+   - **Skip review** for docs, skills, CI/config edits, small atomic fixes, or whenever the user/brief waives review.
    - **Run review** for non-trivial logic, cross-module features, contracts, FSM changes, or seam-sensitive UI/server edits:
      - **Standard review:** `1×` review on `antigravity` / `gemini-4-neon` (`thought_level: "high"`) covering Standards + Spec.
      - **High-risk review** (contracts, publication FSM, multi-package changes): `2×` parallel reviews (Standards & Hygiene + Spec Compliance) on `antigravity` / `gemini-4-neon` (`thought_level: "high"`), with optional delta-review on modified hunks after fixes.
