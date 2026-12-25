@@ -74,7 +74,7 @@ Options:
 
 Auth:
   GitLab: uses CI_JOB_TOKEN, GITLAB_TOKEN / PRIVATE_TOKEN, or falls back to \`glab api\`.
-  GitHub: uses GH_TOKEN / GITHUB_TOKEN via REST API, or tokenless public REST API (\`browser_download_url\`).`;
+  GitHub: uses GH_TOKEN / GITHUB_TOKEN (or \`gh auth token\`) via REST API, or tokenless public REST API (\`browser_download_url\`).`;
 
 // Stable tags strip fork suffixes (e.g. sap-ade-v0.5.0-t3.0.1.14 -> 0.5.0) so electron-updater
 // does not reject them as prereleases when allowPrerelease is false.
@@ -627,27 +627,80 @@ export async function runWithConcurrency(items, concurrency, worker) {
   }
 }
 
+export function readGhAuthTokenFromCli(env = NodeProcess.env) {
+  try {
+    const result = NodeChildProcess.spawnSync("gh", ["auth", "token"], {
+      encoding: "utf8",
+      env,
+      timeout: 5000,
+    });
+    if (result.error || result.status !== 0) return null;
+    const token = result.stdout?.trim();
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithRetry(fetchFn, url, init, { maxAttempts, retryBaseDelayMs, sleepFn }) {
+  const attempts = Math.max(1, Math.floor(maxAttempts) || 1);
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetchFn(url, init);
+      if ((response.status === 429 || response.status >= 500) && attempt < attempts) {
+        await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+        continue;
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= attempts) {
+        throw lastError;
+      }
+      await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+    }
+  }
+  throw lastError;
+}
+
 export async function downloadGitHubReleaseAssets({
   repo,
   tag,
   targetDir,
   env = NodeProcess.env,
+  token: explicitToken,
   fetchFn = fetch,
+  sleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  resolveGhToken = readGhAuthTokenFromCli,
+  maxAttempts = 3,
+  retryBaseDelayMs = 500,
 }) {
-  const token = env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim();
+  const token =
+    explicitToken?.trim() ||
+    env.GH_TOKEN?.trim() ||
+    env.GITHUB_TOKEN?.trim() ||
+    resolveGhToken(env)?.trim() ||
+    "";
   const baseHeaders = {
     "User-Agent": "t3code-sap-ade-publisher",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
+  const retryOptions = { maxAttempts, retryBaseDelayMs, sleepFn };
 
   const releaseUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
-  const releaseRes = await fetchFn(releaseUrl, {
-    headers: {
-      ...baseHeaders,
-      Accept: "application/vnd.github+json",
+  const releaseRes = await fetchWithRetry(
+    fetchFn,
+    releaseUrl,
+    {
+      headers: {
+        ...baseHeaders,
+        Accept: "application/vnd.github+json",
+      },
+      redirect: "follow",
     },
-    redirect: "follow",
-  });
+    retryOptions,
+  );
   if (!releaseRes.ok) {
     const body = await releaseRes.text();
     if (releaseRes.status === 403 && /rate limit/i.test(body)) {
@@ -676,13 +729,18 @@ export async function downloadGitHubReleaseAssets({
     if (!downloadUrl) {
       throw new Error(`GitHub asset ${asset.name ?? "(unknown)"} is missing a download URL.`);
     }
-    const assetRes = await fetchFn(downloadUrl, {
-      headers: {
-        ...baseHeaders,
-        Accept: "application/octet-stream",
+    const assetRes = await fetchWithRetry(
+      fetchFn,
+      downloadUrl,
+      {
+        headers: {
+          ...baseHeaders,
+          Accept: "application/octet-stream",
+        },
+        redirect: "follow",
       },
-      redirect: "follow",
-    });
+      retryOptions,
+    );
     if (!assetRes.ok) {
       const body = await assetRes.text();
       if (assetRes.status === 403 && /rate limit/i.test(body)) {

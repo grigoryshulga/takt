@@ -398,6 +398,7 @@ NodeTest.test(
         tag: "v1.0.0",
         targetDir: dir,
         env: {},
+        resolveGhToken: () => null,
         fetchFn: mockFetch,
       });
 
@@ -421,10 +422,24 @@ NodeTest.test(
         tag: "v1.0.0",
         targetDir: dir,
         env: { GH_TOKEN: "test-token" },
+        resolveGhToken: () => "fallback-token",
         fetchFn: mockFetch,
       });
       NodeAssert.equal(seen[0].headers.Authorization, "Bearer test-token");
       NodeAssert.equal(seen[1].headers.Authorization, "Bearer test-token");
+      NodeAssert.equal(seen[1].url, "https://api.github.com/repos/owner/repo/releases/assets/1");
+
+      seen.length = 0;
+      await downloadGitHubReleaseAssets({
+        repo: "owner/repo",
+        tag: "v1.0.0",
+        targetDir: dir,
+        env: {},
+        resolveGhToken: () => "gh-cli-token",
+        fetchFn: mockFetch,
+      });
+      NodeAssert.equal(seen[0].headers.Authorization, "Bearer gh-cli-token");
+      NodeAssert.equal(seen[1].headers.Authorization, "Bearer gh-cli-token");
       NodeAssert.equal(seen[1].url, "https://api.github.com/repos/owner/repo/releases/assets/1");
 
       await NodeAssert.rejects(
@@ -434,6 +449,7 @@ NodeTest.test(
             tag: "v1.0.0",
             targetDir: dir,
             env: {},
+            resolveGhToken: () => null,
             fetchFn: async () => new Response("API rate limit exceeded", { status: 403 }),
           }),
         /rate limit/i,
@@ -446,9 +462,77 @@ NodeTest.test(
             tag: "missing",
             targetDir: dir,
             env: {},
+            resolveGhToken: () => null,
             fetchFn: async () => new Response("Not Found", { status: 404 }),
           }),
         /not found.*GH_TOKEN/i,
+      );
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "downloadGitHubReleaseAssets retries transient fetch failed and 5xx/429 responses without real sleeps",
+  async () => {
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "sap-ade-gh-retry-"));
+    try {
+      const delays = [];
+      let releaseAttempts = 0;
+      let assetAttempts = 0;
+      const flakyFetch = async (url) => {
+        if (url.includes("/releases/tags/")) {
+          releaseAttempts += 1;
+          if (releaseAttempts === 1) {
+            throw new TypeError("fetch failed");
+          }
+          if (releaseAttempts === 2) {
+            return new Response("Bad Gateway", { status: 502 });
+          }
+          return new Response(
+            JSON.stringify({
+              assets: [
+                {
+                  name: "latest.yml",
+                  url: "https://api.github.com/repos/owner/repo/releases/assets/1",
+                  browser_download_url:
+                    "https://github.com/owner/repo/releases/download/v1.0.0/latest.yml",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        assetAttempts += 1;
+        if (assetAttempts === 1) {
+          return new Response("Too Many Requests", { status: 429 });
+        }
+        if (assetAttempts === 2) {
+          throw new TypeError("fetch failed");
+        }
+        return new Response("version: 1.0.0\n", { status: 200 });
+      };
+
+      await downloadGitHubReleaseAssets({
+        repo: "owner/repo",
+        tag: "v1.0.0",
+        targetDir: dir,
+        env: {},
+        resolveGhToken: () => null,
+        fetchFn: flakyFetch,
+        sleepFn: async (ms) => {
+          delays.push(ms);
+        },
+        retryBaseDelayMs: 250,
+      });
+
+      NodeAssert.equal(releaseAttempts, 3);
+      NodeAssert.equal(assetAttempts, 3);
+      NodeAssert.deepEqual(delays, [250, 500, 250, 500]);
+      NodeAssert.equal(
+        await NodeFS.promises.readFile(NodePath.join(dir, "latest.yml"), "utf8"),
+        "version: 1.0.0\n",
       );
     } finally {
       await NodeFS.promises.rm(dir, { recursive: true, force: true });
