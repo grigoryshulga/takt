@@ -705,7 +705,15 @@ export function createSapPrAgentWakeReactor(
     }
 
     // checks_failed requires a non-empty headCommitOid on the event PR and uses stable check.id signature.
-    if (rawPr?.checks && rawPr.checks.length > 0 && checkCommitOid.length > 0) {
+    // Never wake the agent for delayed checks_failed events on already closed/merged PRs.
+    const effectiveState = nextState ?? lastStateByPrId.get(prId);
+    if (
+      effectiveState !== "closed" &&
+      effectiveState !== "merged" &&
+      rawPr?.checks &&
+      rawPr.checks.length > 0 &&
+      checkCommitOid.length > 0
+    ) {
       const failingChecks = rawPr.checks.filter(
         (c) =>
           !isLegacyAtcCheck(c) &&

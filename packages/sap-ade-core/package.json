@@ -23,6 +23,10 @@
     "./ports": {
       "types": "./src/ports.ts",
       "import": "./src/ports.ts"
+    },
+    "./mcp-tools-contract": {
+      "types": "./src/mcpToolsContract.ts",
+      "import": "./src/mcpToolsContract.ts"
     }
   },
   "scripts": {

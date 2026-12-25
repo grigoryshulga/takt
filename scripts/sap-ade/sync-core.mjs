@@ -254,6 +254,161 @@ const listFiles = (directory) => {
 };
 
 const isDeclarationFile = (fileName) => fileName.endsWith(".d.ts") || fileName.endsWith(".d.mts");
+const MCP_TOOLS_CONTRACT_FILE = "mcp-tools-contract.json";
+const EXPECTED_PR_COMMIT_LIMITS = Object.freeze({
+  prCommitMaxSteps: 100,
+  prCommitMaxPaths: 200,
+  prCommitMaxCommitBodyChars: 8000,
+  prCommitMaxPrBodyChars: 16000,
+});
+const defaultMcpToolCatalogPath = NodePath.join(
+  repoRoot,
+  "packages",
+  "sap-ade-t3-adapter",
+  "src",
+  "mcpToolCatalog.ts",
+);
+
+const isPlainObject = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const validateMcpToolsContract = (contract, label = MCP_TOOLS_CONTRACT_FILE) => {
+  if (!isPlainObject(contract)) {
+    throw new SyncCoreError(`${label} must be a JSON object.`);
+  }
+  if (contract.schemaVersion !== 1) {
+    throw new SyncCoreError(`${label} must have schemaVersion === 1.`);
+  }
+  if (!Array.isArray(contract.forbiddenForAgent)) {
+    throw new SyncCoreError(`${label} must include a forbiddenForAgent array.`);
+  }
+  if (!contract.forbiddenForAgent.includes("sap_pr_merge")) {
+    throw new SyncCoreError(`${label} forbiddenForAgent must include "sap_pr_merge" (ADR-0003).`);
+  }
+  if (!isPlainObject(contract.limits)) {
+    throw new SyncCoreError(`${label} must include a limits object.`);
+  }
+  for (const [key, expected] of Object.entries(EXPECTED_PR_COMMIT_LIMITS)) {
+    if (contract.limits[key] !== expected) {
+      throw new SyncCoreError(
+        `${label} limits.${key} must equal ${expected} (got ${String(contract.limits[key])}).`,
+      );
+    }
+  }
+  if (!Array.isArray(contract.tools) || contract.tools.length === 0) {
+    throw new SyncCoreError(`${label} must include a non-empty tools array.`);
+  }
+  const forbiddenSet = new Set(contract.forbiddenForAgent);
+  let prCommitTool;
+  for (const entry of contract.tools) {
+    if (!isPlainObject(entry) || typeof entry.name !== "string" || entry.name.length === 0) {
+      throw new SyncCoreError(`${label} contains an invalid tool entry.`);
+    }
+    if (entry.name === "sap_pr_merge" || forbiddenSet.has(entry.name)) {
+      throw new SyncCoreError(
+        `${label} tools must never include forbidden agent tool "${entry.name}".`,
+      );
+    }
+    if (entry.name === "sap_pr_commit") {
+      prCommitTool = entry;
+    }
+  }
+  if (prCommitTool === undefined) {
+    throw new SyncCoreError(`${label} is missing required tool "sap_pr_commit".`);
+  }
+  const props = isPlainObject(prCommitTool.inputSchema)
+    ? prCommitTool.inputSchema.properties
+    : undefined;
+  if (!isPlainObject(props)) {
+    throw new SyncCoreError(`${label} sap_pr_commit must define inputSchema.properties.`);
+  }
+  if (props.steps?.maxItems !== contract.limits.prCommitMaxSteps) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit steps.maxItems (${String(props.steps?.maxItems)}) does not match limits.prCommitMaxSteps (${contract.limits.prCommitMaxSteps}).`,
+    );
+  }
+  if (props.paths?.maxItems !== contract.limits.prCommitMaxPaths) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit paths.maxItems (${String(props.paths?.maxItems)}) does not match limits.prCommitMaxPaths (${contract.limits.prCommitMaxPaths}).`,
+    );
+  }
+  if (props.commitBody?.maxLength !== contract.limits.prCommitMaxCommitBodyChars) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit commitBody.maxLength (${String(props.commitBody?.maxLength)}) does not match limits.prCommitMaxCommitBodyChars (${contract.limits.prCommitMaxCommitBodyChars}).`,
+    );
+  }
+  if (props.prBody?.maxLength !== contract.limits.prCommitMaxPrBodyChars) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit prBody.maxLength (${String(props.prBody?.maxLength)}) does not match limits.prCommitMaxPrBodyChars (${contract.limits.prCommitMaxPrBodyChars}).`,
+    );
+  }
+  if (props.replaceSteps?.type !== "boolean") {
+    throw new SyncCoreError(`${label} sap_pr_commit must define boolean property "replaceSteps".`);
+  }
+  return contract;
+};
+
+export const validateMcpToolCatalogParity = ({
+  contract,
+  catalogTools,
+  forbiddenTools,
+  label = "SAP_ADE_AGENT_TOOLS",
+}) => {
+  validateMcpToolsContract(contract);
+  const forbiddenSet = new Set(forbiddenTools);
+  for (const name of contract.forbiddenForAgent) {
+    if (!forbiddenSet.has(name)) {
+      throw new SyncCoreError(`${label} forbidden set must include "${name}".`);
+    }
+  }
+  if (!forbiddenSet.has("sap_pr_merge")) {
+    throw new SyncCoreError(`${label} forbidden set must include "sap_pr_merge" (ADR-0003).`);
+  }
+  if (!Array.isArray(catalogTools) || catalogTools.length === 0) {
+    throw new SyncCoreError(`${label} must be a non-empty array.`);
+  }
+  let prCommitTool;
+  for (const entry of catalogTools) {
+    if (entry?.name === "sap_pr_merge" || forbiddenSet.has(entry?.name)) {
+      throw new SyncCoreError(
+        `${label} must never include forbidden agent tool "${String(entry?.name)}".`,
+      );
+    }
+    if (entry?.name === "sap_pr_commit") {
+      prCommitTool = entry;
+    }
+  }
+  if (prCommitTool === undefined) {
+    throw new SyncCoreError(`${label} is missing "sap_pr_commit".`);
+  }
+  const props = prCommitTool.inputSchema?.properties;
+  if (!isPlainObject(props)) {
+    throw new SyncCoreError(`${label} sap_pr_commit must define inputSchema.properties.`);
+  }
+  if (props.steps?.maxItems !== contract.limits.prCommitMaxSteps) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit steps.maxItems (${String(props.steps?.maxItems)}) does not match contract prCommitMaxSteps (${contract.limits.prCommitMaxSteps}).`,
+    );
+  }
+  if (props.paths?.maxItems !== contract.limits.prCommitMaxPaths) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit paths.maxItems (${String(props.paths?.maxItems)}) does not match contract prCommitMaxPaths (${contract.limits.prCommitMaxPaths}).`,
+    );
+  }
+  if (props.commitBody?.maxLength !== contract.limits.prCommitMaxCommitBodyChars) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit commitBody.maxLength (${String(props.commitBody?.maxLength)}) does not match contract prCommitMaxCommitBodyChars (${contract.limits.prCommitMaxCommitBodyChars}).`,
+    );
+  }
+  if (props.prBody?.maxLength !== contract.limits.prCommitMaxPrBodyChars) {
+    throw new SyncCoreError(
+      `${label} sap_pr_commit prBody.maxLength (${String(props.prBody?.maxLength)}) does not match contract prCommitMaxPrBodyChars (${contract.limits.prCommitMaxPrBodyChars}).`,
+    );
+  }
+  if (props.replaceSteps?.type !== "boolean") {
+    throw new SyncCoreError(`${label} sap_pr_commit must define boolean property "replaceSteps".`);
+  }
+};
 
 const listTopLevelDeclarations = (directory) => {
   if (!NodeFS.existsSync(directory)) return [];
@@ -278,6 +433,7 @@ const removedFiles = [];
 
 const syncContracts = ({ sourceSrcDirectory, contractsDirectory, checkOnly }) => {
   const files = listTopLevelDeclarations(sourceSrcDirectory);
+  const expectedFiles = [...files];
   if (!checkOnly) {
     NodeFS.mkdirSync(contractsDirectory, { recursive: true });
   }
@@ -303,8 +459,56 @@ const syncContracts = ({ sourceSrcDirectory, contractsDirectory, checkOnly }) =>
       }
     }
   }
+  const sourceContractFile = NodePath.join(sourceSrcDirectory, MCP_TOOLS_CONTRACT_FILE);
+  const destinationContractFile = NodePath.join(contractsDirectory, MCP_TOOLS_CONTRACT_FILE);
+  if (NodeFS.existsSync(sourceContractFile)) {
+    expectedFiles.push(MCP_TOOLS_CONTRACT_FILE);
+    const sourceText = NodeFS.readFileSync(sourceContractFile, "utf8");
+    let sourceParsed;
+    try {
+      sourceParsed = JSON.parse(sourceText);
+    } catch (error) {
+      throw new SyncCoreError(
+        `Cannot parse ${sourceContractFile}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    validateMcpToolsContract(sourceParsed, sourceContractFile);
+    let currentParsed;
+    let currentValid = false;
+    try {
+      const currentText = NodeFS.readFileSync(destinationContractFile, "utf8");
+      currentParsed = JSON.parse(currentText);
+      validateMcpToolsContract(currentParsed, destinationContractFile);
+      currentValid = true;
+    } catch {
+      currentValid = false;
+    }
+    const equal = currentValid && JSON.stringify(currentParsed) === JSON.stringify(sourceParsed);
+    if (!equal) {
+      changedFiles.push(`src/contracts/${MCP_TOOLS_CONTRACT_FILE}`);
+      if (!checkOnly) {
+        NodeFS.writeFileSync(
+          destinationContractFile,
+          `${JSON.stringify(sourceParsed, null, 2)}\n`,
+          "utf8",
+        );
+        wroteContracts = true;
+      }
+    }
+  } else if (checkOnly && NodeFS.existsSync(destinationContractFile)) {
+    expectedFiles.push(MCP_TOOLS_CONTRACT_FILE);
+    let currentParsed;
+    try {
+      currentParsed = JSON.parse(NodeFS.readFileSync(destinationContractFile, "utf8"));
+    } catch (error) {
+      throw new SyncCoreError(
+        `Cannot parse ${destinationContractFile}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    validateMcpToolsContract(currentParsed, destinationContractFile);
+  }
   for (const relative of listFiles(contractsDirectory)) {
-    if (files.includes(relative)) continue;
+    if (expectedFiles.includes(relative)) continue;
     removedFiles.push(`src/contracts/${relative}`);
     if (!checkOnly) NodeFS.rmSync(NodePath.join(contractsDirectory, relative), { force: true });
   }
@@ -753,18 +957,43 @@ async function main(
         syncedSkillsBundle = true;
       }
 
-      const manifest = await loadSidecarManifest({
-        config,
-        sourcePackage,
-        sourceRepo,
-        env,
-        gitlabApiUrl,
-      });
-      expectedLock = syncSidecarLock({
-        manifest,
-        lockDestination,
-        checkOnly: config.checkOnly,
-      });
+      const hasSourceManifest =
+        config.coreVersion !== undefined ||
+        findManifestInSource(sourcePackage, sourceRepo, config) !== undefined;
+      if (hasSourceManifest || config.publishGithubSidecar || !NodeFS.existsSync(lockDestination)) {
+        const manifest = await loadSidecarManifest({
+          config,
+          sourcePackage,
+          sourceRepo,
+          env,
+          gitlabApiUrl,
+        });
+        expectedLock = syncSidecarLock({
+          manifest,
+          lockDestination,
+          checkOnly: config.checkOnly,
+        });
+      } else {
+        // Clean git checkouts of takt-core do not contain built bin/manifest.json; keep an existing valid lock intact.
+        expectedLock = parseSidecarLock(
+          NodeFS.readFileSync(lockDestination, "utf8"),
+          lockDestination,
+        );
+      }
+
+      if (
+        config.checkOnly &&
+        NodePath.resolve(destinationRoot) === NodePath.resolve(defaultDestinationRoot) &&
+        NodeFS.existsSync(NodePath.join(contractsDirectory, MCP_TOOLS_CONTRACT_FILE)) &&
+        NodeFS.existsSync(defaultMcpToolCatalogPath)
+      ) {
+        const catalogSource = NodeFS.readFileSync(defaultMcpToolCatalogPath, "utf8");
+        if (!catalogSource.includes("SAP_ADE_MCP_TOOLS_CONTRACT")) {
+          throw new SyncCoreError(
+            `${defaultMcpToolCatalogPath} must build SAP_ADE_AGENT_TOOLS from SAP_ADE_MCP_TOOLS_CONTRACT.`,
+          );
+        }
+      }
     }
   } catch (error) {
     io.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
