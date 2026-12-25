@@ -1,0 +1,28 @@
+# Takt (SAP ADE) Architectural Decisions & Invariants (ADR Registry)
+
+Evergreen record of accepted architectural decisions, why they were made, and what they require or forbid.
+
+## 1. Frontend & Upstream Boundary (`ADR-D2-01`..`ADR-D2-06`)
+
+- **ADR-D2-01 — Single Frontend:** Keep upstream `apps/web`, React root, TanStack Router, Effect Atom Registry, host Zustand stores, connection runtime, and Electron preload. **Forbids:** creating a separate web app, a second WebSocket client, or separate auth.
+- **ADR-D2-02 — Takt Classic Is a Theme Only:** Takt Classic (_Sichtbeton Light_ / _Basalt Dark_) defines palettes, semantic SAP colors, terminal/syntax colors, and branding. Control geometry, hover/focus/pressed states, and accessibility belong to upstream. **Requires:** every SAP surface stays legible in all T3 Code themes, not only Takt Classic.
+- **ADR-D2-03 — Upstream Owns Universal Controls:** Do not maintain a parallel universal UI kit (`SapButton`, `SapBadge`, `SapTooltip`, `SapSelect`, `SapInput`, `SapTabs`, `SapModal`, `SapConfirmDialog`, `SapCheckbox`). Keep only domain-specific SAP components (`SapObjectTree`, `AbapDiffViewer`, `AtcFindingsTable`, `TransportRequestPicker`, `SapSystemBadge`, `SapProfileSwitcher`, `SapLiveStatus`).
+- **ADR-D2-04 — Thin Host Adapter (`SapHostControls`):** Pass upstream primitives, navigation, environment access, and agent bridge from `apps/web/src/sapAde/host/` into `packages/sap-ade-ui/src/host/` through a minimal typed React context (`T3SapHostProvider`). **Forbids:** reverse imports `packages/sap-ade-ui -> apps/web` or mirroring full upstream prop surfaces.
+- **ADR-D2-05 — Dedicated SAP PR Renderer (`SapPrWorkspace`):** Reuse T3 Code's unified PR list, `sap://` references, thread binding, and right-panel tabs; switch to `SapPrWorkspace` at the single boundary `PullRequestDetailPanel`.
+- **ADR-D2-06 — Single Source of Truth per Entity:** No parallel stores or caches. Connection -> T3 `client-runtime`; threads -> T3 projection; right-panel tabs -> `rightPanelStore`; SAP PR domain state -> SAP store / sidecar; themes -> upstream theme system.
+
+## 2. `takt-core` Publication Reliability Invariants (`I-01`..`I-05`)
+
+- **I-01 — Proven CTS/E071 Membership:** Marking a transportable object `merged` requires both a verified operation postcondition and positive CTS/E071 membership proof (strict `$TMP` exception only).
+- **I-02 — No Replay on `unknown`:** Any uncertain mutation outcome (`unknown`) forbids both automatic and manual replay until verified by reconciliation evidence.
+- **I-03 — Approval Digest Parity:** The effective target approved by the user (`MergeApprovalGrant` digest) must match what executes in SAP. Auto-sync may resolve ETag-only drift only (never alter target text under an existing grant), and a synced-blob read error must never fall back to an old head.
+- **I-04 — Single Execution Owner:** Each publication has exactly one authoritative owner (`ExecutionGuard` / `ExecutionEpoch`); stale callbacks and concurrent jobs cannot mutate PR state.
+- **I-05 — Recovery Evidence Preservation:** No PR mutation (`Commit`, `Update`, `SyncBaseline`, `AutoSyncBaseline`, transport/draft/thread changes) may wipe unresolved mutation state (`RecoveryBlock` / `PendingPublication`).
+
+## 3. Repository, Packaging & Security Decisions
+
+- **Single Issue Tracker:** All Takt issues live in the `takt` repository with `area::*` labels; legacy standalone skills and Orca plugin repos are retired (built-in skills live in `takt-core/sidecar/internal/agentmcp/skillsbundle`).
+- **No Committed Binaries:** Sidecar binaries under `bin/*` are never committed to Git; 3 Go sidecar targets (`linux-x64`, `win32-x64`, `darwin-arm64`) are built in CI and materialized on demand via `scripts/sap-ade/ensure-sidecar.mjs`.
+- **Personal SAP Accountability:** Every user authenticates to SAP under personal credentials — never a shared service account.
+- **Read-Only Staging Gate:** Live Layer B QA runs only in an isolated staging home against a read-only `DEV` profile — never mutating SAP and never touching the working T3 Code database.
+- **Strict Public Anonymization:** Zero corporate domains, user logins, SAP SIDs, numeric client IDs, legacy test-tier aliases, or internal ticket keys in public docs, screenshots, issues, or user-facing release notes.
