@@ -1203,3 +1203,70 @@ notify_openbot_ci_failure:
       with urllib.request.urlopen(req, timeout=30) as resp:
           print(f"OpenBot webhook delivered: HTTP {resp.status}")
       PY
+
+notify_t3_ci_webhook:
+  stage: .post
+  image: python:3.12-alpine
+  tags:
+    - $LINUX_RUNNER_TAG
+  when: on_failure
+  allow_failure: true
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - |
+      python3 - <<'PY'
+      import hashlib
+      import hmac
+      import json
+      import os
+      import time
+      import urllib.request
+
+      url = os.environ.get("T3_WEBHOOK_CI_URL", "").strip()
+      if not url:
+          print("T3 CI webhook is not configured, skipping.")
+          raise SystemExit(0)
+
+      secret = os.environ.get("T3_WEBHOOK_SECRET", "")
+      ts = str(int(time.time()))
+      pipeline_id = os.environ.get("CI_PIPELINE_ID", "")
+      sha = os.environ.get("CI_COMMIT_SHA", "")
+      delivery_id = f"gl-ci-{pipeline_id}-{sha[:12]}"
+      body = json.dumps(
+          {
+              "event": "gitlab.pipeline.failed",
+              "projectId": int(os.environ.get("CI_PROJECT_ID", "0") or "0"),
+              "repo": os.environ.get("CI_PROJECT_PATH", ""),
+              "repoName": os.environ.get("CI_PROJECT_NAME", ""),
+              "branch": os.environ.get("CI_COMMIT_REF_NAME", ""),
+              "sha": sha,
+              "pipelineId": int(pipeline_id or "0"),
+              "pipelineUrl": os.environ.get("CI_PIPELINE_URL", ""),
+              "mrIid": int(os.environ.get("CI_MERGE_REQUEST_IID", "0") or "0") or None,
+              "mrTitle": os.environ.get("CI_MERGE_REQUEST_TITLE", "") or None,
+              "timestamp": ts,
+          },
+          separators=(",", ":"),
+      )
+      headers = {
+          "Content-Type": "application/json",
+          "Idempotency-Key": delivery_id,
+          "X-Takt-Timestamp": ts,
+      }
+      if secret:
+          sig = hmac.new(
+              secret.encode("utf-8"),
+              body.encode("utf-8"),
+              hashlib.sha256,
+          ).hexdigest()
+          headers["X-Takt-Signature"] = f"sha256={sig}"
+      req = urllib.request.Request(
+          url,
+          data=body.encode("utf-8"),
+          method="POST",
+          headers=headers,
+      )
+      with urllib.request.urlopen(req, timeout=30) as resp:
+          print(f"T3 CI webhook delivered: HTTP {resp.status}")
+      PY

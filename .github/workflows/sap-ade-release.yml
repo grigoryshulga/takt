@@ -545,3 +545,69 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || format('sap-ade-dispatch-{0}', github.run_number) }}
         run: gh release edit "$RELEASE_TAG" --draft=false
+
+  notify-t3-release:
+    name: Notify T3 release workflow
+    needs: [build-desktop, e2e, publish-release]
+    if: ${{ always() && (startsWith(github.ref, 'refs/tags/sap-ade-v') || inputs.publish_release) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - name: Send webhook to T3 Code
+        shell: bash
+        env:
+          T3_WEBHOOK_GH_RELEASE_URL: ${{ secrets.T3_WEBHOOK_GH_RELEASE_URL }}
+          T3_WEBHOOK_SECRET: ${{ secrets.T3_WEBHOOK_SECRET }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || format('sap-ade-dispatch-{0}', github.run_number) }}
+          BUILD_RESULT: ${{ needs.build-desktop.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          PUBLISH_RESULT: ${{ needs.publish-release.result }}
+        run: |
+          if [ -z "$T3_WEBHOOK_GH_RELEASE_URL" ]; then
+            echo "T3 release webhook is not configured, skipping."
+            exit 0
+          fi
+          node - <<'NODE'
+          const crypto = require("node:crypto");
+          const url = process.env.T3_WEBHOOK_GH_RELEASE_URL;
+          const secret = process.env.T3_WEBHOOK_SECRET || "";
+          const tag = process.env.RELEASE_TAG;
+          const repo = process.env.GH_REPO;
+          const runId = process.env.GITHUB_RUN_ID;
+          const publishResult = process.env.PUBLISH_RESULT || "unknown";
+          const status = publishResult === "success" ? "success" : "failed";
+          const payload = JSON.stringify({
+            event: "github.release.completed",
+            tag,
+            repo,
+            runId,
+            runUrl: `https://github.com/${repo}/actions/runs/${runId}`,
+            releaseUrl: `https://github.com/${repo}/releases/tag/${tag}`,
+            status,
+            buildResult: process.env.BUILD_RESULT || "unknown",
+            e2eResult: process.env.E2E_RESULT || "unknown",
+            publishResult,
+          });
+          const headers = {
+            "Content-Type": "application/json",
+            "Idempotency-Key": `gh-release-${tag}-${runId}`,
+          };
+          if (secret) {
+            const sig = crypto.createHmac("sha256", secret).update(payload).digest("hex");
+            headers["X-Takt-Signature"] = `sha256=${sig}`;
+          }
+          fetch(url, { method: "POST", headers, body: payload })
+            .then(async (res) => {
+              console.log(`T3 release webhook delivered: HTTP ${res.status}`);
+              if (!res.ok) process.exit(1);
+            })
+            .catch((err) => {
+              console.error("T3 release webhook error:", err);
+              process.exit(1);
+            });
+          NODE

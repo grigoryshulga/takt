@@ -33,26 +33,27 @@ Run quality gates, diff hygiene checks, risk-tiered review, and Russian MR publi
 
    _Done when:_ diff inspection confirms zero leaks, forbidden patterns, or stray artifacts.
 
-4. **Run risk-tiered `/code-review` on `opencode` / `opencode-go/deepseek-v4.1-flash` (`variant: "high"`):** Choose the tier matching the diff:
-   - **Tier 1** (`full-send PATCH`, up to ~50 lines in 1–2 files: config, CI, docs, skills, minor UI/tests): `1×` combined review (`thought_level: "medium"`) returning `## Standards` + `## Spec`.
-   - **Tier 2** (atomic fix `<= 3` files in 1 package): `2×` parallel reviews (`thought_level: "medium"` — Standards + Spec).
-   - **Tier 3** (cross-module features, contracts, FSM, `> 3` files, UI + browser tests): `2×` parallel reviews (Standards & Hygiene + Spec Compliance) on `opencode` / `opencode-go/deepseek-v4.1-flash` (`variant: "high"`), with optional delta-review on modified hunks after fixes using the same model.
+4. **Run optional `/code-review` on `antigravity` / `gemini-4-neon` (`thought_level: "high"`) only when warranted:**
+   - **Skip review** for docs, skills, CI/config edits, small atomic fixes, or whenever the user waives review.
+   - **Run review** for non-trivial logic, cross-module features, contracts, FSM changes, or seam-sensitive UI/server edits:
+     - **Standard review:** `1×` review on `antigravity` / `gemini-4-neon` (`thought_level: "high"`) covering Standards + Spec.
+     - **High-risk review** (contracts, publication FSM, multi-package changes): `2×` parallel reviews (Standards & Hygiene + Spec Compliance) on `antigravity` / `gemini-4-neon` (`thought_level: "high"`), with optional delta-review on modified hunks after fixes.
 
-   Provide a **mandatory context packet** to every reviewer: 3–5 spec bullets, `git diff --stat origin/main...HEAD`, full `git diff` (when `<= 350` lines), an explicit instruction **not** to search for `docs/agents/issue-tracker.md` or re-run already passed tests, and a `<= 300`-word response limit.
+   Provide a **mandatory context packet** to every reviewer: 3–5 spec bullets, `git diff --stat origin/main...HEAD`, full `git diff` (when `<= 350` lines), an explicit instruction **not** to re-run already passed tests, and a `<= 300`-word response limit.
 
    - **Review scope guard:** during fix iterations, resolve only confirmed findings within the original spec—no drive-by refactors, extra files, or "just-in-case" improvements. Escalate before editing if a finding changes UX or a contract.
-   - **Autonomous loop to `APPROVED`:** finish the cycle internally (checks → self-review → `/code-review` → fixes → re-check) until a clean `APPROVED` before the single clean push and MR create/update.
+   - **Autonomous loop to `APPROVED` (when review is enabled):** finish the cycle internally (checks → self-review → `/code-review` → fixes → re-check) until a clean `APPROVED` before the single clean push and MR create/update.
 
-   _Done when:_ the tier's review returns a clean `APPROVED` and every valid finding is resolved within spec and re-verified.
+   _Done when:_ review is either explicitly skipped as low-risk/waived, or returns a clean `APPROVED` with every valid finding resolved within spec and re-verified.
 
 5. **Commit, push, and publish MR in Russian (no CI polling):**
    - Commit using Conventional Commits (`<type>(<scope>): <summary>`).
-   - **Rebase stale branches safely:** before the final push or on conflicts with `origin/main`, run `git fetch origin && git rebase origin/main`. Check `modify/delete` conflicts carefully (never resurrect files deleted on `main` or revert others' fixes), re-run verification, and push with `git push --force-with-lease origin HEAD:<branch>`. For a fresh fast-forward push, use `git push origin HEAD:<branch>` (or `git push -u origin HEAD` for a new branch); never bare force-push shared branches.
-   - Create or update the MR targeting `main` with `glab mr create --target-branch main --remove-source-branch ...` or `glab mr update <iid> --ready ...`. **Never merge the MR automatically**—merging is performed by the release manager after green CI and acceptance.
+   - **Rebase stale branches safely:** before the final push or on conflicts with `origin/main`, run `git fetch origin && git rebase origin/main`. Check `modify/delete` conflicts carefully (never resurrect files deleted on `main` or revert others' fixes), re-run verification, and push with `git push --force-with-lease origin HEAD:<branch>`. For a fresh fast-forward push ready for immediate merge to `main`, use `git push -o ci.skip -u origin HEAD` (avoids duplicate branch CI; the merge commit on `main` runs full CI once). Never bare force-push shared branches.
+   - Create or update the MR targeting `main` with `glab mr create --target-branch main --remove-source-branch ...` or `glab mr update <iid> --ready ...`. Workers leave merging to the **Takt orchestrator** (which merges locally verified ready MRs straight into `main` to avoid rebase/CI backlog and fixes forward if `main` CI catches a regression).
    - Write the MR body in **Russian** strictly in the 3 sections from the `pr` skill:
      - `## Суть` — shallow file tree, diff sketch, or Mermaid diagram + concise bullet summary.
      - `## Подтверждение` — **До** / **После** with exact observed command outputs (and Light+Dark screenshots for UI changes).
      - `## Риск мержа` — **Дверь** (`двухсторонняя` / `односторонняя`) and **Blast Radius** (`локальный` / `средний` / `высокий` with affected scope).
-   - Do **not** wait for or poll CI inside the T3Code thread; fetch the MR URL and latest Pipeline URL once (if created) and finish (`notify_openbot_ci_failure` in `.gitlab-ci.yml` reports failures automatically).
+   - Do **not** wait for or poll CI inside the T3Code thread; fetch the MR URL and latest Pipeline URL once (if created) and finish (`notify_t3_ci_webhook` in `.gitlab-ci.yml` and the `takt-ci-watch` T3 workflow report failures automatically).
 
    _Done when:_ `glab mr view` shows the MR updated against `main` with all 3 blocks, and the final report returns both the MR URL and Pipeline URL.
