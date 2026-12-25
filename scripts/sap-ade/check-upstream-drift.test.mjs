@@ -1,7 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
@@ -17,32 +15,36 @@ import {
   parseNameStatus,
   runDriftGuard,
 } from "./check-upstream-drift.mjs";
+import { createGitTemplate, runTemplateGit } from "./test-git-template.mjs";
 
 function git(cwd, args) {
-  const result = NodeChildProcess.spawnSync("git", args, { cwd, encoding: "utf8" });
-  if (result.status !== 0) {
-    throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
-  }
-  return result.stdout.trim();
+  return runTemplateGit(cwd, args).trim();
 }
 
-function makeTempRepo() {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-drift-guard-"));
-  git(dir, ["init", "-b", "main"]);
-  git(dir, ["config", "user.name", "Test User"]);
-  git(dir, ["config", "user.email", "test@example.invalid"]);
+const DRIFT_REPO_TEMPLATE = createGitTemplate({
+  prefix: "takt-drift-guard-",
+  userName: "Test User",
+  userEmail: "test@example.invalid",
+  setup(dir) {
+    NodeFS.mkdirSync(NodePath.join(dir, "apps/web/src/components"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(dir, "packages/sap-ade-ui/src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "apps/web/src/components/UpstreamWidget.tsx"),
+      "export const v = 1;\n",
+    );
+    NodeFS.writeFileSync(NodePath.join(dir, "packages/sap-ade-ui/src/index.ts"), "export {};\n");
+    git(dir, ["add", "."]);
+    git(dir, ["commit", "-m", "chore: initial upstream"]);
+    git(dir, ["tag", "v0.1.17"]);
+  },
+});
 
-  NodeFS.mkdirSync(NodePath.join(dir, "apps/web/src/components"), { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(dir, "packages/sap-ade-ui/src"), { recursive: true });
-  NodeFS.writeFileSync(
-    NodePath.join(dir, "apps/web/src/components/UpstreamWidget.tsx"),
-    "export const v = 1;\n",
-  );
-  NodeFS.writeFileSync(NodePath.join(dir, "packages/sap-ade-ui/src/index.ts"), "export {};\n");
-  git(dir, ["add", "."]);
-  git(dir, ["commit", "-m", "chore: initial upstream"]);
-  git(dir, ["tag", "v0.1.17"]);
-  return dir;
+NodeTest.after(() => {
+  DRIFT_REPO_TEMPLATE.cleanup();
+});
+
+function makeTempRepo() {
+  return DRIFT_REPO_TEMPLATE.clone("takt-drift-guard-");
 }
 
 NodeTest.describe("parseDriftGuardArgs", () => {

@@ -45,6 +45,7 @@ Options:
   --gitlab-api-url <url>        GitLab API base URL.
   --github-repo <owner/repo>    GitHub repository for --source github-release.
   --github-api-url <url>        GitHub API base URL.
+  --verify-hash                 Force full SHA-256 verification, bypassing the stat cache.
   --json                        Print a machine-readable JSON report.
   --help, -h                    Show this help.
 
@@ -64,6 +65,7 @@ export function parseEnsureArgs(argv = []) {
   const options = {
     help: false,
     json: false,
+    verifyHash: false,
     target: undefined,
     source: "auto",
     coreDir: undefined,
@@ -94,6 +96,10 @@ export function parseEnsureArgs(argv = []) {
     }
     if (token === "--json") {
       options.json = true;
+      continue;
+    }
+    if (token === "--verify-hash") {
+      options.verifyHash = true;
       continue;
     }
     if (!token.startsWith("-")) {
@@ -368,6 +374,94 @@ const writeCacheFile = (cachePath, bytes) => {
   }
 };
 
+export function resolveVerificationStampPath(cacheDir, target, destinationPath) {
+  const binPathHash = hashBufferSha256(
+    Buffer.from(NodePath.resolve(destinationPath), "utf8"),
+  ).slice(0, 16);
+  return NodePath.join(cacheDir, "stamps", `${target}-${binPathHash}.json`);
+}
+
+export function readVerificationStamp(stampPath) {
+  try {
+    const raw = NodeFS.readFileSync(stampPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return undefined;
+    }
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isVerificationStampValid(stamp, expected) {
+  if (!stamp || typeof stamp !== "object") return false;
+  return (
+    typeof stamp.binPath === "string" &&
+    typeof stamp.size === "number" &&
+    typeof stamp.mtimeMs === "number" &&
+    typeof stamp.expectedSha256 === "string" &&
+    typeof stamp.lockVersion === "string" &&
+    stamp.binPath === expected.binPath &&
+    stamp.size === expected.size &&
+    stamp.mtimeMs === expected.mtimeMs &&
+    stamp.expectedSha256 === expected.expectedSha256 &&
+    stamp.lockVersion === expected.lockVersion
+  );
+}
+
+export function writeVerificationStamp(stampPath, destinationPath, targetLock, lockVersion) {
+  try {
+    const stats = NodeFS.statSync(destinationPath);
+    if (!stats.isFile()) return;
+    const payload = {
+      binPath: NodePath.resolve(destinationPath),
+      size: stats.size,
+      mtimeMs: stats.mtimeMs,
+      expectedSha256: targetLock.sha256,
+      lockVersion,
+    };
+    writeBytesAtomic(stampPath, Buffer.from(`${JSON.stringify(payload)}\n`, "utf8"), 0o644);
+  } catch {
+    // Stamp population is best-effort; next run falls back to full SHA-256 verification.
+  }
+}
+
+function inspectExistingWithStatCache(
+  destinationPath,
+  targetLock,
+  { stampPath, lockVersion, verifyHash },
+) {
+  let stats;
+  try {
+    stats = NodeFS.statSync(destinationPath);
+  } catch {
+    return { exists: false, isFile: false, ok: false, statCacheHit: false };
+  }
+  if (!stats.isFile()) {
+    return { exists: true, isFile: false, ok: false, statCacheHit: false, stats };
+  }
+  if (!verifyHash && stats.size === targetLock.size) {
+    const stamp = readVerificationStamp(stampPath);
+    if (
+      isVerificationStampValid(stamp, {
+        binPath: NodePath.resolve(destinationPath),
+        size: stats.size,
+        mtimeMs: stats.mtimeMs,
+        expectedSha256: targetLock.sha256,
+        lockVersion,
+      })
+    ) {
+      return { exists: true, isFile: true, ok: true, statCacheHit: true, stats };
+    }
+  }
+  const inspected = inspectSidecarBinary(destinationPath, targetLock);
+  if (inspected.exists && inspected.ok) {
+    writeVerificationStamp(stampPath, destinationPath, targetLock, lockVersion);
+  }
+  return { ...inspected, statCacheHit: false, stats };
+}
+
 export function resolveGitlabAuth(env = NodeProcess.env, gitlabApiUrl = DEFAULT_GITLAB_API_URL) {
   if (env.CI === "true" && env.CI_JOB_TOKEN?.trim()) {
     return { headerName: "JOB-TOKEN", token: env.CI_JOB_TOKEN.trim() };
@@ -483,7 +577,7 @@ const runVersionCheck = (binaryPath, env) => {
   return { version: output.split(/\r?\n/)[0], output };
 };
 
-async function runLocalBuild({ target, outDir, destinationPath, coreDirOption, env, json }) {
+async function runLocalBuild({ target, outDir, destinationPath, coreDirOption, env, json, io }) {
   const hostTarget = `${NodeProcess.platform}-${NodeProcess.arch}`;
   if (target !== hostTarget) {
     throw new EnsureSidecarError(
@@ -535,7 +629,7 @@ async function runLocalBuild({ target, outDir, destinationPath, coreDirOption, e
   const buildScript = NodePath.join(coreDir, "scripts", "build-sidecar.mjs");
   NodeFS.mkdirSync(outDir, { recursive: true });
   if (!json) {
-    NodeProcess.stderr.write(`Building SAP ADE sidecar ${target} locally with ${buildScript}...\n`);
+    io.stderr.write(`Building SAP ADE sidecar ${target} locally with ${buildScript}...\n`);
   }
   const result = spawn(
     NodeProcess.execPath,
@@ -596,18 +690,34 @@ const buildLockMismatchHints = ({ target, lock, env, coreDirOption }) => {
 };
 
 async function executeEnsure(context) {
-  const { options, lock, lockPath, target, targetLock, destinationPath, cachePath, env, outDir } =
-    context;
+  const {
+    options,
+    lock,
+    lockPath,
+    target,
+    targetLock,
+    destinationPath,
+    cachePath,
+    stampPath,
+    env,
+    outDir,
+  } = context;
   const { source } = options;
 
-  const existing = inspectSidecarBinary(destinationPath, targetLock);
+  const existing = inspectExistingWithStatCache(destinationPath, targetLock, {
+    stampPath,
+    lockVersion: lock.version,
+    verifyHash: options.verifyHash,
+  });
   if (existing.exists && !existing.isFile) {
     throw new EnsureSidecarError(
       `Destination exists but is not a regular file: ${destinationPath}`,
     );
   }
   const existingValid = existing.exists && existing.ok;
-  if (existingValid) ensureExecutable(destinationPath);
+  if (existingValid && (!existing.stats || (existing.stats.mode & 0o111) === 0)) {
+    ensureExecutable(destinationPath);
+  }
 
   const makeReport = ({ source: usedSource, verifiedLock, sha256, size, ...extra }) => ({
     ok: true,
@@ -628,6 +738,7 @@ async function executeEnsure(context) {
       return makeReport({
         source: "existing",
         verifiedLock: true,
+        statCacheHit: existing.statCacheHit,
         sha256: targetLock.sha256,
         size: targetLock.size,
       });
@@ -636,6 +747,7 @@ async function executeEnsure(context) {
     if (NodeFS.existsSync(cachePath)) {
       try {
         const published = publishVerifiedCacheFile(cachePath, destinationPath, targetLock);
+        writeVerificationStamp(stampPath, destinationPath, targetLock, lock.version);
         return makeReport({
           source: "cache",
           verifiedLock: true,
@@ -663,6 +775,7 @@ async function executeEnsure(context) {
       const { bytes } = await downloadFromGpr({ lock, targetLock, gitlabApiUrl, env });
       const published = publishVerifiedBytes(bytes, destinationPath, targetLock, "GitLab GPR");
       writeCacheFile(cachePath, bytes);
+      writeVerificationStamp(stampPath, destinationPath, targetLock, lock.version);
       return makeReport({
         source: "gpr",
         verifiedLock: true,
@@ -699,6 +812,7 @@ async function executeEnsure(context) {
     });
     const published = publishVerifiedBytes(bytes, destinationPath, targetLock, "GitHub Release");
     writeCacheFile(cachePath, bytes);
+    writeVerificationStamp(stampPath, destinationPath, targetLock, lock.version);
     return makeReport({
       source: "github-release",
       verifiedLock: true,
@@ -716,6 +830,7 @@ async function executeEnsure(context) {
       coreDirOption: options.coreDir,
       env,
       json: options.json,
+      io: context.io,
     });
     return makeReport({ ...localResult, cachePath: undefined });
   }
@@ -723,7 +838,11 @@ async function executeEnsure(context) {
   throw new UsageError(`Unsupported --source "${source}".`);
 }
 
-export async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
+export async function main(
+  argv = NodeProcess.argv.slice(2),
+  env = NodeProcess.env,
+  io = { stdout: NodeProcess.stdout, stderr: NodeProcess.stderr },
+) {
   const startedAt = Date.now();
   const wantsJson = argv.includes("--json");
   let options;
@@ -731,14 +850,14 @@ export async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.e
     options = parseEnsureArgs(argv);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    NodeProcess.stderr.write(`${message}\n`);
+    io.stderr.write(`${message}\n`);
     if (wantsJson) {
-      NodeProcess.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
+      io.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
     }
     return error instanceof UsageError ? 2 : 1;
   }
   if (options.help) {
-    NodeProcess.stdout.write(`${HELP_TEXT}\n`);
+    io.stdout.write(`${HELP_TEXT}\n`);
     return 0;
   }
 
@@ -774,6 +893,7 @@ export async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.e
       lock.version,
       `${targetLock.sha256.slice(0, 12)}-${NodePath.basename(targetLock.file)}`,
     );
+    const stampPath = resolveVerificationStampPath(cacheDir, target, destinationPath);
     const report = await executeEnsure({
       options,
       lock,
@@ -783,25 +903,27 @@ export async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.e
       outDir,
       destinationPath,
       cachePath,
+      stampPath,
       env,
+      io,
     });
     const finalReport = { ...report, elapsedMs: Date.now() - startedAt };
     if (options.json) {
-      NodeProcess.stdout.write(`${JSON.stringify(finalReport, null, 2)}\n`);
+      io.stdout.write(`${JSON.stringify(finalReport, null, 2)}\n`);
     } else {
       const verification = finalReport.verifiedLock
         ? "lock verified"
         : "local build (lock SHA skipped)";
-      NodeProcess.stdout.write(
+      io.stdout.write(
         `SAP ADE sidecar ${target} v${lock.version}: ${finalReport.source} (${verification}) -> ${finalReport.path} [${finalReport.size} bytes, ${finalReport.elapsedMs}ms]\n`,
       );
     }
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    NodeProcess.stderr.write(`${message}\n`);
+    io.stderr.write(`${message}\n`);
     if (options.json) {
-      NodeProcess.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
+      io.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
     }
     return error instanceof UsageError ? 2 : 1;
   }
