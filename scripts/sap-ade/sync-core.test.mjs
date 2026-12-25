@@ -12,6 +12,8 @@ import {
   buildGithubSidecarReleaseCommands,
   runSyncCore,
   syncGeneratedSkills,
+  validateMcpToolCatalogParity,
+  validateMcpToolsContract,
 } from "./sync-core.mjs";
 
 const SCRIPT_PATH = NodePath.resolve(
@@ -910,6 +912,167 @@ if (process.argv.includes("--check")) {
       NodeAssert.equal(syncNoop.ran, true);
       NodeAssert.equal(syncNoop.ok, true);
       NodeAssert.deepEqual(syncNoop.changed, []);
+    } finally {
+      NodeFS.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+const makeValidMcpToolsContract = () => ({
+  schemaVersion: 1,
+  limits: {
+    prCommitMaxSteps: 100,
+    prCommitMaxPaths: 200,
+    prCommitMaxCommitBodyChars: 8000,
+    prCommitMaxPrBodyChars: 16000,
+  },
+  forbiddenForAgent: ["sap_pr_merge"],
+  tools: [
+    {
+      name: "sap_pr_commit",
+      description: "Commit changes to a SAP PR",
+      source: "built-in",
+      audience: "agent",
+      readOnly: false,
+      roleProfiles: ["full", "abap-author"],
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: [],
+        properties: {
+          steps: { type: "array", minItems: 1, maxItems: 100 },
+          paths: { type: "array", maxItems: 200 },
+          commitBody: { type: "string", maxLength: 8000 },
+          prBody: { type: "string", maxLength: 16000 },
+          replaceSteps: { type: "boolean" },
+        },
+      },
+    },
+  ],
+});
+
+NodeTest.test(
+  "sync-core.mjs copies and checks mcp-tools-contract.json, validates limits/ADR-0003, and preserves existing sidecar.lock.json without bin/manifest.json",
+  async () => {
+    const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-mcp-contract-"));
+    try {
+      const source = NodePath.join(tmp, "source-core");
+      const dest = NodePath.join(tmp, "dest-core");
+      const fixture = makeSidecarManifest({ version: "1.7.1" });
+
+      NodeFS.mkdirSync(NodePath.join(source, "src"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(source, "src", "ports.d.ts"),
+        "export interface ContractPort {\n  readonly id: string\n}\n",
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(source, "src", "mcp-tools-contract.json"),
+        `${JSON.stringify(makeValidMcpToolsContract(), null, 2)}\n`,
+      );
+
+      // Seed existing valid sidecar.lock.json (source has no bin/manifest.json).
+      NodeFS.mkdirSync(dest, { recursive: true });
+      const lockText = `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          version: "1.7.1",
+          sourceHash: fixture.manifest.sourceHash,
+          packageName: "takt-core-sidecar",
+          gitlabProjectPath: "agents/sap-ade/takt-core",
+          githubReleaseTag: "takt-core-sidecar-v1.7.1",
+          targets: fixture.targets,
+        },
+        null,
+        2,
+      )}\n`;
+      NodeFS.writeFileSync(NodePath.join(dest, "sidecar.lock.json"), lockText, "utf8");
+
+      const preCheck = await runSyncCore(["--source", source, "--dest", dest, "--check"]);
+      NodeAssert.equal(preCheck.status, 1);
+      NodeAssert.match(preCheck.stderr, /src\/contracts\/mcp-tools-contract\.json/);
+
+      const synced = await runSyncCore(["--source", source, "--dest", dest]);
+      NodeAssert.equal(synced.status, 0, synced.stderr);
+      NodeAssert.equal(
+        NodeFS.existsSync(NodePath.join(dest, "src", "contracts", "mcp-tools-contract.json")),
+        true,
+      );
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(dest, "sidecar.lock.json"), "utf8"),
+        lockText,
+      );
+
+      const postCheck = await runSyncCore(["--source", source, "--dest", dest, "--check"]);
+      NodeAssert.equal(postCheck.status, 0, postCheck.stderr);
+
+      // Drifting prCommitMaxSteps in destination fails --check.
+      const drifted = makeValidMcpToolsContract();
+      drifted.tools[0].inputSchema.properties.steps.maxItems = 25;
+      NodeFS.writeFileSync(
+        NodePath.join(dest, "src", "contracts", "mcp-tools-contract.json"),
+        `${JSON.stringify(drifted, null, 2)}\n`,
+      );
+      const driftCheck = await runSyncCore(["--source", source, "--dest", dest, "--check"]);
+      NodeAssert.equal(driftCheck.status, 1);
+      NodeAssert.match(driftCheck.stderr, /mcp-tools-contract\.json/);
+
+      // Source contract with sap_pr_merge inside tools or missing from forbiddenForAgent fails validation.
+      const badContract = makeValidMcpToolsContract();
+      badContract.forbiddenForAgent = [];
+      NodeAssert.throws(() => validateMcpToolsContract(badContract), /sap_pr_merge/);
+
+      const leakedMerge = makeValidMcpToolsContract();
+      leakedMerge.tools.push({
+        name: "sap_pr_merge",
+        inputSchema: { type: "object", properties: {} },
+      });
+      NodeAssert.throws(() => validateMcpToolsContract(leakedMerge), /sap_pr_merge/);
+
+      const missingReplace = makeValidMcpToolsContract();
+      delete missingReplace.tools[0].inputSchema.properties.replaceSteps;
+      NodeAssert.throws(() => validateMcpToolsContract(missingReplace), /replaceSteps/);
+
+      // Catalog parity helper catches sap_pr_merge leakage and limit mismatch.
+      const valid = makeValidMcpToolsContract();
+      NodeAssert.doesNotThrow(() =>
+        validateMcpToolCatalogParity({
+          contract: valid,
+          catalogTools: valid.tools,
+          forbiddenTools: new Set(["sap_pr_merge"]),
+        }),
+      );
+      NodeAssert.throws(
+        () =>
+          validateMcpToolCatalogParity({
+            contract: valid,
+            catalogTools: [...valid.tools, { name: "sap_pr_merge" }],
+            forbiddenTools: new Set(["sap_pr_merge"]),
+          }),
+        /sap_pr_merge/,
+      );
+      NodeAssert.throws(
+        () =>
+          validateMcpToolCatalogParity({
+            contract: valid,
+            catalogTools: [
+              {
+                name: "sap_pr_commit",
+                inputSchema: {
+                  properties: {
+                    steps: { maxItems: 25 },
+                    paths: { maxItems: 200 },
+                    commitBody: { maxLength: 8000 },
+                    prBody: { maxLength: 16000 },
+                    replaceSteps: { type: "boolean" },
+                  },
+                },
+              },
+            ],
+            forbiddenTools: new Set(["sap_pr_merge"]),
+          }),
+        /prCommitMaxSteps/,
+      );
     } finally {
       NodeFS.rmSync(tmp, { recursive: true, force: true });
     }

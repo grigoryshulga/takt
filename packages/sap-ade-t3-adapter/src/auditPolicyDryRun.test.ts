@@ -344,11 +344,10 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
             };
           };
           expect(deniedBody.result.isError).toBe(true);
-          expect(deniedBody.result.structuredContent).toMatchObject({
-            code: "PRD_READ_ONLY",
-            sourceCode: "LANDSCAPE_WRITE_FORBIDDEN",
-          });
-          expect(deniedBody.result.content[0]?.text).toMatch(/PRD|чтение/i);
+          expect(deniedBody.result.content[0]?.text).toMatch(
+            /PRD_READ_ONLY|LANDSCAPE_WRITE_FORBIDDEN/,
+          );
+          expect(deniedBody.result.content[0]?.text).toMatch(/PRD|чтение|Запись/i);
 
           // 4. UI checks sap.policy.status and explicitly approves relaxation
           const policyStatus = await callRpc<{

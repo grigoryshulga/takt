@@ -125,8 +125,14 @@ describe("Takt managed skills materializer", () => {
     const sourceMarkdown = NodeFS.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
     expect(TAKT_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
     expect(sourceMarkdown).toContain(TAKT_WORKTREE_SKILL_MARKER);
-    expect(TAKT_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v10 -->");
+    expect(TAKT_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v11 -->");
     expect(sourceMarkdown).toContain("name: takt-worktree");
+    expect(sourceMarkdown).toContain("1 task / 1 cohesive batch = 1 SAP PR");
+    expect(sourceMarkdown).toContain("DEVC + DDIC + INTF + CLAS + CCAU + PROG");
+    expect(sourceMarkdown).toContain("sap_pr_update");
+    expect(sourceMarkdown).toContain("replaceSteps: true");
+    expect(sourceMarkdown).toContain("{ tool, args, sourceFile }");
+    expect(sourceMarkdown).not.toContain("DDIC -> classes -> report/tests");
     expect(sourceMarkdown).toContain(
       "[`.agents/skills/takt-abap-coding/SKILL.md`](../takt-abap-coding/SKILL.md)",
     );
@@ -278,7 +284,7 @@ describe("Takt managed skills materializer", () => {
       const newAbapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
       expect(NodeFS.readFileSync(newWorktreePath, "utf8")).toBe(TAKT_WORKTREE_SKILL_CONTENT);
       expect(NodeFS.readFileSync(newWorktreePath, "utf8")).toContain(
-        "<!-- sap-ade-managed-skill: v10 -->",
+        "<!-- sap-ade-managed-skill: v11 -->",
       );
       expect(listRelativeFiles(newAbapDir)).toEqual(
         Object.keys(TAKT_ABAP_CODING_SKILL_FILES).sort(),

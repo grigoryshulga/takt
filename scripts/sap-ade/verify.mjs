@@ -82,6 +82,9 @@ const FLAT_UI_BORDER_RE = /\bborder-l-(?:[234]\b|\[[234](?:px)?\])/;
 const CORP_DOMAIN_RE = /\b(?:[a-z0-9-]+\.)?(?:sdvor\.com|itlabs\.io)\b/i;
 const QAS_ALIAS_RE = /\b(?:QAS|qas)\b/;
 const REPO_METADATA_LINE_RE = /^\s*["']?repository["']?\s*:/;
+const MCP_CONTRACT_JSON_PATH = "packages/sap-ade-core/src/contracts/mcp-tools-contract.json";
+const CONTRACT_TARGET_ENV_PATTERN_LINE_RE =
+  /^\s*"pattern":\s*"\^\(\?i\)\(DEV\|DEV_DATA\|TEST\|PRD\|PROD\|QAS\)\$",?\s*$/;
 
 function normalizeRelPath(filePath) {
   return filePath.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -414,7 +417,9 @@ function scanAddedLine(filePath, lineNumber, text, violations) {
       });
     }
     const qasMatch = text.match(QAS_ALIAS_RE);
-    if (qasMatch) {
+    const isSyncedTargetEnvPattern =
+      filePath === MCP_CONTRACT_JSON_PATH && CONTRACT_TARGET_ENV_PATTERN_LINE_RE.test(text);
+    if (qasMatch && !isSyncedTargetEnvPattern) {
       violations.push({
         rule: "qas-alias",
         file: filePath,

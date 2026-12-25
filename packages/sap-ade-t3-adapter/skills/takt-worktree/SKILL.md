@@ -3,7 +3,7 @@ name: takt-worktree
 description: Takt worktree workflow: bootstrapping bound SAP context, reading ABAP/DDIC efficiently, checkout/format/check/SAP PR commit lifecycle, PR stacking, writing style adherence, ABAP 7.02 compatibility, interactive sap:// deep links, and ADR-0003 human-confirmed SAP merges.
 ---
 
-<!-- sap-ade-managed-skill: v10 -->
+<!-- sap-ade-managed-skill: v11 -->
 
 # Takt Worktree Workflow
 
@@ -55,14 +55,15 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 
 ### PR Selection Matrix
 
-1. **Default (append commit to open SAP PR):** Call `sap_pr_commit` targeting the current open SAP PR (omit `createNew` or pass `prNumber`). **Forbidden:** never withdraw/close an open PR and open a new one just to apply review fixes.
+1. **Default (1 task / 1 cohesive batch = 1 SAP PR):** Keep all related changes for one task (including `DEVC + DDIC + INTF + CLAS + CCAU + PROG` and deletions, up to 100 catalog steps and 200 checked-out `paths`) in a **single** SAP PR. Append follow-up or review-fix commits to that open SAP PR (omit `createNew` or pass `prNumber`). **Forbidden:** never split one cohesive task into a PR stack just by layer, and never withdraw/close an open PR and open a new one just to apply review fixes.
 2. **Independent SAP PR (`createNew: true`):** Open a separate PR only for a logically independent task with zero overlapping SAP objects.
-3. **Stacked SAP PR (`createNew: true, dependsOn: <parentNumber>`):** Use for sequential layers (for example `DDIC -> classes -> report/tests`) where a child PR depends on an unmerged parent PR. Pass `$INHERIT_PARENT_TRANSPORT` in `transport` so the child reuses the parent's transport.
+3. **Stacked SAP PR (`createNew: true, dependsOn: <parentNumber>`):** Use **only** when a change exceeds the 100-step limit or when the developer explicitly asks for stacked PRs. Pass `$INHERIT_PARENT_TRANSPORT` in `transport` so the child reuses the parent's transport.
 
 ### Native SAP PR Tools
 
-- `sap_pr_commit` is the single write entry point for SAP changes. Appends a new commit to the open SAP PR or opens a new / stacked / empty draft PR (`isDraft: true`, `createNew: true`, `dependsOn`). Supports checked-out `paths`, up to 100 catalog `steps`, `transport`, `createTransport: true`, `transportDescription`, `$NEW_TRANSPORT`, and `$INHERIT_PARENT_TRANSPORT`.
-- `sap_pr_status` returns the full 9-section snapshot (`pr`, `binding`, `content`, `transport`, `checks`, `comments`, `jobs`, `next`, `errors`). Pass `prNumber` when the thread has multiple PRs.
+- `sap_pr_commit` is the single write entry point for SAP changes. Appends a new commit to the open SAP PR or opens a new / stacked / empty draft PR (`isDraft: true`, `createNew: true`, `dependsOn`). Supports up to 200 checked-out `paths`, up to 100 typed catalog `steps` (`{ tool, args, sourceFile }`), `replaceSteps: true` (replaces the PR's pending catalog step list on an update commit instead of appending), `transport`, `createTransport: true`, `transportDescription`, `$NEW_TRANSPORT`, and `$INHERIT_PARENT_TRANSPORT`.
+- `sap_pr_update` updates SAP PR metadata (`title`, `body`, `isDraft`, `dependsOn` / `dependsOnNumber`, `transport`, `transportDescription`) or closes an abandoned PR (`state: "closed"`, `reason`; never for review-fix loops).
+- `sap_pr_status` returns the full 9-section snapshot (`pr`, `binding`, `content`, `transport`, `checks`, `comments`, `jobs`, `next`, `errors`). Pass `prNumber` (or `prId` / `state`) when the thread has multiple PRs.
 - `pull_request_read` reads the PR diff, checks, and review threads.
 - `pull_request_update` edits `title`, `body`, `ready`, or closes the PR with `state: "closed"` (only when abandoning work; never for review-fix loops; reopening a closed SAP PR is unsupported: create a new PR with `sap_pr_commit` and `createNew: true`).
 - `pull_request_review` submits a review. Use `pull_request_respond` to reply to or resolve an inline review thread.

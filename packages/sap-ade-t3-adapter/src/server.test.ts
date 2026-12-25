@@ -308,6 +308,11 @@ rl.on("line", (line) => {
     }
     if (inner.method === "tools/call") {
       const name = inner.params?.name;
+      const args = inner.params?.arguments;
+      const payload =
+        args && typeof args === "object" && Object.keys(args).length > 0
+          ? { tool: name, ok: true, arguments: args }
+          : { tool: name, ok: true };
       send({
         jsonrpc: "2.0",
         id: msg.id,
@@ -316,8 +321,8 @@ rl.on("line", (line) => {
             jsonrpc: "2.0",
             id: inner.id,
             result: {
-              content: [{ type: "text", text: JSON.stringify({ tool: name, ok: true }) }],
-              structuredContent: { tool: name, ok: true },
+              content: [{ type: "text", text: JSON.stringify(payload) }],
+              structuredContent: payload,
             },
           },
         },
@@ -1046,14 +1051,14 @@ describe("SAP ADE HTTP layer", () => {
 
     // tools/list across all 4 profiles
     const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(63);
+    expect(fullList.result?.tools).toHaveLength(65);
 
     const readOnlyList = await callMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
       "read-only",
     );
     const readOnlyNames = new Set(readOnlyList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(readOnlyNames.size).toBe(51);
+    expect(readOnlyNames.size).toBe(52);
     expect(readOnlyNames.has("sap_context_pack")).toBe(true);
     expect(readOnlyNames.has("sap_report_bug")).toBe(true);
     expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
@@ -1069,7 +1074,7 @@ describe("SAP ADE HTTP layer", () => {
       "abap-author",
     );
     const authorNames = new Set(authorList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(authorNames.size).toBe(58);
+    expect(authorNames.size).toBe(60);
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name)).toBe(true);
     }
@@ -1813,7 +1818,7 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
     });
   });
 
-  it("rejects removed legacy tools, validates sap_pr_commit arguments, and returns 9-section unbound sap_pr_status", async () => {
+  it("rejects removed legacy tools and sap_pr_merge, and proxies sap_pr_commit and sap_pr_status directly to Go", async () => {
     const projectRoot = sharedRoot;
     const built = sharedBuilt;
     const bridge = getActiveSapAdeMcpBridge();
@@ -1842,6 +1847,13 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
       };
     };
 
+    expect(await postMcp(99, "sap_pr_merge", { prNumber: 1 })).toMatchObject({
+      error: {
+        code: -32602,
+        message: expect.stringContaining("ADR-0003"),
+      },
+    });
+
     for (const removed of [
       "sap_pr_reply",
       "sap_pr_close",
@@ -1853,59 +1865,46 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
       });
     }
 
-    expect(
-      await postMcp(2, "sap_pr_commit", {
-        commitTitle: "Bad combo",
-        transport: "DEVK900001",
-        createTransport: true,
-      }),
-    ).toMatchObject({ error: { code: -32602 } });
-
-    expect(
-      await postMcp(3, "sap_pr_commit", {
-        commitTitle: "Bad target",
-        prNumber: 1,
-        createNew: true,
-      }),
-    ).toMatchObject({ error: { code: -32602 } });
-
-    expect(
-      await postMcp(30, "sap_pr_commit", {
-        commitTitle: "Bad stacked target",
+    // >25 steps, prNumber + dependsOn, and replaceSteps are forwarded directly to Go agentmcp.
+    const steps30 = Array.from({ length: 30 }, (_, index) => ({
+      tool: "sap_ddic_create_table",
+      args: { name: `ZTAB_${index}` },
+      sourceFile: `src/ztab_${index}.tabl.xml`,
+    }));
+    const commitRes = await postMcp(2, "sap_pr_commit", {
+      commitTitle: "Full cohesive batch",
+      prNumber: 1,
+      dependsOn: 2,
+      replaceSteps: true,
+      steps: steps30,
+    });
+    expect(commitRes.error).toBeUndefined();
+    expect(commitRes.result?.structuredContent).toMatchObject({
+      tool: "sap_pr_commit",
+      ok: true,
+      arguments: {
+        commitTitle: "Full cohesive batch",
         prNumber: 1,
         dependsOn: 2,
-      }),
-    ).toMatchObject({ error: { code: -32602 } });
-
-    expect(
-      await postMcp(31, "sap_pr_commit", {
-        commitTitle: "Empty steps",
-        steps: [],
-      }),
-    ).toMatchObject({ error: { code: -32602 } });
-
-    expect(
-      await postMcp(4, "sap_pr_commit", {
-        commitTitle: "Too many steps",
-        steps: Array.from({ length: 26 }, (_, index) => ({ name: `sap_step_${index}` })),
-      }),
-    ).toMatchObject({ error: { code: -32602 } });
-
-    const unboundStatus = await postMcp(5, "sap_pr_status", {});
-    expect(unboundStatus.result?.structuredContent).toMatchObject({
-      pr: null,
-      binding: null,
-      content: { commits: [], objects: [], changedPaths: [], steps: null },
-      transport: { trkorr: null, createTransport: false, status: "unassigned" },
-      checks: { entries: [], blocking: [] },
-      comments: { threads: [], general: [] },
-      jobs: [],
-      errors: [{ code: "PROFILE_NOT_FOUND" }],
+        replaceSteps: true,
+        steps: steps30,
+      },
     });
-    expect(
-      (unboundStatus.result?.structuredContent as { readonly content?: Record<string, unknown> })
-        ?.content,
-    ).not.toHaveProperty("sandboxActions");
+
+    // sap_pr_status with prId and state is forwarded directly to Go agentmcp without TS stripping/rejection.
+    const statusRes = await postMcp(3, "sap_pr_status", {
+      prId: "pr_abc123",
+      state: "all",
+    });
+    expect(statusRes.error).toBeUndefined();
+    expect(statusRes.result?.structuredContent).toMatchObject({
+      tool: "sap_pr_status",
+      ok: true,
+      arguments: {
+        prId: "pr_abc123",
+        state: "all",
+      },
+    });
 
     for (const toolName of ["sap_call_abap", "sap_execute_function_module"] as const) {
       const denied = await postMcp(6, toolName, { commit: true });

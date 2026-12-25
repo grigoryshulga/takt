@@ -1494,4 +1494,211 @@ describe("SapPrAgentWakeReactor (Single Server-Side Wake Authority, #155)", () =
         reactor.dispose();
       }),
   );
+
+  it.effect(
+    "never emits checks_failed wake for closed or merged PRs including delayed stateless events (#305)",
+    () =>
+      Effect.gen(function* () {
+        const dispatched: Array<{ readonly threadId: string; readonly text: string }> = [];
+        const listeners = new Set<(event: SapPrBridgeEvent) => void>();
+        const emit = (event: SapPrBridgeEvent) => {
+          for (const listener of listeners) {
+            listener(event);
+          }
+        };
+
+        const reactor = createSapPrAgentWakeReactor({
+          prBridge: {
+            subscribePrEvents: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+            listPrs: async () =>
+              ({
+                prs: [
+                  {
+                    id: "pr-305-closed",
+                    number: 201,
+                    workspaceId: "ws-305",
+                    profileId: "dev",
+                    baseEnv: "DEV" as const,
+                    worktreePath: "/worktrees/sap-305",
+                    title: "Closed PR",
+                    state: "closed" as const,
+                    commits: [],
+                    createdAt: "2026-12-25T10:00:00.000Z",
+                    updatedAt: "2026-12-25T10:00:00.000Z",
+                  },
+                  {
+                    id: "pr-305-merged",
+                    number: 202,
+                    workspaceId: "ws-305",
+                    profileId: "dev",
+                    baseEnv: "DEV" as const,
+                    worktreePath: "/worktrees/sap-305",
+                    title: "Merged PR",
+                    state: "merged" as const,
+                    commits: [],
+                    createdAt: "2026-12-25T10:00:00.000Z",
+                    updatedAt: "2026-12-25T10:00:00.000Z",
+                  },
+                  {
+                    id: "pr-305-open",
+                    number: 203,
+                    workspaceId: "ws-305",
+                    profileId: "dev",
+                    baseEnv: "DEV" as const,
+                    worktreePath: "/worktrees/sap-305",
+                    title: "Open PR",
+                    state: "open" as const,
+                    commits: [],
+                    createdAt: "2026-12-25T10:00:00.000Z",
+                    updatedAt: "2026-12-25T10:00:00.000Z",
+                  },
+                ],
+              }) as never,
+          },
+          orchestrator: {
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if (command.type === "message.dispatch") {
+                  dispatched.push({ threadId: command.threadId, text: command.text });
+                }
+                return {} as never;
+              }),
+          },
+          projections: {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [
+                  {
+                    id: ThreadId.make("thread-305"),
+                    worktreePath: "/worktrees/sap-305",
+                    branch: "t3/sap-305",
+                    deletedAt: null,
+                    archivedAt: null,
+                    pullRequests: [],
+                  },
+                ],
+              } as never),
+          },
+          canonicalizePath: (raw) => raw.replace(/\/+$/u, ""),
+        });
+
+        yield* reactor.start();
+
+        const failedCheck = {
+          id: "check-post-atc",
+          name: "Post-publish ATC",
+          kind: "postAtc",
+          required: true,
+          status: "failure",
+          summary: "P1 finding",
+        };
+
+        // 1. Closed PR with explicit state="closed" + failing check -> 0 wakes.
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-305-closed",
+            prNumber: 201,
+            state: "closed",
+            pr: {
+              id: "pr-305-closed",
+              number: 201,
+              worktreePath: "/worktrees/sap-305",
+              title: "Closed PR",
+              state: "closed",
+              headCommitOid: "commit-closed-1",
+              checks: [failedCheck],
+              updatedAt: "2026-12-25T10:01:00.000Z",
+            },
+          } as never,
+        });
+
+        // 2. Closed PR with omitted state (resolved via lastStateByPrId) + failing check -> 0 wakes.
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-305-closed",
+            prNumber: 201,
+            pr: {
+              id: "pr-305-closed",
+              number: 201,
+              worktreePath: "/worktrees/sap-305",
+              title: "Closed PR",
+              headCommitOid: "commit-closed-2",
+              checks: [failedCheck],
+              updatedAt: "2026-12-25T10:01:05.000Z",
+            },
+          } as never,
+        });
+
+        // 3. Merged PR with explicit state="merged" and omitted state + failing check -> 0 wakes.
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-305-merged",
+            prNumber: 202,
+            state: "merged",
+            pr: {
+              id: "pr-305-merged",
+              number: 202,
+              worktreePath: "/worktrees/sap-305",
+              title: "Merged PR",
+              state: "merged",
+              headCommitOid: "commit-merged-1",
+              checks: [failedCheck],
+              updatedAt: "2026-12-25T10:02:00.000Z",
+            },
+          } as never,
+        });
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-305-merged",
+            prNumber: 202,
+            pr: {
+              id: "pr-305-merged",
+              number: 202,
+              worktreePath: "/worktrees/sap-305",
+              title: "Merged PR",
+              headCommitOid: "commit-merged-2",
+              checks: [failedCheck],
+              updatedAt: "2026-12-25T10:02:05.000Z",
+            },
+          } as never,
+        });
+
+        // 4. Positive control: open PR with the same failing check DOES wake the agent.
+        emit({
+          topic: "sap.pr.changed",
+          payload: {
+            prId: "pr-305-open",
+            prNumber: 203,
+            state: "open",
+            pr: {
+              id: "pr-305-open",
+              number: 203,
+              worktreePath: "/worktrees/sap-305",
+              title: "Open PR",
+              state: "open",
+              headCommitOid: "commit-open-1",
+              checks: [failedCheck],
+              updatedAt: "2026-12-25T10:03:00.000Z",
+            },
+          } as never,
+        });
+
+        yield* Effect.promise(() => reactor.drain());
+
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]?.text).toContain("[PR#203](sap://pr/203)");
+        expect(dispatched[0]?.text).toContain("Post-publish ATC");
+
+        reactor.dispose();
+      }),
+  );
 });
