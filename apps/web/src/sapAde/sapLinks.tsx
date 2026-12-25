@@ -12,10 +12,14 @@ import {
   normalizeAbapIncludeName,
   normalizeInspectorDocument,
   normalizeTableDocument,
+  type AbapUnitResult,
+  type AvailableProfile,
+  type ClassOverview,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
   type MainTab,
   type TableViewDocument,
+  type WhereUsedResult,
 } from "@sap-ade/ui/models";
 import { loadVerifiedProfiles, matchSapProfileQuery } from "@sap-ade/ui/read-profile-model";
 import type {
@@ -23,6 +27,7 @@ import type {
   SapCallerSurface,
   SapContributionId,
   SapPullRequest,
+  SapTransportsInspectResult,
 } from "@sap-ade/ui/rpc-types";
 import { selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
 import {
@@ -43,7 +48,7 @@ import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { useRightPanelStore } from "../rightPanelStore";
 import { readThreadShell } from "../state/entities";
 import { findSapBindingByWorktreePath } from "./sapBindingsStore";
-import { bindSapWorkspaceThread } from "./sapViewRightPanelBridge";
+import { bindSapWorkspaceThread, preloadSapPanelsChunk } from "./sapViewRightPanelBridge";
 
 export type SapObjectLinkView = "definition" | "source" | "overview" | "history";
 export type SapDiffLinkKind = "review" | "operation" | "publish" | "object";
@@ -123,6 +128,193 @@ export interface SapLinkDispatchContext {
   readonly notify: (notification: SapUiNotification) => void;
   readonly createClient?: ((connection: SapConnectionConfig) => SapApiClient) | undefined;
   readonly openPullRequests?: ((filter?: string | undefined) => void) | undefined;
+}
+
+export type SapLinkHydration =
+  | {
+      readonly kind: "where-used";
+      readonly objectName: string;
+      readonly objectType?: string | undefined;
+      readonly whereUsed: WhereUsedResult;
+      readonly complete: boolean;
+    }
+  | {
+      readonly kind: "table";
+      readonly tableName: string;
+      readonly document: Partial<TableViewDocument>;
+      readonly complete: boolean;
+    }
+  | {
+      readonly kind: "unit";
+      readonly objectName: string;
+      readonly objectType?: string | undefined;
+      readonly unit: AbapUnitResult;
+      readonly complete: boolean;
+    }
+  | {
+      readonly kind: "transport";
+      readonly trkorr: string;
+      readonly initialInspect?: SapTransportsInspectResult | null | undefined;
+    }
+  | {
+      readonly kind: "class";
+      readonly objectName: string;
+      readonly objectType?: string | undefined;
+      readonly overview: ClassOverview;
+      readonly complete: boolean;
+    };
+
+export interface SapLinkDispatchOptions {
+  readonly hydration?: SapLinkHydration | undefined;
+}
+
+export const VERIFIED_PROFILES_CACHE_TTL_MS = 30_000;
+
+interface CachedVerifiedProfilesEntry {
+  readonly profiles: readonly AvailableProfile[];
+  readonly fetchedAt: number;
+}
+
+const verifiedProfilesCache = new Map<string, CachedVerifiedProfilesEntry>();
+const verifiedProfilesInFlight = new Map<string, Promise<readonly AvailableProfile[]>>();
+
+function verifiedProfilesCacheKey(environmentId: string, workspaceId: string): string {
+  return `${environmentId}\0${workspaceId}`;
+}
+
+export function invalidateVerifiedProfilesCache(scope?: {
+  readonly environmentId?: string | undefined;
+  readonly workspaceId?: string | undefined;
+}): void {
+  if (!scope || (!scope.environmentId && !scope.workspaceId)) {
+    verifiedProfilesCache.clear();
+    verifiedProfilesInFlight.clear();
+    return;
+  }
+  const envPrefix = scope.environmentId ? `${scope.environmentId}\0` : null;
+  const wsSuffix = scope.workspaceId ? `\0${scope.workspaceId}` : null;
+  const matches = (key: string): boolean => {
+    if (envPrefix && wsSuffix) return key === `${scope.environmentId}\0${scope.workspaceId}`;
+    if (envPrefix) return key.startsWith(envPrefix);
+    if (wsSuffix) return key.endsWith(wsSuffix);
+    return true;
+  };
+  for (const key of verifiedProfilesCache.keys()) {
+    if (matches(key)) verifiedProfilesCache.delete(key);
+  }
+  for (const key of verifiedProfilesInFlight.keys()) {
+    if (matches(key)) verifiedProfilesInFlight.delete(key);
+  }
+}
+
+function readCachedVerifiedProfiles(
+  environmentId: string,
+  workspaceId: string,
+  now = Date.now(),
+): readonly AvailableProfile[] | null {
+  const key = verifiedProfilesCacheKey(environmentId, workspaceId);
+  const entry = verifiedProfilesCache.get(key);
+  if (!entry) return null;
+  if (now - entry.fetchedAt >= VERIFIED_PROFILES_CACHE_TTL_MS) {
+    verifiedProfilesCache.delete(key);
+    return null;
+  }
+  return entry.profiles;
+}
+
+async function loadVerifiedProfilesCached(
+  client: SapApiClient,
+  workspaceId: string,
+): Promise<readonly AvailableProfile[]> {
+  const cached = readCachedVerifiedProfiles(client.environmentId, workspaceId);
+  if (cached !== null) return cached;
+  const key = verifiedProfilesCacheKey(client.environmentId, workspaceId);
+  const pending = verifiedProfilesInFlight.get(key);
+  if (pending) return pending;
+  const promise = loadVerifiedProfiles(client, workspaceId)
+    .then((profiles) => {
+      verifiedProfilesCache.set(key, { profiles, fetchedAt: Date.now() });
+      return profiles;
+    })
+    .finally(() => {
+      if (verifiedProfilesInFlight.get(key) === promise) {
+        verifiedProfilesInFlight.delete(key);
+      }
+    });
+  verifiedProfilesInFlight.set(key, promise);
+  return promise;
+}
+
+type RawWhereUsedRpcHit = {
+  readonly objectType?: string | null | undefined;
+  readonly objectName?: string | null | undefined;
+  readonly name?: string | null | undefined;
+  readonly include?: string | null | undefined;
+  readonly evidenceStatus?: string | null | undefined;
+  readonly sourceReadError?: string | null | undefined;
+  readonly sourceLineCount?: number | null | undefined;
+  readonly snippet?: string | null | undefined;
+  readonly snippetStartLine?: number | null | undefined;
+  readonly lineNumber?: number | null | undefined;
+  readonly snippets?:
+    | ReadonlyArray<{
+        readonly snippet?: string | null | undefined;
+        readonly snippetStartLine?: number | null | undefined;
+        readonly lineNumber?: number | null | undefined;
+      }>
+    | null
+    | undefined;
+};
+
+export function mapWhereUsedRpcHits(
+  hits: ReadonlyArray<RawWhereUsedRpcHit>,
+): NonNullable<WhereUsedResult["hits"]> {
+  return hits.map((hit) => {
+    const mappedSnippets = Array.isArray(hit.snippets)
+      ? hit.snippets.map((snippet) => ({
+          ...(snippet.snippet !== undefined && snippet.snippet !== null
+            ? { snippet: snippet.snippet }
+            : {}),
+          ...(snippet.snippetStartLine !== undefined && snippet.snippetStartLine !== null
+            ? { snippetStartLine: snippet.snippetStartLine }
+            : {}),
+          ...(snippet.lineNumber !== undefined && snippet.lineNumber !== null
+            ? { lineNumber: snippet.lineNumber }
+            : {}),
+        }))
+      : (hit.snippet !== undefined && hit.snippet !== null) ||
+          (hit.lineNumber !== undefined && hit.lineNumber !== null) ||
+          (hit.snippetStartLine !== undefined && hit.snippetStartLine !== null)
+        ? [
+            {
+              ...(hit.snippet !== undefined && hit.snippet !== null
+                ? { snippet: hit.snippet }
+                : {}),
+              ...(hit.snippetStartLine !== undefined && hit.snippetStartLine !== null
+                ? { snippetStartLine: hit.snippetStartLine }
+                : {}),
+              ...(hit.lineNumber !== undefined && hit.lineNumber !== null
+                ? { lineNumber: hit.lineNumber }
+                : {}),
+            },
+          ]
+        : [];
+    return {
+      objectType: hit.objectType ?? null,
+      objectName: hit.objectName ?? hit.name ?? null,
+      ...(hit.include ? { include: hit.include } : {}),
+      ...(hit.evidenceStatus !== undefined && hit.evidenceStatus !== null
+        ? { evidenceStatus: hit.evidenceStatus }
+        : {}),
+      ...(hit.sourceReadError !== undefined && hit.sourceReadError !== null
+        ? { sourceReadError: hit.sourceReadError }
+        : {}),
+      ...(hit.sourceLineCount !== undefined && hit.sourceLineCount !== null
+        ? { sourceLineCount: hit.sourceLineCount }
+        : {}),
+      ...(mappedSnippets.length > 0 ? { snippets: mappedSnippets } : {}),
+    };
+  });
 }
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -590,11 +782,7 @@ function resolveDiffFallbackTarget(
   return undefined;
 }
 
-async function resolveOverrideProfileForLink(
-  client: SapApiClient,
-  workspaceId: string,
-  profileQuery: string | undefined,
-): Promise<
+type ResolvedOverrideProfile =
   | {
       readonly ok: true;
       readonly profileId?: string | undefined;
@@ -602,10 +790,39 @@ async function resolveOverrideProfileForLink(
       readonly sapClient?: string | undefined;
       readonly label?: string | undefined;
     }
-  | { readonly ok: false; readonly message: string }
-> {
-  if (!profileQuery) return { ok: true };
-  const profiles = await loadVerifiedProfiles(client, workspaceId);
+  | { readonly ok: false; readonly message: string };
+
+const CANONICAL_CONTOUR_QUERIES = new Set(["dev", "test", "prd", "prod"]);
+
+function matchesBoundProfileDirectly(
+  boundProfile: AvailableProfile,
+  profileQuery: string,
+): boolean {
+  const needle = profileQuery.trim().toLocaleLowerCase();
+  if (!needle) return false;
+  const normalizedSpace = needle.replace(/[\s/_-]+/g, "/");
+  // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- AvailableProfile.client is the SAP MANDT number, not an RPC client
+  const boundMandt = boundProfile.client.trim();
+  const boundRoute = `${boundProfile.system.trim()}/${boundMandt}`.toLocaleLowerCase();
+  if (
+    boundProfile.id.trim().toLocaleLowerCase() === needle ||
+    boundProfile.label.trim().toLocaleLowerCase() === needle ||
+    boundRoute === needle ||
+    boundRoute === normalizedSpace
+  ) {
+    return true;
+  }
+  if (CANONICAL_CONTOUR_QUERIES.has(needle)) {
+    return matchSapProfileQuery([boundProfile], profileQuery) !== null;
+  }
+  return false;
+}
+
+function resolveOverrideProfileFromProfiles(
+  profiles: readonly AvailableProfile[],
+  workspaceId: string,
+  profileQuery: string,
+): ResolvedOverrideProfile {
   const boundProfile = useSapStore.getState().byWorkspaceId[workspaceId]?.workspace?.profile;
   const matched = matchSapProfileQuery(profiles, profileQuery);
   if (!matched) {
@@ -633,10 +850,47 @@ async function resolveOverrideProfileForLink(
   };
 }
 
+function resolveOverrideProfileForLinkSync(
+  client: SapApiClient,
+  workspaceId: string,
+  profileQuery: string | undefined,
+): ResolvedOverrideProfile | null {
+  if (!profileQuery) return { ok: true };
+  const boundProfile = useSapStore.getState().byWorkspaceId[workspaceId]?.workspace?.profile;
+  if (boundProfile && matchesBoundProfileDirectly(boundProfile, profileQuery)) {
+    return { ok: true };
+  }
+  const cached = readCachedVerifiedProfiles(client.environmentId, workspaceId);
+  if (cached !== null) {
+    return resolveOverrideProfileFromProfiles(cached, workspaceId, profileQuery);
+  }
+  return null;
+}
+
+async function resolveOverrideProfileForLink(
+  client: SapApiClient,
+  workspaceId: string,
+  profileQuery: string | undefined,
+): Promise<ResolvedOverrideProfile> {
+  if (!profileQuery) return { ok: true };
+  const syncResult = resolveOverrideProfileForLinkSync(client, workspaceId, profileQuery);
+  if (syncResult !== null) return syncResult;
+  const profiles = await loadVerifiedProfilesCached(client, workspaceId);
+  return resolveOverrideProfileFromProfiles(profiles, workspaceId, profileQuery);
+}
+
+function isSapViewStillOpen(workspaceId: string, viewKey: string | undefined): boolean {
+  if (!viewKey) return true;
+  return Boolean(useSapStore.getState().byWorkspaceId[workspaceId]?.openViews[viewKey]);
+}
+
 export async function dispatchSapLink(
   parsed: SapParsedLink,
   context: SapLinkDispatchContext,
+  options?: SapLinkDispatchOptions,
 ): Promise<void> {
+  preloadSapPanelsChunk();
+  const hydration = options?.hydration;
   const openMainSapSurface = () => {
     if (context.threadRef) {
       useRightPanelStore.getState().open(context.threadRef, "sap");
@@ -703,11 +957,9 @@ export async function dispatchSapLink(
 
   try {
     const requestedProfile = "profile" in parsed ? parsed.profile : undefined;
-    const resolvedProfile = await resolveOverrideProfileForLink(
-      client,
-      workspaceId,
-      requestedProfile,
-    );
+    const resolvedProfile =
+      resolveOverrideProfileForLinkSync(client, workspaceId, requestedProfile) ??
+      (await resolveOverrideProfileForLink(client, workspaceId, requestedProfile));
     if (!resolvedProfile.ok) {
       context.notify({
         title: "SAP ADE",
@@ -748,6 +1000,31 @@ export async function dispatchSapLink(
           parsed.view === "overview" ||
           (isClassLike && (parsed.view === undefined || parsed.view === "definition"))
         ) {
+          const classHydration =
+            hydration?.kind === "class" &&
+            hydration.objectName.toUpperCase() === parsed.objectName.toUpperCase()
+              ? hydration
+              : undefined;
+          let openedViewKey: string | undefined;
+          if (classHydration) {
+            openedViewKey = store.openInspector(workspaceId, {
+              viewKind: "class",
+              objectType: parsed.objectType,
+              objectName: parsed.objectName,
+              ...profileMeta,
+              overview: classHydration.overview,
+            })?.viewKey;
+            if (classHydration.complete) {
+              return;
+            }
+          } else if (isClassLike) {
+            openedViewKey = store.openInspector(workspaceId, {
+              viewKind: "class",
+              objectType: parsed.objectType,
+              objectName: parsed.objectName,
+              ...profileMeta,
+            })?.viewKey;
+          }
           if (!profileId) {
             try {
               const opened = await client.request(
@@ -760,20 +1037,26 @@ export async function dispatchSapLink(
                 },
                 { caller: makeCaller("repository", "panel") },
               );
+              if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
               if (isInspectorDocument(opened.document)) {
                 store.openInspector(
                   workspaceId,
                   normalizeInspectorDocument(opened.document, opened.viewId),
+                  openedViewKey ? { skipHistory: true } : undefined,
                 );
                 return;
               }
               if (opened.viewId) {
-                store.openInspector(workspaceId, {
-                  viewKind: "class",
-                  viewId: opened.viewId,
-                  objectType: parsed.objectType,
-                  objectName: parsed.objectName,
-                });
+                store.openInspector(
+                  workspaceId,
+                  {
+                    viewKind: "class",
+                    viewId: opened.viewId,
+                    objectType: parsed.objectType,
+                    objectName: parsed.objectName,
+                  },
+                  openedViewKey ? { skipHistory: true } : undefined,
+                );
                 return;
               }
             } catch {
@@ -790,22 +1073,29 @@ export async function dispatchSapLink(
               },
               { caller: makeCaller("repository", "panel") },
             );
-            store.openInspector(workspaceId, {
-              viewKind: "class",
-              objectType: parsed.objectType,
-              objectName: parsed.objectName,
-              ...profileMeta,
-              overview,
-            });
-            return;
-          } catch {
-            if (isClassLike) {
-              store.openInspector(workspaceId, {
+            if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
+            store.openInspector(
+              workspaceId,
+              {
                 viewKind: "class",
                 objectType: parsed.objectType,
                 objectName: parsed.objectName,
                 ...profileMeta,
-              });
+                overview,
+              },
+              openedViewKey ? { skipHistory: true } : undefined,
+            );
+            return;
+          } catch {
+            if (isClassLike) {
+              if (!openedViewKey) {
+                store.openInspector(workspaceId, {
+                  viewKind: "class",
+                  objectType: parsed.objectType,
+                  objectName: parsed.objectName,
+                  ...profileMeta,
+                });
+              }
               return;
             }
             openMainSapSurface();
@@ -865,6 +1155,35 @@ export async function dispatchSapLink(
         return;
       }
       case "table": {
+        const tableHydration =
+          hydration?.kind === "table" &&
+          hydration.tableName.toUpperCase() === parsed.table.toUpperCase()
+            ? hydration
+            : undefined;
+        const initialTableDoc: TableViewDocument = tableHydration
+          ? {
+              ...tableHydration.document,
+              tableName: tableHydration.document.tableName || parsed.table,
+              ...(parsed.mode === "struct"
+                ? { kind: "structure", mode: "struct" }
+                : { mode: "data" }),
+              ...(parsed.where ? { where: parsed.where } : {}),
+              maxRows: tableHydration.document.maxRows ?? parsed.maxRows,
+              ...profileMeta,
+            }
+          : {
+              tableName: parsed.table,
+              ...(parsed.mode === "struct"
+                ? { kind: "structure", mode: "struct" }
+                : { mode: "data" }),
+              ...(parsed.where ? { where: parsed.where } : {}),
+              maxRows: parsed.maxRows,
+              ...profileMeta,
+            };
+        const openedViewKey = store.openTable(workspaceId, initialTableDoc)?.viewKey;
+        if (tableHydration?.complete && parsed.mode !== "struct") {
+          return;
+        }
         const opened = await client.request(
           "sap.view.openTable",
           {
@@ -878,6 +1197,7 @@ export async function dispatchSapLink(
           },
           { caller: makeCaller("repository", "panel") },
         );
+        if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
         if (isTableDocument(opened.document)) {
           const normalized = normalizeTableDocument(opened.document, opened.viewId);
           const nextDoc: TableViewDocument = {
@@ -886,17 +1206,21 @@ export async function dispatchSapLink(
             ...(parsed.where ? { where: parsed.where } : {}),
             ...profileMeta,
           };
-          store.openTable(workspaceId, nextDoc);
+          store.openTable(workspaceId, nextDoc, { skipHistory: true });
           return;
         }
         if (opened.viewId) {
-          store.openTable(workspaceId, {
-            tableName: parsed.table,
-            viewId: opened.viewId,
-            ...(parsed.mode === "struct" ? { kind: "structure" } : {}),
-            ...(parsed.where ? { where: parsed.where } : {}),
-            ...profileMeta,
-          });
+          store.openTable(
+            workspaceId,
+            {
+              tableName: parsed.table,
+              viewId: opened.viewId,
+              ...(parsed.mode === "struct" ? { kind: "structure" } : {}),
+              ...(parsed.where ? { where: parsed.where } : {}),
+              ...profileMeta,
+            },
+            { skipHistory: true },
+          );
           return;
         }
         if (parsed.mode === "struct") {
@@ -909,6 +1233,7 @@ export async function dispatchSapLink(
             },
             { caller: makeCaller("repository", "panel") },
           );
+          if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
           const fields = details.sections.flatMap((section) =>
             section.entries.map((entry) => ({
               fieldname: entry.name,
@@ -916,20 +1241,19 @@ export async function dispatchSapLink(
               description: entry.description,
             })),
           );
-          store.openTable(workspaceId, {
-            tableName: parsed.table,
-            kind: "structure",
-            ...(details.description ? { description: details.description } : {}),
-            ...profileMeta,
-            definition: { fields },
-          });
+          store.openTable(
+            workspaceId,
+            {
+              tableName: parsed.table,
+              kind: "structure",
+              ...(details.description ? { description: details.description } : {}),
+              ...profileMeta,
+              definition: { fields },
+            },
+            { skipHistory: true },
+          );
           return;
         }
-        store.openTable(workspaceId, {
-          tableName: parsed.table,
-          ...(parsed.where ? { where: parsed.where } : {}),
-          ...profileMeta,
-        });
         return;
       }
       case "diff": {
@@ -962,13 +1286,28 @@ export async function dispatchSapLink(
         return;
       }
       case "transport": {
+        const transportHydration =
+          hydration?.kind === "transport" &&
+          hydration.trkorr.toUpperCase() === parsed.trkorr.toUpperCase()
+            ? hydration
+            : undefined;
         store.openTransport(workspaceId, {
           trkorr: parsed.trkorr,
           ...(profileId ? { profileId } : {}),
+          ...(transportHydration?.initialInspect
+            ? { initialInspect: transportHydration.initialInspect }
+            : {}),
         });
         return;
       }
       case "fm": {
+        const openedViewKey = store.openInspector(workspaceId, {
+          viewKind: "fm",
+          objectType: "FUNC",
+          objectName: parsed.functionName,
+          functionName: parsed.functionName,
+          ...profileMeta,
+        })?.viewKey;
         try {
           const opened = await client.request(
             "sap.view.openInspector",
@@ -979,22 +1318,31 @@ export async function dispatchSapLink(
             },
             { caller: makeCaller("repository", "panel") },
           );
+          if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
           if (isInspectorDocument(opened.document)) {
-            store.openInspector(workspaceId, {
-              ...normalizeInspectorDocument(opened.document, opened.viewId),
-              ...profileMeta,
-            });
+            store.openInspector(
+              workspaceId,
+              {
+                ...normalizeInspectorDocument(opened.document, opened.viewId),
+                ...profileMeta,
+              },
+              { skipHistory: true },
+            );
             return;
           }
           if (opened.viewId) {
-            store.openInspector(workspaceId, {
-              viewKind: "fm",
-              viewId: opened.viewId,
-              objectType: "FUNC",
-              objectName: parsed.functionName,
-              functionName: parsed.functionName,
-              ...profileMeta,
-            });
+            store.openInspector(
+              workspaceId,
+              {
+                viewKind: "fm",
+                viewId: opened.viewId,
+                objectType: "FUNC",
+                objectName: parsed.functionName,
+                functionName: parsed.functionName,
+                ...profileMeta,
+              },
+              { skipHistory: true },
+            );
             return;
           }
         } catch {
@@ -1008,6 +1356,21 @@ export async function dispatchSapLink(
         return;
       }
       case "where-used": {
+        const whereUsedHydration =
+          hydration?.kind === "where-used" &&
+          hydration.objectName.toUpperCase() === parsed.objectName.toUpperCase()
+            ? hydration
+            : undefined;
+        const openedViewKey = store.openInspector(workspaceId, {
+          viewKind: "whereUsed",
+          ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
+          objectName: parsed.objectName,
+          ...profileMeta,
+          ...(whereUsedHydration ? { whereUsed: whereUsedHydration.whereUsed } : {}),
+        })?.viewKey;
+        if (whereUsedHydration?.complete) {
+          return;
+        }
         if (!profileId) {
           try {
             const opened = await client.request(
@@ -1020,20 +1383,26 @@ export async function dispatchSapLink(
               },
               { caller: makeCaller("repository", "panel") },
             );
+            if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
             if (isInspectorDocument(opened.document)) {
               store.openInspector(
                 workspaceId,
                 normalizeInspectorDocument(opened.document, opened.viewId),
+                { skipHistory: true },
               );
               return;
             }
             if (opened.viewId) {
-              store.openInspector(workspaceId, {
-                viewKind: "whereUsed",
-                viewId: opened.viewId,
-                ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
-                objectName: parsed.objectName,
-              });
+              store.openInspector(
+                workspaceId,
+                {
+                  viewKind: "whereUsed",
+                  viewId: opened.viewId,
+                  ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
+                  objectName: parsed.objectName,
+                },
+                { skipHistory: true },
+              );
               return;
             }
           } catch {
@@ -1050,53 +1419,38 @@ export async function dispatchSapLink(
           },
           { caller: makeCaller("repository", "panel") },
         );
-        store.openInspector(workspaceId, {
-          viewKind: "whereUsed",
-          ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
-          objectName: parsed.objectName,
-          ...profileMeta,
-          whereUsed: {
-            hits: result.hits.map((hit) => {
-              const mappedSnippets = Array.isArray(hit.snippets)
-                ? hit.snippets.map((snippet) => ({
-                    ...(snippet.snippet !== undefined ? { snippet: snippet.snippet } : {}),
-                    ...(snippet.snippetStartLine !== undefined
-                      ? { snippetStartLine: snippet.snippetStartLine }
-                      : {}),
-                    ...(snippet.lineNumber !== undefined ? { lineNumber: snippet.lineNumber } : {}),
-                  }))
-                : hit.snippet !== undefined ||
-                    hit.lineNumber !== undefined ||
-                    hit.snippetStartLine !== undefined
-                  ? [
-                      {
-                        ...(hit.snippet !== undefined ? { snippet: hit.snippet } : {}),
-                        ...(hit.snippetStartLine !== undefined
-                          ? { snippetStartLine: hit.snippetStartLine }
-                          : {}),
-                        ...(hit.lineNumber !== undefined ? { lineNumber: hit.lineNumber } : {}),
-                      },
-                    ]
-                  : [];
-              return {
-                objectType: hit.objectType,
-                objectName: hit.objectName,
-                ...(hit.include ? { include: hit.include } : {}),
-                ...(hit.evidenceStatus !== undefined ? { evidenceStatus: hit.evidenceStatus } : {}),
-                ...(hit.sourceReadError !== undefined
-                  ? { sourceReadError: hit.sourceReadError }
-                  : {}),
-                ...(hit.sourceLineCount !== undefined
-                  ? { sourceLineCount: hit.sourceLineCount }
-                  : {}),
-                ...(mappedSnippets.length > 0 ? { snippets: mappedSnippets } : {}),
-              };
-            }),
+        if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
+        store.openInspector(
+          workspaceId,
+          {
+            viewKind: "whereUsed",
+            ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
+            objectName: parsed.objectName,
+            ...profileMeta,
+            whereUsed: {
+              hits: mapWhereUsedRpcHits(result.hits),
+            },
           },
-        });
+          { skipHistory: true },
+        );
         return;
       }
       case "unit": {
+        const unitHydration =
+          hydration?.kind === "unit" &&
+          hydration.objectName.toUpperCase() === parsed.objectName.toUpperCase()
+            ? hydration
+            : undefined;
+        const openedViewKey = store.openInspector(workspaceId, {
+          viewKind: "unit",
+          objectType: parsed.objectType,
+          objectName: parsed.objectName,
+          ...profileMeta,
+          ...(unitHydration ? { unit: unitHydration.unit } : {}),
+        })?.viewKey;
+        if (unitHydration?.complete) {
+          return;
+        }
         try {
           const opened = await client.request(
             "sap.view.openInspector",
@@ -1108,20 +1462,26 @@ export async function dispatchSapLink(
             },
             { caller: makeCaller("repository", "panel") },
           );
+          if (!isSapViewStillOpen(workspaceId, openedViewKey)) return;
           if (isInspectorDocument(opened.document)) {
             store.openInspector(
               workspaceId,
               normalizeInspectorDocument(opened.document, opened.viewId),
+              { skipHistory: true },
             );
             return;
           }
           if (opened.viewId) {
-            store.openInspector(workspaceId, {
-              viewKind: "unit",
-              viewId: opened.viewId,
-              objectType: parsed.objectType,
-              objectName: parsed.objectName,
-            });
+            store.openInspector(
+              workspaceId,
+              {
+                viewKind: "unit",
+                viewId: opened.viewId,
+                objectType: parsed.objectType,
+                objectName: parsed.objectName,
+              },
+              { skipHistory: true },
+            );
             return;
           }
         } catch {
@@ -1330,6 +1690,8 @@ export function SapMarkdownLinkChip(props: {
       className={`inline-flex items-center gap-1 rounded-md border border-border/60 bg-card/60 px-1.5 py-0.5 align-baseline font-mono text-xs text-foreground transition-colors ${
         pending ? "cursor-wait opacity-75" : "cursor-pointer hover:bg-accent/70"
       }`}
+      onMouseEnter={() => preloadSapPanelsChunk()}
+      onFocus={() => preloadSapPanelsChunk()}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();

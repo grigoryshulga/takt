@@ -49,11 +49,21 @@ import {
   useDelayedLoading,
   useSapStore,
   type SapPullRequest,
+  type SapTransportsInspectResult,
 } from "@sap-ade/ui";
+import type { AbapUnitResult, TableField } from "@sap-ade/ui/models";
 import { useSapHost } from "@sap-ade/ui/host";
 import { createSapLinkDispatchContext } from "~/sapAde";
 import { T3SapHostProvider } from "~/sapAde/host/T3SapHostProvider";
-import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "~/sapAde/sapLinks";
+import {
+  dispatchSapLink,
+  isSapMarkdownHref,
+  mapWhereUsedRpcHits,
+  parseSapUri,
+  type SapLinkHydration,
+  type SapParsedLink,
+} from "~/sapAde/sapLinks";
+import { preloadSapPanelsChunk } from "~/sapAde/sapViewRightPanelBridge";
 import {
   buildSapMcpAppStyleVariables,
   canAutoSaveSapDownload,
@@ -79,7 +89,10 @@ import {
   parseSapWhereUsedPayload,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
   unwrapSapToolInputRecord,
+  type SapAbapUnitPayload,
+  type SapMcpTablePayload,
   type SapObjectVersionItem,
+  type SapWhereUsedPayload,
 } from "~/sapAde/sapMcpApps";
 import {
   SAP_ENHANCEMENTS_COMPACT_TITLE,
@@ -458,6 +471,7 @@ function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
   }
 
   const handleOpenPr = (pr: SapPullRequest) => {
+    useSapStore.getState().hydratePrs([pr], { environmentId: props.environmentId });
     const uri = pr.profileId
       ? `sap://pr/${encodeURIComponent(pr.profileId)}/${pr.number}`
       : `sap://pr/${pr.number}`;
@@ -480,7 +494,172 @@ function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
   );
 }
 
-function dispatchSapHrefForProps(props: SapMcpAppFrameProps) {
+function extractToolResultRecord(
+  toolResult: McpAppCallToolResult | undefined,
+): Record<string, unknown> | null {
+  if (!isPlainObject(toolResult)) return null;
+  const structured = (toolResult as { readonly structuredContent?: unknown }).structuredContent;
+  if (isPlainObject(structured) && structured.spilled !== true) {
+    return structured;
+  }
+  const content = (toolResult as { readonly content?: unknown }).content;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (isPlainObject(block) && block.type === "text" && typeof block.text === "string") {
+        try {
+          const parsed = JSON.parse(block.text) as unknown;
+          if (isPlainObject(parsed) && parsed.spilled !== true) {
+            return parsed;
+          }
+        } catch {
+          // Non-JSON text block; ignore.
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function buildWhereUsedHydration(
+  effectiveResult: McpAppCallToolResult | undefined,
+  payload: SapWhereUsedPayload,
+): SapLinkHydration {
+  const rawRecord = extractToolResultRecord(effectiveResult);
+  const rawWhereUsed =
+    rawRecord && isPlainObject(rawRecord.whereUsed) ? rawRecord.whereUsed : undefined;
+  const rawHits = Array.isArray(rawRecord?.hits)
+    ? rawRecord.hits
+    : Array.isArray(rawWhereUsed?.hits)
+      ? rawWhereUsed.hits
+      : null;
+
+  const hits = rawHits
+    ? mapWhereUsedRpcHits(rawHits as Parameters<typeof mapWhereUsedRpcHits>[0])
+    : payload.items.map((item) => ({
+        objectType: item.objectType,
+        objectName: item.objectName,
+        ...(item.member ? { include: item.member } : {}),
+        ...(item.snippet || item.line !== undefined
+          ? {
+              snippets: [
+                {
+                  ...(item.snippet ? { snippet: item.snippet } : {}),
+                  ...(item.line !== undefined ? { lineNumber: item.line } : {}),
+                },
+              ],
+            }
+          : {}),
+      }));
+
+  const complete = payload.truncated !== true && hits.length >= payload.totalCount;
+  return {
+    kind: "where-used",
+    objectName: payload.objectName,
+    ...(payload.objectType ? { objectType: payload.objectType } : {}),
+    whereUsed: { hits },
+    complete,
+  };
+}
+
+function buildTableHydration(
+  effectiveResult: McpAppCallToolResult | undefined,
+  payload: SapMcpTablePayload,
+): SapLinkHydration {
+  const rawRecord = extractToolResultRecord(effectiveResult);
+  const rawDefinition =
+    rawRecord && isPlainObject(rawRecord.definition) ? rawRecord.definition : undefined;
+  const rawDefFields = Array.isArray(rawDefinition?.fields)
+    ? (rawDefinition.fields as readonly TableField[])
+    : undefined;
+  const fieldNames = payload.columns.map((col) => col.key);
+  const complete = payload.rows.length >= payload.totalRows;
+
+  return {
+    kind: "table",
+    tableName: payload.tableName,
+    document: {
+      tableName: payload.tableName,
+      kind: "table",
+      mode: "data",
+      maxRows: Math.max(payload.rows.length, 100),
+      ...(rawDefFields && rawDefFields.length > 0 ? { definition: { fields: rawDefFields } } : {}),
+      data: {
+        fields: fieldNames,
+        rows: payload.rows,
+      },
+    },
+    complete,
+  };
+}
+
+function buildAbapUnitHydration(
+  effectiveResult: McpAppCallToolResult | undefined,
+  payload: SapAbapUnitPayload,
+): SapLinkHydration {
+  const rawRecord = extractToolResultRecord(effectiveResult);
+  const rawUnit = rawRecord && isPlainObject(rawRecord.unit) ? rawRecord.unit : undefined;
+  const unit: AbapUnitResult = rawUnit
+    ? (rawUnit as unknown as AbapUnitResult)
+    : {
+        passed: payload.failedCount === 0,
+        testsFound: payload.tests.length > 0,
+        failureCount: payload.failedCount,
+        tests: payload.tests.map((entry) => ({
+          name: entry.name,
+          status: entry.status,
+          ...(entry.detail ? { message: entry.detail } : {}),
+          ...(entry.objectType ? { objectType: entry.objectType } : {}),
+          ...(entry.target ? { objectName: entry.target } : {}),
+          ...(entry.line !== undefined ? { line: entry.line } : {}),
+        })),
+      };
+  return {
+    kind: "unit",
+    objectName: payload.objectName,
+    ...(payload.objectType ? { objectType: payload.objectType } : {}),
+    unit,
+    complete: true,
+  };
+}
+
+function buildTransportHydration(
+  effectiveResult: McpAppCallToolResult | undefined,
+  trkorr: string,
+): SapLinkHydration | undefined {
+  const rawRecord = extractToolResultRecord(effectiveResult);
+  if (!rawRecord) return undefined;
+  const normalizedTarget = trkorr.trim().toUpperCase();
+  const candidates: Array<Record<string, unknown>> = [rawRecord];
+  if (Array.isArray(rawRecord.transports)) {
+    for (const item of rawRecord.transports) {
+      if (isPlainObject(item)) candidates.push(item);
+    }
+  }
+  if (Array.isArray(rawRecord.items)) {
+    for (const item of rawRecord.items) {
+      if (isPlainObject(item)) candidates.push(item);
+    }
+  }
+  for (const candidate of candidates) {
+    const candidateTrkorr = asNonEmptyString(candidate.trkorr)?.toUpperCase();
+    if (
+      candidateTrkorr === normalizedTarget &&
+      (Array.isArray(candidate.objects) || Array.isArray(candidate.tasks))
+    ) {
+      return {
+        kind: "transport",
+        trkorr: normalizedTarget,
+        initialInspect: candidate as unknown as SapTransportsInspectResult,
+      };
+    }
+  }
+  return undefined;
+}
+
+function dispatchSapHrefForProps(
+  props: SapMcpAppFrameProps,
+  resolveHydration?: ((parsed: SapParsedLink) => SapLinkHydration | undefined) | undefined,
+) {
   return (href: string) => {
     const parsed = parseSapUri(href);
     if (!parsed) return;
@@ -491,7 +670,12 @@ function dispatchSapHrefForProps(props: SapMcpAppFrameProps) {
       threadRef: targetThreadRef,
       cwd: props.cwd,
     });
-    void dispatchSapLink(parsed, context);
+    const hydration = resolveHydration?.(parsed);
+    if (hydration) {
+      void dispatchSapLink(parsed, context, { hydration });
+    } else {
+      void dispatchSapLink(parsed, context);
+    }
   };
 }
 
@@ -624,7 +808,6 @@ function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
       </McpAppFrameMinimal>
     );
   }
-  const dispatchHref = dispatchSapHrefForProps(props);
   const payload = parseSapAbapUnitPayload(effectiveResult, toolCall?.arguments);
   if (!payload) {
     if (hydration.isSpilled) {
@@ -640,6 +823,9 @@ function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
     }
     return <SapMcpAppIframeFrame {...props} />;
   }
+  const dispatchHref = dispatchSapHrefForProps(props, (parsed) =>
+    parsed.kind === "unit" ? buildAbapUnitHydration(effectiveResult, payload) : undefined,
+  );
   return (
     <SapAbapUnitCard
       onOpenLink={dispatchHref}
@@ -922,7 +1108,11 @@ function SapWhereUsedNativeFrame(props: SapMcpAppFrameProps) {
       awaitingUser={props.awaitingUser}
       expanded={expanded}
       onFullscreenChange={props.onFullscreenChange}
-      onOpenLink={dispatchSapHrefForProps(props)}
+      onOpenLink={dispatchSapHrefForProps(props, (parsed) =>
+        parsed.kind === "where-used"
+          ? buildWhereUsedHydration(effectiveResult, payload)
+          : undefined,
+      )}
       onOpenSettings={onOpenSettings}
       onRetry={() => detail.refresh()}
       onSendMessage={props.onSendMessage}
@@ -1315,7 +1505,11 @@ function SapLocksQueueNativeFrame(props: SapMcpAppFrameProps) {
       awaitingUser={props.awaitingUser}
       expanded={expanded}
       onFullscreenChange={props.onFullscreenChange}
-      onOpenLink={dispatchSapHrefForProps(props)}
+      onOpenLink={dispatchSapHrefForProps(props, (parsed) =>
+        parsed.kind === "transport"
+          ? buildTransportHydration(effectiveResult, parsed.trkorr)
+          : undefined,
+      )}
       onOpenSettings={onOpenSettings}
       onRefresh={() => detail.refresh()}
       onRetry={() => detail.refresh()}
@@ -1327,6 +1521,11 @@ function SapLocksQueueNativeFrame(props: SapMcpAppFrameProps) {
 }
 
 export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- speculatively preloads the lazy SAP panels chunk when an MCP App card mounts so opening the side panel has zero chunk-fetch latency
+  useEffect(() => {
+    preloadSapPanelsChunk();
+  }, []);
+
   const threadRef =
     props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
   const openLink = dispatchSapHrefForProps(props);
@@ -2102,7 +2301,11 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
       <SapTransportStatusBatchCard
         collapsible
         expanded={expanded}
-        onOpenLink={dispatchHref}
+        onOpenLink={dispatchSapHrefForProps(props, (parsed) =>
+          parsed.kind === "transport"
+            ? buildTransportHydration(effectiveToolResult, parsed.trkorr)
+            : undefined,
+        )}
         onToggle={handleToggle}
         payload={inlineTransportBatchPayload}
       />
@@ -2113,13 +2316,18 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     const resolvedTableEnv = inlineTablePayload.env ?? fallbackEnv;
     const openTableParams = new URLSearchParams({ mode: "data" });
     if (resolvedTableEnv) openTableParams.set("env", resolvedTableEnv);
+    const dispatchTableHref = dispatchSapHrefForProps(props, (parsed) =>
+      parsed.kind === "table" && !parsed.where
+        ? buildTableHydration(effectiveToolResult, inlineTablePayload)
+        : undefined,
+    );
     return (
       <SapMcpAppTableView
         collapsible
         expanded={expanded}
         onFullscreen={canOpenFullscreen ? handleHeaderFullscreen : undefined}
         onOpenInPanel={() =>
-          dispatchHref(
+          dispatchTableHref(
             `sap://table/${encodeURIComponent(inlineTablePayload.tableName)}?${openTableParams.toString()}`,
           )
         }

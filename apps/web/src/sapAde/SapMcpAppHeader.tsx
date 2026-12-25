@@ -27,6 +27,7 @@ import type {
   SapMcpAppStmsStageStatus,
   SapMcpAppSummary,
 } from "./sapMcpAppSummary";
+import { preloadSapPanelsChunk } from "./sapViewRightPanelBridge";
 
 export interface SapMcpAppHeaderProps {
   readonly kind: SapMcpAppKind;
@@ -245,6 +246,8 @@ export function SapMcpAppHeader({
           className="flex h-full min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           data-slot="sap-mcp-app-toggle"
           onClick={onToggle}
+          onFocus={preloadSapPanelsChunk}
+          onMouseEnter={preloadSapPanelsChunk}
           type="button"
         >
           <span className="flex min-w-0 items-center gap-1.5">

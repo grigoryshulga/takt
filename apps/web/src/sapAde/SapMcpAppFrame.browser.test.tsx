@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => ({
   toolCalls: [] as Array<{ readonly name: string; readonly arguments: unknown }>,
   updateModelContextCalls: [] as Array<unknown>,
   dispatchedLinks: [] as Array<unknown>,
+  dispatchedLinkOptions: [] as Array<unknown>,
   assetUrlCalls: [] as Array<{
     readonly environmentId: string | null;
     readonly attachmentId: string;
@@ -106,6 +107,7 @@ const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   mocks.toolCalls = [];
   mocks.updateModelContextCalls = [];
   mocks.dispatchedLinks = [];
+  mocks.dispatchedLinkOptions = [];
   mocks.assetUrlCalls = [];
   mocks.visibleTurnItems = [];
   mocks.turnItemDetailById = {};
@@ -134,8 +136,9 @@ vi.mock(import("~/sapAde/sapLinks"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    dispatchSapLink: async (parsed: unknown) => {
+    dispatchSapLink: async (parsed: unknown, _context?: unknown, options?: unknown) => {
       mocks.dispatchedLinks.push(parsed);
+      mocks.dispatchedLinkOptions.push(options);
     },
   };
 });
@@ -750,6 +753,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     // 3. Enter fullscreen via real click inside iframe, then click all 4 sap:// links in fullscreen mode.
     for (const testCase of WIDGET_LINK_CASES) {
       mocks.dispatchedLinks = [];
+      mocks.dispatchedLinkOptions = [];
       tracker.clearReply("enter-fs");
       tracker.clearReply(testCase.replyId);
 
@@ -2655,6 +2659,184 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       expect(screen.container.textContent).toContain(".sap-ade/context");
     } finally {
       fetchSpy.mockRestore();
+    }
+  });
+
+  it("preloads lazy SAP panels chunk and passes complete card hydration (with #283 snippets) on Open in Panel click", async () => {
+    setup("");
+    const { resetSapPanelsPreloadForTests } = await import("./sapViewRightPanelBridge");
+    const preloadLoader = vi.fn(async () => ({}));
+    resetSapPanelsPreloadForTests(preloadLoader);
+
+    try {
+      const envId = EnvironmentId.make("env-1");
+      const threadId = ThreadId.make("thread-1");
+
+      mocks.turnItemDetailById["item-hydrate-wu"] = {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { objectType: "CLAS", objectName: "ZCL_ORDER_VALIDATOR", env: "DEV" },
+          output: {
+            result: {
+              content: [],
+              structuredContent: {
+                objectType: "CLAS",
+                objectName: "ZCL_ORDER_VALIDATOR",
+                env: "DEV",
+                totalCount: 1,
+                truncated: false,
+                hits: [
+                  {
+                    objectType: "CLAS",
+                    objectName: "ZCL_ORDER_SERVICE",
+                    include: "ZCL_ORDER_SERVICE=============CM001",
+                    evidenceStatus: "verified",
+                    sourceLineCount: 240,
+                    snippets: [
+                      {
+                        snippet: "lo_val->check_limit( ).",
+                        snippetStartLine: 117,
+                        lineNumber: 118,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+
+      mocks.turnItemDetailById["item-hydrate-table"] = {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          input: { table: "T000", env: "DEV" },
+          output: {
+            result: {
+              content: [],
+              structuredContent: {
+                table: "T000",
+                env: "DEV",
+                totalRows: 1,
+                columns: [
+                  { key: "MANDT", label: "MANDT" },
+                  { key: "MTEXT", label: "MTEXT" },
+                ],
+                rows: [{ MANDT: "100", MTEXT: "DEV" }],
+              },
+            },
+          },
+        },
+      };
+
+      await using screen = await render(
+        <div className="flex w-[720px] flex-col gap-3">
+          <SapMcpAppFrame
+            app={{
+              attachmentId: "att-hydrate-wu",
+              server: "sap-ade",
+              tool: "sap_where_used",
+              resourceUri: "ui://sap-ade/where-used",
+            }}
+            conversationThreadId={threadId}
+            environmentId={envId}
+            itemId={TurnItemId.make("item-hydrate-wu")}
+            onSendMessage={undefined}
+            revision="1"
+            threadId={threadId}
+          />
+          <SapMcpAppFrame
+            app={{
+              attachmentId: "att-hydrate-table",
+              server: "sap-ade",
+              tool: "sap_table_data",
+              resourceUri: "ui://sap-ade/table-preview",
+            }}
+            conversationThreadId={threadId}
+            environmentId={envId}
+            itemId={TurnItemId.make("item-hydrate-table")}
+            onSendMessage={undefined}
+            revision="1"
+            threadId={threadId}
+          />
+        </div>,
+      );
+
+      // Chunk preloader was triggered on mount (deduplicated to 1 call).
+      await vi.waitFor(() => {
+        expect(preloadLoader).toHaveBeenCalledTimes(1);
+      });
+
+      const wuOpenBtn = screen.container.querySelector(
+        '[data-slot="sap-where-used-open-panel"]',
+      ) as HTMLButtonElement | null;
+      expect(wuOpenBtn).not.toBeNull();
+      await userEvent.click(wuOpenBtn!);
+
+      expect(mocks.dispatchedLinks[0]).toMatchObject({
+        kind: "where-used",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_VALIDATOR",
+      });
+      expect(mocks.dispatchedLinkOptions[0]).toEqual({
+        hydration: {
+          kind: "where-used",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_VALIDATOR",
+          complete: true,
+          whereUsed: {
+            hits: [
+              {
+                objectType: "CLAS",
+                objectName: "ZCL_ORDER_SERVICE",
+                include: "ZCL_ORDER_SERVICE=============CM001",
+                evidenceStatus: "verified",
+                sourceLineCount: 240,
+                snippets: [
+                  {
+                    snippet: "lo_val->check_limit( ).",
+                    snippetStartLine: 117,
+                    lineNumber: 118,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+      const tableOpenBtn = screen.container.querySelector(
+        '[data-slot="sap-mcp-app-open-panel"]',
+      ) as HTMLButtonElement | null;
+      expect(tableOpenBtn).not.toBeNull();
+      await userEvent.click(tableOpenBtn!);
+
+      expect(mocks.dispatchedLinks[1]).toMatchObject({
+        kind: "table",
+        table: "T000",
+        mode: "data",
+      });
+      expect(mocks.dispatchedLinkOptions[1]).toEqual({
+        hydration: {
+          kind: "table",
+          tableName: "T000",
+          complete: true,
+          document: {
+            tableName: "T000",
+            kind: "table",
+            mode: "data",
+            maxRows: 100,
+            data: {
+              fields: ["MANDT", "MTEXT"],
+              rows: [{ MANDT: "100", MTEXT: "DEV" }],
+            },
+          },
+        },
+      });
+    } finally {
+      resetSapPanelsPreloadForTests();
     }
   });
 });
