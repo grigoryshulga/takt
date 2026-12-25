@@ -1,20 +1,21 @@
+import type { SapApiClient } from "@sap-ade/ui/api-client";
+import { PostAtcSummaryCard } from "@sap-ade/ui/atc";
+import { SapPrChatAnchorCard, SapPrMergeStatusBanner } from "@sap-ade/ui/pr";
+import type {
+  SapAtcFinding,
+  SapPostAtcResult,
+  SapPullRequest,
+  SapUiPreferences,
+  SapWorkflowSettings,
+} from "@sap-ade/ui/rpc-types";
+import { SapWorkflowSettingsSections } from "@sap-ade/ui/settings";
+import { useSapStore } from "@sap-ade/ui/store";
 import {
-  PostAtcSummaryCard,
   PrPendingCard,
-  SapPrChatAnchorCard,
-  SapPrMergeStatusBanner,
-  SapWorkflowSettingsSections,
   TransportDetailPane,
   WorktreeObjectsTab,
   WorktreeTransportsTab,
-  useSapStore,
-  type SapApiClient,
-  type SapAtcFinding,
-  type SapPostAtcResult,
-  type SapPullRequest,
-  type SapUiPreferences,
-  type SapWorkflowSettings,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/worktree";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

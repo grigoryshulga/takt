@@ -40,20 +40,17 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { cn, randomUUID } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
+import { createSapApiClient, type SapApiClient } from "@sap-ade/ui/api-client";
+import { SapDataExplorer } from "@sap-ade/ui/dataset";
+import { SapPrChatAnchorCard } from "@sap-ade/ui/pr";
+import type { SapPullRequest, SapTransportsInspectResult } from "@sap-ade/ui/rpc-types";
 import {
-  createSapApiClient,
-  SapDataExplorer,
-  SapPrChatAnchorCard,
-  SapPrListSkeleton,
   selectActiveJobForPr,
   selectSapPrById,
   selectSapPrByNumber,
-  useDelayedLoading,
   useSapStore,
-  type SapApiClient,
-  type SapPullRequest,
-  type SapTransportsInspectResult,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/store";
+import { SapPrListSkeleton, useDelayedLoading } from "@sap-ade/ui/ui";
 import type { AbapUnitResult, TableField } from "@sap-ade/ui/models";
 import { useSapHost } from "@sap-ade/ui/host";
 import { createSapLinkDispatchContext } from "~/sapAde";

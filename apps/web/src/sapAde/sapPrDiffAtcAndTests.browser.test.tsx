@@ -1,15 +1,14 @@
-import {
-  SapCodeThemeProvider,
-  SapPrWorkspace,
-  createTestSapHost,
-  SapHostProvider,
-  useSapStore,
-  type SapAgentActionEvent,
-  type SapAtcCheckResult,
-  type SapPrDiffResult,
-  type SapPullRequest,
-} from "@sap-ade/ui";
-import type { SapUnitRunResult } from "@sap-ade/ui/rpc-types";
+import type { SapAgentActionEvent } from "@sap-ade/ui/agent-bridge";
+import { createTestSapHost, SapHostProvider } from "@sap-ade/ui/host";
+import { SapPrWorkspace } from "@sap-ade/ui/pr";
+import type {
+  SapAtcCheckResult,
+  SapPrDiffResult,
+  SapPullRequest,
+  SapUnitRunResult,
+} from "@sap-ade/ui/rpc-types";
+import { useSapStore } from "@sap-ade/ui/store";
+import { SapCodeThemeProvider } from "@sap-ade/ui/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

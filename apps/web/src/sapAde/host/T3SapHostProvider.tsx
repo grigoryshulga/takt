@@ -8,9 +8,9 @@ import {
   ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { createSapApiClient } from "@sap-ade/ui/api-client";
 import {
   SapHostProvider,
-  createSapApiClient,
   extractSapHostActionDeps,
   useOptionalSapHost,
   type SapHostAdapter,
@@ -36,7 +36,7 @@ import {
   type SapHostToast,
   type SapHostToggleGroupProps,
   type SapHostTooltipProps,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/host";
 import { useLocale, useMessages } from "gt-react";
 import { Fragment, Suspense, lazy, type ReactNode } from "react";
 

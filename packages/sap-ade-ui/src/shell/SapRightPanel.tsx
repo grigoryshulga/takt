@@ -16,16 +16,12 @@ import type { SapAgentActionEvent, SapAgentDispatchResult } from "../core/sapAge
 import type { SapPullRequest } from "../core/sapRpcTypes";
 import {
   bridgeStatusView,
-  normalizeInspectorDocument,
-  normalizeTableDocument,
   normalizeWorktreeTab,
   objectTypeCode,
   targetTitle,
   type Collision,
   type DiffSnapshotPayload,
-  type InspectorViewDocument,
   type SapPanelTab,
-  type TableViewDocument,
 } from "../core/models";
 import {
   selectBackLabel,
@@ -37,12 +33,7 @@ import {
   selectWorkspaceSlice,
   useSapStore,
 } from "../core/sapStore";
-import {
-  consumeHydrationViewOpenPending,
-  describeInspectorView,
-  describeTableView,
-  parseSapViewKey,
-} from "../core/sapViews";
+import { applySapViewOpenedEvent, parseSapViewKey } from "../core/sapViews";
 import {
   restoreSapNavigationEntry,
   type SapNavigationEntry,
@@ -65,48 +56,7 @@ import { SapWorktreePane } from "../worktree/index";
 import { SapViewSurfacePane } from "./SapViewSurfacePane";
 import { useSapClient } from "./useSapClient";
 
-export function applySapViewOpenedEvent(
-  store: ReturnType<typeof useSapStore.getState>,
-  workspaceId: string,
-  event: {
-    readonly viewKind: "inspector" | "table";
-    readonly viewId?: string | undefined;
-    readonly document: Readonly<Record<string, unknown>>;
-  },
-): void {
-  if (event.viewKind === "inspector") {
-    const normalized = normalizeInspectorDocument(
-      event.document as Partial<InspectorViewDocument>,
-      event.viewId || undefined,
-    );
-    const descriptor = describeInspectorView(normalized);
-    if (descriptor && consumeHydrationViewOpenPending(workspaceId, descriptor.viewKey)) {
-      if (store.byWorkspaceId[workspaceId]?.openViews[descriptor.viewKey] !== undefined) {
-        store.openSapView(
-          workspaceId,
-          { kind: "inspector", document: normalized },
-          { silent: true },
-        );
-      }
-      return;
-    }
-    store.openInspector(workspaceId, normalized);
-    return;
-  }
-
-  const normalized = normalizeTableDocument(
-    event.document as Partial<TableViewDocument>,
-    event.viewId || undefined,
-  );
-  const descriptor = describeTableView(normalized);
-  if (descriptor && consumeHydrationViewOpenPending(workspaceId, descriptor.viewKey)) {
-    if (store.byWorkspaceId[workspaceId]?.openViews[descriptor.viewKey] !== undefined) {
-      store.openSapView(workspaceId, { kind: "table", document: normalized }, { silent: true });
-    }
-    return;
-  }
-  store.openTable(workspaceId, normalized);
-}
+export { applySapViewOpenedEvent };
 
 interface PanelTab {
   readonly id: SapPanelTab;

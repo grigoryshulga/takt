@@ -1,7 +1,8 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Isolates Block C first-thread workspace resolution recovery without booting a live server.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { useSapStore, type SapConnectionConfig } from "@sap-ade/ui";
+import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { useSapStore } from "@sap-ade/ui/store";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";

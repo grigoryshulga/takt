@@ -1,12 +1,9 @@
-import {
-  SapDiffToolbar,
-  SapViewSurfacePane,
-  useSapStore,
-  type SapApiClient,
-  type SapLaneNavigation,
-  type SapViewSurfacePaneProps,
-  type TableViewDocument,
-} from "@sap-ade/ui";
+import type { SapApiClient } from "@sap-ade/ui/api-client";
+import { SapDiffToolbar } from "@sap-ade/ui/diff";
+import type { SapLaneNavigation } from "@sap-ade/ui/lane-contracts";
+import type { TableViewDocument } from "@sap-ade/ui/models";
+import { SapViewSurfacePane, type SapViewSurfacePaneProps } from "@sap-ade/ui/shell";
+import { useSapStore } from "@sap-ade/ui/store";
 import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

@@ -1,12 +1,11 @@
-import {
-  SapProfileSwitcher,
-  SapRpcError,
-  type SapApiClient,
-  type SapServerEvent,
-  type SapSettingsSnapshot,
-  type SapThreadBinding,
-  type SapThreadBindingSetResult,
-} from "@sap-ade/ui";
+import { SapRpcError, type SapApiClient } from "@sap-ade/ui/api-client";
+import type {
+  SapServerEvent,
+  SapSettingsSnapshot,
+  SapThreadBinding,
+  SapThreadBindingSetResult,
+} from "@sap-ade/ui/rpc-types";
+import { SapProfileSwitcher } from "@sap-ade/ui/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";

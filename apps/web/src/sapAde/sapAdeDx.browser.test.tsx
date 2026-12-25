@@ -1,12 +1,10 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- SAP ADE browser DX suite stubs host router/store/connection hooks to isolate right-panel flows without booting a backend.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import {
-  clearSapViewHydrationCache,
-  useSapStore,
-  type DiffSnapshotPayload,
-  type SapConnectionConfig,
-} from "@sap-ade/ui";
+import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
+import type { DiffSnapshotPayload } from "@sap-ade/ui/models";
+import { useSapStore } from "@sap-ade/ui/store";
+import { clearSapViewHydrationCache } from "@sap-ade/ui/views";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

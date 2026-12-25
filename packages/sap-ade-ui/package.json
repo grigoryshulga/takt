@@ -78,6 +78,70 @@
       "types": "./src/host/index.ts",
       "import": "./src/host/index.ts"
     },
+    "./ui": {
+      "types": "./src/core/ui/index.ts",
+      "import": "./src/core/ui/index.ts"
+    },
+    "./shell": {
+      "types": "./src/shell/index.ts",
+      "import": "./src/shell/index.ts"
+    },
+    "./client": {
+      "types": "./src/shell/useSapClient.ts",
+      "import": "./src/shell/useSapClient.ts"
+    },
+    "./pr": {
+      "types": "./src/pr/index.ts",
+      "import": "./src/pr/index.ts"
+    },
+    "./atc": {
+      "types": "./src/atc/index.ts",
+      "import": "./src/atc/index.ts"
+    },
+    "./dataset": {
+      "types": "./src/dataset/index.ts",
+      "import": "./src/dataset/index.ts"
+    },
+    "./diff": {
+      "types": "./src/diff/index.tsx",
+      "import": "./src/diff/index.tsx"
+    },
+    "./inspector": {
+      "types": "./src/inspector/index.tsx",
+      "import": "./src/inspector/index.tsx"
+    },
+    "./repository": {
+      "types": "./src/repository/index.tsx",
+      "import": "./src/repository/index.tsx"
+    },
+    "./navigation": {
+      "types": "./src/navigation/index.ts",
+      "import": "./src/navigation/index.ts"
+    },
+    "./abaplint": {
+      "types": "./src/abaplint/index.ts",
+      "import": "./src/abaplint/index.ts"
+    },
+    "./settings": {
+      "types": "./src/settings/index.tsx",
+      "import": "./src/settings/index.tsx"
+    },
+    "./project-settings": {
+      "types": "./src/settings/projectSettingsState.ts",
+      "import": "./src/settings/projectSettingsState.ts"
+    },
+    "./bugreport": {
+      "types": "./src/bugreport/index.tsx",
+      "import": "./src/bugreport/index.tsx"
+    },
+    "./table": {
+      "types": "./src/table/index.tsx",
+      "import": "./src/table/index.tsx"
+    },
+    "./worktree": {
+      "types": "./src/worktree/index.tsx",
+      "import": "./src/worktree/index.tsx"
+    },
     "./styles.css": "./src/styles/sap-ade.css"
   },
   "scripts": {

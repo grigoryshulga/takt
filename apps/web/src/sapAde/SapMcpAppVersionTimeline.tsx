@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Russian SAP ADE v1.5.0 MCP App labels are domain copy outside T3Code's English i18n catalog */
-import { SapBadge, SapCheckbox } from "@sap-ade/ui";
+import { SapBadge, SapCheckbox } from "@sap-ade/ui/ui";
 import { ArrowUpRight, History } from "lucide-react";
 import { useId, useState } from "react";
 

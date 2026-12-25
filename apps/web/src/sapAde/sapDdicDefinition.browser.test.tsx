@@ -1,10 +1,8 @@
-import {
-  DdicDefinitionView,
-  SapRightPanel,
-  useSapStore,
-  type SapConnectionConfig,
-  type SapObjectDetails,
-} from "@sap-ade/ui";
+import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { DdicDefinitionView } from "@sap-ade/ui/repository";
+import type { SapObjectDetails } from "@sap-ade/ui/rpc-types";
+import { SapRightPanel } from "@sap-ade/ui/shell";
+import { useSapStore } from "@sap-ade/ui/store";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

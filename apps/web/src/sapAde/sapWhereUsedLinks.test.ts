@@ -1,4 +1,5 @@
-import { useSapStore, type SapApiClient } from "@sap-ade/ui";
+import type { SapApiClient } from "@sap-ade/ui/api-client";
+import { useSapStore } from "@sap-ade/ui/store";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { useRightPanelStore } from "../rightPanelStore";

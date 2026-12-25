@@ -29,7 +29,7 @@ let sapPrStoreKey: typeof import("@sap-ade/ui/store").sapPrStoreKey;
 let useSapStore: typeof import("@sap-ade/ui/store").useSapStore;
 let useComposerDraftStore: typeof import("../composerDraftStore").useComposerDraftStore;
 let useRightPanelStore: typeof import("../rightPanelStore").useRightPanelStore;
-let notifySap: typeof import("../sapAde").notifySap;
+let notifySap: typeof import("./sapRuntime").notifySap;
 let environmentSummaries: typeof import("../state/presentation").environmentSummaries;
 let environmentThreadShells: typeof import("../state/threads").environmentThreadShells;
 let resetSapBindingsStoreForTests: typeof import("./sapBindingsStore").resetSapBindingsStoreForTests;
@@ -41,6 +41,7 @@ let SAP_HYDRATE_JOBS_LIST_LIMIT: typeof import("./sapNotifications").SAP_HYDRATE
 let SAP_HYDRATE_PR_LIST_LIMIT: typeof import("./sapNotifications").SAP_HYDRATE_PR_LIST_LIMIT;
 let startSapNotificationsWithAdapter: typeof import("./sapNotifications").startSapNotificationsWithAdapter;
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- Cold module reload after vi.resetModules() exceeds 15s hookTimeout on 2-vCPU CI runners (#289).
 beforeAll(async () => {
   vi.resetModules();
   vi.doMock("../components/ui/toast", () => ({
@@ -81,14 +82,14 @@ beforeAll(async () => {
     import("@sap-ade/ui/store"),
     import("../composerDraftStore"),
     import("../rightPanelStore"),
-    import("../sapAde"),
+    import("./sapRuntime"),
     import("../state/presentation"),
     import("../state/threads"),
     import("./sapBindingsStore"),
     import("./sapChatBridge"),
     import("./sapNotifications"),
   ]);
-});
+}, 60_000);
 
 afterAll(() => {
   vi.doUnmock("../components/ui/toast");

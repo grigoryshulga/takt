@@ -2,14 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { type AnyRouter, useNavigate } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, type ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
-import {
-  applySapViewOpenedEvent,
-  createSapApiClient,
-  loadDiffSnapshotPayload,
-  SapLogoIcon,
-  useSapStore,
-  type DiffSnapshotPayload,
-} from "@sap-ade/ui";
+import { createSapApiClient, loadDiffSnapshotPayload } from "@sap-ade/ui/api-client";
+import type { DiffSnapshotPayload } from "@sap-ade/ui/models";
+import { useSapStore } from "@sap-ade/ui/store";
+import { SapLogoIcon } from "@sap-ade/ui/ui";
+import { applySapViewOpenedEvent } from "@sap-ade/ui/views";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";

@@ -1,10 +1,7 @@
-import {
-  SapInspectorPane,
-  type InspectorViewDocument,
-  type SapApiClient,
-  type SapLaneNavigation,
-} from "@sap-ade/ui";
-import type { WhereUsedResult } from "@sap-ade/ui/models";
+import type { SapApiClient } from "@sap-ade/ui/api-client";
+import { SapInspectorPane } from "@sap-ade/ui/inspector";
+import type { SapLaneNavigation } from "@sap-ade/ui/lane-contracts";
+import type { InspectorViewDocument, WhereUsedResult } from "@sap-ade/ui/models";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

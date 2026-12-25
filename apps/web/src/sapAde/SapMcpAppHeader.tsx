@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Russian SAP ADE MCP App header controls are domain copy outside T3Code's English i18n catalog */
-import { SapBadge } from "@sap-ade/ui";
+import { SapBadge } from "@sap-ade/ui/ui";
 import {
   AlertTriangle,
   AppWindow,

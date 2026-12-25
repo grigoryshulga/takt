@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { TestSapHostProvider } from "@sap-ade/ui";
+import { TestSapHostProvider } from "@sap-ade/ui/host";
 import type { SapAgentActionEvent } from "@sap-ade/ui/agent-bridge";
 import type { BugReportRecord } from "@sap-ade/ui/rpc-types";
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";

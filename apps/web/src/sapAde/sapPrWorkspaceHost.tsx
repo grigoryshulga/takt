@@ -1,13 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import {
-  SapCodeThemeProvider,
-  SapPrWorkspace,
-  selectSapPrByNumber,
-  useSapStore,
-  type SapAgentActionEvent,
-  type SapPrWorkspaceTab,
-} from "@sap-ade/ui";
+import type { SapAgentActionEvent } from "@sap-ade/ui/agent-bridge";
+import { SapPrWorkspace, type SapPrWorkspaceTab } from "@sap-ade/ui/pr";
+import { selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
+import { SapCodeThemeProvider } from "@sap-ade/ui/ui";
 
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { DIFF_THEME_NAMES, useDiffThemeName } from "../lib/diffRendering";

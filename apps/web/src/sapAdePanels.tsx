@@ -8,41 +8,40 @@ import {
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
-  SAP_SCOPE_ALL_ENVIRONMENTS,
-  SAP_SCOPE_ALL_PROJECTS,
   createSapContextSynchronizer,
   deriveSapUiModelContext,
-  parseSapViewKey,
-  parseSapViewSurfaceId,
+  type SapAgentActionEvent,
+  type SapAgentDispatchResult,
+} from "@sap-ade/ui/agent-bridge";
+import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
+import { useSapClient } from "@sap-ade/ui/client";
+import type { SapCollisionThreadTarget, SapLaneNavigation } from "@sap-ade/ui/lane-contracts";
+import type { Collision } from "@sap-ade/ui/models";
+import {
   restoreSapNavigationEntry,
-  SapBadgeIndicator,
-  SapCodeThemeProvider,
-  SapRightPanel,
+  useNavigationHistoryShortcuts,
+  type SapNavigationEntry,
+} from "@sap-ade/ui/navigation";
+import {
+  SAP_SCOPE_ALL_ENVIRONMENTS,
+  SAP_SCOPE_ALL_PROJECTS,
   SapSettingsPage,
-  SapTransportThreadDialog,
-  SapViewSurfacePane,
+  type SapScopeEnvironmentOption,
+  type SapScopeProjectOption,
+  type SapSettingsSectionId,
+} from "@sap-ade/ui/settings";
+import { SapBadgeIndicator, SapRightPanel, SapViewSurfacePane } from "@sap-ade/ui/shell";
+import {
   selectCanNavigateBack,
   selectCanNavigateForward,
   selectNextNavigationLabel,
   selectPreviousNavigationLabel,
-  useNavigationHistoryShortcuts,
-  useSapClient,
   useSapStore,
-  type Collision,
-  type SapAdeThreadIssueSummary,
-  type SapAgentActionEvent,
-  type SapAgentDispatchResult,
-  type SapApiClient,
-  type SapCollisionThreadTarget,
-  type SapConnectionConfig,
-  type SapLaneNavigation,
-  type SapNavigationEntry,
-  type SapScopeEnvironmentOption,
-  type SapScopeProjectOption,
-  type SapSettingsSectionId,
-  type SapTransportThreadCreatedResult,
-  type SapViewDescriptor,
-} from "@sap-ade/ui";
+} from "@sap-ade/ui/store";
+import type { SapAdeThreadIssueSummary, SapTransportThreadCreatedResult } from "@sap-ade/ui/types";
+import { SapCodeThemeProvider } from "@sap-ade/ui/ui";
+import { parseSapViewKey, parseSapViewSurfaceId, type SapViewDescriptor } from "@sap-ade/ui/views";
+import { SapTransportThreadDialog } from "@sap-ade/ui/worktree";
 import { useEffect, useRef, useState } from "react";
 
 import { preloadPullRequestDetailPanel } from "./components/chat/rightPanelSurfacePreload";

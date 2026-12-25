@@ -1,3 +1,5 @@
+import "../styles/sap-ade.css";
+
 export {
   SapHostContext,
   SapHostProvider,
