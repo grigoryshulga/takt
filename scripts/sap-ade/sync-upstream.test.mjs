@@ -10,11 +10,16 @@ import * as NodeProcess from "node:process";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
+import { measureSeamBudget } from "./check-seam-budget.mjs";
 import { UPSTREAM_LINE_BUDGET } from "./seam-budget-config.mjs";
+import { runSyncUpstream } from "./sync-upstream.mjs";
+import { createGitTemplate } from "./test-git-template.mjs";
 
 const REAL_REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
 const SCRIPT_NAMES = ["sync-upstream.mjs", "check-seam-budget.mjs", "seam-budget-config.mjs"];
 const TEMP_DIRECTORIES = [];
+let baseRepoTemplate;
+let seamRepoTemplate;
 
 const run = (cwd, command, args, options = {}) => {
   const result = NodeChildProcess.spawnSync(command, args, {
@@ -50,12 +55,7 @@ const commitAll = (root, message) => {
   git(root, ["commit", "-m", message]);
 };
 
-const initRepo = (root) => {
-  git(root, ["init", "-b", "main"]);
-  git(root, ["config", "user.name", "SAP ADE Sync Tests"]);
-  git(root, ["config", "user.email", "sap-ade-sync@example.invalid"]);
-  git(root, ["config", "commit.gpgsign", "false"]);
-  git(root, ["config", "tag.gpgsign", "false"]);
+const seedBaseRepoFiles = (root) => {
   NodeFS.mkdirSync(NodePath.join(root, "scripts", "sap-ade"), { recursive: true });
   for (const name of SCRIPT_NAMES) {
     NodeFS.copyFileSync(
@@ -96,18 +96,17 @@ const createUpstreamRelease = (root, mutate) => {
 
 const syncScript = (root) => NodePath.join(root, "scripts", "sap-ade", "sync-upstream.mjs");
 
-const runSync = (root, args, env = {}) =>
+const runSyncCli = (root, args, env = {}) =>
   run(root, NodeProcess.execPath, [syncScript(root), ...args], {
     env: { ...NodeProcess.env, ...env },
     expectFailure: true,
   });
 
-const createRepo = () => {
-  const root = temporaryDirectory();
-  initRepo(root);
-  withSeamCommit(root);
-  return root;
-};
+const runSync = (root, args) => runSyncUpstream(args, { cwd: root });
+
+const createBaseRepo = () => baseRepoTemplate.clone("sap-ade-sync-base-");
+
+const createRepo = () => seamRepoTemplate.clone("sap-ade-sync-");
 
 const parseJson = (stdout) => JSON.parse(stdout);
 
@@ -121,7 +120,27 @@ const mergeInProgress = (root) =>
     expectFailure: true,
   }).status === 0;
 
+NodeTest.before(() => {
+  baseRepoTemplate = createGitTemplate({
+    prefix: "sap-ade-sync-base-tpl-",
+    userName: "SAP ADE Sync Tests",
+    userEmail: "sap-ade-sync@example.invalid",
+    setup: seedBaseRepoFiles,
+  });
+  seamRepoTemplate = createGitTemplate({
+    prefix: "sap-ade-sync-seam-tpl-",
+    userName: "SAP ADE Sync Tests",
+    userEmail: "sap-ade-sync@example.invalid",
+    setup(root) {
+      seedBaseRepoFiles(root);
+      withSeamCommit(root);
+    },
+  });
+});
+
 NodeTest.after(() => {
+  baseRepoTemplate?.cleanup();
+  seamRepoTemplate?.cleanup();
   for (const directory of TEMP_DIRECTORIES) {
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
@@ -191,7 +210,7 @@ NodeTest.test("--no-fetch merges a simulated upstream release through the seam b
     write(repo, "docs/upstream.md", "# upstream v0.1.15\n");
   });
 
-  const result = runSync(root, [
+  const result = runSyncCli(root, [
     "--tag",
     "v0.1.15",
     "--no-fetch",
@@ -296,10 +315,7 @@ NodeTest.test("dry-run keeps clean upstream-only red-zone edits feasible", () =>
 
 NodeTest.test("auto-resolves a generated-file-only conflict through --regen-script", () => {
   const base = temporaryDirectory();
-  const root = NodePath.join(base, "repo");
-  NodeFS.mkdirSync(root);
-  initRepo(root);
-  withSeamCommit(root);
+  const root = createRepo();
   createUpstreamRelease(root, (repo) => {
     write(repo, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n# upstream\n");
   });
@@ -368,7 +384,7 @@ NodeProcess.exit(result.status ?? 1);
     commitAll(root, "test hook: staging wrapper");
 
     const before = headOf(root);
-    const result = runSync(root, [
+    const result = runSyncCli(root, [
       "--tag",
       "v0.1.15",
       "--no-fetch",
@@ -466,8 +482,7 @@ NodeTest.test("verify-desktop-packaging.mjs passes on the real checkout", () => 
 });
 
 NodeTest.test("check-seam-budget.mjs excludes files in EXEMPT_UPSTREAM_FILES with reasons", () => {
-  const root = temporaryDirectory();
-  initRepo(root);
+  const root = createBaseRepo();
   write(root, "t3.json", '{ "scripts": [] }\n');
   commitAll(root, "add t3.json at base");
   git(root, ["tag", "-f", "v0.1.14"]);
@@ -476,15 +491,7 @@ NodeTest.test("check-seam-budget.mjs excludes files in EXEMPT_UPSTREAM_FILES wit
   write(root, "t3.json", `{\n${manyLines}\n}\n`);
   commitAll(root, "touch exempt file past line budget");
 
-  const result = run(root, NodeProcess.execPath, [
-    NodePath.join(root, "scripts", "sap-ade", "check-seam-budget.mjs"),
-    "--base",
-    "v0.1.14",
-    "--json",
-  ]);
-
-  NodeAssert.equal(result.status, 0, result.stderr);
-  const report = parseJson(result.stdout);
+  const report = measureSeamBudget({ cwd: root, base: "v0.1.14", head: "HEAD" });
   NodeAssert.equal(report.ok, true);
   NodeAssert.equal(report.upstreamLines, 0);
   NodeAssert.equal(report.exemptFiles.length, 1);
@@ -493,8 +500,7 @@ NodeTest.test("check-seam-budget.mjs excludes files in EXEMPT_UPSTREAM_FILES wit
 });
 
 NodeTest.test("check-seam-budget.mjs enforces RED_ZONE_LINE_ALLOWANCE upper bound", () => {
-  const root = temporaryDirectory();
-  initRepo(root);
+  const root = createBaseRepo();
   write(root, "apps/web/vite.config.ts", 'const baseName = "T3 Code";\nexport default baseName;\n');
   commitAll(root, "add vite.config.ts at base");
   git(root, ["tag", "-f", "v0.1.14"]);
@@ -502,14 +508,7 @@ NodeTest.test("check-seam-budget.mjs enforces RED_ZONE_LINE_ALLOWANCE upper boun
   write(root, "apps/web/vite.config.ts", 'const baseName = "Takt";\nexport default baseName;\n');
   commitAll(root, "single-line brand replacement within allowance");
 
-  const allowed = run(root, NodeProcess.execPath, [
-    NodePath.join(root, "scripts", "sap-ade", "check-seam-budget.mjs"),
-    "--base",
-    "v0.1.14",
-    "--json",
-  ]);
-  NodeAssert.equal(allowed.status, 0, allowed.stderr);
-  const allowedReport = parseJson(allowed.stdout);
+  const allowedReport = measureSeamBudget({ cwd: root, base: "v0.1.14", head: "HEAD" });
   NodeAssert.equal(allowedReport.ok, true);
   NodeAssert.equal(allowedReport.redZoneViolations.length, 0);
 
@@ -520,19 +519,7 @@ NodeTest.test("check-seam-budget.mjs enforces RED_ZONE_LINE_ALLOWANCE upper boun
   );
   commitAll(root, "exceed red-zone line allowance");
 
-  const exceeded = run(
-    root,
-    NodeProcess.execPath,
-    [
-      NodePath.join(root, "scripts", "sap-ade", "check-seam-budget.mjs"),
-      "--base",
-      "v0.1.14",
-      "--json",
-    ],
-    { expectFailure: true },
-  );
-  NodeAssert.equal(exceeded.status, 1);
-  const exceededReport = parseJson(exceeded.stdout);
+  const exceededReport = measureSeamBudget({ cwd: root, base: "v0.1.14", head: "HEAD" });
   NodeAssert.equal(exceededReport.ok, false);
   NodeAssert.equal(exceededReport.redZoneViolations.length, 1);
   NodeAssert.equal(exceededReport.redZoneViolations[0].path, "apps/web/vite.config.ts");

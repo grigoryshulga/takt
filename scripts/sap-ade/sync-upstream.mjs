@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
+import * as NodeURL from "node:url";
 import { GENERATED_FILES, RED_ZONE } from "./seam-budget-config.mjs";
 
 const DEFAULT_REMOTE = "upstream";
@@ -727,8 +728,7 @@ const printReport = (report, config) => {
   }
 };
 
-const main = () => {
-  const rawArgs = NodeProcess.argv.slice(2);
+const main = (rawArgs = NodeProcess.argv.slice(2), defaultCwd = NodeProcess.cwd()) => {
   let config;
   try {
     config = parseArgs(rawArgs);
@@ -759,7 +759,7 @@ const main = () => {
 
   let repoRoot;
   try {
-    repoRoot = resolveRepoRoot(config.repo ?? NodeProcess.cwd());
+    repoRoot = resolveRepoRoot(config.repo ?? defaultCwd);
     report.remote = config.remote;
     report.repoRoot = repoRoot;
     validateRemote(repoRoot, config);
@@ -809,4 +809,32 @@ const main = () => {
   }
 };
 
-NodeProcess.default.exitCode = main();
+export function runSyncUpstream(args, { cwd = NodeProcess.cwd() } = {}) {
+  let stdout = "";
+  let stderr = "";
+  const origStdoutWrite = NodeProcess.stdout.write.bind(NodeProcess.stdout);
+  const origStderrWrite = NodeProcess.stderr.write.bind(NodeProcess.stderr);
+  NodeProcess.stdout.write = (chunk) => {
+    stdout += String(chunk);
+    return true;
+  };
+  NodeProcess.stderr.write = (chunk) => {
+    stderr += String(chunk);
+    return true;
+  };
+  try {
+    const status = main(args, cwd);
+    return { status, stdout, stderr };
+  } finally {
+    NodeProcess.stdout.write = origStdoutWrite;
+    NodeProcess.stderr.write = origStderrWrite;
+  }
+}
+
+const isEntrypoint =
+  NodeProcess.argv[1] !== undefined &&
+  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href;
+
+if (isEntrypoint) {
+  NodeProcess.default.exitCode = main();
+}

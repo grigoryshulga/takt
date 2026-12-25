@@ -56,6 +56,7 @@ const defaultGeneratedSkillPaths = [
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 export class UsageError extends Error {}
+class SyncCoreError extends Error {}
 
 const HELP_TEXT = `Sync SAP ADE contracts, skills bundle, and sidecar.lock.json from takt-core.
 
@@ -214,10 +215,9 @@ const resolveSkillsBundleForSkillsOnly = (config, env) => {
       return found;
     }
   }
-  NodeProcess.stderr.write(
-    "Could not find sidecar/internal/agentmcp/skillsbundle (or skills-manifest.json). Pass --source <takt-core|skillsbundle> or set SAP_ADE_CORE_SOURCE.\n",
+  throw new SyncCoreError(
+    "Could not find sidecar/internal/agentmcp/skillsbundle (or skills-manifest.json). Pass --source <takt-core|skillsbundle> or set SAP_ADE_CORE_SOURCE.",
   );
-  NodeProcess.exit(1);
 };
 
 const resolveSourcePackage = (config, env) => {
@@ -231,10 +231,9 @@ const resolveSourcePackage = (config, env) => {
       return nested;
     }
   }
-  NodeProcess.stderr.write(
-    "Could not find sap-ade-core/src/ports.d.ts. Pass --source <sap-ade-core> or set SAP_ADE_CORE_SOURCE.\n",
+  throw new SyncCoreError(
+    "Could not find sap-ade-core/src/ports.d.ts. Pass --source <sap-ade-core> or set SAP_ADE_CORE_SOURCE.",
   );
-  NodeProcess.exit(1);
 };
 
 const listFiles = (directory) => {
@@ -347,10 +346,9 @@ const syncSkillsBundle = ({
   try {
     bundle = readTaktAbapCodingBundleFromSkillsBundleDir(skillsBundleDir);
   } catch (error) {
-    NodeProcess.stderr.write(
-      `Invalid SAP ADE skills bundle at ${skillsBundleDir}: ${error instanceof Error ? error.message : String(error)}\n`,
+    throw new SyncCoreError(
+      `Invalid SAP ADE skills bundle at ${skillsBundleDir}: ${error instanceof Error ? error.message : String(error)}`,
     );
-    NodeProcess.exit(1);
   }
 
   const expectedText = serializeTaktAbapCodingBundle(bundle);
@@ -665,16 +663,22 @@ export const publishGithubSidecar = async ({
   }
 };
 
-async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
+async function main(
+  argv = NodeProcess.argv.slice(2),
+  env = NodeProcess.env,
+  io = { stdout: NodeProcess.stdout, stderr: NodeProcess.stderr },
+) {
+  changedFiles.length = 0;
+  removedFiles.length = 0;
   let config;
   try {
     config = parseArgs(argv);
   } catch (error) {
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    io.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
   }
   if (config.help) {
-    NodeProcess.stdout.write(`${HELP_TEXT}\n`);
+    io.stdout.write(`${HELP_TEXT}\n`);
     return 0;
   }
 
@@ -699,46 +703,10 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
   let expectedLock;
   let syncedSkillsBundle = false;
 
-  if (config.skillsOnly) {
-    const skillsBundleDir = resolveSkillsBundleForSkillsOnly(config, env);
-    syncSourceLabel = skillsBundleDir;
-    syncSkillsBundle({
-      skillsBundleDir,
-      skillsBundleDestination,
-      legacySkillsBundlePath,
-      checkOnly: config.checkOnly,
-    });
-    syncedSkillsBundle = true;
-  } else {
-    const sourcePackage = resolveSourcePackage(config, env);
-    const sourceRepo = NodePath.resolve(sourcePackage, "..", "..");
-    const sourceSrcDirectory = NodePath.join(sourcePackage, "src");
-    syncSourceLabel = sourcePackage;
-
-    syncContracts({
-      sourceSrcDirectory,
-      contractsDirectory,
-      checkOnly: config.checkOnly,
-    });
-    cleanLegacyVendor({
-      legacyVendorDirectory,
-      checkOnly: config.checkOnly,
-    });
-
-    const skillsSearchBases = [
-      sourcePackage,
-      sourceRepo,
-      ...(config.explicitSource ? [config.explicitSource] : []),
-    ];
-    let skillsBundleDir;
-    for (const base of skillsSearchBases) {
-      const found = findSkillsBundleInCandidate(base);
-      if (found !== undefined) {
-        skillsBundleDir = found;
-        break;
-      }
-    }
-    if (skillsBundleDir !== undefined) {
+  try {
+    if (config.skillsOnly) {
+      const skillsBundleDir = resolveSkillsBundleForSkillsOnly(config, env);
+      syncSourceLabel = skillsBundleDir;
       syncSkillsBundle({
         skillsBundleDir,
         skillsBundleDestination,
@@ -746,11 +714,46 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
         checkOnly: config.checkOnly,
       });
       syncedSkillsBundle = true;
-    }
+    } else {
+      const sourcePackage = resolveSourcePackage(config, env);
+      const sourceRepo = NodePath.resolve(sourcePackage, "..", "..");
+      const sourceSrcDirectory = NodePath.join(sourcePackage, "src");
+      syncSourceLabel = sourcePackage;
 
-    let manifest;
-    try {
-      manifest = await loadSidecarManifest({
+      syncContracts({
+        sourceSrcDirectory,
+        contractsDirectory,
+        checkOnly: config.checkOnly,
+      });
+      cleanLegacyVendor({
+        legacyVendorDirectory,
+        checkOnly: config.checkOnly,
+      });
+
+      const skillsSearchBases = [
+        sourcePackage,
+        sourceRepo,
+        ...(config.explicitSource ? [config.explicitSource] : []),
+      ];
+      let skillsBundleDir;
+      for (const base of skillsSearchBases) {
+        const found = findSkillsBundleInCandidate(base);
+        if (found !== undefined) {
+          skillsBundleDir = found;
+          break;
+        }
+      }
+      if (skillsBundleDir !== undefined) {
+        syncSkillsBundle({
+          skillsBundleDir,
+          skillsBundleDestination,
+          legacySkillsBundlePath,
+          checkOnly: config.checkOnly,
+        });
+        syncedSkillsBundle = true;
+      }
+
+      const manifest = await loadSidecarManifest({
         config,
         sourcePackage,
         sourceRepo,
@@ -762,10 +765,10 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
         lockDestination,
         checkOnly: config.checkOnly,
       });
-    } catch (error) {
-      NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      return 1;
     }
+  } catch (error) {
+    io.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
   }
 
   const isDefaultDestination =
@@ -774,7 +777,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
     const skillsResult = syncGeneratedSkills({ checkOnly: config.checkOnly });
     if (skillsResult.ran) {
       if (!skillsResult.ok && (!config.checkOnly || skillsResult.changed.length === 0)) {
-        NodeProcess.stderr.write(
+        io.stderr.write(
           `${skillsResult.stderr || skillsResult.stdout || "sync-skills.mjs failed."}\n`,
         );
         return 1;
@@ -789,15 +792,15 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
 
   if (config.checkOnly) {
     if (drift) {
-      NodeProcess.stderr.write(
+      io.stderr.write(
         `SAP ADE core is out of sync: ${changedFiles.length} changed, ${removedFiles.length} removed.\n`,
       );
       for (const file of [...changedFiles, ...removedFiles]) {
-        NodeProcess.stderr.write(`  ${file}\n`);
+        io.stderr.write(`  ${file}\n`);
       }
       return 1;
     }
-    NodeProcess.stdout.write(
+    io.stdout.write(
       config.skillsOnly
         ? "SAP ADE skills bundle (takt-abap-coding.bundle.json) is in sync.\n"
         : "SAP ADE core (TS contracts, skills bundle, and sidecar lock) is in sync.\n",
@@ -805,7 +808,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
     return 0;
   }
 
-  NodeProcess.stdout.write(
+  io.stdout.write(
     `Synced ${changedFiles.length} changed and ${removedFiles.length} removed files from ${syncSourceLabel}.\n`,
   );
 
@@ -817,13 +820,38 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
         env,
         gitlabApiUrl,
         githubRepo: config.githubRepo,
+        log: (line) => io.stdout.write(`${line}\n`),
       });
     } catch (error) {
-      NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      io.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
       return 1;
     }
   }
   return 0;
+}
+
+export async function runSyncCore(argv, { env = {} } = {}) {
+  let stdout = "";
+  let stderr = "";
+  const status = await main(
+    argv,
+    { ...NodeProcess.env, ...env },
+    {
+      stdout: {
+        write(chunk) {
+          stdout += String(chunk);
+          return true;
+        },
+      },
+      stderr: {
+        write(chunk) {
+          stderr += String(chunk);
+          return true;
+        },
+      },
+    },
+  );
+  return { status, stdout, stderr };
 }
 
 const isEntrypoint =

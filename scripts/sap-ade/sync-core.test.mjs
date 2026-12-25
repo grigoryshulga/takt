@@ -8,7 +8,11 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
-import { buildGithubSidecarReleaseCommands, syncGeneratedSkills } from "./sync-core.mjs";
+import {
+  buildGithubSidecarReleaseCommands,
+  runSyncCore,
+  syncGeneratedSkills,
+} from "./sync-core.mjs";
 
 const SCRIPT_PATH = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -19,24 +23,6 @@ const runSync = (args, { env = {} } = {}) =>
   NodeChildProcess.spawnSync(process.execPath, [SCRIPT_PATH, ...args], {
     encoding: "utf8",
     env: { ...process.env, ...env },
-  });
-
-const runSyncAsync = (args, { env = {} } = {}) =>
-  new Promise((resolve) => {
-    const child = NodeChildProcess.spawn(process.execPath, [SCRIPT_PATH, ...args], {
-      env: { ...process.env, ...env },
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("close", (status) => resolve({ status, stdout, stderr }));
   });
 
 const sha256Bytes = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -204,7 +190,7 @@ const createSkillsBundleFixture = (rootDir, overrides = {}) => {
 
 NodeTest.test(
   "sync-core.mjs mirrors src/contracts, skills bundle, and sidecar.lock.json, leaves bin/ untouched, and removes legacy vendor/",
-  () => {
+  async () => {
     const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-core-"));
     try {
       const source = NodePath.join(tmp, "source-core");
@@ -295,14 +281,14 @@ NodeTest.test(
         });
       }
 
-      const postCheck = runSync(["--source", source, "--dest", dest, "--check"]);
+      const postCheck = await runSyncCore(["--source", source, "--dest", dest, "--check"]);
       NodeAssert.equal(postCheck.status, 0, postCheck.stderr);
 
       // Corrupting the lock fails --check.
       const brokenLock = JSON.parse(JSON.stringify(lock));
       delete brokenLock.targets["linux-x64"];
       NodeFS.writeFileSync(lockPath, `${JSON.stringify(brokenLock, null, 2)}\n`);
-      const driftCheck = runSync(["--source", source, "--dest", dest, "--check"]);
+      const driftCheck = await runSyncCore(["--source", source, "--dest", dest, "--check"]);
       NodeAssert.equal(driftCheck.status, 1);
       NodeAssert.match(driftCheck.stderr, /sidecar\.lock\.json/);
     } finally {
@@ -313,7 +299,7 @@ NodeTest.test(
 
 NodeTest.test(
   "sync-core.mjs --skills-only syncs takt-abap-coding.bundle.json, removes legacy abap-coding.bundle.json, and leaves bin/ and contracts/ untouched",
-  () => {
+  async () => {
     const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-skills-only-"));
     try {
       const source = NodePath.join(tmp, "core-stub");
@@ -337,12 +323,19 @@ NodeTest.test(
         "utf8",
       );
 
-      const preCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
+      const preCheck = await runSyncCore([
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--skills-only",
+        "--check",
+      ]);
       NodeAssert.equal(preCheck.status, 1);
       NodeAssert.match(preCheck.stderr, /skills\/takt-abap-coding\.bundle\.json/);
       NodeAssert.match(preCheck.stderr, /skills\/abap-coding\.bundle\.json/);
 
-      const synced = runSync(["--source", source, "--dest", dest, "--skills-only"]);
+      const synced = await runSyncCore(["--source", source, "--dest", dest, "--skills-only"]);
       NodeAssert.equal(synced.status, 0, synced.stderr);
 
       const bundleJsonPath = NodePath.join(dest, "skills", "takt-abap-coding.bundle.json");
@@ -375,15 +368,35 @@ NodeTest.test(
         "keep-lock",
       );
 
-      const postCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
+      const postCheck = await runSyncCore([
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--skills-only",
+        "--check",
+      ]);
       NodeAssert.equal(postCheck.status, 0, postCheck.stderr);
 
       // Legacy bundle presence is reported by --check and removed by sync.
       NodeFS.writeFileSync(legacyBundleJsonPath, '{"legacy":true}\n', "utf8");
-      const legacyCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
+      const legacyCheck = await runSyncCore([
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--skills-only",
+        "--check",
+      ]);
       NodeAssert.equal(legacyCheck.status, 1);
       NodeAssert.match(legacyCheck.stderr, /skills\/abap-coding\.bundle\.json/);
-      const legacyCleanup = runSync(["--source", source, "--dest", dest, "--skills-only"]);
+      const legacyCleanup = await runSyncCore([
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--skills-only",
+      ]);
       NodeAssert.equal(legacyCleanup.status, 0, legacyCleanup.stderr);
       NodeAssert.equal(NodeFS.existsSync(legacyBundleJsonPath), false);
 
@@ -392,14 +405,27 @@ NodeTest.test(
         bundleJsonPath,
         `${JSON.stringify({ ...parsed, version: "9.9.9" }, null, 2)}\n`,
       );
-      const driftCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
+      const driftCheck = await runSyncCore([
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--skills-only",
+        "--check",
+      ]);
       NodeAssert.equal(driftCheck.status, 1);
       NodeAssert.match(driftCheck.stderr, /skills\/takt-abap-coding\.bundle\.json/);
 
       // Missing skillsbundle with --skills-only must exit 1.
       const emptySource = NodePath.join(tmp, "empty-source");
       NodeFS.mkdirSync(emptySource, { recursive: true });
-      const missingRes = runSync(["--source", emptySource, "--dest", dest, "--skills-only"]);
+      const missingRes = await runSyncCore([
+        "--source",
+        emptySource,
+        "--dest",
+        dest,
+        "--skills-only",
+      ]);
       NodeAssert.equal(missingRes.status, 1);
       NodeAssert.match(missingRes.stderr, /skillsbundle/i);
     } finally {
@@ -410,7 +436,7 @@ NodeTest.test(
 
 NodeTest.test(
   "sync-core.mjs rejects invalid skillsbundle (formatting.md, symlinks, bad sha256, CRLF, bad bundle_sha256)",
-  () => {
+  async () => {
     const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-skills-invalid-"));
     try {
       const dest = NodePath.join(tmp, "dest");
@@ -422,7 +448,13 @@ NodeTest.test(
         NodePath.join(dirFormatting, "skills", "takt-abap-coding", "references", "formatting.md"),
         "# forbidden\n",
       );
-      const resFormatting = runSync(["--source", srcFormatting, "--dest", dest, "--skills-only"]);
+      const resFormatting = await runSyncCore([
+        "--source",
+        srcFormatting,
+        "--dest",
+        dest,
+        "--skills-only",
+      ]);
       NodeAssert.equal(resFormatting.status, 1);
       NodeAssert.match(resFormatting.stderr, /formatting\.md|Forbidden/i);
 
@@ -440,7 +472,13 @@ NodeTest.test(
       );
       NodeFS.unlinkSync(targetRef);
       NodeFS.symlinkSync(outside, targetRef);
-      const resSymlink = runSync(["--source", srcSymlink, "--dest", dest, "--skills-only"]);
+      const resSymlink = await runSyncCore([
+        "--source",
+        srcSymlink,
+        "--dest",
+        dest,
+        "--skills-only",
+      ]);
       NodeAssert.equal(resSymlink.status, 1);
       NodeAssert.match(resSymlink.stderr, /Symlink/i);
 
@@ -461,7 +499,7 @@ NodeTest.test(
         Buffer.byteLength(originalNaming, "utf8"),
       );
       NodeFS.writeFileSync(namingPath, sameLengthTampered, "utf8");
-      const resBadSha = runSync(["--source", srcBadSha, "--dest", dest, "--skills-only"]);
+      const resBadSha = await runSyncCore(["--source", srcBadSha, "--dest", dest, "--skills-only"]);
       NodeAssert.equal(resBadSha.status, 1);
       NodeAssert.match(resBadSha.stderr, /SHA-256 mismatch/i);
 
@@ -470,7 +508,7 @@ NodeTest.test(
       createSkillsBundleFixture(srcCrlf, {
         "references/naming.md": "# Naming\r\n\r\nBad CRLF.\r\n",
       });
-      const resCrlf = runSync(["--source", srcCrlf, "--dest", dest, "--skills-only"]);
+      const resCrlf = await runSyncCore(["--source", srcCrlf, "--dest", dest, "--skills-only"]);
       NodeAssert.equal(resCrlf.status, 1);
       NodeAssert.match(resCrlf.stderr, /CR\/CRLF/i);
 
@@ -481,7 +519,7 @@ NodeTest.test(
         NodePath.join(dirBadBundleSha, "skills-manifest.json"),
         `${JSON.stringify({ ...manifest, bundle_sha256: "0".repeat(64) }, null, 2)}\n`,
       );
-      const resBadBundleSha = runSync([
+      const resBadBundleSha = await runSyncCore([
         "--source",
         srcBadBundleSha,
         "--dest",
@@ -499,7 +537,13 @@ NodeTest.test(
         NodePath.join(dirBadScheme, "skills-manifest.json"),
         `${JSON.stringify({ ...badSchemeManifest, uri_scheme: "skill://sap-ade" }, null, 2)}\n`,
       );
-      const resBadScheme = runSync(["--source", srcBadScheme, "--dest", dest, "--skills-only"]);
+      const resBadScheme = await runSyncCore([
+        "--source",
+        srcBadScheme,
+        "--dest",
+        dest,
+        "--skills-only",
+      ]);
       NodeAssert.equal(resBadScheme.status, 1);
       NodeAssert.match(resBadScheme.stderr, /uri_scheme/i);
 
@@ -509,7 +553,13 @@ NodeTest.test(
         "SKILL.md":
           '---\nname: abap-coding\ndescription: "Classic ABAP 7.02 conventions."\n---\n\n# ABAP coding\n',
       });
-      const resBadName = runSync(["--source", srcBadName, "--dest", dest, "--skills-only"]);
+      const resBadName = await runSyncCore([
+        "--source",
+        srcBadName,
+        "--dest",
+        dest,
+        "--skills-only",
+      ]);
       NodeAssert.equal(resBadName.status, 1);
       NodeAssert.match(resBadName.stderr, /frontmatter.*takt-abap-coding/i);
     } finally {
@@ -541,7 +591,7 @@ NodeTest.test("sync-core.mjs --core-version fetches manifest.json from GitLab GP
       "export interface GprPort {\n  readonly id: string\n}\n",
     );
 
-    const result = await runSyncAsync(
+    const result = await runSyncCore(
       [
         "--source",
         source,
@@ -612,7 +662,7 @@ NodeTest.test(
       );
       const { binDir, logPath } = createFakeGh(tmp);
 
-      const result = await runSyncAsync(
+      const result = await runSyncCore(
         [
           "--source",
           source,
@@ -705,7 +755,7 @@ NodeTest.test(
       );
       const { binDir, logPath } = createFakeGh(tmp);
 
-      const result = await runSyncAsync(
+      const result = await runSyncCore(
         [
           "--source",
           source,
