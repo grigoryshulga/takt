@@ -1,14 +1,21 @@
-import { normalizeCommandPath } from "@t3tools/provider-core/server/maintenanceResolver";
+import {
+  normalizeCommandPath,
+  resolveProviderMaintenanceCapabilitiesEffect,
+  type ProviderMaintenanceCapabilitiesResolver,
+} from "@t3tools/provider-core/server/maintenanceResolver";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { providerProbeEnvironment } from "@t3tools/provider-core/server/snapshotProbe";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveCommandPaths } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
-import type { ProbedOpenCode } from "./versionProbe.ts";
-import type * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { probeOpenCodeBinary, probeOpenCodeRuntime, type ProbedOpenCode } from "./versionProbe.ts";
 
 export interface OpenCodeAlternateBinary {
   readonly path: string;
@@ -378,5 +385,78 @@ export const makeLazyOpenCodeBinarySelection = Effect.fn(
         },
       };
     },
+  };
+});
+
+export interface OpenCodeDriverBinaryConfig {
+  readonly enabled: boolean;
+  readonly binaryPath: string;
+  readonly serverUrl: string;
+  readonly serverPassword: string;
+}
+
+export const makeOpenCodeDriverBinarySelector = Effect.fn(
+  "OpenCodeBinaryDiscovery.makeDriverSelector",
+)(function* (effectiveConfig: OpenCodeDriverBinaryConfig, processEnv: NodeJS.ProcessEnv) {
+  const openCodeRuntime = yield* OpenCodeRuntime.OpenCodeRuntime;
+  const httpClient = yield* HttpClient.HttpClient;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const host = yield* ProviderHost.ProviderHost;
+  const probeEnv = providerProbeEnvironment(processEnv);
+  const selector = yield* makeLazyOpenCodeBinarySelection({
+    enabled: effectiveConfig.enabled,
+    serverUrl: effectiveConfig.serverUrl,
+    configuredBinaryPath: effectiveConfig.binaryPath,
+    env: probeEnv,
+    platform,
+    path,
+    fileSystem,
+    probeBinary: (candidate) =>
+      probeOpenCodeBinary(candidate, probeEnv).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+      ),
+  });
+  const runtime = selector.wrapRuntime(openCodeRuntime);
+  const npmCacheDir = path.join(host.paths.providerStatusCacheDir, "npm");
+  return {
+    get: selector.get,
+    peek: selector.peek,
+    invalidate: selector.invalidate,
+    runtime,
+    probeRuntime: (env: NodeJS.ProcessEnv) =>
+      selector.get.pipe(
+        Effect.flatMap((selection) =>
+          probeOpenCodeRuntime(
+            {
+              ...effectiveConfig,
+              binaryPath: selection?.binaryPath ?? effectiveConfig.binaryPath,
+            },
+            env,
+          ),
+        ),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+      ),
+    resolveMaintenance: (resolver: ProviderMaintenanceCapabilitiesResolver) =>
+      selector.get.pipe(
+        Effect.flatMap((selection) =>
+          resolveProviderMaintenanceCapabilitiesEffect(resolver, {
+            binaryPath: selection?.binaryPath ?? effectiveConfig.binaryPath,
+            env: processEnv,
+            npmCacheDir,
+          }),
+        ),
+      ),
+    applySnapshot: <T extends object>(snapshot: T) => {
+      const selected = selector.peek();
+      return {
+        ...snapshot,
+        ...(selected?.activeBinaryPath ? { activeBinaryPath: selected.activeBinaryPath } : {}),
+        ...(selected?.alternateBinary ? { alternateBinary: selected.alternateBinary } : {}),
+      };
+    },
+    applyAdvisory: selector.applyAdvisory,
   };
 });

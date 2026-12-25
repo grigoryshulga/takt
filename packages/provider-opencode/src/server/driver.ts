@@ -64,10 +64,9 @@ import {
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { makeLazyOpenCodeBinarySelection } from "./binaryDiscovery.ts";
+import { makeOpenCodeDriverBinarySelector } from "./binaryDiscovery.ts";
 import {
   makeOpenCodeRuntimeProbe,
-  probeOpenCodeRuntime,
   probeOpenCodeBinary,
   type ProbedOpenCode,
 } from "./versionProbe.ts";
@@ -88,7 +87,6 @@ import {
   makeManualOnlyProviderMaintenanceCapabilities,
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
-  resolveProviderMaintenanceCapabilitiesEffect,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
@@ -315,31 +313,8 @@ export const OpenCodeDriver: ProviderDriver<
       // The instance registry has already read a referenced password from its secret provider.
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
-    const binarySelector = yield* makeLazyOpenCodeBinarySelection({
-      enabled,
-      serverUrl: config.serverUrl,
-      configuredBinaryPath: effectiveConfig.binaryPath,
-      env: providerProbeEnvironment(processEnv),
-      platform: yield* HostProcess.Platform,
-      path: pathService,
-      fileSystem,
-      probeBinary: (candidate) =>
-        probeOpenCodeBinary(candidate, providerProbeEnvironment(processEnv)).pipe(
-          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
-        ),
-    });
-    const selectedOpenCodeRuntime = binarySelector.wrapRuntime(openCodeRuntime);
-    const probeRuntime = (probeEnv: NodeJS.ProcessEnv) =>
-      binarySelector.get.pipe(
-        Effect.flatMap((selection) =>
-          probeOpenCodeRuntime(
-            { ...effectiveConfig, binaryPath: selection?.binaryPath ?? effectiveConfig.binaryPath },
-            probeEnv,
-          ),
-        ),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
-      );
+    const binarySelector = yield* makeOpenCodeDriverBinarySelector(effectiveConfig, processEnv);
+    const probeRuntime = binarySelector.probeRuntime;
     const runtimeProbe = yield* makeOpenCodeRuntimeProbe(
       probeRuntime(providerProbeEnvironment(processEnv)),
     );
@@ -367,18 +342,7 @@ export const OpenCodeDriver: ProviderDriver<
         Effect.flatMap((generation) =>
           Option.isNone(generation)
             ? Effect.succeed(noUpdate)
-            : binarySelector.get.pipe(
-                Effect.flatMap((selection) =>
-                  resolveProviderMaintenanceCapabilitiesEffect(
-                    openCodeUpdateFor(generation.value),
-                    {
-                      binaryPath: selection?.binaryPath ?? effectiveConfig.binaryPath,
-                      env: processEnv,
-                      npmCacheDir: pathService.join(host.paths.providerStatusCacheDir, "npm"),
-                    },
-                  ),
-                ),
-              ),
+            : binarySelector.resolveMaintenance(openCodeUpdateFor(generation.value)),
         ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -438,7 +402,7 @@ export const OpenCodeDriver: ProviderDriver<
         return !(yield* host.settings.get).backgroundCompactionEnabled;
       }).pipe(Effect.orElseSucceed(() => true)),
     }).pipe(
-      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, selectedOpenCodeRuntime),
+      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, binarySelector.runtime),
       Effect.provideService(
         OpenCode2Client.OpenCode2Client,
         yield* OpenCode2Client.makeLazy.pipe(
@@ -606,7 +570,7 @@ export const OpenCodeDriver: ProviderDriver<
       directory: host.paths.cwd,
       ...(effectiveConfig.serverPassword ? { serverPassword: effectiveConfig.serverPassword } : {}),
       environment: processEnv,
-    }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, selectedOpenCodeRuntime));
+    }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, binarySelector.runtime));
     const textGeneration = selectOpenCodeRuntimeTextGeneration(
       resolveRuntime,
       yield* makeLazyProviderTextGeneration({
@@ -705,16 +669,12 @@ export const OpenCodeDriver: ProviderDriver<
       },
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.map(({ provider, usageLimits, installedVersion }) => {
-        const selected = binarySelector.peek();
-        return {
-          ...provider,
-          usageLimits,
-          ...(installedVersion === undefined ? {} : { installedVersion }),
-          ...(selected?.activeBinaryPath ? { activeBinaryPath: selected.activeBinaryPath } : {}),
-          ...(selected?.alternateBinary ? { alternateBinary: selected.alternateBinary } : {}),
-        };
-      }),
+      Effect.map(({ provider, usageLimits, installedVersion }) => ({
+        ...provider,
+        usageLimits,
+        ...(installedVersion === undefined ? {} : { installedVersion }),
+      })),
+      Effect.map(binarySelector.applySnapshot),
       Effect.map(stampIdentity),
       Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
