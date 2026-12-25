@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests spawn a real mock Node daemon in a temp directory.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 
 import type { SecretStorePort, WorkspacePort } from "@sap-ade/core/ports";
 import {
@@ -359,7 +359,7 @@ const handleRequest = async (req) => {
 
     if (rpcMethod === "test.crashNow") {
       process.stderr.write("fatal: password=crash-secret-999\\n");
-      setTimeout(() => process.exit(42), 10);
+      setImmediate(() => process.exit(42));
       return;
     }
 
@@ -491,110 +491,123 @@ const createMockPorts = () => {
 };
 
 describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () => {
-  const tempDirs: string[] = [];
-  const activeClients: SapAdeGoHostClient[] = [];
+  let sharedDir = "";
+  let sharedScriptPath = "";
+  let sharedStateDir = "";
 
-  const createFixture = () => {
-    const dir = makeTestTempDir("sap-ade-go-host-");
-    tempDirs.push(dir);
-    const scriptPath = NodePath.join(dir, "mock-go-host.mjs");
-    const stateDir = NodePath.join(dir, "state");
-    NodeFS.mkdirSync(stateDir, { recursive: true });
-    NodeFS.writeFileSync(scriptPath, MOCK_DAEMON_SOURCE, "utf8");
-    return { dir, scriptPath, stateDir };
+  beforeAll(() => {
+    sharedDir = makeTestTempDir("sap-ade-go-host-");
+    sharedScriptPath = NodePath.join(sharedDir, "mock-go-host.mjs");
+    sharedStateDir = NodePath.join(sharedDir, "state");
+    NodeFS.mkdirSync(sharedStateDir, { recursive: true });
+    NodeFS.writeFileSync(sharedScriptPath, MOCK_DAEMON_SOURCE, "utf8");
+  });
+
+  afterAll(() => {
+    if (sharedDir) {
+      NodeFS.rmSync(sharedDir, { recursive: true, force: true });
+    }
+  });
+
+  const createFixture = () => ({
+    dir: sharedDir,
+    scriptPath: sharedScriptPath,
+    stateDir: sharedStateDir,
+  });
+
+  const withClients = async (
+    run: (track: (client: SapAdeGoHostClient) => SapAdeGoHostClient) => Promise<void>,
+  ) => {
+    const clients: SapAdeGoHostClient[] = [];
+    try {
+      await run((client) => {
+        clients.push(client);
+        return client;
+      });
+    } finally {
+      await Promise.all(clients.map((client) => client.shutdown().catch(() => undefined)));
+    }
   };
 
-  afterEach(async () => {
-    while (activeClients.length > 0) {
-      const client = activeClients.pop();
-      if (client !== undefined) {
-        await client.shutdown().catch(() => undefined);
-      }
-    }
-    while (tempDirs.length > 0) {
-      const dir = tempDirs.pop();
-      if (dir !== undefined) {
-        NodeFS.rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  });
+  it.concurrent("completes initialize handshake with capabilities, config, manifest, and mcpTools", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
 
-  it("completes initialize handshake with capabilities, config, manifest, and mcpTools", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          hostName: "T3Code-Test",
+          capabilities: { openPanel: false, registerCommands: true },
+          config: {
+            mcpServerName: "sap-ade",
+            diffDirectory: ".sap-ade-diffs",
+            contextSpillThresholdBytes: 8192,
+            mcpRoleProfile: "full",
+            legacyPublicationGitSubdirs: ["orca-sap-publications"],
+          },
+          secrets,
+          workspace,
+        }),
+      );
 
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      hostName: "T3Code-Test",
-      capabilities: { openPanel: false, registerCommands: true },
-      config: {
-        mcpServerName: "sap-ade",
-        diffDirectory: ".sap-ade-diffs",
-        contextSpillThresholdBytes: 8192,
-        mcpRoleProfile: "full",
-        legacyPublicationGitSubdirs: ["orca-sap-publications"],
-      },
-      secrets,
-      workspace,
-    });
-    activeClients.push(client);
-
-    expect(client.protocolVersion).toBe(GO_HOST_PROTOCOL_VERSION);
-    expect(client.coreVersion).toBe("0.6.0-test");
-    expect(client.exited).toBe(false);
-    expect(client.rpcManifest).toEqual([
-      { method: "sap.context", access: "read-only", stateful: false },
-      { method: "sap.diff.approve", access: "operate", stateful: true },
-    ]);
-    expect(client.mcpTools).toEqual([
-      {
-        name: "sap_task_context",
-        description: "Read SAP task context",
-        inputSchema: { type: "object", properties: {} },
-        outputSchema: {
-          type: "object",
-          properties: { bound: { type: "boolean" } },
-          required: ["bound"],
+      expect(client.protocolVersion).toBe(GO_HOST_PROTOCOL_VERSION);
+      expect(client.coreVersion).toBe("0.6.0-test");
+      expect(client.exited).toBe(false);
+      expect(client.rpcManifest).toEqual([
+        { method: "sap.context", access: "read-only", stateful: false },
+        { method: "sap.diff.approve", access: "operate", stateful: true },
+      ]);
+      expect(client.mcpTools).toEqual([
+        {
+          name: "sap_task_context",
+          description: "Read SAP task context",
+          inputSchema: { type: "object", properties: {} },
+          outputSchema: {
+            type: "object",
+            properties: { bound: { type: "boolean" } },
+            required: ["bound"],
+          },
         },
-      },
-      {
-        name: "sap_where_used",
-        description: "Find cross-references",
-        inputSchema: { type: "object", properties: {} },
-        execution: { taskSupport: "optional" },
-      },
-    ]);
+        {
+          name: "sap_where_used",
+          description: "Find cross-references",
+          inputSchema: { type: "object", properties: {} },
+          execution: { taskSupport: "optional" },
+        },
+      ]);
 
-    const inspected = await client.rpcCall("test.inspectInit", {}, { surface: "panel" });
-    expect(inspected.ok).toBe(true);
-    if (!inspected.ok) return;
-    const data = inspected.data as { initParams: Record<string, unknown>; argv: string[] };
-    expect(data.argv).toEqual(["host", "--state-dir", stateDir]);
-    expect(data.initParams).toEqual({
-      protocolVersion: "1.0",
-      hostName: "T3Code-Test",
-      stateDir,
-      capabilities: {
-        hostStorage: false,
-        hostSettings: false,
-        focusViaCaller: true,
-        openPanel: false,
-        statusBar: true,
-        registerCommands: true,
-      },
-      config: {
-        mcpServerName: "sap-ade",
-        diffDirectory: ".sap-ade-diffs",
-        contextSpillThresholdBytes: 8192,
-        mcpRoleProfile: "full",
-        legacyPublicationGitSubdirs: ["orca-sap-publications"],
-      },
+      const inspected = await client.rpcCall("test.inspectInit", {}, { surface: "panel" });
+      expect(inspected.ok).toBe(true);
+      if (!inspected.ok) return;
+      const data = inspected.data as { initParams: Record<string, unknown>; argv: string[] };
+      expect(data.argv).toEqual(["host", "--state-dir", stateDir]);
+      expect(data.initParams).toEqual({
+        protocolVersion: "1.0",
+        hostName: "T3Code-Test",
+        stateDir,
+        capabilities: {
+          hostStorage: false,
+          hostSettings: false,
+          focusViaCaller: true,
+          openPanel: false,
+          statusBar: true,
+          registerCommands: true,
+        },
+        config: {
+          mcpServerName: "sap-ade",
+          diffDirectory: ".sap-ade-diffs",
+          contextSpillThresholdBytes: 8192,
+          mcpRoleProfile: "full",
+          legacyPublicationGitSubdirs: ["orca-sap-publications"],
+        },
+      });
     });
   });
 
-  it("rejects cleanly on spawn ENOENT without unhandled exceptions", async () => {
+  it.concurrent("rejects cleanly on spawn ENOENT without unhandled exceptions", async () => {
     const { stateDir } = createFixture();
     const { secrets, workspace } = createMockPorts();
 
@@ -608,530 +621,571 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
     ).rejects.toThrow();
   });
 
-  it("multiplexes concurrent rpc.call and all 9 reverse callbacks without deadlocks, and handles reverse errors", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
+  it.concurrent("multiplexes concurrent rpc.call and all 9 reverse callbacks without deadlocks, and handles reverse errors", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
 
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+        }),
+      );
+
+      const [slow, fast, errors] = await Promise.all([
+        client.rpcCall("test.reverseAll", { tag: "slow", delayMs: 10 }, { surface: "panel" }),
+        client.rpcCall("test.reverseAll", { tag: "fast", delayMs: 0 }, { surface: "panel" }),
+        client.rpcCall("test.reverseErrors", {}, { surface: "panel" }),
+      ]);
+
+      expect(slow.ok).toBe(true);
+      expect(fast.ok).toBe(true);
+      if (fast.ok) {
+        expect(fast.data).toMatchObject({
+          tag: "fast",
+          protectionStatus: {
+            protected: true,
+            backend: "safeStorage",
+            detail: "mock-safeStorage",
+          },
+          setRes: { ok: true },
+          getRes: { value: "s3cr3t" },
+          delRes: { ok: true },
+          projects: {
+            projects: [
+              { id: "proj-1", name: "Demo", path: "/repo/demo", kind: "git", hostId: "local" },
+            ],
+            truncated: false,
+          },
+          workspaces: {
+            workspaces: [{ id: "wt-1", kind: "worktree", projectId: "proj-1", name: "SAP-42" }],
+            truncated: false,
+          },
+          focused: { workspaceId: "wt-1", hostId: "local" },
+          created: { workspaceId: "wt:proj-1:SAP-42" },
+          opened: { opened: true },
+        });
+      }
+
+      expect(errors.ok).toBe(true);
+      if (errors.ok) {
+        const errMap = errors.data as Record<
+          string,
+          { ok: boolean; code: number; message: string }
+        >;
+        expect(errMap.unknown?.code).toBe(-32601);
+        expect(errMap.invalidParams?.code).toBe(-32602);
+        expect(errMap.portThrow?.code).toBe(-32000);
+        expect(errMap.portThrow?.message).not.toContain("super-secret-token");
+        expect(errMap.portThrow?.message).toContain("Bearer [redacted]");
+      }
     });
-    activeClients.push(client);
+  });
 
-    const [slow, fast, errors] = await Promise.all([
-      client.rpcCall("test.reverseAll", { tag: "slow", delayMs: 40 }, { surface: "panel" }),
-      client.rpcCall("test.reverseAll", { tag: "fast", delayMs: 0 }, { surface: "panel" }),
-      client.rpcCall("test.reverseErrors", {}, { surface: "panel" }),
-    ]);
+  it.concurrent("round-trips mcp.request, audit.query, settings.getAll/set, and workspace notifications", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
 
-    expect(slow.ok).toBe(true);
-    expect(fast.ok).toBe(true);
-    if (fast.ok) {
-      expect(fast.data).toMatchObject({
-        tag: "fast",
-        protectionStatus: { protected: true, backend: "safeStorage", detail: "mock-safeStorage" },
-        setRes: { ok: true },
-        getRes: { value: "s3cr3t" },
-        delRes: { ok: true },
-        projects: {
-          projects: [
-            { id: "proj-1", name: "Demo", path: "/repo/demo", kind: "git", hostId: "local" },
-          ],
-          truncated: false,
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+        }),
+      );
+
+      const mcp = await client.mcpRequest(
+        { worktreeRoot: "/repo/wt-1", threadId: "th-7", roleProfile: "abap-author" },
+        { jsonrpc: "2.0", id: 9, method: "tools/list" },
+      );
+      expect(mcp.response).toEqual({
+        jsonrpc: "2.0",
+        id: 9,
+        result: {
+          echoedIdentity: {
+            worktreeRoot: "/repo/wt-1",
+            threadId: "th-7",
+            roleProfile: "abap-author",
+          },
+          echoedMethod: "tools/list",
         },
-        workspaces: {
-          workspaces: [{ id: "wt-1", kind: "worktree", projectId: "proj-1", name: "SAP-42" }],
-          truncated: false,
-        },
-        focused: { workspaceId: "wt-1", hostId: "local" },
-        created: { workspaceId: "wt:proj-1:SAP-42" },
-        opened: { opened: true },
       });
-    }
 
-    expect(errors.ok).toBe(true);
-    if (errors.ok) {
-      const errMap = errors.data as Record<string, { ok: boolean; code: number; message: string }>;
-      expect(errMap.unknown?.code).toBe(-32601);
-      expect(errMap.invalidParams?.code).toBe(-32602);
-      expect(errMap.portThrow?.code).toBe(-32000);
-      expect(errMap.portThrow?.message).not.toContain("super-secret-token");
-      expect(errMap.portThrow?.message).toContain("Bearer [redacted]");
-    }
+      const audit = await client.auditQuery({ threadId: "th-7", limit: 10 });
+      expect(audit).toEqual({
+        schemaVersion: 1,
+        events: [],
+        total: 0,
+        hasMore: false,
+        facets: { threads: ["th-7"], tools: [], operations: [] },
+      });
+
+      expect(await client.settingsGetAll()).toEqual({
+        agentMcp: { enabled: true },
+        mcpRoleProfile: "full",
+      });
+      await client.settingsSet("mcpRoleProfile", "read-only");
+      expect(await client.settingsGetAll()).toEqual({
+        agentMcp: { enabled: true },
+        mcpRoleProfile: "read-only",
+      });
+
+      client.notifyWorkspaceChanged({ workspaceId: "wt-1" });
+      client.notifyWorkspaceRemoved({ workspaceId: "wt-1", workspaceListId: "list-1" });
+
+      const state = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
+      expect(state.ok).toBe(true);
+      if (state.ok) {
+        const data = state.data as {
+          receivedNotifications: Array<{ method: string; params: unknown }>;
+        };
+        expect(data.receivedNotifications).toEqual([
+          { method: "workspace.changed", params: { workspaceId: "wt-1" } },
+          {
+            method: "workspace.removed",
+            params: { workspaceId: "wt-1", workspaceListId: "list-1" },
+          },
+        ]);
+      }
+    });
   });
 
-  it("round-trips mcp.request, audit.query, settings.getAll/set, and workspace notifications", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
+  it.concurrent("propagates AbortSignal via $/cancelRequest, handles pre-aborted signals, and enforces cancelGraceMs", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
 
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+          cancelGraceMs: 40,
+        }),
+      );
+
+      // Pre-aborted signal rejects immediately without writing to daemon.
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(
+        client.rpcCall("test.echo", { a: 1 }, { surface: "panel" }, preAborted.signal),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32800,
+      );
+
+      // In-flight abort sends $/cancelRequest and daemon replies -32800.
+      const controller = new AbortController();
+      const inflight = client.rpcCall(
+        "test.hangCancellable",
+        { replyOnCancel: true },
+        { surface: "panel" },
+        controller.signal,
+      );
+      controller.abort();
+      await expect(inflight).rejects.toSatisfy(
+        (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32800,
+      );
+
+      // Daemon does not reply to $/cancelRequest -> cancelGraceMs fallback settles cleanly.
+      const graceController = new AbortController();
+      const silentInflight = client.rpcCall(
+        "test.hangCancellable",
+        { replyOnCancel: false },
+        { surface: "panel" },
+        graceController.signal,
+      );
+      graceController.abort();
+      await expect(silentInflight).rejects.toSatisfy(
+        (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32800,
+      );
+
+      const state = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
+      expect(state.ok).toBe(true);
+      if (state.ok) {
+        const data = state.data as { cancelledIds: string[] };
+        expect(data.cancelledIds.length).toBe(2);
+        expect(data.cancelledIds[0]).toMatch(/^h-\d+$/);
+        expect(data.cancelledIds[1]).toMatch(/^h-\d+$/);
+      }
     });
-    activeClients.push(client);
+  });
 
-    const mcp = await client.mcpRequest(
-      { worktreeRoot: "/repo/wt-1", threadId: "th-7", roleProfile: "abap-author" },
-      { jsonrpc: "2.0", id: 9, method: "tools/list" },
-    );
-    expect(mcp.response).toEqual({
-      jsonrpc: "2.0",
-      id: 9,
-      result: {
-        echoedIdentity: {
-          worktreeRoot: "/repo/wt-1",
-          threadId: "th-7",
-          roleProfile: "abap-author",
+  it.concurrent("delivers all 7 Go->Host push notifications and redacts secrets in ui.event and host.log", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
+
+      const uiEvents: Array<{ topic: string; payload: Record<string, unknown> }> = [];
+      const uiNotifies: GoHostUiNotifyParams[] = [];
+      const uiStatusBars: GoHostUiStatusBarParams[] = [];
+      const uiOpenPanels: GoHostUiOpenPanelParams[] = [];
+      const openLocalFiles: GoHostEditorOpenLocalFileParams[] = [];
+      const openSapViews: GoHostEditorOpenSapViewParams[] = [];
+      const hostLogs: GoHostLogParams[] = [];
+
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+          onUiEvent: (topic, payload) => uiEvents.push({ topic, payload }),
+          onUiNotify: (params) => uiNotifies.push(params),
+          onUiStatusBar: (params) => uiStatusBars.push(params),
+          onUiOpenPanel: (params) => uiOpenPanels.push(params),
+          onEditorOpenLocalFile: (params) => openLocalFiles.push(params),
+          onEditorOpenSapView: (params) => openSapViews.push(params),
+          onHostLog: (params) => hostLogs.push(params),
+        }),
+      );
+
+      const res = await client.rpcCall("test.emitAllPushes", {}, { surface: "panel" });
+      expect(res).toEqual({ ok: true, data: { emitted: 7 } });
+
+      expect(uiEvents).toEqual([
+        {
+          topic: "sap.operations.changed",
+          payload: {
+            workspaceId: "wt-1",
+            password: "[redacted]",
+            note: "Authorization: Bearer [redacted]",
+          },
         },
-        echoedMethod: "tools/list",
-      },
-    });
-
-    const audit = await client.auditQuery({ threadId: "th-7", limit: 10 });
-    expect(audit).toEqual({
-      schemaVersion: 1,
-      events: [],
-      total: 0,
-      hasMore: false,
-      facets: { threads: ["th-7"], tools: [], operations: [] },
-    });
-
-    expect(await client.settingsGetAll()).toEqual({
-      agentMcp: { enabled: true },
-      mcpRoleProfile: "full",
-    });
-    await client.settingsSet("mcpRoleProfile", "read-only");
-    expect(await client.settingsGetAll()).toEqual({
-      agentMcp: { enabled: true },
-      mcpRoleProfile: "read-only",
-    });
-
-    client.notifyWorkspaceChanged({ workspaceId: "wt-1" });
-    client.notifyWorkspaceRemoved({ workspaceId: "wt-1", workspaceListId: "list-1" });
-
-    const state = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
-    expect(state.ok).toBe(true);
-    if (state.ok) {
-      const data = state.data as {
-        receivedNotifications: Array<{ method: string; params: unknown }>;
-      };
-      expect(data.receivedNotifications).toEqual([
-        { method: "workspace.changed", params: { workspaceId: "wt-1" } },
-        { method: "workspace.removed", params: { workspaceId: "wt-1", workspaceListId: "list-1" } },
       ]);
-    }
-  });
-
-  it("propagates AbortSignal via $/cancelRequest, handles pre-aborted signals, and enforces cancelGraceMs", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
-
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
-      cancelGraceMs: 120,
-    });
-    activeClients.push(client);
-
-    // Pre-aborted signal rejects immediately without writing to daemon.
-    const preAborted = new AbortController();
-    preAborted.abort();
-    await expect(
-      client.rpcCall("test.echo", { a: 1 }, { surface: "panel" }, preAborted.signal),
-    ).rejects.toSatisfy((err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32800);
-
-    // In-flight abort sends $/cancelRequest and daemon replies -32800.
-    const controller = new AbortController();
-    const inflight = client.rpcCall(
-      "test.hangCancellable",
-      { replyOnCancel: true },
-      { surface: "panel" },
-      controller.signal,
-    );
-    controller.abort();
-    await expect(inflight).rejects.toSatisfy(
-      (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32800,
-    );
-
-    // Daemon does not reply to $/cancelRequest -> cancelGraceMs fallback settles cleanly.
-    const graceController = new AbortController();
-    const silentInflight = client.rpcCall(
-      "test.hangCancellable",
-      { replyOnCancel: false },
-      { surface: "panel" },
-      graceController.signal,
-    );
-    graceController.abort();
-    await expect(silentInflight).rejects.toSatisfy(
-      (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32800,
-    );
-
-    const state = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
-    expect(state.ok).toBe(true);
-    if (state.ok) {
-      const data = state.data as { cancelledIds: string[] };
-      expect(data.cancelledIds.length).toBe(2);
-      expect(data.cancelledIds[0]).toMatch(/^h-\d+$/);
-      expect(data.cancelledIds[1]).toMatch(/^h-\d+$/);
-    }
-  });
-
-  it("delivers all 7 Go->Host push notifications and redacts secrets in ui.event and host.log", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
-
-    const uiEvents: Array<{ topic: string; payload: Record<string, unknown> }> = [];
-    const uiNotifies: GoHostUiNotifyParams[] = [];
-    const uiStatusBars: GoHostUiStatusBarParams[] = [];
-    const uiOpenPanels: GoHostUiOpenPanelParams[] = [];
-    const openLocalFiles: GoHostEditorOpenLocalFileParams[] = [];
-    const openSapViews: GoHostEditorOpenSapViewParams[] = [];
-    const hostLogs: GoHostLogParams[] = [];
-
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
-      onUiEvent: (topic, payload) => uiEvents.push({ topic, payload }),
-      onUiNotify: (params) => uiNotifies.push(params),
-      onUiStatusBar: (params) => uiStatusBars.push(params),
-      onUiOpenPanel: (params) => uiOpenPanels.push(params),
-      onEditorOpenLocalFile: (params) => openLocalFiles.push(params),
-      onEditorOpenSapView: (params) => openSapViews.push(params),
-      onHostLog: (params) => hostLogs.push(params),
-    });
-    activeClients.push(client);
-
-    const res = await client.rpcCall("test.emitAllPushes", {}, { surface: "panel" });
-    expect(res).toEqual({ ok: true, data: { emitted: 7 } });
-
-    expect(uiEvents).toEqual([
-      {
-        topic: "sap.operations.changed",
-        payload: {
+      expect(uiNotifies).toEqual([
+        { title: "Published", body: "Transport DEVK900001", tone: "success" },
+      ]);
+      expect(uiStatusBars).toEqual([
+        { items: [{ id: "sap-target", text: "DEV 100", visible: true, tone: "success" }] },
+      ]);
+      expect(uiOpenPanels).toEqual([
+        { panel: "operations", workspaceId: "wt-1", threadId: "th-1" },
+      ]);
+      expect(openLocalFiles).toEqual([
+        { workspaceId: "wt-1", relativePath: "src/zcl_demo.clas.abap", readonly: true },
+      ]);
+      expect(openSapViews).toEqual([
+        {
           workspaceId: "wt-1",
-          password: "[redacted]",
-          note: "Authorization: Bearer [redacted]",
+          viewKind: "diff",
+          snapshotPath: ".sap-ade-diffs/snap-1.json",
+          viewId: "v-1",
+          token: "tok-1",
+          document: { lines: 10 },
         },
-      },
-    ]);
-    expect(uiNotifies).toEqual([
-      { title: "Published", body: "Transport DEVK900001", tone: "success" },
-    ]);
-    expect(uiStatusBars).toEqual([
-      { items: [{ id: "sap-target", text: "DEV 100", visible: true, tone: "success" }] },
-    ]);
-    expect(uiOpenPanels).toEqual([{ panel: "operations", workspaceId: "wt-1", threadId: "th-1" }]);
-    expect(openLocalFiles).toEqual([
-      { workspaceId: "wt-1", relativePath: "src/zcl_demo.clas.abap", readonly: true },
-    ]);
-    expect(openSapViews).toEqual([
-      {
-        workspaceId: "wt-1",
-        viewKind: "diff",
-        snapshotPath: ".sap-ade-diffs/snap-1.json",
-        viewId: "v-1",
-        token: "tok-1",
-        document: { lines: 10 },
-      },
-    ]);
-    expect(hostLogs).toEqual([
-      {
-        level: "warn",
-        message: "Using password=[redacted]",
-        meta: { token: "[redacted]", ok: true },
-      },
-    ]);
-  });
-
-  it("handles graceful idempotent shutdown and immediate rejection on unexpected crash", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
-
-    // 1. Graceful idempotent shutdown
-    const exits: Array<{ code: number | null; signal: NodeJS.Signals | null }> = [];
-    const cleanClient = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
-      onExit: (info) => exits.push({ code: info.code, signal: info.signal }),
-    });
-    await cleanClient.shutdown();
-    await cleanClient.shutdown();
-    expect(cleanClient.exited).toBe(true);
-    expect(exits).toEqual([{ code: 0, signal: null }]);
-
-    // 2. Unexpected crash rejects in-flight and subsequent calls, with redacted stderr
-    const stderrLines: string[] = [];
-    const crashExits: Array<{ code: number | null; signal: NodeJS.Signals | null }> = [];
-    const crashClient = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
-      onStderr: (line) => stderrLines.push(line),
-      onExit: (info) => crashExits.push({ code: info.code, signal: info.signal }),
-    });
-    activeClients.push(crashClient);
-
-    const hanging = crashClient.rpcCall(
-      "test.hangCancellable",
-      { replyOnCancel: false },
-      { surface: "panel" },
-    );
-    const crashing = crashClient.rpcCall("test.crashNow", {}, { surface: "panel" });
-
-    const [hangResult, crashResult] = await Promise.allSettled([hanging, crashing]);
-    expect(hangResult.status).toBe("rejected");
-    expect(crashResult.status).toBe("rejected");
-    if (crashResult.status === "rejected") {
-      const msg = crashResult.reason instanceof Error ? crashResult.reason.message : "";
-      expect(msg).toContain("code=42");
-      expect(msg).not.toContain("crash-secret-999");
-      expect(msg).toContain("password=[redacted]");
-    }
-    expect(crashClient.exited).toBe(true);
-    expect(crashExits).toEqual([{ code: 42, signal: null }]);
-    expect(stderrLines).toEqual(["fatal: password=[redacted]"]);
-
-    await expect(crashClient.rpcCall("test.echo", {}, { surface: "panel" })).rejects.toThrow(
-      /code=42/,
-    );
-  });
-
-  it("enforces maxFrameBytes on both outgoing and incoming frames and recovers cleanly", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
-
-    const hostLogs: GoHostLogParams[] = [];
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
-      maxFrameBytes: 2048,
-      onHostLog: (params) => hostLogs.push(params),
-    });
-    activeClients.push(client);
-
-    // Outgoing oversized frame rejected before writing
-    await expect(
-      client.rpcCall("test.echo", { blob: "a".repeat(3000) }, { surface: "panel" }),
-    ).rejects.toSatisfy((err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32600);
-
-    // Incoming oversized notification triggers -32600 back to daemon, logs error, and subsequent frames still work
-    const recovered = await client.rpcCall("test.emitOversizedThenOk", {}, { surface: "panel" });
-    expect(recovered).toEqual({ ok: true, data: { recovered: true } });
-
-    // Incoming oversized JSON-RPC response rejects its pending promise immediately with FRAME_TOO_LARGE
-    await expect(
-      client.rpcCall("test.oversizedResponse", {}, { surface: "panel" }),
-    ).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof GoHostJsonRpcError &&
-        err.code === -32600 &&
-        err.message.includes("FRAME_TOO_LARGE"),
-    );
-
-    // Client remains healthy after rejecting the oversized response
-    const after = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
-    expect(after.ok).toBe(true);
-    if (after.ok) {
-      const data = after.data as { receivedErrors: Array<{ code: number; message: string }> };
-      expect(data.receivedErrors).toEqual([
-        { code: -32600, message: "Frame exceeds maximum allowed size" },
-        { code: -32600, message: "Frame exceeds maximum allowed size" },
       ]);
-    }
-    expect(
-      hostLogs.some((entry) => entry.level === "error" && entry.message.includes("2048")),
-    ).toBe(true);
+      expect(hostLogs).toEqual([
+        {
+          level: "warn",
+          message: "Using password=[redacted]",
+          meta: { token: "[redacted]", ok: true },
+        },
+      ]);
+    });
   });
 
-  it("enforces default requestTimeoutMs so unresponsive rpcCall does not hang forever", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
+  it.concurrent("handles graceful idempotent shutdown and immediate rejection on unexpected crash", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
 
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
-      requestTimeoutMs: 120,
+      // 1. Graceful idempotent shutdown
+      const exits: Array<{ code: number | null; signal: NodeJS.Signals | null }> = [];
+      const cleanClient = await createSapAdeGoHostClient({
+        executable: process.execPath,
+        args: [scriptPath, "host", "--state-dir", stateDir],
+        stateDir,
+        secrets,
+        workspace,
+        onExit: (info) => exits.push({ code: info.code, signal: info.signal }),
+      });
+      await cleanClient.shutdown();
+      await cleanClient.shutdown();
+      expect(cleanClient.exited).toBe(true);
+      expect(exits).toEqual([{ code: 0, signal: null }]);
+
+      // 2. Unexpected crash rejects in-flight and subsequent calls, with redacted stderr
+      const stderrLines: string[] = [];
+      const crashExits: Array<{ code: number | null; signal: NodeJS.Signals | null }> = [];
+      const crashClient = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+          onStderr: (line) => stderrLines.push(line),
+          onExit: (info) => crashExits.push({ code: info.code, signal: info.signal }),
+        }),
+      );
+
+      const hanging = crashClient.rpcCall(
+        "test.hangCancellable",
+        { replyOnCancel: false },
+        { surface: "panel" },
+      );
+      const crashing = crashClient.rpcCall("test.crashNow", {}, { surface: "panel" });
+
+      const [hangResult, crashResult] = await Promise.allSettled([hanging, crashing]);
+      expect(hangResult.status).toBe("rejected");
+      expect(crashResult.status).toBe("rejected");
+      if (crashResult.status === "rejected") {
+        const msg = crashResult.reason instanceof Error ? crashResult.reason.message : "";
+        expect(msg).toContain("code=42");
+        expect(msg).not.toContain("crash-secret-999");
+        expect(msg).toContain("password=[redacted]");
+      }
+      expect(crashClient.exited).toBe(true);
+      expect(crashExits).toEqual([{ code: 42, signal: null }]);
+      expect(stderrLines).toEqual(["fatal: password=[redacted]"]);
+
+      await expect(crashClient.rpcCall("test.echo", {}, { surface: "panel" })).rejects.toThrow(
+        /code=42/,
+      );
     });
-    activeClients.push(client);
-
-    await expect(client.rpcCall("test.hangForever", {}, { surface: "panel" })).rejects.toThrow(
-      /timed out after 120ms/,
-    );
-
-    const state = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
-    expect(state.ok).toBe(true);
-    if (state.ok) {
-      const data = state.data as { cancelledIds: string[] };
-      expect(data.cancelledIds.length).toBe(1);
-    }
   });
 
-  it("supports optional initialize commands and command.execute per RFC-0001 v1.0", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace } = createMockPorts();
+  it.concurrent("enforces maxFrameBytes on both outgoing and incoming frames and recovers cleanly", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
 
-    const defaultClient = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      secrets,
-      workspace,
-    });
-    activeClients.push(defaultClient);
-    expect(defaultClient.commands).toBeUndefined();
+      const hostLogs: GoHostLogParams[] = [];
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+          maxFrameBytes: 2048,
+          onHostLog: (params) => hostLogs.push(params),
+        }),
+      );
 
-    const cmdClient = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      capabilities: { registerCommands: true },
-      secrets,
-      workspace,
-    });
-    activeClients.push(cmdClient);
-    expect(cmdClient.commands).toEqual(["sap.openWorktree", "sap.toggleAgentMcp"]);
+      // Outgoing oversized frame rejected before writing
+      await expect(
+        client.rpcCall("test.echo", { blob: "a".repeat(3000) }, { surface: "panel" }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32600,
+      );
 
-    await expect(cmdClient.executeCommand("sap.toggleAgentMcp")).resolves.toEqual({
-      ok: true,
-      enabled: false,
+      // Incoming oversized notification triggers -32600 back to daemon, logs error, and subsequent frames still work
+      const recovered = await client.rpcCall("test.emitOversizedThenOk", {}, { surface: "panel" });
+      expect(recovered).toEqual({ ok: true, data: { recovered: true } });
+
+      // Incoming oversized JSON-RPC response rejects its pending promise immediately with FRAME_TOO_LARGE
+      await expect(
+        client.rpcCall("test.oversizedResponse", {}, { surface: "panel" }),
+      ).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof GoHostJsonRpcError &&
+          err.code === -32600 &&
+          err.message.includes("FRAME_TOO_LARGE"),
+      );
+
+      // Client remains healthy after rejecting the oversized response
+      const after = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
+      expect(after.ok).toBe(true);
+      if (after.ok) {
+        const data = after.data as { receivedErrors: Array<{ code: number; message: string }> };
+        expect(data.receivedErrors).toEqual([
+          { code: -32600, message: "Frame exceeds maximum allowed size" },
+          { code: -32600, message: "Frame exceeds maximum allowed size" },
+        ]);
+      }
+      expect(
+        hostLogs.some((entry) => entry.level === "error" && entry.message.includes("2048")),
+      ).toBe(true);
     });
-    await expect(cmdClient.executeCommand("sap.unknownCommand")).rejects.toSatisfy(
-      (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32601,
-    );
   });
 
-  it("restores sapAdeRpcCallerStore during reverse host.workspace.readFocusedContext callbacks", async () => {
-    const { scriptPath, stateDir } = createFixture();
-    const { secrets, workspace: baseWorkspace } = createMockPorts();
+  it.concurrent("enforces default requestTimeoutMs so unresponsive rpcCall does not hang forever", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
 
-    const workspace: WorkspacePort = {
-      ...baseWorkspace,
-      async readFocusedContext() {
-        const store = sapAdeRpcCallerStore.getStore();
-        if (!store?.caller?.workspaceId) return null;
-        return { workspaceId: store.caller.workspaceId, hostId: "local" };
-      },
-    };
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+          requestTimeoutMs: 50,
+        }),
+      );
 
-    const client = await createSapAdeGoHostClient({
-      executable: process.execPath,
-      args: [scriptPath, "host", "--state-dir", stateDir],
-      stateDir,
-      capabilities: { focusViaCaller: false },
-      secrets,
-      workspace,
+      await expect(client.rpcCall("test.hangForever", {}, { surface: "panel" })).rejects.toThrow(
+        /timed out after 50ms/,
+      );
+
+      const state = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
+      expect(state.ok).toBe(true);
+      if (state.ok) {
+        const data = state.data as { cancelledIds: string[] };
+        expect(data.cancelledIds.length).toBe(1);
+      }
     });
-    activeClients.push(client);
+  });
 
-    const single = await runWithSapAdeRpcCaller(
-      {
-        sessionId: "s-1",
-        canOperate: true,
-        isMutating: false,
-        caller: { workspaceId: "wt:single", threadId: "th-1" },
-      },
-      () => client.rpcCall("test.readFocus", {}, { surface: "panel", workspaceId: "wt:single" }),
-    );
-    expect(single).toEqual({
-      ok: true,
-      data: { focused: { workspaceId: "wt:single", hostId: "local" } },
+  it.concurrent("supports optional initialize commands and command.execute per RFC-0001 v1.0", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace } = createMockPorts();
+
+      const [defaultClient, cmdClient] = await Promise.all([
+        createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          secrets,
+          workspace,
+        }).then(track),
+        createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          capabilities: { registerCommands: true },
+          secrets,
+          workspace,
+        }).then(track),
+      ]);
+      expect(defaultClient.commands).toBeUndefined();
+      expect(cmdClient.commands).toEqual(["sap.openWorktree", "sap.toggleAgentMcp"]);
+
+      await expect(cmdClient.executeCommand("sap.toggleAgentMcp")).resolves.toEqual({
+        ok: true,
+        enabled: false,
+      });
+      await expect(cmdClient.executeCommand("sap.unknownCommand")).rejects.toSatisfy(
+        (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32601,
+      );
     });
+  });
 
-    // Conflicting concurrent tabs without requestId fail closed instead of leaking focus.
-    const [tabA, tabB] = await Promise.all([
-      runWithSapAdeRpcCaller(
-        {
-          sessionId: "s-1",
-          canOperate: true,
-          isMutating: false,
-          caller: { workspaceId: "wt:tab-a", threadId: "th-a" },
-        },
-        () =>
-          client.rpcCall(
-            "test.readFocus",
-            { barrierKey: "uncorrelated", barrierCount: 2 },
-            { surface: "panel", workspaceId: "wt:tab-a" },
-          ),
-      ),
-      runWithSapAdeRpcCaller(
-        {
-          sessionId: "s-1",
-          canOperate: true,
-          isMutating: false,
-          caller: { workspaceId: "wt:tab-b", threadId: "th-b" },
-        },
-        () =>
-          client.rpcCall(
-            "test.readFocus",
-            { barrierKey: "uncorrelated", barrierCount: 2 },
-            { surface: "panel", workspaceId: "wt:tab-b" },
-          ),
-      ),
-    ]);
-    expect(tabA).toEqual({ ok: true, data: { focused: null } });
-    expect(tabB).toEqual({ ok: true, data: { focused: null } });
+  it.concurrent("restores sapAdeRpcCallerStore during reverse host.workspace.readFocusedContext callbacks", async () => {
+    await withClients(async (track) => {
+      const { scriptPath, stateDir } = createFixture();
+      const { secrets, workspace: baseWorkspace } = createMockPorts();
 
-    // Correlated requestId resolves each concurrent tab's exact caller context.
-    const [corrA, corrB] = await Promise.all([
-      runWithSapAdeRpcCaller(
+      const workspace: WorkspacePort = {
+        ...baseWorkspace,
+        async readFocusedContext() {
+          const store = sapAdeRpcCallerStore.getStore();
+          if (!store?.caller?.workspaceId) return null;
+          return { workspaceId: store.caller.workspaceId, hostId: "local" };
+        },
+      };
+
+      const client = track(
+        await createSapAdeGoHostClient({
+          executable: process.execPath,
+          args: [scriptPath, "host", "--state-dir", stateDir],
+          stateDir,
+          capabilities: { focusViaCaller: false },
+          secrets,
+          workspace,
+        }),
+      );
+
+      const single = await runWithSapAdeRpcCaller(
         {
           sessionId: "s-1",
           canOperate: true,
           isMutating: false,
-          caller: { workspaceId: "wt:tab-a", threadId: "th-a" },
+          caller: { workspaceId: "wt:single", threadId: "th-1" },
         },
-        () =>
-          client.rpcCall(
-            "test.readFocus",
-            { barrierKey: "correlated", barrierCount: 2, correlate: true },
-            { surface: "panel", workspaceId: "wt:tab-a" },
-          ),
-      ),
-      runWithSapAdeRpcCaller(
-        {
-          sessionId: "s-1",
-          canOperate: true,
-          isMutating: false,
-          caller: { workspaceId: "wt:tab-b", threadId: "th-b" },
-        },
-        () =>
-          client.rpcCall(
-            "test.readFocus",
-            { barrierKey: "correlated", barrierCount: 2, correlate: true },
-            { surface: "panel", workspaceId: "wt:tab-b" },
-          ),
-      ),
-    ]);
-    expect(corrA).toEqual({
-      ok: true,
-      data: { focused: { workspaceId: "wt:tab-a", hostId: "local" } },
-    });
-    expect(corrB).toEqual({
-      ok: true,
-      data: { focused: { workspaceId: "wt:tab-b", hostId: "local" } },
+        () => client.rpcCall("test.readFocus", {}, { surface: "panel", workspaceId: "wt:single" }),
+      );
+      expect(single).toEqual({
+        ok: true,
+        data: { focused: { workspaceId: "wt:single", hostId: "local" } },
+      });
+
+      // Conflicting concurrent tabs without requestId fail closed instead of leaking focus.
+      const [tabA, tabB] = await Promise.all([
+        runWithSapAdeRpcCaller(
+          {
+            sessionId: "s-1",
+            canOperate: true,
+            isMutating: false,
+            caller: { workspaceId: "wt:tab-a", threadId: "th-a" },
+          },
+          () =>
+            client.rpcCall(
+              "test.readFocus",
+              { barrierKey: "uncorrelated", barrierCount: 2 },
+              { surface: "panel", workspaceId: "wt:tab-a" },
+            ),
+        ),
+        runWithSapAdeRpcCaller(
+          {
+            sessionId: "s-1",
+            canOperate: true,
+            isMutating: false,
+            caller: { workspaceId: "wt:tab-b", threadId: "th-b" },
+          },
+          () =>
+            client.rpcCall(
+              "test.readFocus",
+              { barrierKey: "uncorrelated", barrierCount: 2 },
+              { surface: "panel", workspaceId: "wt:tab-b" },
+            ),
+        ),
+      ]);
+      expect(tabA).toEqual({ ok: true, data: { focused: null } });
+      expect(tabB).toEqual({ ok: true, data: { focused: null } });
+
+      // Correlated requestId resolves each concurrent tab's exact caller context.
+      const [corrA, corrB] = await Promise.all([
+        runWithSapAdeRpcCaller(
+          {
+            sessionId: "s-1",
+            canOperate: true,
+            isMutating: false,
+            caller: { workspaceId: "wt:tab-a", threadId: "th-a" },
+          },
+          () =>
+            client.rpcCall(
+              "test.readFocus",
+              { barrierKey: "correlated", barrierCount: 2, correlate: true },
+              { surface: "panel", workspaceId: "wt:tab-a" },
+            ),
+        ),
+        runWithSapAdeRpcCaller(
+          {
+            sessionId: "s-1",
+            canOperate: true,
+            isMutating: false,
+            caller: { workspaceId: "wt:tab-b", threadId: "th-b" },
+          },
+          () =>
+            client.rpcCall(
+              "test.readFocus",
+              { barrierKey: "correlated", barrierCount: 2, correlate: true },
+              { surface: "panel", workspaceId: "wt:tab-b" },
+            ),
+        ),
+      ]);
+      expect(corrA).toEqual({
+        ok: true,
+        data: { focused: { workspaceId: "wt:tab-a", hostId: "local" } },
+      });
+      expect(corrB).toEqual({
+        ok: true,
+        data: { focused: { workspaceId: "wt:tab-b", hostId: "local" } },
+      });
     });
   });
 });

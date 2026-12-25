@@ -17,7 +17,7 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
 
 import {
   SapAdeHostServices,
@@ -488,14 +488,27 @@ const runGit = (cwd: string, args: ReadonlyArray<string>): string =>
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 
+let gitTemplateDir = "";
+
+beforeAll(() => {
+  gitTemplateDir = makeTestTempDir("sap-ade-server-go-git-template-");
+  runGit(gitTemplateDir, ["init", "-b", "main"]);
+  runGit(gitTemplateDir, ["config", "user.email", "test@example.com"]);
+  runGit(gitTemplateDir, ["config", "user.name", "Test User"]);
+  NodeFS.writeFileSync(NodePath.join(gitTemplateDir, ".gitignore"), "node_modules/\n", "utf8");
+  NodeFS.writeFileSync(NodePath.join(gitTemplateDir, "README.md"), "# Test Repo\n", "utf8");
+  runGit(gitTemplateDir, ["add", "."]);
+  runGit(gitTemplateDir, ["commit", "-m", "initial"]);
+});
+
+afterAll(() => {
+  if (gitTemplateDir) {
+    NodeFS.rmSync(gitTemplateDir, { recursive: true, force: true });
+  }
+});
+
 const initGitRepo = (dir: string): void => {
-  runGit(dir, ["init", "-b", "main"]);
-  runGit(dir, ["config", "user.email", "test@example.com"]);
-  runGit(dir, ["config", "user.name", "Test User"]);
-  NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), "node_modules/\n", "utf8");
-  NodeFS.writeFileSync(NodePath.join(dir, "README.md"), "# Test Repo\n", "utf8");
-  runGit(dir, ["add", "."]);
-  runGit(dir, ["commit", "-m", "initial"]);
+  NodeFS.cpSync(gitTemplateDir, dir, { recursive: true, force: true });
 };
 
 const tempDirs: string[] = [];

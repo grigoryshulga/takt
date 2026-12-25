@@ -43,7 +43,6 @@ import { expect } from "vite-plus/test";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
@@ -239,13 +238,44 @@ function createStubSapBridge(options: {
   };
 }
 
+function makePullRequestFilesViewedMemoryLayer() {
+  const viewed = new Map<string, Map<string, string | null>>();
+  const scopeKey = (scope: PullRequestFilesViewed.PullRequestFilesViewedScope) =>
+    `${scope.provider}\0${scope.host}\0${scope.repository}\0${scope.number}\0${scope.viewer}`;
+
+  return Layer.succeed(PullRequestFilesViewed.PullRequestFilesViewedRepository, {
+    list: (input) =>
+      Effect.sync(() => {
+        const entries = viewed.get(scopeKey(input));
+        const files = entries
+          ? [...entries.entries()]
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([path, revision]) => ({ path, revision }))
+          : [];
+        return { files, truncated: false };
+      }),
+    set: (input) =>
+      Effect.sync(() => {
+        const key = scopeKey(input);
+        const entries = viewed.get(key) ?? new Map<string, string | null>();
+        for (const file of input.files) {
+          if (file.viewed) {
+            entries.set(file.path, file.revision);
+          } else {
+            entries.delete(file.path);
+          }
+        }
+        viewed.set(key, entries);
+      }),
+  });
+}
+
 function makePullRequestTestLayer(
   shells: ReadonlyArray<OrchestrationProjectShell>,
   providers: ReadonlyArray<PullRequestProviderApi>,
 ) {
   const byKind = new Map(providers.map((provider) => [provider.kind, provider]));
   const baseDeps = Layer.mergeAll(
-    SqlitePersistence.layerMemory,
     KeyValueStore.layerMemory,
     NodeCrypto.layer,
     NodeServices.layer,
@@ -287,7 +317,7 @@ function makePullRequestTestLayer(
   );
 
   return PullRequestService.layer.pipe(
-    Layer.provide(PullRequestFilesViewed.layer),
+    Layer.provide(makePullRequestFilesViewedMemoryLayer()),
     Layer.provide(readCacheLayer),
     Layer.provide(baseDeps),
   );
