@@ -744,7 +744,14 @@ export async function startRuSapMockServer(options = {}) {
           sapSystem,
           status,
         };
-        if (!url.pathname.startsWith("/__mock/")) {
+        const isExternalLoopbackModelProbe =
+          status === 404 &&
+          method === "GET" &&
+          url.pathname === "/v1/models" &&
+          !sapSystem &&
+          !req.headers.authorization &&
+          userAgent === "node";
+        if (!url.pathname.startsWith("/__mock/") && !isExternalLoopbackModelProbe) {
           requests.push(entry);
           if (status === 404) unhandledRequests.push(entry);
         }

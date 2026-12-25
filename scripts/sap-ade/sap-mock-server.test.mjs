@@ -579,6 +579,33 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
   );
 
   NodeTest.it(
+    "ignores unauthenticated external GET /v1/models loopback probes while still recording SAP unhandled 404s (#249)",
+    async () => {
+      await withServer({}, async (server) => {
+        const probeRes = await fetch(`${server.baseUrl}/v1/models`, {
+          headers: { "user-agent": "node" },
+        });
+        NodeAssert.equal(probeRes.status, 404);
+        NodeAssert.deepEqual(server.unhandledRequests, []);
+
+        const sapUnhandledRes = await fetch(`${server.baseUrl}/api/ide/non-existent-endpoint`, {
+          headers: { "user-agent": "takt/1.5.0", "x-sap-system": "dev-100" },
+        });
+        NodeAssert.equal(sapUnhandledRes.status, 404);
+        NodeAssert.equal(server.unhandledRequests.length, 1);
+        NodeAssert.equal(server.unhandledRequests[0].pathname, "/api/ide/non-existent-endpoint");
+
+        const taktModelsRes = await fetch(`${server.baseUrl}/v1/models`, {
+          headers: { "user-agent": "takt/1.5.0" },
+        });
+        NodeAssert.equal(taktModelsRes.status, 404);
+        NodeAssert.equal(server.unhandledRequests.length, 2);
+        NodeAssert.equal(server.unhandledRequests[1].pathname, "/v1/models");
+      });
+    },
+  );
+
+  NodeTest.it(
     "defaults DDIC and structure packageName when a custom dataset omits it (#160)",
     async () => {
       const baseSap = loadRuSapFixtures().sap;

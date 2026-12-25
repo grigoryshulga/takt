@@ -119,7 +119,10 @@ export function SapButton({
                 !isPending && "invisible",
               )}
             >
-              <LoaderCircleIcon aria-hidden className="size-3.5 sap-spinner" />
+              <LoaderCircleIcon
+                aria-hidden
+                className={cn("size-3.5", isPending && "sap-spinner")}
+              />
               <span>{pendingLabel}</span>
             </span>
           ) : isPending ? (
