@@ -83,7 +83,7 @@ import {
   resolveDumpFrameTarget,
   resolveEffectiveDumpStack,
 } from "./SapDumpPane";
-import { SapDumpsListPane, normalizeDumpUserFilter } from "./SapDumpsListPane";
+import { SapDumpsListPane, buildSapDumpRowKey, normalizeDumpUserFilter } from "./SapDumpsListPane";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
@@ -2124,6 +2124,47 @@ describe("inspector lane", () => {
     );
     expect(html).toContain('placeholder="Все пользователи"');
     expect(html).not.toContain('placeholder="Пользователь');
+  });
+
+  it("renders same-second ST22 dumps with unique React keys and zero console.error", () => {
+    const duplicateDump = {
+      id: "20261225:120000:ABAP_DEV",
+      date: "20261225",
+      time: "120000",
+      user: "ABAP_DEV",
+      runtimeError: "ASSERTION_FAILED",
+      exception: "CX_SY_NO_HANDLER",
+      program: "ZCL_ORDER_SERVICE=============CP",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_SERVICE",
+      title: "Assertion failed",
+      summary: "Duplicate same-second dump",
+    };
+
+    expect(buildSapDumpRowKey(duplicateDump, 0)).not.toBe(buildSapDumpRowKey(duplicateDump, 1));
+
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const html = renderToStaticMarkup(
+        <SapDumpsListPane
+          client={stubClient()}
+          initialResult={{
+            available: true,
+            system: "S4D",
+            client: "100",
+            defaultUser: "ABAP_DEV",
+            date: "20261225",
+            items: [duplicateDump, { ...duplicateDump }],
+          }}
+          nav={stubNav()}
+          workspaceId="ws-st22-dup-keys"
+        />,
+      );
+      expect(html.match(/data-slot="sap-dump-row"/g)).toHaveLength(2);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 
   it("Issue #44: renders PUB/PRO/PRI visibility filter pills, colored Where-Used chips, and ST22 crash/stack/SNAP highlights", () => {
