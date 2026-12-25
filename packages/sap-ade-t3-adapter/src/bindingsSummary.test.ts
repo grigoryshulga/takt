@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
 
 import {
   classifySapEnvironmentTone,
@@ -14,7 +14,7 @@ import {
   transportMetaKey,
 } from "./bindingsSummary.ts";
 import { createSapAdeSettingsPort } from "./ports/settingsJson.ts";
-import { createSapAdeSqliteStorage } from "./ports/storageSqlite.ts";
+import { createSapAdeSqliteStorage, type SapAdeSqliteStorage } from "./ports/storageSqlite.ts";
 import { canonicalWorkspacePath, workspaceIdForPath } from "./ports/workspaceT3.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
@@ -29,13 +29,35 @@ const makeDir = (prefix: string): string => {
 const sha256 = (value: string): string =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 
-afterEach(() => {
+afterAll(() => {
   for (const dir of tempDirs.splice(0)) {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 });
 
 describe("SAP ADE batch bindings summary", () => {
+  let sharedStateDir = "";
+  let sharedStorage!: SapAdeSqliteStorage;
+  let sharedSettings!: ReturnType<typeof createSapAdeSettingsPort>;
+
+  beforeAll(() => {
+    sharedStateDir = makeDir("sap-ade-summary-state-");
+    sharedStorage = createSapAdeSqliteStorage({
+      dbPath: NodePath.join(sharedStateDir, "state.sqlite"),
+    });
+    sharedStorage.database.exec("PRAGMA synchronous = OFF");
+    sharedSettings = createSapAdeSettingsPort({
+      settingsPath: NodePath.join(sharedStateDir, "settings.json"),
+    });
+  });
+
+  beforeEach(() => {
+    sharedStorage.database.exec("DELETE FROM sap_ade_kv");
+  });
+
+  afterAll(() => {
+    sharedStorage.close();
+  });
   it("classifies dev, test, and prd environment tones and normalizes legacy qas", () => {
     expect(classifySapEnvironmentTone({ system: "DEV", label: "Development" })).toBe("dev");
     expect(classifySapEnvironmentTone({ system: "QAS", label: "Quality" })).toBe("test");
@@ -58,7 +80,6 @@ describe("SAP ADE batch bindings summary", () => {
   });
 
   it("aggregates bindings locally in under 10ms, computes collisions, and strips secrets", async () => {
-    const stateDir = makeDir("sap-ade-summary-state-");
     const wtA = canonicalWorkspacePath(makeDir("sap-ade-wt-a-"));
     const wtB = canonicalWorkspacePath(makeDir("sap-ade-wt-b-"));
     const wtPrd = canonicalWorkspacePath(makeDir("sap-ade-wt-prd-"));
@@ -69,11 +90,10 @@ describe("SAP ADE batch bindings summary", () => {
     const idPrd = workspaceIdForPath(wtPrd);
     const idDetached = workspaceIdForPath(wtDetached);
 
-    const storage = createSapAdeSqliteStorage({ dbPath: NodePath.join(stateDir, "state.sqlite") });
-    const settings = createSapAdeSettingsPort({
-      settingsPath: NodePath.join(stateDir, "settings.json"),
-    });
+    const storage = sharedStorage;
+    const settings = sharedSettings;
 
+    storage.database.exec("BEGIN");
     try {
       await storage.set("sap-settings", {
         schemaVersion: 1,
@@ -171,95 +191,97 @@ describe("SAP ADE batch bindings summary", () => {
         detached: true,
         profile: { id: "dev-100", system: "S4D", client: "100" },
       });
-
-      const deps = {
-        workspace: {
-          listWorkspaces: async () => ({
-            truncated: false,
-            workspaces: [
-              { id: idA, kind: "worktree" as const, path: wtA, hostId: "local", name: "WT A" },
-              { id: idB, kind: "worktree" as const, path: wtB, hostId: "local", name: "WT B" },
-              {
-                id: idPrd,
-                kind: "worktree" as const,
-                path: wtPrd,
-                hostId: "local",
-                name: "WT PRD",
-              },
-              {
-                id: idDetached,
-                kind: "worktree" as const,
-                path: wtDetached,
-                hostId: "local",
-                name: "Detached",
-              },
-            ],
-          }),
-        },
-        settings,
-        storage,
-      };
-      // Warm up JIT/SQLite prepared statements before measuring steady-state latency.
-      await collectSapBindingsSummary(deps);
-      // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- verifies local-only <10ms latency budget with zero sidecar spawns
-      const startedAt = performance.now();
-      const summary = await collectSapBindingsSummary(deps);
-      // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- verifies local-only <10ms latency budget with zero sidecar spawns
-      const elapsedMs = performance.now() - startedAt;
-
-      expect(elapsedMs).toBeLessThan(10);
-      expect(Object.keys(summary).sort()).toEqual([wtA, wtB, wtPrd].sort());
-      expect(summary[wtDetached]).toBeUndefined();
-
-      const a = summary[wtA]!;
-      expect(a.workspaceId).toBe(idA);
-      expect(a.profileId).toBe("dev-100");
-      expect(a.profileLabel).toBe("S4D Dev");
-      expect(a.systemId).toBe("S4D");
-      expect(a.client).toBe("100");
-      expect(a.environmentTone).toBe("dev");
-      expect(a.readOnly).toBe(false);
-      expect(a.transports).toEqual([
-        {
-          trkorr: "S4DK900101",
-          status: "D",
-          description: "LT-1234 Fix order validation",
-          objectCount: 4,
-          isPrimary: true,
-        },
-        {
-          trkorr: "S4DK900102",
-          status: "D",
-          description: "",
-          objectCount: 0,
-          isPrimary: false,
-        },
-      ]);
-      // 1 active agent request + 1 transportCreation + 1 pending operation plan = 3
-      expect(a.pendingApprovals).toBe(3);
-      expect(a.collisionCount).toBe(2);
-      expect(a.collisionTargets).toEqual(["CLASS ZCL_ORDER_CHECK", "CLASS ZCL_SHARED"]);
-
-      const prd = summary[wtPrd]!;
-      expect(prd.environmentTone).toBe("prd");
-      expect(prd.readOnly).toBe(true);
-      expect(prd.collisionCount).toBe(0);
-
-      // ADR-0005 secret hygiene: no URLs, credentials, or tokens anywhere in serialized payload.
-      const serialized = JSON.stringify(summary);
-      expect(serialized).not.toContain("secret-sap-host");
-      expect(serialized).not.toContain("SUPER_SECRET_PASSWORD");
-      expect(serialized).not.toContain("SECRET_USER");
-      expect(serialized).not.toContain("SECRET_TOKEN_XYZ");
-      expect(serialized).not.toContain("baseUrl");
-      expect(serialized).not.toContain("credentialKey");
-    } finally {
-      storage.close();
+      storage.database.exec("COMMIT");
+    } catch (error) {
+      storage.database.exec("ROLLBACK");
+      throw error;
     }
+
+    const deps = {
+      workspace: {
+        listWorkspaces: async () => ({
+          truncated: false,
+          workspaces: [
+            { id: idA, kind: "worktree" as const, path: wtA, hostId: "local", name: "WT A" },
+            { id: idB, kind: "worktree" as const, path: wtB, hostId: "local", name: "WT B" },
+            {
+              id: idPrd,
+              kind: "worktree" as const,
+              path: wtPrd,
+              hostId: "local",
+              name: "WT PRD",
+            },
+            {
+              id: idDetached,
+              kind: "worktree" as const,
+              path: wtDetached,
+              hostId: "local",
+              name: "Detached",
+            },
+          ],
+        }),
+      },
+      settings,
+      storage,
+    };
+    // Warm up JIT/SQLite prepared statements before measuring steady-state latency.
+    await collectSapBindingsSummary(deps);
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- verifies local-only <10ms latency budget with zero sidecar spawns
+    const startedAt = performance.now();
+    const summary = await collectSapBindingsSummary(deps);
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- verifies local-only <10ms latency budget with zero sidecar spawns
+    const elapsedMs = performance.now() - startedAt;
+
+    expect(elapsedMs).toBeLessThan(10);
+    expect(Object.keys(summary).sort()).toEqual([wtA, wtB, wtPrd].sort());
+    expect(summary[wtDetached]).toBeUndefined();
+
+    const a = summary[wtA]!;
+    expect(a.workspaceId).toBe(idA);
+    expect(a.profileId).toBe("dev-100");
+    expect(a.profileLabel).toBe("S4D Dev");
+    expect(a.systemId).toBe("S4D");
+    expect(a.client).toBe("100");
+    expect(a.environmentTone).toBe("dev");
+    expect(a.readOnly).toBe(false);
+    expect(a.transports).toEqual([
+      {
+        trkorr: "S4DK900101",
+        status: "D",
+        description: "LT-1234 Fix order validation",
+        objectCount: 4,
+        isPrimary: true,
+      },
+      {
+        trkorr: "S4DK900102",
+        status: "D",
+        description: "",
+        objectCount: 0,
+        isPrimary: false,
+      },
+    ]);
+    // 1 active agent request + 1 transportCreation + 1 pending operation plan = 3
+    expect(a.pendingApprovals).toBe(3);
+    expect(a.collisionCount).toBe(2);
+    expect(a.collisionTargets).toEqual(["CLASS ZCL_ORDER_CHECK", "CLASS ZCL_SHARED"]);
+
+    const prd = summary[wtPrd]!;
+    expect(prd.environmentTone).toBe("prd");
+    expect(prd.readOnly).toBe(true);
+    expect(prd.collisionCount).toBe(0);
+
+    // ADR-0005 secret hygiene: no URLs, credentials, or tokens anywhere in serialized payload.
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toContain("secret-sap-host");
+    expect(serialized).not.toContain("SUPER_SECRET_PASSWORD");
+    expect(serialized).not.toContain("SECRET_USER");
+    expect(serialized).not.toContain("SECRET_TOKEN_XYZ");
+    expect(serialized).not.toContain("baseUrl");
+    expect(serialized).not.toContain("credentialKey");
   });
 
   it("extracts heldLocks/lockCount from local KV, preserves sidecar locks, and never creates state.sqlite", async () => {
-    const stateDir = makeDir("sap-ade-locks-state-");
+    const stateDir = sharedStateDir;
     const wt = canonicalWorkspacePath(makeDir("sap-ade-locks-wt-"));
     const wsId = workspaceIdForPath(wt);
 
@@ -289,10 +311,9 @@ describe("SAP ADE batch bindings summary", () => {
     });
 
     // 2. When local KV has locks in workspace record and unresolved operation plans, extract & distinguish from collisions.
-    const storage = createSapAdeSqliteStorage({ dbPath: NodePath.join(stateDir, "state.sqlite") });
-    const settings = createSapAdeSettingsPort({
-      settingsPath: NodePath.join(stateDir, "settings.json"),
-    });
+    const storage = sharedStorage;
+    const settings = sharedSettings;
+    storage.database.exec("BEGIN");
     try {
       await storage.set("sap-settings", {
         profiles: [{ id: "dev-100", label: "S4D Dev", system: "S4D", client: "100" }],
@@ -327,61 +348,63 @@ describe("SAP ADE batch bindings summary", () => {
           },
         ],
       });
-
-      const collected = await collectSapBindingsSummary({
-        workspace: {
-          listWorkspaces: async () => ({
-            truncated: false,
-            workspaces: [{ id: wsId, kind: "worktree", path: wt, hostId: "local", name: "WT" }],
-          }),
-        },
-        settings,
-        storage,
-      });
-
-      const entry = collected[wt]!;
-      expect(entry.collisionCount).toBe(0);
-      expect(entry.lockCount).toBe(5);
-      expect(entry.heldLocks).toEqual([
-        "CLAS ZCL_LOCKED_A",
-        "FUGR ZFG_RECON_LOCK",
-        "INTF ZIF_PREVIEW_LOCK",
-        "PROG ZREP_LOCKED_B",
-        "TABL ZTAB_LOCKED_C",
-      ]);
-
-      // 3. enrichSapBindingsSummaryWithStorage & enrichSapBindingsSummaryFromLocalDb enrich sidecar summary missing lock fields.
-      const baseSummary = {
-        [wt]: {
-          workspaceId: wsId,
-          worktreePath: wt,
-          profileId: "dev-100",
-          profileLabel: "S4D Dev",
-          systemId: "S4D",
-          client: "100",
-          environmentTone: "dev",
-          readOnly: false,
-          transports: [],
-          pendingApprovals: 1,
-          collisionCount: 0,
-          collisionTargets: [],
-        },
-      };
-      const enrichedFromStorage = (await enrichSapBindingsSummaryWithStorage(
-        baseSummary,
-        storage,
-      )) as Record<string, { lockCount?: number; heldLocks?: string[] }>;
-      expect(enrichedFromStorage[wt]?.lockCount).toBe(5);
-      expect(enrichedFromStorage[wt]?.heldLocks).toEqual(entry.heldLocks);
-
-      const enrichedFromDb = (await enrichSapBindingsSummaryFromLocalDb(
-        baseSummary,
-        stateDir,
-      )) as Record<string, { lockCount?: number; heldLocks?: string[] }>;
-      expect(enrichedFromDb[wt]?.lockCount).toBe(5);
-      expect(enrichedFromDb[wt]?.heldLocks).toEqual(entry.heldLocks);
-    } finally {
-      storage.close();
+      storage.database.exec("COMMIT");
+    } catch (error) {
+      storage.database.exec("ROLLBACK");
+      throw error;
     }
+
+    const collected = await collectSapBindingsSummary({
+      workspace: {
+        listWorkspaces: async () => ({
+          truncated: false,
+          workspaces: [{ id: wsId, kind: "worktree", path: wt, hostId: "local", name: "WT" }],
+        }),
+      },
+      settings,
+      storage,
+    });
+
+    const entry = collected[wt]!;
+    expect(entry.collisionCount).toBe(0);
+    expect(entry.lockCount).toBe(5);
+    expect(entry.heldLocks).toEqual([
+      "CLAS ZCL_LOCKED_A",
+      "FUGR ZFG_RECON_LOCK",
+      "INTF ZIF_PREVIEW_LOCK",
+      "PROG ZREP_LOCKED_B",
+      "TABL ZTAB_LOCKED_C",
+    ]);
+
+    // 3. enrichSapBindingsSummaryWithStorage & enrichSapBindingsSummaryFromLocalDb enrich sidecar summary missing lock fields.
+    const baseSummary = {
+      [wt]: {
+        workspaceId: wsId,
+        worktreePath: wt,
+        profileId: "dev-100",
+        profileLabel: "S4D Dev",
+        systemId: "S4D",
+        client: "100",
+        environmentTone: "dev",
+        readOnly: false,
+        transports: [],
+        pendingApprovals: 1,
+        collisionCount: 0,
+        collisionTargets: [],
+      },
+    };
+    const enrichedFromStorage = (await enrichSapBindingsSummaryWithStorage(
+      baseSummary,
+      storage,
+    )) as Record<string, { lockCount?: number; heldLocks?: string[] }>;
+    expect(enrichedFromStorage[wt]?.lockCount).toBe(5);
+    expect(enrichedFromStorage[wt]?.heldLocks).toEqual(entry.heldLocks);
+
+    const enrichedFromDb = (await enrichSapBindingsSummaryFromLocalDb(
+      baseSummary,
+      stateDir,
+    )) as Record<string, { lockCount?: number; heldLocks?: string[] }>;
+    expect(enrichedFromDb[wt]?.lockCount).toBe(5);
+    expect(enrichedFromDb[wt]?.heldLocks).toEqual(entry.heldLocks);
   });
 });

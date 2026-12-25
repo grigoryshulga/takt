@@ -23,7 +23,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
 
 import { SapAdeHostServices } from "./hostServices.ts";
 import type { SapAdeHostServicesShape, SapAdeThreadRecord } from "./hostServices.ts";
@@ -69,33 +69,53 @@ const isSidecarAvailable = Effect.gen(function* () {
   return resolveSapAdeSidecar({ platform, arch, env }).available;
 });
 
-const initGitRepo = (directory: string): void => {
+let gitTemplateDir = "";
+
+beforeAll(() => {
+  gitTemplateDir = makeTestTempDir("sap-ade-mcp-output-git-template-");
   const runGit = (args: ReadonlyArray<string>) => {
     const result = NodeChildProcess.spawnSync("git", args, {
-      cwd: directory,
+      cwd: gitTemplateDir,
       encoding: "utf8",
+      env: {
+        ...NodeProcess.env,
+        GIT_AUTHOR_NAME: "Test User",
+        GIT_AUTHOR_EMAIL: "test@example.invalid",
+        GIT_COMMITTER_NAME: "Test User",
+        GIT_COMMITTER_EMAIL: "test@example.invalid",
+      },
     });
     if (result.status !== 0) {
       throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
     }
   };
   runGit(["init", "-q"]);
-  runGit(["config", "user.email", "test@example.invalid"]);
-  runGit(["config", "user.name", "Test User"]);
   NodeFS.writeFileSync(
-    NodePath.join(directory, "zcl_demo.clas.abap"),
+    NodePath.join(gitTemplateDir, "zcl_demo.clas.abap"),
     "class zcl_demo definition public.\nendclass.\n",
     "utf8",
   );
   runGit(["add", "."]);
   runGit(["commit", "-q", "-m", "init"]);
+});
+
+afterAll(() => {
+  if (gitTemplateDir) {
+    NodeFS.rmSync(gitTemplateDir, { recursive: true, force: true });
+  }
+});
+
+const initGitRepo = (directory: string): void => {
+  NodeFS.cpSync(gitTemplateDir, directory, { recursive: true, force: true });
 };
 
 const makeHost = (options: {
-  readonly projectRoot: string;
+  readonly projects: ReadonlyArray<{
+    readonly projectRoot: string;
+    readonly thread: SapAdeThreadRecord;
+  }>;
   readonly stateDir: string;
   readonly secretsDir: string;
-  readonly thread: SapAdeThreadRecord;
 }): SapAdeHostServicesShape => {
   const secretEntries = new Map<string, Uint8Array>();
   return {
@@ -128,16 +148,17 @@ const makeHost = (options: {
       isAvailable: () => Effect.succeed(true),
     },
     listProjects: () =>
-      Effect.succeed([
-        {
-          id: options.thread.projectId,
+      Effect.succeed(
+        options.projects.map(({ projectRoot, thread }) => ({
+          id: thread.projectId,
           title: "SAP MCP Output Project",
-          workspaceRoot: options.projectRoot,
+          workspaceRoot: projectRoot,
           deletedAt: null,
-        },
-      ]),
-    listActiveThreads: () => Effect.succeed([options.thread]),
-    findThread: (id) => Effect.succeed(id === options.thread.id ? options.thread : null),
+        })),
+      ),
+    listActiveThreads: () => Effect.succeed(options.projects.map(({ thread }) => thread)),
+    findThread: (id) =>
+      Effect.succeed(options.projects.find(({ thread }) => thread.id === id)?.thread ?? null),
     createGitWorktree: () => Effect.fail(new Error("not used")),
     subscribeWorkspaceEvents: () => Effect.void,
   };
@@ -157,7 +178,7 @@ const bindDevProfile = async (
   handler: (request: Request) => Promise<Response>,
   worktreePath: string,
   threadId: string,
-): Promise<void> => {
+): Promise<string> => {
   const mockSap = NodeHttp.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (req.method === "GET" && url.pathname === "/system/systems") {
@@ -231,6 +252,7 @@ const bindDevProfile = async (
       profileId,
     });
     expect(attached, attached.error ?? "sap.attach failed").toMatchObject({ ok: true });
+    return profileId as string;
   } finally {
     await new Promise<void>((resolve) => mockSap.close(() => resolve()));
   }
@@ -385,7 +407,11 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
             deletedAt: null,
           };
 
-          const host = makeHost({ projectRoot, stateDir, secretsDir, thread });
+          const host = makeHost({
+            projects: [{ projectRoot, thread }],
+            stateDir,
+            secretsDir,
+          });
           const built = HttpRouter.toWebHandler(
             makeSapAdeHttpLayer().pipe(
               Layer.provide(flagsLayer()),
@@ -677,7 +703,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
           archivedAt: null,
           deletedAt: null,
         };
-        const host = makeHost({ projectRoot, stateDir, secretsDir, thread });
+        const host = makeHost({ projects: [{ projectRoot, thread }], stateDir, secretsDir });
 
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -736,6 +762,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
                   "x-sap-ade-worktree-root": projectRoot,
                   "x-sap-ade-thread-id": thread.id,
                   "content-type": "application/json",
+                  connection: "close",
                 },
                 body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
               });
@@ -760,17 +787,20 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
               });
 
               await bindDevProfile(
-                (req) =>
-                  fetch(
+                (req) => {
+                  const headers = new Headers(req.headers);
+                  headers.set("connection", "close");
+                  return fetch(
                     req.url.replace("http://localhost", `http://${socketHost}:${address.port}`),
                     {
                       method: req.method,
-                      headers: req.headers,
+                      headers,
                       body: req.body,
                       // @ts-expect-error -- Node fetch duplex option for Request stream bodies
                       duplex: "half",
                     },
-                  ),
+                  );
+                },
                 projectRoot,
                 thread.id,
               );
@@ -818,7 +848,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
           archivedAt: null,
           deletedAt: null,
         };
-        const host = makeHost({ projectRoot, stateDir, secretsDir, thread });
+        const host = makeHost({ projects: [{ projectRoot, thread }], stateDir, secretsDir });
         const options: SapAdeHttpLayerOptions = {
           wsPingIntervalMs: 60_000,
           mcpSpillThresholdBytes: 64,
