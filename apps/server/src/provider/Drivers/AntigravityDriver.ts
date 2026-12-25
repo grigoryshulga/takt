@@ -92,6 +92,7 @@ import {
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
+import { makeAntigravityVersionRefresh } from "../../sapAde/antigravityMaintenance.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -537,8 +538,7 @@ export const AntigravityDriver: ProviderDriver<
       }
     });
     let activeObservation: AntigravityActiveObservation | undefined;
-    let lastObservedVersion: string | undefined;
-    let refreshModelsOnVersionChange: Effect.Effect<void> | undefined;
+    const versionRefresh = makeAntigravityVersionRefresh(driverScope);
     const resolveMaintenance = Effect.gen(function* () {
       const initial = yield* managedRuntimeState;
       if (initial === undefined) return manualAntigravityMaintenance;
@@ -1092,17 +1092,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      if (version !== undefined) {
-        const previousVersion = lastObservedVersion;
-        lastObservedVersion = version;
-        if (
-          previousVersion !== undefined &&
-          previousVersion !== version &&
-          refreshModelsOnVersionChange
-        ) {
-          yield* Effect.forkIn(refreshModelsOnVersionChange, driverScope);
-        }
-      }
+      yield* versionRefresh.observe(version);
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -1341,12 +1331,6 @@ export const AntigravityDriver: ProviderDriver<
             }),
       ),
     );
-    refreshModelsOnVersionChange = provider.snapshot.getSnapshot.pipe(
-      Effect.flatMap((snapshot) =>
-        snapshot.auth.status === "authenticated" ? refreshModels() : Effect.void,
-      ),
-      Effect.ignore({ log: true }),
-    );
 
     return {
       instanceId,
@@ -1386,7 +1370,7 @@ export const AntigravityDriver: ProviderDriver<
       textGeneration,
       auth: authFlow.controller,
       invalidateCaches: installation.invalidateUpdateCheck,
-      afterUpdate: refreshModels().pipe(Effect.ignore({ log: true })),
+      ...versionRefresh.bind(provider.snapshot.getSnapshot, refreshModels),
       refreshModels,
     } satisfies ProviderInstance;
   }),
