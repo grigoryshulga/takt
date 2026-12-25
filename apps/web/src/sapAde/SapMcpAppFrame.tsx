@@ -41,6 +41,8 @@ import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { cn, randomUUID } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import {
+  createSapApiClient,
+  SapDataExplorer,
   SapPrChatAnchorCard,
   SapPrListSkeleton,
   selectActiveJobForPr,
@@ -48,6 +50,7 @@ import {
   selectSapPrByNumber,
   useDelayedLoading,
   useSapStore,
+  type SapApiClient,
   type SapPullRequest,
   type SapTransportsInspectResult,
 } from "@sap-ade/ui";
@@ -71,6 +74,7 @@ import {
   extractSapToolResultMetaEnv,
   getSapMcpAppMetadata,
   isSapAbapUnitMcpApp,
+  isSapDataExplorerMcpApp,
   isSapEnhancementsMcpApp,
   isSapLocksQueueMcpApp,
   isSapPrCardMcpApp,
@@ -78,6 +82,7 @@ import {
   isSapVersionTimelineMcpApp,
   isSapWhereUsedMcpApp,
   parseSapAbapUnitPayload,
+  parseSapDataExplorerPayload,
   parseSapDownloadFileRequest,
   parseSapEnhancementsPayload,
   parseSapLocksQueuePayload,
@@ -133,6 +138,7 @@ import {
 } from "~/sapAde/sapMcpAppCollapseStore";
 import { getSapMcpAppOuterBorderClass, SapMcpAppHeader } from "~/sapAde/SapMcpAppHeader";
 import { extractSapMcpAppSummary, normalizeSapMcpAppEnv } from "~/sapAde/sapMcpAppSummary";
+import { readSapActiveWorkspaceId, readSapAdeConnection } from "~/sapAde/sapRuntime";
 import {
   SAP_SPILLOVER_EXPIRED_NOTICE,
   useHydratedSapToolResult,
@@ -920,6 +926,8 @@ function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
   );
 }
 
+const SAP_DATA_EXPLORER_TITLE = "Обозреватель данных";
+
 function useNativeFrameState(props: SapMcpAppFrameProps) {
   const fallbackEnv = useFallbackSapMcpEnv();
   const host = useSapHost();
@@ -1520,6 +1528,151 @@ function SapLocksQueueNativeFrame(props: SapMcpAppFrameProps) {
   );
 }
 
+function createUnavailableDatasetClient(environmentId: EnvironmentId): SapApiClient {
+  return {
+    environmentId,
+    getHealth: () => Promise.reject(new Error("Подключение к SAP ADE недоступно.")),
+    request: (() =>
+      Promise.reject(new Error("Подключение к SAP ADE недоступно."))) as SapApiClient["request"],
+    subscribeEvents: () => () => {},
+  };
+}
+
+function SapDataExplorerNativeFrame(props: SapMcpAppFrameProps) {
+  const {
+    resolvedEnv,
+    detail,
+    isLoading,
+    toolCall,
+    effectiveResult,
+    hydration,
+    expanded,
+    onToggle,
+  } = useNativeFrameState(props);
+  const [fullscreen, setFullscreen] = useState(false);
+  const connection = readSapAdeConnection(props.environmentId);
+  const workspaceId = readSapActiveWorkspaceId(props.environmentId);
+  const client = connection
+    ? createSapApiClient(connection)
+    : createUnavailableDatasetClient(props.environmentId);
+  const dispatchHref = dispatchSapHrefForProps(props);
+
+  if (!expanded) {
+    return <SapMcpAppIframeFrame {...props} />;
+  }
+  if (isLoading) {
+    return (
+      <McpAppFrameMinimal
+        collapsible
+        env={resolvedEnv}
+        expanded={expanded}
+        kind="data-explorer"
+        onToggle={onToggle}
+        state="loading"
+        title={SAP_DATA_EXPLORER_TITLE}
+      />
+    );
+  }
+  if (effectiveResult?.isError === true) {
+    return (
+      <McpAppFrameMinimal
+        collapsible
+        env={resolvedEnv}
+        errorMessage={extractToolErrorMessage(effectiveResult)}
+        expanded={expanded}
+        kind="data-explorer"
+        onRetry={() => detail.refresh()}
+        onToggle={onToggle}
+        state="error"
+        title={SAP_DATA_EXPLORER_TITLE}
+      />
+    );
+  }
+  if (
+    hydration.isSpilled &&
+    (hydration.hydrationState === "expired" || hydration.hydrationState === "error")
+  ) {
+    return (
+      <McpAppFrameMinimal
+        collapsible
+        env={resolvedEnv}
+        expanded={expanded}
+        kind="data-explorer"
+        onToggle={onToggle}
+        title={SAP_DATA_EXPLORER_TITLE}
+      >
+        <SapSpilloverUnavailableNotice
+          hydrationState={hydration.hydrationState}
+          notice={hydration.notice}
+          onRetry={hydration.retry}
+        />
+      </McpAppFrameMinimal>
+    );
+  }
+
+  const payload = parseSapDataExplorerPayload(effectiveResult, toolCall?.arguments);
+  const canRenderNativeExplorer =
+    payload !== null &&
+    (payload.initialMeta !== null || payload.initialPage !== null || connection !== null);
+  if (!canRenderNativeExplorer) {
+    if (hydration.isSpilled) {
+      return (
+        <McpAppFrameMinimal
+          collapsible
+          env={resolvedEnv}
+          expanded={expanded}
+          kind="data-explorer"
+          onToggle={onToggle}
+          title={SAP_DATA_EXPLORER_TITLE}
+        >
+          <SapSpilloverUnavailableNotice
+            hydrationState={hydration.hydrationState}
+            notice={hydration.notice}
+            onRetry={hydration.retry}
+          />
+        </McpAppFrameMinimal>
+      );
+    }
+    return <SapMcpAppIframeFrame {...props} />;
+  }
+
+  const handleOpenInPanel = (datasetId: string, title?: string) => {
+    const params = new URLSearchParams();
+    if (title && title.trim() !== "") params.set("title", title.trim());
+    const envParam = payload.env ?? resolvedEnv;
+    if (envParam) params.set("env", envParam);
+    const query = params.toString();
+    dispatchHref(`sap://dataset/${encodeURIComponent(datasetId)}${query ? `?${query}` : ""}`);
+  };
+
+  const handleSetFullscreen = (next: boolean) => {
+    setFullscreen(next);
+    props.onFullscreenChange?.(next);
+  };
+
+  return (
+    <div
+      className={fullscreen ? "fixed inset-0 z-50 bg-background p-3" : undefined}
+      data-sap-mcp-app-kind="data-explorer"
+    >
+      <SapDataExplorer
+        client={client}
+        datasetId={payload.datasetId}
+        initialMeta={payload.initialMeta}
+        initialPage={payload.initialPage}
+        onClose={fullscreen ? () => handleSetFullscreen(false) : undefined}
+        onOpenFullscreen={
+          !fullscreen && props.awaitingUser !== true ? () => handleSetFullscreen(true) : undefined
+        }
+        onOpenInPanel={handleOpenInPanel}
+        surface={fullscreen ? "fullscreen" : "card"}
+        workspaceId={workspaceId}
+        workspaceRoot={props.cwd}
+      />
+    </div>
+  );
+}
+
 export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- speculatively preloads the lazy SAP panels chunk when an MCP App card mounts so opening the side panel has zero chunk-fetch latency
   useEffect(() => {
@@ -1545,6 +1698,8 @@ export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
     >
       {isSapPrCardMcpApp(props.app) ? (
         <SapPrCardNativeFrame {...props} />
+      ) : isSapDataExplorerMcpApp(props.app) ? (
+        <SapDataExplorerNativeFrame {...props} />
       ) : isSapAbapUnitMcpApp(props.app) ? (
         <SapAbapUnitNativeFrame {...props} />
       ) : isSapSt22DumpMcpApp(props.app) ? (

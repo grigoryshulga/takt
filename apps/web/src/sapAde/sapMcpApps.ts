@@ -1,4 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP MCP App titles and JSON-RPC protocol error messages are fixed technical identifiers outside T3Code's i18n catalog */
+import type {
+  SapDatasetColumnSchema,
+  SapDatasetMetadata,
+  SapDatasetPageResult,
+  SapDatasetQueryPlan,
+} from "@sap-ade/ui";
 import { mcpAppStyleVariables, type McpAppDownload } from "@t3tools/client-runtime/mcp-apps";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
@@ -92,6 +98,7 @@ const SAP_MCP_APP_CATALOG: Readonly<
   },
 });
 
+export const SAP_DATA_EXPLORER_RESOURCE_URI = "ui://sap-ade/data-explorer" as const;
 export const SAP_PR_CARD_RESOURCE_URI = "ui://sap-ade/sap-pr-card" as const;
 export const SAP_ABAP_UNIT_RESOURCE_URI = "ui://sap-ade/abap-unit" as const;
 export const SAP_ST22_DUMP_RESOURCE_URI = "ui://sap-ade/st22-dump" as const;
@@ -107,6 +114,12 @@ function hasSapResourceUri(
   if (typeof app?.resourceUri !== "string") return false;
   const normalized = app.resourceUri.split(/[?#]/, 1)[0] ?? app.resourceUri;
   return normalized === expectedUri;
+}
+
+export function isSapDataExplorerMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  return hasSapResourceUri(app, SAP_DATA_EXPLORER_RESOURCE_URI);
 }
 
 export function isSapPrCardMcpApp(
@@ -678,6 +691,176 @@ export function formatSapTableCsv(
   const header = columns.map((col) => escape(col.label || col.key)).join(",");
   const body = rows.map((row) => columns.map((col) => escape(row[col.key] ?? "")).join(","));
   return [header, ...body].join("\r\n");
+}
+
+export interface SapDataExplorerPayload {
+  readonly datasetId: string;
+  readonly title?: string | undefined;
+  readonly env?: string | undefined;
+  readonly initialMeta?: SapDatasetMetadata | null | undefined;
+  readonly initialPage?: SapDatasetPageResult | null | undefined;
+}
+
+function parseDatasetColumnSchema(raw: unknown): SapDatasetColumnSchema | null {
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const name = raw.trim();
+    return {
+      name,
+      sapType: "CHAR",
+      sqliteType: "TEXT",
+      length: 0,
+      key: false,
+    };
+  }
+  if (!isRecord(raw)) return null;
+  const name = asNonEmptyText(raw.name) ?? asNonEmptyText(raw.key) ?? asNonEmptyText(raw.field);
+  if (!name) return null;
+  const label = asNonEmptyText(raw.label);
+  const description = asNonEmptyText(raw.description);
+  const sapType = asNonEmptyText(raw.sapType) ?? (raw.numeric === true ? "DEC" : "CHAR");
+  const sqliteType = asNonEmptyText(raw.sqliteType) ?? (raw.numeric === true ? "REAL" : "TEXT");
+  const length =
+    typeof raw.length === "number" && Number.isFinite(raw.length) ? Math.max(0, raw.length) : 0;
+  const key = raw.key === true || raw.isKey === true;
+  return {
+    name,
+    ...(label ? { label } : {}),
+    ...(description ? { description } : {}),
+    sapType,
+    sqliteType,
+    length,
+    key,
+  };
+}
+
+export function parseSapDataExplorerPayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapDataExplorerPayload | null {
+  const data = extractToolPayloadRecord(toolResult);
+  const rawArgs = isRecord(toolInput) ? toolInput : undefined;
+  const args = rawArgs
+    ? isRecord(rawArgs.Arguments)
+      ? rawArgs.Arguments
+      : isRecord(rawArgs.arguments)
+        ? rawArgs.arguments
+        : rawArgs
+    : undefined;
+  const metadata = data && isRecord(data.metadata) ? data.metadata : undefined;
+  const sapUri = asNonEmptyText(data?.sapUri) ?? asNonEmptyText(metadata?.sapUri);
+  const uriDatasetMatch = sapUri ? /^sap:\/\/dataset\/([A-Za-z0-9_-]{3,64})/i.exec(sapUri) : null;
+  const datasetId =
+    asNonEmptyText(data?.datasetId) ??
+    asNonEmptyText(metadata?.datasetId) ??
+    asNonEmptyText(args?.datasetId) ??
+    uriDatasetMatch?.[1];
+  if (!datasetId) return null;
+
+  const tableName =
+    asNonEmptyText(data?.tableName) ??
+    asNonEmptyText(data?.table) ??
+    asNonEmptyText(metadata?.tableName) ??
+    asNonEmptyText(metadata?.table) ??
+    asNonEmptyText(args?.table) ??
+    "";
+  const title =
+    asNonEmptyText(data?.title) ??
+    asNonEmptyText(metadata?.title) ??
+    (tableName ? tableName.toUpperCase() : undefined);
+  const env =
+    asNonEmptyText(data?.env) ??
+    asNonEmptyText(data?.targetEnv) ??
+    asNonEmptyText(metadata?.env) ??
+    asNonEmptyText(args?.targetEnv) ??
+    asNonEmptyText(args?.env);
+
+  const rawSchema = Array.isArray(data?.schema)
+    ? data.schema
+    : Array.isArray(data?.columns)
+      ? data.columns
+      : undefined;
+  const parsedSchema = rawSchema
+    ? rawSchema
+        .map(parseDatasetColumnSchema)
+        .filter((col): col is SapDatasetColumnSchema => col !== null)
+    : [];
+
+  const rawRows = Array.isArray(data?.rows)
+    ? data.rows
+    : Array.isArray(data?.sampleRows)
+      ? data.sampleRows
+      : undefined;
+  const rows: ReadonlyArray<Readonly<Record<string, unknown>>> = rawRows
+    ? rawRows.filter(isRecord)
+    : [];
+  const inferredSchema: readonly SapDatasetColumnSchema[] =
+    parsedSchema.length > 0
+      ? parsedSchema
+      : rows[0]
+        ? Object.keys(rows[0]).map((name) => ({
+            name,
+            sapType: "CHAR",
+            sqliteType: "TEXT",
+            length: 0,
+            key: false,
+          }))
+        : [];
+
+  const rawTotalRows = data?.rowCount ?? data?.totalRows ?? data?.totalCount;
+  const rowCount =
+    typeof rawTotalRows === "number" && Number.isFinite(rawTotalRows) && rawTotalRows >= rows.length
+      ? Math.trunc(rawTotalRows)
+      : rows.length;
+  const rawTotalFiltered = data?.totalFiltered;
+  const totalFiltered =
+    typeof rawTotalFiltered === "number" && Number.isFinite(rawTotalFiltered)
+      ? Math.trunc(rawTotalFiltered)
+      : rowCount;
+  const elapsedMs =
+    typeof data?.elapsedMs === "number" && Number.isFinite(data.elapsedMs)
+      ? data.elapsedMs
+      : undefined;
+  const queryPlan =
+    data && isRecord(data.queryPlan) ? (data.queryPlan as unknown as SapDatasetQueryPlan) : null;
+
+  const initialMeta: SapDatasetMetadata | null =
+    inferredSchema.length > 0
+      ? {
+          datasetId,
+          tableName: tableName ? tableName.toUpperCase() : "DATASET",
+          ...(title ? { title } : {}),
+          env: env ?? "DEV",
+          schema: inferredSchema,
+          rowCount,
+          ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+          ...(queryPlan ? { queryPlan } : {}),
+        }
+      : null;
+
+  const initialPage: SapDatasetPageResult | null =
+    inferredSchema.length > 0 && rawRows !== undefined
+      ? {
+          datasetId,
+          table: tableName ? tableName.toUpperCase() : "DATASET",
+          ...(title ? { title } : {}),
+          env: env ?? "DEV",
+          columns: inferredSchema,
+          rows,
+          offset: 0,
+          limit: Math.max(rows.length, 50),
+          totalRows: rowCount,
+          totalFiltered,
+          elapsedMs: elapsedMs ?? 0,
+        }
+      : null;
+
+  return {
+    datasetId,
+    ...(title ? { title } : {}),
+    ...(env ? { env } : {}),
+    initialMeta,
+    initialPage,
+  };
 }
 
 export function parseSapTablePayload(

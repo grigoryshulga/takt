@@ -1808,4 +1808,61 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     expect(loader).toHaveBeenCalledTimes(1);
     resetSapPanelsPreloadForTests();
   });
+
+  it("parses sap://dataset/<id> URIs and opens sap-view:dataset right-panel tab via Open-First", async () => {
+    expect(parseSapUri("sap://dataset/ds_0123456789abcdef")).toEqual({
+      kind: "dataset",
+      datasetId: "ds_0123456789abcdef",
+    });
+    expect(
+      parseSapUri("sap://dataset/ds_0123456789abcdef?title=MARA%20%E2%86%92%20MARC&env=DEV"),
+    ).toEqual({
+      kind: "dataset",
+      datasetId: "ds_0123456789abcdef",
+      title: "MARA → MARC",
+      profile: "DEV",
+    });
+    expect(isSapMarkdownHref("sap://dataset/ds_0123456789abcdef")).toBe(true);
+    expect(parseSapUri("sap://dataset/../etc/passwd")).toBeNull();
+    expect(parseSapUri("sap://dataset/ab")).toBeNull();
+
+    const envId = EnvironmentId.make("env-dataset-test");
+    const threadRef = scopeThreadRef(envId, ThreadId.make("thread-dataset-test"));
+    const connection: SapConnectionConfig = {
+      environmentId: envId,
+      httpBaseUrl: "http://127.0.0.1:43123",
+    };
+    const requestSpy = vi.fn(async () => ({}));
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(async () => ({ ok: true })) as unknown as SapApiClient["getHealth"],
+      subscribeEvents: () => () => {},
+      request: requestSpy as unknown as SapApiClient["request"],
+    };
+
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-dataset",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-dataset",
+      readWorkspaceId: vi.fn(async () => "ws-dataset"),
+      notify: vi.fn(),
+      createClient: () => mockClient,
+    };
+
+    const parsed = parseSapUri("sap://dataset/ds_0123456789abcdef?title=MARA%20Preview")!;
+    await dispatchSapLink(parsed, ctx);
+
+    // Open-First: opens the right-panel dataset tab with zero blocking SAP RPC calls
+    expect(requestSpy).not.toHaveBeenCalled();
+    const panelState = useRightPanelStore.getState().byThreadKey[`${envId}:${threadRef.threadId}`];
+    expect(panelState?.isOpen).toBe(true);
+    expect(panelState?.activeSurfaceId).toBe("sap-view:dataset:ds_0123456789abcdef");
+    expect(panelState?.surfaces).toContainEqual({
+      id: "sap-view:dataset:ds_0123456789abcdef",
+      kind: "sap-view",
+      title: "MARA Preview",
+    });
+  });
 });
