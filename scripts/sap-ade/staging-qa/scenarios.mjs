@@ -936,7 +936,8 @@ export async function runStagingScenarios({
           ...(config.tableSecondary ? [config.tableSecondary] : []),
         ];
         for (const table of tablesToCheck) {
-          await searchAndOpenObjectAction(page, table, table, "Данные таблицы");
+          const tableQuery = /^tb:/i.test(table) ? table : `tb:${table}`;
+          await searchAndOpenObjectAction(page, tableQuery, table, "Данные таблицы");
 
           const tableSurface = page.locator(
             `[data-slot="sap-view-surface"][data-sap-view-key="table:${table}"]`,

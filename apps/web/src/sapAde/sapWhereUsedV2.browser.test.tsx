@@ -401,4 +401,83 @@ describe("WhereUsedPane v2 (Chromium browser)", () => {
     expect(renderedGroups.length).toBeGreaterThan(0);
     expect(renderedGroups.length).toBeLessThan(19);
   });
+
+  it("keeps WhereUsed toolbar unclipped with zero overlap at 380px and 510px in Dark & Light even with 80 hits across 50 objects", async () => {
+    const denseHits = Array.from({ length: 50 }, (_, idx) => ({
+      objectType: idx % 2 === 0 ? "CLAS" : "PROG",
+      objectName: `ZCL_DENSE_${String(idx + 1).padStart(2, "0")}`,
+      snippets:
+        idx < 30
+          ? [
+              { snippet: SAMPLE_SNIPPET_1, snippetStartLine: 100, lineNumber: 103 },
+              { snippet: SAMPLE_SNIPPET_2, snippetStartLine: 200, lineNumber: 203 },
+            ]
+          : [{ snippet: SAMPLE_SNIPPET_REPORT, snippetStartLine: 40, lineNumber: 43 }],
+    }));
+
+    const doc: InspectorViewDocument = {
+      viewKind: "whereUsed",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_VALIDATOR",
+      whereUsed: { hits: denseHits },
+    };
+
+    for (const width of [380, 510] as const) {
+      await page.viewport(Math.max(width + 40, 560), 820);
+      for (const dark of [true, false]) {
+        using _theme = useTheme("takt-classic", dark);
+        await using screen = await renderRaw(
+          <TooltipProvider>
+            <T3SapHostProvider>
+              <div
+                className="flex h-[740px] flex-col bg-background text-foreground"
+                style={{ width: `${width}px` }}
+              >
+                <SapInspectorPane
+                  client={makeClient()}
+                  document={doc}
+                  nav={makeNav()}
+                  workspaceId="ws-1"
+                />
+              </div>
+            </T3SapHostProvider>
+          </TooltipProvider>,
+        );
+
+        await vi.waitFor(() => {
+          const pane = screen.container.querySelector('[data-slot="where-used-pane"]');
+          expect(pane?.getAttribute("data-layout")).toBe("narrow");
+        });
+
+        const pane = screen.container.querySelector<HTMLElement>('[data-slot="where-used-pane"]')!;
+        const toolbar = pane.querySelector<HTMLElement>('[data-slot="where-used-toolbar"]')!;
+        const searchInput = toolbar.querySelector<HTMLInputElement>(
+          'input[aria-label="Поиск объекта и кода"]',
+        )!;
+        const searchIcon = searchInput.closest("div")?.querySelector<SVGElement>("svg") ?? null;
+        const contextSelect = toolbar.querySelector<HTMLElement>('[aria-label="Строк контекста"]')!;
+        const refreshButton = toolbar.querySelector<HTMLElement>(
+          '[data-slot="where-used-refresh"]',
+        )!;
+
+        expect(searchIcon).not.toBeNull();
+        const paneRect = pane.getBoundingClientRect();
+        const toolbarRect = toolbar.getBoundingClientRect();
+        const inputRect = searchInput.getBoundingClientRect();
+        const iconRect = searchIcon!.getBoundingClientRect();
+        const selectRect = contextSelect.getBoundingClientRect();
+        const refreshRect = refreshButton.getBoundingClientRect();
+
+        expect(inputRect.width).toBeGreaterThanOrEqual(140);
+        const onDifferentRows =
+          iconRect.bottom <= selectRect.top + 1 || selectRect.bottom <= iconRect.top + 1;
+        if (!onDifferentRows) {
+          expect(iconRect.right).toBeLessThanOrEqual(selectRect.left + 1);
+        }
+        expect(refreshRect.right).toBeLessThanOrEqual(toolbarRect.right + 1);
+        expect(refreshRect.right).toBeLessThanOrEqual(paneRect.right + 1);
+        expect(toolbar.scrollWidth).toBeLessThanOrEqual(toolbar.clientWidth + 1);
+      }
+    }
+  });
 });

@@ -58,6 +58,19 @@ export function normalizeDumpUserFilter(raw: string | null | undefined): string 
   return normalized === "*" ? "" : normalized;
 }
 
+export function buildSapDumpRowKey(item: SapDumpListItem, index: number): string {
+  const baseKey = [
+    item.id,
+    item.date,
+    item.time,
+    item.user,
+    item.program,
+    item.runtimeError,
+    item.exception,
+  ].join(":");
+  return `${baseKey}#${index}`;
+}
+
 function formatDumpsEmptyDescription(filter: {
   readonly date: string;
   readonly program: string;
@@ -254,8 +267,7 @@ export function SapDumpsListPane({
     });
   };
 
-  const sendDumpToChat = async (item: SapDumpListItem) => {
-    const dumpKey = `${item.id}:${item.date}:${item.time}:${item.user}`;
+  const sendDumpToChat = async (item: SapDumpListItem, dumpKey: string) => {
     if (sendingDumpRef.current !== null) return;
     sendAbortRef.current?.abort();
     const controller = new AbortController();
@@ -411,14 +423,14 @@ export function SapDumpsListPane({
         />
         <SapInput
           aria-label="Фильтр по программе или объекту"
-          className="h-7 min-w-36 flex-1 rounded-md font-mono text-xs sm:h-7"
+          className="h-7 min-w-44 flex-1 rounded-md font-mono text-xs sm:h-7"
           onChange={(event) => setProgramInput(event.currentTarget.value)}
-          placeholder="Программа / объект (напр. ZCL_ORDER)"
+          placeholder="Программа / объект"
           value={programInput}
         />
         <SapInput
           aria-label="Фильтр по пользователю"
-          className="h-7 w-36 rounded-md font-mono text-xs sm:h-7"
+          className="h-7 w-40 rounded-md font-mono text-xs sm:h-7"
           onChange={(event) => setUserInput(event.currentTarget.value)}
           placeholder="Все пользователи"
           value={userInput}
@@ -524,8 +536,8 @@ export function SapDumpsListPane({
             className="divide-y divide-border/50 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40"
             data-slot="sap-dumps-list"
           >
-            {items.map((item) => {
-              const dumpKey = `${item.id}:${item.date}:${item.time}:${item.user}`;
+            {items.map((item, index) => {
+              const dumpKey = buildSapDumpRowKey(item, index);
               const targetLabel =
                 item.objectType && item.objectName
                   ? `${item.objectType} ${item.objectName}`
@@ -582,7 +594,7 @@ export function SapDumpsListPane({
                     className="mt-0.5 shrink-0"
                     data-slot="sap-dump-send-chat"
                     disabled={sendingDumpKey !== null}
-                    onClick={() => void sendDumpToChat(item)}
+                    onClick={() => void sendDumpToChat(item, dumpKey)}
                     pending={sendingDumpKey === dumpKey}
                     pendingLabel="Отправка…"
                     size="xs"

@@ -344,7 +344,7 @@ function WhereUsedBody({
 
   const isWide = containerWidth >= WHERE_USED_WIDE_BREAKPOINT_PX;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks pane container width via ResizeObserver (rAF-deferred) for the 460px responsive layout switch
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks pane container width via ResizeObserver (rAF-deferred) for the responsive wide/narrow layout switch
   useEffect(() => {
     const node = rootRef.current;
     if (!node) return;
@@ -651,10 +651,10 @@ function WhereUsedBody({
       ref={rootRef}
     >
       <div
-        className="relative flex min-w-0 shrink-0 items-center gap-1.5 border-b border-border/60 pb-2"
+        className="relative flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 overflow-hidden border-b border-border/60 pb-2"
         data-slot="where-used-toolbar"
       >
-        <div className="relative flex min-w-0 flex-1 items-center">
+        <div className="relative flex min-w-[160px] flex-1 items-center">
           <SapSearchInput
             aria-label="Поиск объекта и кода"
             className={cn(
@@ -686,114 +686,119 @@ function WhereUsedBody({
           ) : null}
         </div>
 
-        <SapSelect
-          ariaLabel="Строк контекста"
-          className={cn("shrink-0", isWide ? "w-[106px]" : "w-[62px]")}
-          disabled={pending}
-          onValueChange={(value) => onContextChange(Number(value))}
-          options={isWide ? wideContextOptions : compactContextOptions}
-          size="compact"
-          value={String(contextLines)}
-        />
+        <div
+          className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5"
+          data-slot="where-used-toolbar-actions"
+        >
+          <SapSelect
+            ariaLabel="Строк контекста"
+            className={cn("shrink-0", isWide ? "w-[106px]" : "w-[62px]")}
+            disabled={pending}
+            onValueChange={(value) => onContextChange(Number(value))}
+            options={isWide ? wideContextOptions : compactContextOptions}
+            size="compact"
+            value={String(contextLines)}
+          />
 
-        {isWide ? (
-          <span
-            className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/60 bg-muted/30 px-2 font-mono text-2xs text-muted-foreground tabular-nums"
-            data-slot="where-used-summary-badge"
-          >
-            {summaryFullText}
-          </span>
-        ) : (
-          <SapTooltip label={summaryFullText}>
+          {isWide ? (
             <span
-              className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/60 bg-muted/30 px-1.5 font-mono text-3xs text-muted-foreground tabular-nums"
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/60 bg-muted/30 px-2 font-mono text-2xs text-muted-foreground tabular-nums"
               data-slot="where-used-summary-badge"
             >
-              {summaryCompactText}
+              {summaryFullText}
             </span>
-          </SapTooltip>
-        )}
+          ) : (
+            <SapTooltip label={summaryFullText}>
+              <span
+                className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/60 bg-muted/30 px-1.5 font-mono text-3xs text-muted-foreground tabular-nums"
+                data-slot="where-used-summary-badge"
+              >
+                {summaryCompactText}
+              </span>
+            </SapTooltip>
+          )}
 
-        {isWide ? (
-          <SapButton
-            className={cn(
-              "h-7 shrink-0 gap-1 px-2 text-2xs",
-              allCollapsed && "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15",
-            )}
-            data-slot="where-used-toggle-all"
-            disabled={filtered.groups.length === 0 || pending}
-            onClick={toggleAllGroups}
-            size="xs"
-            variant="outline"
-          >
-            {allCollapsed ? (
-              <ChevronsUpDownIcon aria-hidden className="size-3" />
-            ) : (
-              <ChevronsDownUpIcon aria-hidden className="size-3" />
-            )}
-            <span>{collapseAllLabel}</span>
-          </SapButton>
-        ) : (
-          <SapTooltip label={collapseAllLabel}>
-            <button
-              aria-label={collapseAllLabel}
+          {isWide ? (
+            <SapButton
               className={cn(
-                "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-                allCollapsed
-                  ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15"
-                  : "border-border/60 bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                "h-7 shrink-0 gap-1 px-2 text-2xs",
+                allCollapsed && "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15",
               )}
               data-slot="where-used-toggle-all"
               disabled={filtered.groups.length === 0 || pending}
               onClick={toggleAllGroups}
-              type="button"
+              size="xs"
+              variant="outline"
             >
               {allCollapsed ? (
-                <ChevronsUpDownIcon aria-hidden className="size-3.5" />
+                <ChevronsUpDownIcon aria-hidden className="size-3" />
               ) : (
-                <ChevronsDownUpIcon aria-hidden className="size-3.5" />
+                <ChevronsDownUpIcon aria-hidden className="size-3" />
               )}
-            </button>
-          </SapTooltip>
-        )}
+              <span>{collapseAllLabel}</span>
+            </SapButton>
+          ) : (
+            <SapTooltip label={collapseAllLabel}>
+              <button
+                aria-label={collapseAllLabel}
+                className={cn(
+                  "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                  allCollapsed
+                    ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15"
+                    : "border-border/60 bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                )}
+                data-slot="where-used-toggle-all"
+                disabled={filtered.groups.length === 0 || pending}
+                onClick={toggleAllGroups}
+                type="button"
+              >
+                {allCollapsed ? (
+                  <ChevronsUpDownIcon aria-hidden className="size-3.5" />
+                ) : (
+                  <ChevronsDownUpIcon aria-hidden className="size-3.5" />
+                )}
+              </button>
+            </SapTooltip>
+          )}
 
-        {isWide ? (
-          <SapButton
-            className="h-7 shrink-0 gap-1 px-2 text-2xs"
-            data-slot="where-used-refresh"
-            disabled={pending}
-            onClick={onRefresh}
-            pending={pending}
-            pendingLabel="Обновление…"
-            size="xs"
-            variant="outline"
-          >
-            <RefreshCwIcon aria-hidden className="size-3" />
-            <span>Обновить</span>
-          </SapButton>
-        ) : pending ? (
-          <span
-            aria-label="Обновление…"
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-primary/45 bg-primary/10 px-2 font-medium text-2xs text-primary"
-            data-slot="where-used-refresh"
-            role="status"
-          >
-            <RefreshCwIcon aria-hidden className="size-3 sap-spinner" />
-            <span>Обновление…</span>
-          </span>
-        ) : (
-          <SapTooltip label="Обновить">
-            <button
-              aria-label="Обновить"
-              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border/60 bg-background text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          {isWide ? (
+            <SapButton
+              className="h-7 shrink-0 gap-1 px-2 text-2xs"
               data-slot="where-used-refresh"
+              disabled={pending}
               onClick={onRefresh}
-              type="button"
+              pending={pending}
+              pendingLabel="Обновление…"
+              size="xs"
+              variant="outline"
             >
-              <RefreshCwIcon aria-hidden className="size-3.5" />
-            </button>
-          </SapTooltip>
-        )}
+              <RefreshCwIcon aria-hidden className="size-3" />
+              <span>Обновить</span>
+            </SapButton>
+          ) : pending ? (
+            <span
+              aria-label="Обновление…"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-primary/45 bg-primary/10 px-2 font-medium text-2xs text-primary"
+              data-slot="where-used-refresh"
+              role="status"
+            >
+              <RefreshCwIcon aria-hidden className="size-3 sap-spinner" />
+              <span>Обновление…</span>
+            </span>
+          ) : (
+            <SapTooltip label="Обновить">
+              <button
+                aria-label="Обновить"
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border/60 bg-background text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                data-slot="where-used-refresh"
+                onClick={onRefresh}
+                type="button"
+              >
+                <RefreshCwIcon aria-hidden className="size-3.5" />
+              </button>
+            </SapTooltip>
+          )}
+        </div>
 
         {pending ? (
           <div

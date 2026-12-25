@@ -197,7 +197,7 @@ export function SapObjectActionMenu({
       <Popover.Portal>
         <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
           <Popover.Popup
-            className="dropdown-glass w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
+            className="dropdown-glass min-w-64 w-max max-w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-lg text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
             data-slot="sap-object-action-menu"
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
@@ -280,7 +280,7 @@ export function SapObjectActionMenu({
                           />
                         ) : null}
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="min-w-0 truncate">{item.label}</span>
+                          <span className="min-w-0 truncate whitespace-nowrap">{item.label}</span>
                           {item.description ? (
                             <span className="whitespace-normal text-3xs text-muted-foreground leading-snug">
                               {item.description}
