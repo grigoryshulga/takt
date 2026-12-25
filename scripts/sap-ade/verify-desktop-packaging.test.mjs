@@ -2,12 +2,12 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
+import { createGitTemplate, runTemplateGit } from "./test-git-template.mjs";
 import { parsePackagingArgs, runPackagingChecks } from "./verify-desktop-packaging.mjs";
 
 const REAL_REPO_ROOT = NodePath.resolve(
@@ -66,33 +66,52 @@ const writeFile = (root, relativePath, contents, mode) => {
   return filePath;
 };
 
+const DEFAULT_LOCK = makeLock();
+
+const PACKAGING_TEMPLATE = createGitTemplate({
+  prefix: "sap-ade-packaging-tpl-",
+  setup(root) {
+    for (const relativePath of [
+      "scripts/build-desktop-artifact.ts",
+      "scripts/sap-ade/desktop-resource.ts",
+      "packages/sap-ade-t3-adapter/src/sidecarPath.ts",
+    ]) {
+      copyFile(root, relativePath);
+    }
+    for (const packageName of ["sap-ade-core", "sap-ade-t3-adapter", "sap-ade-ui"]) {
+      copyFile(root, `packages/${packageName}/LICENSE`);
+      copyFile(root, `packages/${packageName}/package.json`);
+    }
+    writeFile(root, "packages/sap-ade-core/bin/.gitkeep", "");
+    writeFile(root, "packages/sap-ade-core/bin/.gitignore", "*\n!.gitignore\n!.gitkeep\n");
+    writeFile(
+      root,
+      "packages/sap-ade-core/sidecar.lock.json",
+      `${JSON.stringify(DEFAULT_LOCK, null, 2)}\n`,
+    );
+    runTemplateGit(root, ["add", "."]);
+  },
+});
+
+NodeTest.after(() => {
+  PACKAGING_TEMPLATE.cleanup();
+});
+
 const createFixture = (root, options = {}) => {
-  for (const relativePath of [
-    "scripts/build-desktop-artifact.ts",
-    "scripts/sap-ade/desktop-resource.ts",
-    "packages/sap-ade-t3-adapter/src/sidecarPath.ts",
-  ]) {
-    copyFile(root, relativePath);
+  if (options.gitignore !== undefined) {
+    writeFile(root, "packages/sap-ade-core/bin/.gitignore", options.gitignore);
   }
-  for (const packageName of ["sap-ade-core", "sap-ade-t3-adapter", "sap-ade-ui"]) {
-    copyFile(root, `packages/${packageName}/LICENSE`);
-    copyFile(root, `packages/${packageName}/package.json`);
+  const lock = options.lock ?? DEFAULT_LOCK;
+  if (options.lock !== undefined) {
+    writeFile(
+      root,
+      "packages/sap-ade-core/sidecar.lock.json",
+      `${JSON.stringify(lock, null, 2)}\n`,
+    );
   }
-  writeFile(root, "packages/sap-ade-core/bin/.gitkeep", "");
-  writeFile(
-    root,
-    "packages/sap-ade-core/bin/.gitignore",
-    options.gitignore ?? "*\n!.gitignore\n!.gitkeep\n",
-  );
-  const lock = options.lock ?? makeLock();
-  writeFile(root, "packages/sap-ade-core/sidecar.lock.json", `${JSON.stringify(lock, null, 2)}\n`);
   if (options.desktopResourceSource !== undefined) {
     writeFile(root, "scripts/sap-ade/desktop-resource.ts", options.desktopResourceSource);
   }
-  const init = NodeChildProcess.spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8" });
-  if (init.status !== 0) throw new Error(`git init failed: ${init.stderr}`);
-  const add = NodeChildProcess.spawnSync("git", ["add", "."], { cwd: root, encoding: "utf8" });
-  if (add.status !== 416 && add.status !== 0) throw new Error(`git add failed: ${add.stderr}`);
   if (options.trackedBinary) {
     const binaryPath = writeFile(
       root,
@@ -114,7 +133,7 @@ const createFixture = (root, options = {}) => {
 const checkByName = (report, name) => report.checks.find((entry) => entry.name === name);
 
 const withFixture = (prefix, options, fn) => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
+  const root = PACKAGING_TEMPLATE.clone(prefix);
   try {
     const fixture = createFixture(root, options);
     return fn(root, fixture);

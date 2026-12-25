@@ -9,6 +9,8 @@ import * as NodeProcess from "node:process";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
+import { main as ensureSidecarMain, resolveVerificationStampPath } from "./ensure-sidecar.mjs";
+
 const SCRIPT_PATH = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "ensure-sidecar.mjs",
@@ -67,30 +69,32 @@ const cleanEnv = (overrides = {}) => ({
   ...overrides,
 });
 
-const runEnsure = (args, env = {}) =>
+const runEnsureCli = (args, env = {}) =>
   NodeChildProcess.spawnSync(NodeProcess.execPath, [SCRIPT_PATH, ...args], {
     encoding: "utf8",
     env: cleanEnv(env),
     maxBuffer: 32 * 1024 * 1024,
   });
 
-const runEnsureAsync = (args, env = {}) =>
-  new Promise((resolve) => {
-    const child = NodeChildProcess.spawn(NodeProcess.execPath, [SCRIPT_PATH, ...args], {
-      env: cleanEnv(env),
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("close", (status) => resolve({ status, stdout, stderr }));
+const runEnsureInProcess = async (args, env = {}) => {
+  let stdout = "";
+  let stderr = "";
+  const status = await ensureSidecarMain(args, cleanEnv(env), {
+    stdout: {
+      write(chunk) {
+        stdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+        return true;
+      },
+    },
+    stderr: {
+      write(chunk) {
+        stderr += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+        return true;
+      },
+    },
   });
+  return { status, stdout, stderr };
+};
 
 const startServer = async (handler) => {
   const server = NodeHttp.createServer(handler);
@@ -123,7 +127,7 @@ NodeTest.test("ensure-sidecar auto reuses an existing verified workspace binary"
     NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
     NodeFS.writeFileSync(dest, fixture.contents["linux-x64"], { mode: 0o755 });
 
-    const result = runEnsure([
+    const result = runEnsureCli([
       "--target",
       "linux-x64",
       "--source",
@@ -165,7 +169,7 @@ NodeTest.test(
       NodeFS.mkdirSync(NodePath.dirname(cacheFile), { recursive: true });
       NodeFS.writeFileSync(cacheFile, fixture.contents["linux-x64"]);
 
-      const result = runEnsure([
+      const result = await runEnsureInProcess([
         "--target",
         "linux-x64",
         "--source",
@@ -193,7 +197,7 @@ NodeTest.test(
       );
 
       const otherOut = NodePath.join(root, "bin-2");
-      const autoResult = runEnsure([
+      const autoResult = await runEnsureInProcess([
         "--target",
         "linux-x64",
         "--source",
@@ -215,7 +219,7 @@ NodeTest.test(
 NodeTest.test("ensure-sidecar --source cache fails clearly on cache miss", async () => {
   await withTempDir("sap-ade-ensure-cache-miss-", async (root) => {
     const fixture = writeFixture(root);
-    const result = runEnsure([
+    const result = await runEnsureInProcess([
       "--target",
       "linux-x64",
       "--source",
@@ -258,7 +262,7 @@ NodeTest.test(
       try {
         const outDir = NodePath.join(root, "bin");
         const cacheDir = NodePath.join(root, "cache");
-        const first = await runEnsureAsync(
+        const first = await runEnsureInProcess(
           [
             "--target",
             "linux-x64",
@@ -294,7 +298,7 @@ NodeTest.test(
         );
         NodeAssert.equal(NodeFS.existsSync(cacheFile), true);
 
-        const second = await runEnsureAsync(
+        const second = await runEnsureInProcess(
           [
             "--target",
             "linux-x64",
@@ -320,7 +324,7 @@ NodeTest.test(
 
       // Cache hit must work after the server is gone.
       const cachedOut = NodePath.join(root, "bin-cache");
-      const cached = runEnsure([
+      const cached = await runEnsureInProcess([
         "--target",
         "linux-x64",
         "--source",
@@ -352,7 +356,7 @@ NodeTest.test(
       });
       try {
         const outDir = NodePath.join(root, "bin");
-        const result = await runEnsureAsync(
+        const result = await runEnsureInProcess(
           [
             "--target",
             "linux-x64",
@@ -415,7 +419,7 @@ NodeTest.test(
       });
       try {
         const outDir = NodePath.join(root, "bin");
-        const result = await runEnsureAsync(
+        const result = await runEnsureInProcess(
           [
             "--target",
             "linux-x64",
@@ -475,7 +479,7 @@ NodeFS.writeFileSync(NodePath.join(outDir, "build-marker.txt"), target + "\\n" +
 `,
       );
       const outDir = NodePath.join(root, "bin");
-      const result = runEnsure([
+      const result = await runEnsureInProcess([
         "--target",
         `${NodeProcess.platform}-${NodeProcess.arch}`,
         "--source",
@@ -510,7 +514,7 @@ NodeFS.writeFileSync(NodePath.join(outDir, "build-marker.txt"), target + "\\n" +
       });
       NodeFS.chmodSync(overrideBinary, 0o755);
       const overrideOut = NodePath.join(root, "bin-override");
-      const override = runEnsure(
+      const override = await runEnsureInProcess(
         [
           "--target",
           `${NodeProcess.platform}-${NodeProcess.arch}`,
@@ -542,7 +546,7 @@ NodeTest.test(
       const coreDir = NodePath.join(root, "takt-core");
       NodeFS.mkdirSync(NodePath.join(coreDir, "scripts"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(coreDir, "scripts", "build-sidecar.mjs"), "// stub\n");
-      const result = runEnsure(
+      const result = await runEnsureInProcess(
         [
           "--target",
           "linux-x64",
@@ -574,7 +578,7 @@ NodeTest.test(
 NodeTest.test("ensure-sidecar rejects unsupported targets with a clear error", async () => {
   await withTempDir("sap-ade-ensure-target-", async (root) => {
     const fixture = writeFixture(root);
-    const result = runEnsure([
+    const result = runEnsureCli([
       "--target",
       "darwin-x64",
       "--lock",
@@ -604,7 +608,7 @@ NodeTest.test("ensure-sidecar strips GitLab tokens on cross-origin redirects", a
     });
     try {
       const outDir = NodePath.join(root, "bin");
-      const result = await runEnsureAsync(
+      const result = await runEnsureInProcess(
         [
           "--target",
           "linux-x64",
@@ -634,3 +638,190 @@ NodeTest.test("ensure-sidecar strips GitLab tokens on cross-origin redirects", a
     }
   });
 });
+
+NodeTest.test(
+  "ensure-sidecar stat-cache hits on warm run, stores stamp in cacheDir, and respects --verify-hash",
+  async () => {
+    await withTempDir("sap-ade-ensure-stat-hit-", async (root) => {
+      const fixture = writeFixture(root);
+      const outDir = NodePath.join(root, "bin");
+      const cacheDir = NodePath.join(root, "cache");
+      const dest = NodePath.join(outDir, ...fixture.targets["linux-x64"].file.split("/"));
+      NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
+      NodeFS.writeFileSync(dest, fixture.contents["linux-x64"], { mode: 0o755 });
+
+      const baseArgs = [
+        "--target",
+        "linux-x64",
+        "--source",
+        "auto",
+        "--lock",
+        fixture.lockPath,
+        "--out-dir",
+        outDir,
+        "--cache-dir",
+        cacheDir,
+        "--json",
+      ];
+
+      const first = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(first.status, 0, first.stderr);
+      const firstReport = JSON.parse(first.stdout);
+      NodeAssert.equal(firstReport.source, "existing");
+      NodeAssert.equal(firstReport.statCacheHit, false);
+
+      const stampPath = resolveVerificationStampPath(cacheDir, "linux-x64", dest);
+      NodeAssert.equal(NodeFS.existsSync(stampPath), true);
+      NodeAssert.equal(stampPath.startsWith(cacheDir), true);
+      // Never write stamps into outDir (packages/sap-ade-core/bin/*).
+      NodeAssert.deepEqual(NodeFS.readdirSync(NodePath.dirname(dest)), ["sap-ade-sidecar"]);
+
+      const second = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(second.status, 0, second.stderr);
+      const secondReport = JSON.parse(second.stdout);
+      NodeAssert.equal(secondReport.source, "existing");
+      NodeAssert.equal(secondReport.statCacheHit, true);
+
+      const forced = await runEnsureInProcess([...baseArgs, "--verify-hash"]);
+      NodeAssert.equal(forced.status, 0, forced.stderr);
+      const forcedReport = JSON.parse(forced.stdout);
+      NodeAssert.equal(forcedReport.source, "existing");
+      NodeAssert.equal(forcedReport.statCacheHit, false);
+    });
+  },
+);
+
+NodeTest.test(
+  "ensure-sidecar stat-cache invalidates on mtimeMs or size changes (fail-closed)",
+  async () => {
+    await withTempDir("sap-ade-ensure-stat-mtime-size-", async (root) => {
+      const fixture = writeFixture(root);
+      const outDir = NodePath.join(root, "bin");
+      const cacheDir = NodePath.join(root, "cache");
+      const dest = NodePath.join(outDir, ...fixture.targets["linux-x64"].file.split("/"));
+      NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
+      NodeFS.writeFileSync(dest, fixture.contents["linux-x64"], { mode: 0o755 });
+
+      const baseArgs = [
+        "--target",
+        "linux-x64",
+        "--source",
+        "cache",
+        "--lock",
+        fixture.lockPath,
+        "--out-dir",
+        outDir,
+        "--cache-dir",
+        cacheDir,
+        "--json",
+      ];
+
+      // Populate stamp.
+      const warm1 = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(warm1.status, 0, warm1.stderr);
+
+      // Touch mtimeMs -> must miss stat cache, re-verify SHA-256, and refresh stamp.
+      const oldStats = NodeFS.statSync(dest);
+      const bumpedTime = new Date(oldStats.mtimeMs + 5_000);
+      NodeFS.utimesSync(dest, bumpedTime, bumpedTime);
+      const afterMtime = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(afterMtime.status, 0, afterMtime.stderr);
+      NodeAssert.equal(JSON.parse(afterMtime.stdout).statCacheHit, false);
+
+      // Next call with new mtimeMs hits again.
+      const afterRefresh = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(afterRefresh.status, 0, afterRefresh.stderr);
+      NodeAssert.equal(JSON.parse(afterRefresh.stdout).statCacheHit, true);
+
+      // Mutate file size -> must fail closed (cache miss, no network in --source cache).
+      NodeFS.writeFileSync(dest, Buffer.concat([fixture.contents["linux-x64"], Buffer.from("!")]));
+      const afterSize = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(afterSize.status, 1);
+      NodeAssert.match(afterSize.stderr, /No cached sidecar/);
+    });
+  },
+);
+
+NodeTest.test(
+  "ensure-sidecar stat-cache invalidates on expectedSha256 or lockVersion change (fail-closed)",
+  async () => {
+    await withTempDir("sap-ade-ensure-stat-lock-", async (root) => {
+      const fixture = writeFixture(root, { version: "1.3.4" });
+      const outDir = NodePath.join(root, "bin");
+      const cacheDir = NodePath.join(root, "cache");
+      const dest = NodePath.join(outDir, ...fixture.targets["linux-x64"].file.split("/"));
+      NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
+      NodeFS.writeFileSync(dest, fixture.contents["linux-x64"], { mode: 0o755 });
+
+      const baseArgs = [
+        "--target",
+        "linux-x64",
+        "--source",
+        "cache",
+        "--lock",
+        fixture.lockPath,
+        "--out-dir",
+        outDir,
+        "--cache-dir",
+        cacheDir,
+        "--json",
+      ];
+
+      NodeAssert.equal((await runEnsureInProcess(baseArgs)).status, 0);
+      NodeAssert.equal(JSON.parse((await runEnsureInProcess(baseArgs)).stdout).statCacheHit, true);
+
+      // Update lock to a new expectedSha256 and version -> must fail closed.
+      const nextFixture = makeFixture({
+        version: "1.3.5",
+        binaries: { "linux-x64": Buffer.from("different-sidecar-bytes-1.3.5", "utf8") },
+      });
+      NodeFS.writeFileSync(fixture.lockPath, `${JSON.stringify(nextFixture.lock, null, 2)}\n`);
+      const afterLockChange = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(afterLockChange.status, 1);
+      NodeAssert.match(afterLockChange.stderr, /No cached sidecar/);
+    });
+  },
+);
+
+NodeTest.test(
+  "ensure-sidecar stat-cache recovers from corrupt stamp via full SHA-256",
+  async () => {
+    await withTempDir("sap-ade-ensure-stat-corrupt-", async (root) => {
+      const fixture = writeFixture(root);
+      const outDir = NodePath.join(root, "bin");
+      const cacheDir = NodePath.join(root, "cache");
+      const dest = NodePath.join(outDir, ...fixture.targets["linux-x64"].file.split("/"));
+      NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
+      NodeFS.writeFileSync(dest, fixture.contents["linux-x64"], { mode: 0o755 });
+
+      const stampPath = resolveVerificationStampPath(cacheDir, "linux-x64", dest);
+      NodeFS.mkdirSync(NodePath.dirname(stampPath), { recursive: true });
+      NodeFS.writeFileSync(stampPath, "{corrupt-json", "utf8");
+
+      const baseArgs = [
+        "--target",
+        "linux-x64",
+        "--source",
+        "auto",
+        "--lock",
+        fixture.lockPath,
+        "--out-dir",
+        outDir,
+        "--cache-dir",
+        cacheDir,
+        "--json",
+      ];
+
+      const recovered = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(recovered.status, 0, recovered.stderr);
+      const recoveredReport = JSON.parse(recovered.stdout);
+      NodeAssert.equal(recoveredReport.source, "existing");
+      NodeAssert.equal(recoveredReport.statCacheHit, false);
+
+      // Subsequent run hits the healed stamp.
+      const healed = await runEnsureInProcess(baseArgs);
+      NodeAssert.equal(healed.status, 0, healed.stderr);
+      NodeAssert.equal(JSON.parse(healed.stdout).statCacheHit, true);
+    });
+  },
+);
