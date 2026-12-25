@@ -20,7 +20,7 @@ Follow a deterministic, fail-closed release pipeline with zero silent regression
 ## 2. Stack-Merge & Build Gates
 
 - **Avoid wasted CI runs:** Fold `sync-core` + `sync-skills` into the relevant MR branch rather than a separate ceremonial MR. For 2+ dependent MRs in one repo, merge via an integration branch or pass `[ci skip]` on intermediate merges and run full CI on the final wave commit.
-- **`takt-core`:** Sync `skillsbundle`, bump `package.json`, run `npm test` + `npm run verify:sidecar-release` (`0` committed `bin/*`). Tag CI builds 3 Go sidecar targets (`linux-x64`, `win32-x64`, `darwin-arm64`) + `manifest.json` + `SHA256SUMS.txt` into GitLab GPR (and mirror prerelease when needed for multi-OS builds).
+- **`takt-core`:** Sync `skillsbundle`, bump `package.json`, run `npm test` + `npm run verify:sidecar-release` (`0` committed `bin/*`). **Never put `[ci skip]` on `takt-core` commits that will be tagged** (GitLab tag CI must build the 3 Go sidecar targets). Tag CI builds 3 Go sidecar targets (`linux-x64`, `win32-x64`, `darwin-arm64`) + `manifest.json` + `SHA256SUMS.txt` into GitLab GPR (and mirror prerelease when needed for multi-OS builds).
 - **`takt`:** Run `node scripts/sap-ade/verify.mjs --full --ui`, confirm green `main` CI (every job finished, zero `masked_red` `allow_failure` failures), and confirm `check-seam-budget.mjs` + `verify-desktop-packaging.mjs`.
 - **Release tracks:**
   - `Fast-Track PATCH`: green CI + E2E gate + optional targeted smoke on the fixed case against read-only `DEV`.
@@ -58,7 +58,7 @@ Write `docs/sap-ade/releases/<X.Y.Z>.md` in **Russian** for end users (ABAP deve
 
 ## 5. Publish & Rollback
 
-- **Ship & sync:** Use `node scripts/sap-ade/release.mjs` (or `node scripts/sap-ade/takt-ship.mjs` / the `takt-release` T3 Workflow): prepare notes -> human approval gate -> tag & push (`origin` + `github`) -> wait for GitHub Release artifacts (Linux + Windows required, macOS best-effort) -> `node scripts/sap-ade/release.mjs sync --tag <tag>` -> confirm `HTTP 200` on `latest.yml` and `latest-linux.yml` with `releaseNotes=yes` -> update `takt-docs` -> close issues and Group Milestone.
+- **Ship & sync:** Use `node scripts/sap-ade/release.mjs` (or `node scripts/sap-ade/takt-ship.mjs` / the `takt-release` T3 Workflow): prepare notes -> human approval gate -> tag & push (`origin` + `github`) -> wait for GitHub Release artifacts (Linux + Windows required, macOS best-effort) -> **preferred Zero-Laptop GPR sync:** trigger GitLab CI job `sap-ade:sync-github-release` (via API/Web with `SAP_ADE_SYNC_RELEASE_TAG=<tag>` or manual on the `sap-ade-v*` tag pipeline; local fallback: `node scripts/sap-ade/release.mjs sync --tag <tag>`) -> confirm `HTTP 200` on `latest.yml` and `latest-linux.yml` with `releaseNotes=yes` -> update `takt-docs` with `node scripts/sap-ade/release.mjs render-docs --version <X.Y.Z> --docs-dir <path>` -> close issues and Group Milestone.
 - **Rollback (`< 5 min` if broken):**
   1. Republish the last stable tag `vX.Y.(Z-1)` into the rolling `latest` channel via `node scripts/sap-ade/publish-gitlab-updates.mjs --from-github-release <prev-tag> --release-tag <prev-tag>`; mark the broken release recalled/prerelease.
   2. Never delete or rewrite published Git tags or force-push `main`; fix forward via revert/hotfix MR -> `vX.Y.(Z+1)`.

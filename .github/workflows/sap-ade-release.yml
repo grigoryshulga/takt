@@ -281,6 +281,7 @@ jobs:
         if: matrix.platform != 'win'
         shell: bash
         run: |
+          rm -f release-artifacts/builder-debug.yml
           out="SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt"
           (
             cd release-artifacts
@@ -288,7 +289,7 @@ jobs:
             if command -v sha256sum >/dev/null 2>&1; then
               hash_cmd=(sha256sum)
             fi
-            find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 "${hash_cmd[@]}" > "../$out"
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' ! -name 'builder-debug.yml' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 "${hash_cmd[@]}" > "../$out"
           )
           mv "$out" "release-artifacts/$out"
 
@@ -296,7 +297,10 @@ jobs:
         if: matrix.platform == 'win'
         shell: pwsh
         run: |
-          $lines = Get-ChildItem release-artifacts -File | ForEach-Object {
+          Remove-Item -Force -ErrorAction SilentlyContinue "release-artifacts/builder-debug.yml"
+          $lines = Get-ChildItem release-artifacts -File | Where-Object {
+            $_.Name -notlike 'SHA256SUMS*' -and $_.Name -ne 'builder-debug.yml'
+          } | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
           }
           $lines | Set-Content "release-artifacts/SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt"
@@ -425,6 +429,7 @@ jobs:
       - name: Generate checksums (macOS)
         shell: bash
         run: |
+          rm -f release-artifacts/builder-debug.yml
           out="SHA256SUMS-mac-arm64.txt"
           (
             cd release-artifacts
@@ -432,7 +437,7 @@ jobs:
             if command -v sha256sum >/dev/null 2>&1; then
               hash_cmd=(sha256sum)
             fi
-            find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 "${hash_cmd[@]}" > "../$out"
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' ! -name 'builder-debug.yml' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 "${hash_cmd[@]}" > "../$out"
           )
           mv "$out" "release-artifacts/$out"
 

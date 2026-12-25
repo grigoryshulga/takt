@@ -3,10 +3,12 @@
 // (both a versioned archive package and the rolling `latest` electron-updater feed),
 // injects release notes into latest*.yml, upserts GitLab Releases, and resolves SemVer build versions.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
+import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeURL from "node:url";
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
@@ -73,7 +75,7 @@ Options:
   --help, -h                    Show this help.
 
 Auth:
-  GitLab: uses CI_JOB_TOKEN, GITLAB_TOKEN / PRIVATE_TOKEN, or falls back to \`glab api\`.
+  GitLab: uses SAP_ADE_GITLAB_TOKEN / GITLAB_TOKEN / PRIVATE_TOKEN, falls back to CI_JOB_TOKEN, then \`glab api\`.
   GitHub: uses GH_TOKEN / GITHUB_TOKEN (or \`gh auth token\`) via REST API, or tokenless public REST API (\`browser_download_url\`).`;
 
 // Stable tags strip fork suffixes (e.g. sap-ade-v0.5.0-t3.0.1.14 -> 0.5.0) so electron-updater
@@ -363,13 +365,14 @@ export function parseArgs(argv, env = NodeProcess.env) {
   return config;
 }
 
-function resolveGitLabAuth(env = NodeProcess.env) {
-  if (env.CI_JOB_TOKEN?.trim()) {
-    return { mode: "fetch", headerName: "JOB-TOKEN", token: env.CI_JOB_TOKEN.trim() };
-  }
-  const privateToken = env.GITLAB_TOKEN?.trim() || env.PRIVATE_TOKEN?.trim();
+export function resolveGitLabAuth(env = NodeProcess.env) {
+  const privateToken =
+    env.SAP_ADE_GITLAB_TOKEN?.trim() || env.GITLAB_TOKEN?.trim() || env.PRIVATE_TOKEN?.trim();
   if (privateToken) {
     return { mode: "fetch", headerName: "PRIVATE-TOKEN", token: privateToken };
+  }
+  if (env.CI_JOB_TOKEN?.trim()) {
+    return { mode: "fetch", headerName: "JOB-TOKEN", token: env.CI_JOB_TOKEN.trim() };
   }
   return { mode: "glab" };
 }
@@ -664,6 +667,195 @@ async function fetchWithRetry(fetchFn, url, init, { maxAttempts, retryBaseDelayM
   throw lastError;
 }
 
+const DEFAULT_CHECKSUM_IGNORE_FILES = new Set(["builder-debug.yml"]);
+
+async function sha256File(filePath) {
+  const hash = NodeCrypto.createHash("sha256");
+  await NodeStreamPromises.pipeline(NodeFS.createReadStream(filePath), hash);
+  return hash.digest("hex");
+}
+
+export async function verifyDirectoryChecksums(
+  dir,
+  { ignoreFiles = DEFAULT_CHECKSUM_IGNORE_FILES } = {},
+) {
+  const entries = await NodeFS.promises.readdir(dir, { withFileTypes: true });
+  const checksumFiles = entries
+    .filter((entry) => entry.isFile() && /^SHA256SUMS.*\.txt$/i.test(entry.name))
+    .map((entry) => entry.name)
+    .toSorted((a, b) => a.localeCompare(b));
+
+  let verified = 0;
+  const skipped = [];
+
+  for (const checksumFile of checksumFiles) {
+    const content = await NodeFS.promises.readFile(NodePath.join(dir, checksumFile), "utf8");
+    const lines = content.replace(/^\uFEFF/, "").split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
+      if (!match) continue;
+      const expected = match[1].toLowerCase();
+      const fileName = match[2].trim().replace(/^\.\//, "");
+      if (ignoreFiles.has(fileName)) {
+        skipped.push(fileName);
+        continue;
+      }
+      if (
+        !fileName ||
+        fileName.includes("/") ||
+        fileName.includes("\\") ||
+        fileName === "." ||
+        fileName === ".."
+      ) {
+        throw new Error(`Invalid file name "${fileName}" in ${checksumFile}.`);
+      }
+      const targetPath = NodePath.join(dir, fileName);
+      if (!NodeFS.existsSync(targetPath)) {
+        throw new Error(
+          `Checksum verification failed (${checksumFile}): missing file "${fileName}".`,
+        );
+      }
+      const actual = await sha256File(targetPath);
+      if (actual !== expected) {
+        throw new Error(
+          `Checksum verification failed (${checksumFile}) for "${fileName}": expected ${expected}, got ${actual}.`,
+        );
+      }
+      verified += 1;
+    }
+  }
+
+  return { checksumFiles, verified, skipped };
+}
+
+class NonRetryableDownloadError extends Error {}
+
+async function downloadAssetWithRetry({
+  fetchFn,
+  url,
+  headers,
+  destPath,
+  assetName,
+  repo,
+  tag,
+  token,
+  expectedSize,
+  maxAttempts,
+  retryBaseDelayMs,
+  sleepFn,
+}) {
+  const attempts = Math.max(1, Math.floor(maxAttempts) || 1);
+  const partPath = `${destPath}.part`;
+  await NodeFS.promises.rm(partPath, { force: true });
+
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      let existingBytes = 0;
+      if (attempt > 1) {
+        try {
+          existingBytes = (await NodeFS.promises.stat(partPath)).size;
+        } catch {
+          existingBytes = 0;
+        }
+      }
+
+      const reqHeaders =
+        existingBytes > 0 ? { ...headers, Range: `bytes=${existingBytes}-` } : headers;
+      const assetRes = await fetchFn(url, {
+        headers: reqHeaders,
+        redirect: "follow",
+      });
+
+      if ((assetRes.status === 429 || assetRes.status >= 500) && attempt < attempts) {
+        await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+        continue;
+      }
+
+      if (assetRes.status === 416 && existingBytes > 0) {
+        if (typeof expectedSize === "number" && existingBytes === expectedSize) {
+          await NodeFS.promises.rename(partPath, destPath);
+          return;
+        }
+        await NodeFS.promises.rm(partPath, { force: true });
+        if (attempt < attempts) {
+          await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+          continue;
+        }
+      }
+
+      if (!assetRes.ok) {
+        const body = await assetRes.text();
+        if (assetRes.status === 403 && /rate limit/i.test(body)) {
+          throw new NonRetryableDownloadError(
+            `GitHub asset download rate limited (403) for ${assetName}. Set GH_TOKEN or GITHUB_TOKEN to raise the quota.`,
+          );
+        }
+        if (assetRes.status === 404) {
+          throw new NonRetryableDownloadError(
+            `GitHub asset not found (404) for ${assetName} in ${repo}@${tag}.${token ? "" : " If the repository is private, set GH_TOKEN or GITHUB_TOKEN."}`,
+          );
+        }
+        throw new NonRetryableDownloadError(
+          `GitHub asset download failed (${assetRes.status}) for ${assetName}: ${body}`,
+        );
+      }
+
+      const append = existingBytes > 0 && assetRes.status === 206;
+      if (assetRes.body) {
+        const fh = await NodeFS.promises.open(partPath, append ? "a" : "w");
+        try {
+          for await (const chunk of assetRes.body) {
+            await fh.write(chunk);
+          }
+        } finally {
+          await fh.close();
+        }
+      } else {
+        const bytes = Buffer.from(await assetRes.arrayBuffer());
+        if (append) {
+          await NodeFS.promises.appendFile(partPath, bytes);
+        } else {
+          await NodeFS.promises.writeFile(partPath, bytes);
+        }
+      }
+
+      if (typeof expectedSize === "number" && expectedSize >= 0) {
+        const finalSize = (await NodeFS.promises.stat(partPath)).size;
+        if (finalSize > expectedSize) {
+          await NodeFS.promises.rm(partPath, { force: true });
+          throw new Error(
+            `Downloaded asset ${assetName} exceeded expected size (${finalSize} > ${expectedSize} bytes).`,
+          );
+        }
+        if (finalSize < expectedSize) {
+          throw new Error(
+            `Incomplete download for ${assetName} (${finalSize}/${expectedSize} bytes).`,
+          );
+        }
+      }
+
+      await NodeFS.promises.rename(partPath, destPath);
+      return;
+    } catch (error) {
+      if (error instanceof NonRetryableDownloadError) {
+        await NodeFS.promises.rm(partPath, { force: true });
+        throw error;
+      }
+      lastError = error;
+      if (attempt >= attempts) {
+        await NodeFS.promises.rm(partPath, { force: true });
+        throw lastError;
+      }
+      await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+    }
+  }
+  await NodeFS.promises.rm(partPath, { force: true });
+  throw lastError;
+}
+
 export async function downloadGitHubReleaseAssets({
   repo,
   tag,
@@ -673,7 +865,7 @@ export async function downloadGitHubReleaseAssets({
   fetchFn = fetch,
   sleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   resolveGhToken = readGhAuthTokenFromCli,
-  maxAttempts = 3,
+  maxAttempts = 5,
   retryBaseDelayMs = 500,
 }) {
   const token =
@@ -729,36 +921,23 @@ export async function downloadGitHubReleaseAssets({
     if (!downloadUrl) {
       throw new Error(`GitHub asset ${asset.name ?? "(unknown)"} is missing a download URL.`);
     }
-    const assetRes = await fetchWithRetry(
+    await downloadAssetWithRetry({
       fetchFn,
-      downloadUrl,
-      {
-        headers: {
-          ...baseHeaders,
-          Accept: "application/octet-stream",
-        },
-        redirect: "follow",
+      url: downloadUrl,
+      headers: {
+        ...baseHeaders,
+        Accept: "application/octet-stream",
       },
-      retryOptions,
-    );
-    if (!assetRes.ok) {
-      const body = await assetRes.text();
-      if (assetRes.status === 403 && /rate limit/i.test(body)) {
-        throw new Error(
-          `GitHub asset download rate limited (403) for ${asset.name}. Set GH_TOKEN or GITHUB_TOKEN to raise the quota.`,
-        );
-      }
-      if (assetRes.status === 404) {
-        throw new Error(
-          `GitHub asset not found (404) for ${asset.name} in ${repo}@${tag}.${token ? "" : " If the repository is private, set GH_TOKEN or GITHUB_TOKEN."}`,
-        );
-      }
-      throw new Error(
-        `GitHub asset download failed (${assetRes.status}) for ${asset.name}: ${body}`,
-      );
-    }
-    const bytes = Buffer.from(await assetRes.arrayBuffer());
-    await NodeFS.promises.writeFile(NodePath.join(targetDir, asset.name), bytes);
+      destPath: NodePath.join(targetDir, asset.name),
+      assetName: asset.name,
+      repo,
+      tag,
+      token,
+      expectedSize: typeof asset.size === "number" ? asset.size : undefined,
+      maxAttempts,
+      retryBaseDelayMs,
+      sleepFn,
+    });
   }
 }
 
@@ -786,6 +965,16 @@ export async function publishArtifacts({
 
   if (files.length === 0) {
     throw new Error(`No files found in ${dir}.`);
+  }
+
+  const checksumReport = await verifyDirectoryChecksums(dir);
+  if (checksumReport.verified > 0) {
+    log(
+      `Verified SHA256 for ${checksumReport.verified} artifact(s) from ${checksumReport.checksumFiles.join(", ")}` +
+        (checksumReport.skipped.length > 0
+          ? ` (ignored legacy: ${checksumReport.skipped.join(", ")})`
+          : ""),
+    );
   }
 
   const stagingDir = await NodeFS.promises.mkdtemp(

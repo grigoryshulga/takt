@@ -3,6 +3,7 @@
 # branches, merge requests, and tags, and it needs no static credentials.
 workflow:
   rules:
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
@@ -135,7 +136,7 @@ variables:
         done
         _dl_dir="${TMPDIR}/ci-cache-dl-${CI_JOB_ID}-$$"
         rm -rf "$_dl_dir" && mkdir -p "$_dl_dir" "$_dest_dir"
-        if ! printf '%s\n' $_parts | xargs -r -P 4 -I{} sh -c 'curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: $1" "$2/$3" -o "$4/$3"' _ "$CI_JOB_TOKEN" "$_base_url" "{}" "$_dl_dir"; then
+        if ! printf '%s\n' $_parts | xargs -r -P 4 -I{} sh -c 'curl -fsSL --connect-timeout 5 --max-time 120 --header "JOB-TOKEN: $1" "$2/$3" -o "$4/$3"' _ "$CI_JOB_TOKEN" "$_base_url" "{}" "$_dl_dir"; then
           rm -rf "$_dl_dir"
           return 1
         fi
@@ -357,6 +358,8 @@ sap-ade:gates:
     - $LINUX_RUNNER_TAG
   needs: []
   rules:
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
+      when: never
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
     - when: on_success
@@ -480,6 +483,8 @@ sap-ade:test:
   # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
   cache: []
   rules:
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
+      when: never
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
     - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
@@ -756,6 +761,8 @@ sap-ade:web-test:
     when:
       - runner_system_failure
   rules:
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
+      when: never
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
     - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
@@ -920,9 +927,10 @@ sap-ade:e2e:
   # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
   cache: []
   retry:
-    max: 2
+    max: 1
     when:
       - runner_system_failure
+      - stuck_or_timeout_failure
   parallel:
     matrix:
       - E2E_SHARD: "smoke-workbench"
@@ -934,6 +942,8 @@ sap-ade:e2e:
   rules:
     # Tag commits are already validated on main (and by the separate GitHub Actions
     # release gate in sap-ade-release.yml); never duplicate E2E on sap-ade-v* tags.
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
+      when: never
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
     - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
@@ -1168,7 +1178,8 @@ sap-ade:package-linux:
     - |
       (
         cd release-artifacts
-        find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs -d '\n' sha256sum > ../SHA256SUMS-linux-x64.txt
+        rm -f builder-debug.yml
+        find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' ! -name 'builder-debug.yml' -printf '%f\n' | sort | xargs -d '\n' sha256sum > ../SHA256SUMS-linux-x64.txt
       )
       mv SHA256SUMS-linux-x64.txt release-artifacts/SHA256SUMS-linux-x64.txt
     - |
@@ -1216,25 +1227,53 @@ sap-ade:publish-gitlab-package:
           --no-gitlab-release
       fi
 
-# Manual job to pull multi-OS (Windows/Linux) artifacts from the GitHub mirror
-# release into GitLab Generic Package Registry + rolling `latest` feed.
-# Requires GH_TOKEN in GitLab CI/CD Variables; alternatively run the same
-# script locally inside VPN with `gh` + `glab` auth.
+# Zero-Laptop GPR Sync: pulls multi-OS (Windows/Linux/macOS) artifacts from GitHub
+# Release directly on the corporate GitLab runner, verifies SHA256SUMS, publishes into
+# GitLab Generic Package Registry + rolling `latest` feed + GitLab Release, and verifies
+# HTTP 200 on latest.yml and latest-linux.yml.
+# Auth:
+#   - GitLab: prefers SAP_ADE_GITLAB_TOKEN / GITLAB_TOKEN (recommended with `api` scope
+#     so GPR rolling-feed pruning and GitLab Release upsert work reliably), falling back
+#     to CI_JOB_TOKEN when no explicit token is configured.
+#   - GitHub: uses GH_TOKEN if configured; otherwise falls back to public REST API with retries.
 sap-ade:sync-github-release:
   stage: release
   image: $NODE_IMAGE
   tags:
     - $LINUX_RUNNER_TAG
+  needs: []
+  timeout: 20m
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
   rules:
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
+      when: always
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: manual
       allow_failure: true
   script:
     - |
+      sync_tag="${SAP_ADE_SYNC_RELEASE_TAG:-${CI_COMMIT_TAG:-}}"
+      if [ -z "$sync_tag" ]; then
+        echo "SAP_ADE_SYNC_RELEASE_TAG or CI_COMMIT_TAG must be set." >&2
+        exit 1
+      fi
       node scripts/sap-ade/publish-gitlab-updates.mjs \
-        --from-github-release "${CI_COMMIT_TAG}" \
-        --release-tag "${CI_COMMIT_TAG}" \
-        --archive-version "${CI_COMMIT_TAG}"
+        --from-github-release "$sync_tag" \
+        --release-tag "$sync_tag" \
+        --archive-version "$sync_tag"
+      for manifest in latest.yml latest-linux.yml; do
+        manifest_url="${T3CODE_DESKTOP_UPDATE_URL}/${manifest}"
+        http_code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "$manifest_url")"
+        echo "Verify ${manifest_url} -> HTTP ${http_code}"
+        if [ "$http_code" != "200" ]; then
+          echo "Expected HTTP 200 for ${manifest_url}, got ${http_code}" >&2
+          exit 1
+        fi
+      done
 
 notify_openbot_ci_failure:
   stage: .post
