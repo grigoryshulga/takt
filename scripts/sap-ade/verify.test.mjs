@@ -123,7 +123,7 @@ NodeTest.describe("classifyChangedPaths", () => {
     const plan = classifyChangedPaths([], { mode: "full", runUi: false });
     NodeAssert.equal(plan.runScriptTests, true);
     NodeAssert.equal(plan.runSeamTests, true);
-    NodeAssert.equal(plan.seamTestFiles.length, 9);
+    NodeAssert.equal(plan.seamTestFiles.length, 23);
     NodeAssert.equal(plan.runWebUnitTests, true);
     NodeAssert.equal(plan.runBrowserTests, false);
     NodeAssert.equal(plan.typecheckPackages.length, 3);

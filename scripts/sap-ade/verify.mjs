@@ -42,7 +42,21 @@ const SERVER_SEAM_TESTS = [
   "apps/server/src/pullRequest/PullRequestService.sapCoexistence.test.ts",
   "apps/server/src/issue/IssueService.sapCoexistence.test.ts",
   "apps/server/src/orchestration-v2/Adapters/sapMcpAppSuppression.test.ts",
+  "apps/server/src/orchestration-v2/Adapters/openCode2McpApps.test.ts",
+  "apps/server/src/sapAde/antigravityForkArtifacts.test.ts",
+  "apps/server/src/sapAde/antigravityMaintenance.test.ts",
+  "apps/server/src/sapAde/codexThreadLifecycle.test.ts",
+  "apps/server/src/sapAde/previewTypingGuard.test.ts",
+  "apps/server/src/sapAde/SapPrAgentWakeReactor.test.ts",
+  "apps/server/src/sapAde/sapBranchNameFallback.test.ts",
+  "apps/server/src/sapAde/sapCheckpointBaseline.test.ts",
+  "apps/server/src/sapAde/sapEventPipeline.invariant.test.ts",
+  "apps/server/src/sapAde/sapProviderMcpCapabilities.test.ts",
+  "apps/server/src/sapAde/sapTodoListSettle.test.ts",
   "apps/server/src/sourceControl/sapSourceControlRegistration.test.ts",
+  "packages/provider-opencode/src/server/binaryDiscovery.test.ts",
+  "packages/provider-opencode/src/server/v2/mcpApps.test.ts",
+  "packages/provider-opencode/src/server/v2/mcpAppsFlags.test.ts",
 ];
 
 const ISSUE_TRACKER_SAP_TESTS = [
@@ -193,6 +207,7 @@ export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = 
     paths.some(
       (p) =>
         p.startsWith("apps/server/") ||
+        p.startsWith("packages/provider-opencode/") ||
         p.startsWith("packages/shared/") ||
         p.startsWith("packages/sap-ade-core/") ||
         p.startsWith("packages/sap-ade-t3-adapter/"),

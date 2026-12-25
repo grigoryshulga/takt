@@ -45,6 +45,14 @@ function sampleJob(overrides: Partial<SapBackgroundJob> = {}): SapBackgroundJob 
 
 describe("loading primitives (Takt v1.3.0)", () => {
   it("renders SapButton pending state with aria-busy, disabled lock, CLS=0 grid stack, and unified spinner", () => {
+    const idleWithPendingLabelHtml = renderToStaticMarkup(
+      <SapButton pendingLabel="Публикуем…">Опубликовать в SAP</SapButton>,
+    );
+    expect(idleWithPendingLabelHtml).toContain('data-action-status="idle"');
+    expect(idleWithPendingLabelHtml).toContain("inline-grid");
+    expect(idleWithPendingLabelHtml).toContain("Публикуем…");
+    expect(idleWithPendingLabelHtml).not.toContain("sap-spinner");
+
     const pendingHtml = renderToStaticMarkup(
       <SapButton pending pendingLabel="Публикуем…">
         Опубликовать в SAP

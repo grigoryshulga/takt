@@ -88,7 +88,7 @@ beforeAll(async () => {
     import("./sapChatBridge"),
     import("./sapNotifications"),
   ]);
-}, 30_000);
+});
 
 afterAll(() => {
   vi.doUnmock("../components/ui/toast");

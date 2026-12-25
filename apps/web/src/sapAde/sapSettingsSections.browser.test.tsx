@@ -349,6 +349,7 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
       await userEvent.fill(labelInput, "SAP ERP Core");
       await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
 
+      await expect.element(screen.getByRole("heading", { name: "SAP ERP Core" })).toBeVisible();
       expect(
         backend.calls.map((c) => `${c.method}:${JSON.stringify(c.params.profile ?? "")}`),
       ).toContainEqual(expect.stringContaining("SAP ERP Core"));
@@ -357,7 +358,6 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
         (el) => el.textContent,
       );
       expect({ h1Text, alerts }).toEqual({ h1Text: "SAP ERP Core", alerts: ["Профиль сохранён."] });
-      await expect.element(screen.getByRole("heading", { name: "SAP ERP Core" })).toBeVisible();
       expect(
         backend.calls.some(
           (call) =>
