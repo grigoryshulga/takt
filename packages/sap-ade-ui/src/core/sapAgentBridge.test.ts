@@ -682,4 +682,39 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     });
     expect(onlyCode).toBe("SAP [PR#42](sap://pr/42) требует внимания: HTTP_409.");
   });
+
+  it("suppresses sap_pr_state_changed closed message when actorKind is 'agent' (#294)", () => {
+    expect(
+      formatSapAgentActionMessage({
+        kind: "sap_pr_state_changed",
+        prId: "pr-101",
+        prNumber: 101,
+        state: "closed",
+        actorKind: "agent",
+        title: "Self-closed PR",
+      }),
+    ).toBe("");
+
+    expect(
+      formatSapAgentActionMessage({
+        kind: "sap_pr_state_changed",
+        prId: "pr-102",
+        prNumber: 102,
+        state: "closed",
+        actorKind: "user",
+        title: "User closed PR",
+        reason: "Not needed",
+      }),
+    ).toBe("SAP [PR#102](sap://pr/102) «User closed PR» закрыт без публикации: Not needed.");
+
+    expect(
+      formatSapAgentActionMessage({
+        kind: "sap_pr_state_changed",
+        prId: "pr-103",
+        prNumber: 103,
+        state: "closed",
+        title: "Legacy closed PR",
+      }),
+    ).toBe("SAP [PR#103](sap://pr/103) «Legacy closed PR» закрыт без публикации.");
+  });
 });

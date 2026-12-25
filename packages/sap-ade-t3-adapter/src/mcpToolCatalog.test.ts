@@ -723,6 +723,7 @@ describe("SAP ADE fallback MCP tool catalog", () => {
         createTransport: { type: "boolean", description: expect.any(String) },
         paths: expect.objectContaining({ maxItems: 200 }),
         steps: expect.objectContaining({ maxItems: 100 }),
+        replaceSteps: { type: "boolean", description: expect.any(String) },
       },
     });
 

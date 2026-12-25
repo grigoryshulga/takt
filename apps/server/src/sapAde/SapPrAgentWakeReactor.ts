@@ -590,6 +590,7 @@ export function createSapPrAgentWakeReactor(
     const prevState = lastStateByPrId.get(prId);
     const prevMeta = lastPrMetaByPrId.get(prId);
     const nextState = asString(payload.state) ?? asString(rawPr?.state);
+    const actorKind = asString(payload.actorKind)?.toLowerCase();
     const prNumber = asNumber(payload.prNumber) ?? rawPr?.number ?? prevMeta?.number;
     const worktreePath = asString(rawPr?.worktreePath) ?? asString(prevMeta?.worktreePath);
     const branch = asString(rawPr?.branch) ?? asString(prevMeta?.branch);
@@ -646,6 +647,9 @@ export function createSapPrAgentWakeReactor(
     }
     if (isRealTransition || isNewAttentionJobError) {
       let shouldEmit = true;
+      if (nextState === "closed" && actorKind === "agent") {
+        shouldEmit = false;
+      }
       if (nextState === "needs_attention" && attentionMeta !== undefined) {
         const lastAttention = lastAttentionByPrId.get(prId);
         // Never replay an older needs_attention error (e.g. stale STALE_SOURCE) over a newer one.

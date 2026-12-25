@@ -2963,6 +2963,7 @@ export interface SapPrCommit {
   readonly afterFiles?: Readonly<Record<string, string>>;
   readonly touchedObjects?: readonly SapPrObjectRef[];
   readonly steps?: readonly Readonly<Record<string, unknown>>[];
+  readonly replaceSteps?: boolean;
   readonly additions: number;
   readonly deletions: number;
   readonly changedFiles: number;
@@ -3685,6 +3686,7 @@ export interface SapPrChangedEvent {
   readonly workspaceId?: string;
   readonly state?: SapPrStatus;
   readonly reason?: string;
+  readonly actorKind?: "agent" | "user" | "system";
 }
 
 /** Push payload emitted on `"sap.pr.mergeProgress"`. */
