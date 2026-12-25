@@ -968,6 +968,8 @@ sap-ade:e2e:
     E2E_TELEMETRY_DISABLED: "1"
     # 8 GiB runner => 3.9 GiB dev-memory-limit vs 4.2-4.8 GiB bundled-dev.
     T3CODE_BUNDLED_DEV: "0"
+    # Disable dev-runner's half-RAM watchdog for ephemeral E2E runs; container cgroup bounds memory.
+    T3CODE_DEV_MEMORY_LIMIT_GB: "0"
   script:
     - |
       if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] && [ -d /opt/ms-playwright ]; then

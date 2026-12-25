@@ -141,6 +141,7 @@ jobs:
       TMPDIR: /var/tmp/sap-testtmp
       E2E_TELEMETRY_DISABLED: "1"
       T3CODE_BUNDLED_DEV: "1"
+      T3CODE_DEV_MEMORY_LIMIT_GB: "0"
     strategy:
       fail-fast: false
       matrix:
