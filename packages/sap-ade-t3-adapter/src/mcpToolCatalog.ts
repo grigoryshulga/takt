@@ -417,7 +417,7 @@ const WORKER_STATE_VALUE: Record<string, unknown> = {
 };
 
 /**
- * Baseline 38 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 39 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -1515,6 +1515,77 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     }),
   ),
   tool(
+    "sap_pr_update",
+    "Update metadata (title, body, isDraft, dependsOn/dependsOnNumber, transport, transportDescription) on an active SAP Pull Request, or close an open/draft/needs_attention SAP Pull Request with state='closed' and optional reason. Never merges or writes to SAP; human developers merge PRs in the native UI (ADR-0003).",
+    objectSchema({
+      prId: text(80, "^[A-Za-z0-9_-]+$", { description: "Target SAP PR ID." }),
+      prNumber: integer(1, 1_000_000),
+      title: text(200, undefined, { description: "Updated PR title." }),
+      body: {
+        type: "string",
+        minLength: 0,
+        maxLength: 16_000,
+        allowControls: true,
+        description: "Updated Markdown PR description.",
+      },
+      isDraft: {
+        type: "boolean",
+        description: "Set true to convert the PR to draft, or false to mark it ready for review.",
+      },
+      dependsOn: {
+        description:
+          'Optional parent SAP PR ID to depend on; pass "" or null to clear an existing parent dependency.',
+        anyOf: [
+          { type: "string", minLength: 0, maxLength: 80, pattern: "^[A-Za-z0-9_-]*$" },
+          { type: "null" },
+        ],
+      },
+      dependsOnNumber: integer(1, 1_000_000),
+      transport: {
+        description:
+          "Optional CTS transport number, '$NEW_TRANSPORT', '$INHERIT_PARENT_TRANSPORT', or \"\"/null to clear.",
+        anyOf: [
+          {
+            type: "string",
+            minLength: 0,
+            maxLength: 40,
+            pattern: "^(?:|\\$NEW_TRANSPORT|\\$INHERIT_PARENT_TRANSPORT|[A-Za-z0-9]{10,20})$",
+          },
+          { type: "null" },
+        ],
+      },
+      transportDescription: {
+        type: "string",
+        minLength: 0,
+        maxLength: 60,
+        description: "Optional Workbench transport description.",
+      },
+      state: {
+        type: "string",
+        enum: ["closed"],
+        description:
+          "Set to 'closed' to close an open/draft/needs_attention SAP Pull Request without merging. Cannot be combined with metadata fields.",
+      },
+      reason: text(1000, undefined, {
+        allowControls: true,
+        description: "Optional closing reason recorded as a comment when state='closed'.",
+      }),
+    }),
+    false,
+    wrapSapAdeToolOutputSchema({
+      properties: {
+        prId: { type: "string" },
+        prNumber: { type: "integer", minimum: 1 },
+        state: { type: "string" },
+        isDraft: { type: "boolean" },
+        closed: { type: "boolean" },
+        sapUri: { type: "string" },
+        pullRequest: { type: "object" },
+      },
+      required: ["prId", "prNumber", "state", "isDraft", "closed", "pullRequest"],
+    }),
+  ),
+  tool(
     "sap_pr_status",
     "Read the SAP PR in this thread, including binding, content, transport, checks, open comments, merge jobs, next actions, and structured errors.",
     objectSchema({ prNumber: integer(1, 1_000_000) }),
@@ -1677,7 +1748,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
     (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true);
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 38 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 39 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -1762,6 +1833,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_ui_benchmark_rerun",
     "sap_report_bug",
     "sap_pr_commit",
+    "sap_pr_update",
     "sap_pr_status",
     "state_get",
     "state_cas",
@@ -1829,7 +1901,6 @@ export const SAP_ADE_FORBIDDEN_AGENT_TOOLS: ReadonlySet<string> = new Set([
   "sap_ui_dismiss_publish_batch",
   "sap_operation_status",
   "sap_review_status",
-  "sap_pr_update",
   "sap_pr_reply",
   "sap_pr_close",
 ]);

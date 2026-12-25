@@ -140,7 +140,7 @@ test(
       expect(toolNames.has("sap_pr_merge")).toBe(false);
       expect(toolNames.has("sap_pr_commit")).toBe(true);
       expect(toolNames.has("sap_pr_status")).toBe(true);
-      expect(toolNames.has("sap_pr_update")).toBe(false);
+      expect(toolNames.has("sap_pr_update")).toBe(true);
       expect(toolNames.has("sap_pr_reply")).toBe(false);
       expect(toolNames.has("sap_pr_close")).toBe(false);
 
