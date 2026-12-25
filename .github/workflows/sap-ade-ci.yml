@@ -96,17 +96,14 @@ jobs:
         run: |
           (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts) &
           pid_ui=$!
-          (cd packages/sap-ade-t3-adapter && vp test run --no-isolate --config ../../vite.config.ts --dir .) &
-          pid_adapter=$!
-          (cd packages/sap-ade-core && vp test run --passWithNoTests --config ../../vite.config.ts --dir .)
+          pnpm exec vp test run --config scripts/sap-ade/vitest.sap-seam.config.ts --passWithNoTests packages/sap-ade-core packages/sap-ade-t3-adapter
           wait "$pid_ui"
-          wait "$pid_adapter"
 
       - name: Seam tests
         run: |
           seam_tests="$(node scripts/sap-ade/seam-tests-manifest.mjs --scopes core-seam,mcp,pull-request,issue-tracker,jira,checkpoint)"
           # shellcheck disable=SC2086
-          pnpm exec vp test run --fileParallelism $seam_tests
+          pnpm exec vp test run --config scripts/sap-ade/vitest.sap-seam.config.ts $seam_tests
 
       - name: Lint SAP ADE files
         run: >-

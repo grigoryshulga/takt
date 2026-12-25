@@ -46,6 +46,7 @@ const SCRIPT_SHARED_HELPER_TESTS = Object.freeze({
   ],
   "scripts/sap-ade/seam-tests-manifest.mjs": ["scripts/sap-ade/verify.test.mjs"],
   "scripts/sap-ade/vitest.sap-browser.config.ts": ["scripts/sap-ade/verify.test.mjs"],
+  "scripts/sap-ade/vitest.sap-seam.config.ts": ["scripts/sap-ade/verify.test.mjs"],
   "scripts/sap-ade/sidecar-lock.mjs": [
     "scripts/sap-ade/ensure-sidecar.test.mjs",
     "scripts/sap-ade/sync-core.test.mjs",
@@ -64,9 +65,10 @@ const SCRIPT_NON_TESTED_RE =
   /^scripts\/sap-ade\/(?:README\.md|AGENTS\.md|\.gitignore|knip\.json|e2e-image\/.*)$/;
 
 const VITEST_GLOBAL_CONFIG_RE =
-  /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|vite\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|apps\/(?:web|server)\/vite\.config\.[cm]?[jt]s|packages\/sap-ade-ui\/vitest\.config\.[cm]?[jt]s|scripts\/sap-ade\/(?:seam-tests-manifest\.mjs|vitest\.sap-browser\.config\.ts))$/;
+  /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|vite\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|apps\/(?:web|server)\/vite\.config\.[cm]?[jt]s|packages\/sap-ade-ui\/vitest\.config\.[cm]?[jt]s|scripts\/sap-ade\/(?:seam-tests-manifest\.mjs|vitest\.sap-(?:browser|seam)\.config\.ts))$/;
 
 export const SAP_BROWSER_VITEST_CONFIG = "../../scripts/sap-ade/vitest.sap-browser.config.ts";
+export const SAP_SEAM_VITEST_CONFIG = "scripts/sap-ade/vitest.sap-seam.config.ts";
 
 const WEB_UNIT_SAP_TARGETS = [
   "src/sapAde",
@@ -300,36 +302,31 @@ export function buildVitestTestCommands(
       args: ["test", "run", "--no-isolate", "--config", "./vitest.config.ts", ...changedArgs],
     });
   }
-  if (plan.unitTestPackages.includes("@sap-ade/t3-adapter")) {
+  const hasCore = plan.unitTestPackages.includes("@sap-ade/core");
+  const hasAdapter = plan.unitTestPackages.includes("@sap-ade/t3-adapter");
+  if (hasCore || hasAdapter) {
+    const targets = [
+      ...(hasCore ? ["packages/sap-ade-core"] : []),
+      ...(hasAdapter ? ["packages/sap-ade-t3-adapter"] : []),
+    ];
+    const passWithNoTestsArgs = changedArgs.length === 0 && hasCore ? ["--passWithNoTests"] : [];
     commands.push({
-      name: "@sap-ade/t3-adapter",
-      cwd: NodePath.join(repoRoot, "packages", "sap-ade-t3-adapter"),
+      name:
+        hasCore && hasAdapter
+          ? "@sap-ade/core+t3-adapter"
+          : hasAdapter
+            ? "@sap-ade/t3-adapter"
+            : "@sap-ade/core",
+      cwd: repoRoot,
       cmd: "vp",
       args: [
         "test",
         "run",
-        "--no-isolate",
         "--config",
-        "../../vite.config.ts",
-        "--dir",
-        ".",
+        SAP_SEAM_VITEST_CONFIG,
         ...changedArgs,
-      ],
-    });
-  }
-  if (plan.unitTestPackages.includes("@sap-ade/core")) {
-    commands.push({
-      name: "@sap-ade/core",
-      cwd: NodePath.join(repoRoot, "packages", "sap-ade-core"),
-      cmd: "vp",
-      args: [
-        "test",
-        "run",
-        ...(changedArgs.length > 0 ? changedArgs : ["--passWithNoTests"]),
-        "--config",
-        "../../vite.config.ts",
-        "--dir",
-        ".",
+        ...passWithNoTestsArgs,
+        ...targets,
       ],
     });
   }
@@ -338,7 +335,14 @@ export function buildVitestTestCommands(
       name: "seam-tests",
       cwd: repoRoot,
       cmd: "vp",
-      args: ["test", "run", "--fileParallelism", ...changedArgs, ...plan.seamTestFiles],
+      args: [
+        "test",
+        "run",
+        "--config",
+        SAP_SEAM_VITEST_CONFIG,
+        ...changedArgs,
+        ...plan.seamTestFiles,
+      ],
     });
   }
   if (plan.runWebUnitTests) {
