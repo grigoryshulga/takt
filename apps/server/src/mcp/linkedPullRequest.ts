@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/threadPullRequests";
 
 export interface LinkedPullRequestThread {
-  readonly projectId: ThreadLinkedPullRequest["projectId"];
+  readonly projectId?: ThreadLinkedPullRequest["projectId"] | undefined;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
   readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
 }
@@ -29,7 +29,7 @@ export function resolveLinkedPullRequest(
         right.updatedAt - left.updatedAt ||
         left.index - right.index,
     )[0]?.link;
-  if (!chosen) return null;
+  if (!chosen || thread.projectId === undefined) return null;
   return {
     projectId: thread.projectId,
     repository: chosen.repository,
