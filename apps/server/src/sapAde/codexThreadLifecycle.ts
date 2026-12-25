@@ -1,3 +1,8 @@
+import {
+  extractMcpAppResourceUriFromPayload,
+  isMcpAppWidgetSuppressed,
+  shouldSkipMcpAppToolListFallback,
+} from "@t3tools/provider-core/server/mcpApps";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
@@ -163,4 +168,14 @@ export function recoverMissingMcpServer<A>(options?: CodexLoadedThreadOptions<A>
           ? Effect.succeed(options.onMissingServer)
           : Effect.die("MissingCodexMcpServerShortCircuit raised without onMissingServer"),
     });
+}
+
+export function shouldSkipCodexMcpApp(item: {
+  readonly tool?: string | undefined;
+  readonly arguments?: unknown;
+  readonly result?: unknown;
+}): boolean {
+  if (isMcpAppWidgetSuppressed(item.arguments)) return true;
+  if (extractMcpAppResourceUriFromPayload(item.result) !== undefined) return false;
+  return shouldSkipMcpAppToolListFallback(item.tool, item.arguments);
 }

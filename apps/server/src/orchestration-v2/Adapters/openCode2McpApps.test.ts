@@ -238,6 +238,24 @@ const makeLoopbackHttpMcpServer = Effect.fn("test.makeOpenCodeMcpAppServer")(fun
       _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
     },
     {
+      name: "sap_transport_import_history",
+      description: "Transport import history",
+      inputSchema: { type: "object" },
+      _meta: { ui: { resourceUri: "ui://sap-ade/table-preview" } },
+    },
+    {
+      name: "sap_pr_commit",
+      description: "Commit SAP PR",
+      inputSchema: { type: "object" },
+      _meta: { ui: { resourceUri: "ui://sap-ade/table-preview" } },
+    },
+    {
+      name: "sap_operation_read",
+      description: "Read SAP operation",
+      inputSchema: { type: "object" },
+      _meta: { ui: { resourceUri: "ui://sap-ade/table-preview" } },
+    },
+    {
       name: "sap_plain_ping",
       description: "Plain non-app tool",
       inputSchema: { type: "object" },
@@ -713,6 +731,51 @@ it.layer(Layer.mergeAll(McpProviderSessions.layer, NodeCrypto.layer, NodeService
               metadata: { mcpApp: directApp },
             }),
             ...toolEvents({
+              id: "call-sap-generic-no-opt-in",
+              name: `${registeredServer}_sap_transport_import_history`,
+              args: { transport: "DEVK900001" },
+              output: "history",
+              metadata: {
+                mcpApp: { ...directApp, resourceUri: "ui://sap-ade/table-preview" },
+              },
+            }),
+            ...toolEvents({
+              id: "call-sap-generic-show",
+              name: `${registeredServer}_sap_transport_import_history`,
+              args: { transport: "DEVK900001", showWidget: true },
+              output: "history",
+              metadata: {
+                mcpApp: { ...directApp, resourceUri: "ui://sap-ade/table-preview" },
+              },
+            }),
+            ...toolEvents({
+              id: "call-pr-commit-auto",
+              name: `${registeredServer}_sap_pr_commit`,
+              args: { transport: "DEVK900001" },
+              output: "committed",
+              metadata: {
+                mcpApp: { ...directApp, resourceUri: "ui://sap-ade/table-preview" },
+              },
+            }),
+            ...toolEvents({
+              id: "call-pr-commit-dry-run",
+              name: `${registeredServer}_sap_pr_commit`,
+              args: { transport: "DEVK900001", dryRun: true },
+              output: "dry-run",
+              metadata: {
+                mcpApp: { ...directApp, resourceUri: "ui://sap-ade/table-preview" },
+              },
+            }),
+            ...toolEvents({
+              id: "call-op-read-nested-show",
+              name: `${registeredServer}_sap_operation_read`,
+              args: { operation: "table_data", args: { table: "VBAK", showWidget: true } },
+              output: "rows",
+              metadata: {
+                mcpApp: { ...directApp, resourceUri: "ui://sap-ade/table-preview" },
+              },
+            }),
+            ...toolEvents({
               id: "call-failed",
               name: `${registeredServer}_sap_dataset_query`,
               args: { showWidget: true, materialize: true },
@@ -800,6 +863,20 @@ it.layer(Layer.mergeAll(McpProviderSessions.layer, NodeCrypto.layer, NodeService
                 expectNoMcpApp(events, "call-no-opt-in");
                 expectNoMcpApp(events, "call-materialize-false");
                 expectNoMcpApp(events, "call-suppressed");
+                expectNoMcpApp(events, "call-sap-generic-no-opt-in");
+                assert.equal(
+                  mcpAppFromToolItem(itemFor(events, "call-sap-generic-show")!)?.resourceUri,
+                  "ui://sap-ade/table-preview",
+                );
+                assert.equal(
+                  mcpAppFromToolItem(itemFor(events, "call-pr-commit-auto")!)?.resourceUri,
+                  "ui://sap-ade/table-preview",
+                );
+                expectNoMcpApp(events, "call-pr-commit-dry-run");
+                assert.equal(
+                  mcpAppFromToolItem(itemFor(events, "call-op-read-nested-show")!)?.resourceUri,
+                  "ui://sap-ade/table-preview",
+                );
                 expectNoMcpApp(events, "call-failed");
                 const falsyErrorItem = itemFor(events, "call-falsy-error");
                 assert.isDefined(falsyErrorItem);
@@ -825,6 +902,9 @@ it.layer(Layer.mergeAll(McpProviderSessions.layer, NodeCrypto.layer, NodeService
                   [
                     "sap_table_data",
                     "sap_dataset_query",
+                    "sap_transport_import_history",
+                    "sap_pr_commit",
+                    "sap_operation_read",
                     "sap_plain_ping",
                     "sap_ui_dataset_page",
                     "sap_ui_confirm_publish_batch",

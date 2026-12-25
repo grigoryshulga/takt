@@ -137,11 +137,7 @@ const protocolError = (driver: ProviderDriverKind, detail: string, cause?: unkno
 
 // ── SAP ADE widget suppression rules ─────────────────────────────────
 
-const OPT_IN_SHOW_WIDGET_TOOLS = new Set(["sap_table_data", "sap_dataset_fetch"]);
-const OPT_IN_SHOW_WIDGET_MATERIALIZABLE_TOOLS = new Set([
-  "sap_dataset_compose",
-  "sap_dataset_query",
-]);
+const MATERIALIZABLE_SAP_WIDGET_TOOLS = new Set(["sap_dataset_compose", "sap_dataset_query"]);
 
 function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return Predicate.isObject(value) && !Array.isArray(value)
@@ -165,7 +161,20 @@ export function extractMcpToolArguments(
 }
 
 export function isMcpAppWidgetSuppressed(toolInput: unknown): boolean {
-  return extractMcpToolArguments(toolInput)?.suppressWidget === true;
+  const args = extractMcpToolArguments(toolInput);
+  if (args?.suppressWidget === true) return true;
+  return asRecord(args?.args)?.suppressWidget === true;
+}
+
+function hasSapShowWidgetOptIn(
+  toolName: string,
+  args: Readonly<Record<string, unknown>> | undefined,
+): boolean {
+  if (args?.showWidget === true) return true;
+  if (toolName === "sap_operation_read") {
+    return asRecord(args?.args)?.showWidget === true;
+  }
+  return false;
 }
 
 export function shouldSkipMcpAppToolListFallback(
@@ -173,13 +182,16 @@ export function shouldSkipMcpAppToolListFallback(
   toolInput: unknown,
 ): boolean {
   if (isMcpAppWidgetSuppressed(toolInput)) return true;
-  if (toolName === undefined) return false;
+  if (toolName === undefined || !toolName.startsWith("sap_")) return false;
   const args = extractMcpToolArguments(toolInput);
-  if (OPT_IN_SHOW_WIDGET_TOOLS.has(toolName)) {
-    return args?.showWidget !== true;
+  if (toolName === "sap_pr_commit") {
+    return args?.dryRun === true && args?.showWidget !== true;
   }
-  if (OPT_IN_SHOW_WIDGET_MATERIALIZABLE_TOOLS.has(toolName)) {
-    return args?.showWidget !== true || args?.materialize === false;
+  if (!hasSapShowWidgetOptIn(toolName, args)) {
+    return true;
+  }
+  if (MATERIALIZABLE_SAP_WIDGET_TOOLS.has(toolName) && args?.materialize === false) {
+    return true;
   }
   return false;
 }
