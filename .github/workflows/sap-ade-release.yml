@@ -76,6 +76,11 @@ jobs:
           pnpm --filter @sap-ade/t3-adapter typecheck
           pnpm --filter @sap-ade/ui typecheck
 
+      - name: Ensure SAP ADE sidecar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
+
       - name: Test SAP ADE packages
         run: |
           pnpm --filter @sap-ade/core test
