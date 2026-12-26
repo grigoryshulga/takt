@@ -1,4 +1,9 @@
-import type { CoreFailure, SapPrWritingStyleConfig, SapUiTopic } from "@sap-ade/core/ports";
+import type {
+  CoreFailure,
+  SapPrWritingStyleConfig,
+  SapUiTopic,
+  SecretProtectionStatus,
+} from "@sap-ade/core/ports";
 
 export const SAP_ADE_API_BASE = "/api/sap-ade" as const;
 export const SAP_ADE_HEALTH_PATH = "/api/sap-ade/health" as const;
@@ -72,11 +77,7 @@ export interface SapAdeHealthResponse {
   readonly enabled: boolean;
   readonly version: string;
   readonly canOperate: boolean;
-  readonly secretProtection: {
-    readonly protected: boolean;
-    readonly backend: "keychain" | "safeStorage" | "1password" | "file-0600" | "none";
-    readonly detail?: string | undefined;
-  };
+  readonly secretProtection: SecretProtectionStatus;
   readonly goSidecar: {
     readonly available: boolean;
     readonly executable: string;

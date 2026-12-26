@@ -99,23 +99,16 @@ export function WhereUsedPane({
       contextLines: ctxLines,
       maxResults: WU.WHERE_USED_DEFAULT_MAX_RESULTS,
     };
-    const req =
-      document.viewId && !document.profileId && !nonDev
-        ? client.request(
-            "sap.view.whereUsed",
-            { viewId: document.viewId, ...base },
-            { signal: ctrl.signal, timeoutMs: 90_000 },
-          )
-        : client.request(
-            "sap.whereUsed",
-            {
-              workspaceId,
-              ...base,
-              ...(document.profileId ? { profileId: document.profileId } : {}),
-              ...(nonDev ? { targetEnv: nonDev } : {}),
-            },
-            { signal: ctrl.signal, timeoutMs: 90_000 },
-          );
+    const req = client.request(
+      "sap.whereUsed",
+      {
+        workspaceId,
+        ...base,
+        ...(document.profileId ? { profileId: document.profileId } : {}),
+        ...(nonDev ? { targetEnv: nonDev } : {}),
+      },
+      { signal: ctrl.signal, timeoutMs: 90_000 },
+    );
     void req
       .then(
         (data) =>
@@ -140,7 +133,6 @@ export function WhereUsedPane({
     client,
     ctxLines,
     document.profileId,
-    document.viewId,
     nonce,
     objectName,
     reloadToken,
@@ -206,9 +198,7 @@ export function WhereUsedPane({
     );
     const object = { type: objectTypeCode(t.type), name: t.name };
     void (
-      (document.viewId
-        ? client.request("sap.view.openSource", { viewId: document.viewId, object })
-        : client.request("sap.repository.openSource", { workspaceId, object })) as Promise<{
+      client.request("sap.repository.openSource", { workspaceId, object }) as Promise<{
         path?: string;
       } | null>
     )

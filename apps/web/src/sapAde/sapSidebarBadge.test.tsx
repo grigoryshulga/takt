@@ -98,7 +98,7 @@ describe("sapBindingsStore hydration & WS invalidation", () => {
       new MessageEvent("message", {
         data: JSON.stringify({
           type: "event",
-          topic: "sap.agent.changed",
+          topic: "sap.pr.changed",
           payload: { workspaceId: "ws-s4d-1" },
           timestamp: 1_700_000_000_000,
         }),

@@ -216,11 +216,15 @@ export async function mergeCoreAndHostSyncImport(
   },
   params: SapSyncImportParams,
 ): Promise<SapSyncImportResult> {
-  assertNoPlaintextSecrets(params.snapshot);
+  if (!params.snapshot) {
+    throw new Error("Отсутствует snapshot для импорта настроек SAP.");
+  }
+  const incomingSnapshot = params.snapshot;
+  assertNoPlaintextSecrets(incomingSnapshot);
   const strategy = params.strategy ?? "merge";
   const dryRun = params.dryRun === true;
   const hostVals = hostDeps.settings.reload();
-  const inc = params.snapshot.settings;
+  const inc = incomingSnapshot.settings;
   let hostChanged = false;
 
   const nextAgentMcp =
@@ -254,7 +258,7 @@ export async function mergeCoreAndHostSyncImport(
   }
 
   const incomingProjects = filterInternalProjectSettings(
-    Array.isArray(params.snapshot.projectSettings) ? params.snapshot.projectSettings : [],
+    Array.isArray(incomingSnapshot.projectSettings) ? incomingSnapshot.projectSettings : [],
   );
   const applied = [...coreResult.applied];
   if (strategy !== "prefer-local") {
@@ -275,7 +279,6 @@ export async function mergeCoreAndHostSyncImport(
               atcGateMode: "off",
             }),
             ...(proj.defaultCheckVariant ? { atcCheckVariant: proj.defaultCheckVariant } : {}),
-            ...(proj.architecturePath ? { architectureRulesPath: proj.architecturePath } : {}),
           },
           ...(style
             ? { prWritingStyle: style }

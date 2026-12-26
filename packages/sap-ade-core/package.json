@@ -27,6 +27,10 @@
     "./mcp-tools-contract": {
       "types": "./src/mcpToolsContract.ts",
       "import": "./src/mcpToolsContract.ts"
+    },
+    "./rpc-manifest": {
+      "types": "./src/rpcManifest.ts",
+      "import": "./src/rpcManifest.ts"
     }
   },
   "scripts": {

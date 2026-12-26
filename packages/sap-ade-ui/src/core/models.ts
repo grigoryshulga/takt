@@ -2,9 +2,6 @@
 import type * as CorePorts from "@sap-ade/core/ports";
 import type {
   BranchOverlapSeverity,
-  RecoveryDiffItem,
-  RecoveryStepVerdict,
-  RecoveryVerdict,
   SapEnvCapabilities,
   SapEnvironment,
   SapResolvedEnvironment,
@@ -33,9 +30,6 @@ export type {
   BranchOverlapReason,
   BranchOverlapSeverity,
   BranchOverlapTransition,
-  RecoveryDiffItem,
-  RecoveryStepVerdict,
-  RecoveryVerdict,
   SapEnvCapabilities,
   SapEnvironment,
   SapLandscapeAccessMode,
@@ -50,8 +44,9 @@ export type BranchOverlapOwnerMetadata = {
 };
 export type PublicLandscapeEnvironment = Omit<
   CorePorts.PublicLandscapeEnvironment,
-  "userFile" | "passwordFile" | "verification"
+  "credentialMode" | "userFile" | "passwordFile" | "verification"
 > & {
+  readonly credentialMode?: CredentialMode | undefined;
   readonly user?: string | undefined;
   readonly hasStoredPassword?: boolean | undefined;
   readonly userFile?: string | undefined;
@@ -332,45 +327,6 @@ export function targetTitle(p: TargetProfile): string {
     ? label
     : `${label} · ${sys}`;
 }
-export const formatTarget = (p: TargetProfile): string => targetTitle(p);
-
-export interface DiffStats {
-  readonly added: number;
-  readonly deleted: number;
-  readonly status?: "added" | "modified" | "deleted" | undefined;
-  readonly fileCount?: number | undefined;
-}
-export interface BatchStep {
-  readonly index: number;
-  readonly id?: string | undefined;
-  readonly name: string;
-  readonly state:
-    | "pending"
-    | "submitted"
-    | "confirmed"
-    | "failed_preflight"
-    | "unknown"
-    | "unattempted";
-  readonly tier?: number | undefined;
-  readonly subTier?: string | number | undefined;
-  readonly tierLabel?: string | undefined;
-  readonly target: { readonly type: string; readonly name: string } | null;
-  readonly transport: string | null;
-  readonly expectedEtag?: string | null | undefined;
-  readonly packageName?: string | null | undefined;
-  readonly syntaxMode: "verified_at_preflight" | "deferred_upstream" | "backend_post_write";
-  readonly diffStats?: DiffStats | undefined;
-  readonly dependsOn?: readonly string[] | undefined;
-  readonly deferredSyntax?:
-    | { readonly errorCount: number; readonly lines: readonly number[] }
-    | null
-    | undefined;
-  readonly deferredTransport?: boolean | undefined;
-  readonly transportPending?: boolean | undefined;
-  readonly resolvedTransport?: string | null | undefined;
-  readonly error?: JsonValue | undefined;
-  readonly result?: JsonValue | undefined;
-}
 export interface ProposalLifecycleFields {
   readonly displayNumber?: number | undefined;
   readonly displayRef?: string | undefined;
@@ -440,21 +396,13 @@ export interface Plan extends ProposalLifecycleFields {
   readonly preview: JsonValue;
   readonly result?: JsonValue | undefined;
   readonly error?: JsonValue | undefined;
-  readonly reconciliation?: JsonValue | undefined;
-  readonly recoveryArgsFileRequired?: boolean | undefined;
   readonly createdAt?: string | undefined;
   readonly summary?: JsonValue | undefined;
-  readonly diffStats?: DiffStats | undefined;
-  readonly steps?: readonly BatchStep[] | undefined;
-  readonly failedStepIndex?: number | null | undefined;
-  readonly uncertainStepIndex?: number | null | undefined;
   readonly createdTransport?: string | null | undefined;
   readonly createdTask?: string | null | undefined;
   readonly deferredTransport?: boolean | undefined;
   readonly transportPending?: boolean | undefined;
   readonly destructiveWarning?: string | undefined;
-  readonly canPrepareRemaining?: boolean | undefined;
-  readonly dismissedUnknown?: boolean | undefined;
   readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
   readonly scope?: PlanScope | undefined;
 }
@@ -464,196 +412,25 @@ export interface RecoveryPlan extends Plan {
   readonly scope: PlanScope;
   readonly summary: JsonValue;
 }
-export interface RecoveryReview {
-  readonly token: string | null;
-  readonly reads: JsonValue;
-  readonly comparison?: JsonValue | undefined;
-  readonly complete?: boolean | undefined;
-  readonly reconciledApplied?: boolean | undefined;
-  readonly canResumeAfterReconcile?: boolean | undefined;
-  readonly resumeFromStepIndex?: number | undefined;
-  readonly resumeStepCount?: number | undefined;
-  readonly verdict?: RecoveryVerdict | undefined;
-  readonly errorMessage?: string | undefined;
-  readonly reconciledTransport?: string | undefined;
-  readonly reconciledTask?: string | undefined;
-  readonly remainingStepCount?: number | undefined;
-  readonly steps?: readonly RecoveryStepVerdict[] | undefined;
-  readonly diffs?: readonly RecoveryDiffItem[] | undefined;
-}
 export interface Draft {
   readonly name: string;
   readonly values: Readonly<Record<string, string>>;
   readonly fromFile: boolean;
   readonly path: string;
 }
-const OP_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
-  `sap_connection_info=Сведения о маршруте SAP
-sap_list_transports=Список запросов
-sap_get_transport=Состав запроса
-sap_workbench_tasks=Задачи Workbench
-sap_search_classes=Поиск классов
-sap_search_objects=Поиск объектов
-sap_repository_children=Содержимое пакета или группы функций
-sap_read_source=Чтение исходного кода
-sap_list_object_history=История версий объекта
-sap_read_history_source=Исходный код исторической версии
-sap_object_status=Блокировки и статус CTS
-sap_check_source=Проверка синтаксиса
-sap_bridge_status=Статус шлюза SAP
-sap_preview_write=Предпросмотр записи исходного кода
-sap_write_source=Запись исходного кода
-sap_read_ddic=Чтение определения DDIC
-sap_read_message_class=Чтение класса сообщений
-sap_preview_ddic=Предпросмотр изменения DDIC
-sap_write_ddic=Запись определения DDIC
-sap_read_class_part=Чтение части пула класса
-sap_preview_class_blocks=Предпросмотр изменений в классе
-sap_write_class_blocks=Запись блоков класса
-sap_create_transport=Создание запроса
-sap_create_transport_task=Создание задачи разработки в запросе
-sap_update_transport_description=Изменение описания запроса
-sap_read_package=Чтение пакета
-sap_create_package=Создание пакета
-sap_record_object=Добавление объекта в запрос
-sap_activate=Активация функционального модуля
-sap_revert_source=Сброс неактивной версии функционального модуля
-sap_run_unit_tests=Запуск ABAP Unit
-sap_table_definition=Поля таблицы или структуры
-sap_table_data=Данные таблицы (SE16)
-sap_where_used=Где используется объект
-sap_definition=Переход к определению символа
-sap_source_search=Поиск по исходному коду
-sap_outline=Структура класса или интерфейса
-sap_class_overview=Обзор класса или интерфейса
-sap_read_editor_buffer=Буфер восстановления SE37
-sap_read_function_group=Чтение группы функций
-sap_check_new_fm_request=Проверка запроса для нового модуля
-sap_preview_structure_patch=Предпросмотр изменения структуры
-sap_write_class_texts=Запись текстов класса
-sap_create_class_component=Создание компонента класса
-sap_create_interface_component=Создание компонента интерфейса
-sap_move_method_visibility=Перенос метода в другую секцию
-sap_write_class_part=Запись части пула класса
-sap_create_function_group=Создание группы функций
-sap_create_function_module=Создание функционального модуля
-sap_delete_editor_buffer=Удаление буфера SE37
-sap_patch_structure=Изменение структуры
-sap_move_object_package=Перенос объекта в пакет
-sap_install_bridge=Установка моста SAP
-sap_delete_class_component=Удаление метода класса
-sap_delete_ddic=Удаление объекта DDIC
-sap_delete_object=Удаление объекта репозитория
-sap_publish_batch=Пакетная загрузка в SAP`
-    .split("\n")
-    .map((line) => {
-      const i = line.indexOf("=");
-      return [line.slice(0, i), line.slice(i + 1)] as const;
-    }),
-);
-export const planOutcomes = {
-  pending: { label: "Ожидает подтверждения", tone: "accent" },
-  submitted: { label: "Отправлено в SAP", tone: "warning" },
-  confirmed: { label: "Подтверждено", tone: "success" },
-  unknown: { label: "Требуется сверка", tone: "danger" },
-  dismissed: { label: "Отклонено", tone: "neutral" },
-  partial_stopped: { label: "Остановлено", tone: "warning" },
-  failed_preflight: { label: "Ошибка проверки", tone: "danger" },
-} as const satisfies Readonly<
-  Record<
-    PlanState,
-    {
-      readonly label: string;
-      readonly tone: "accent" | "warning" | "success" | "danger" | "neutral";
-    }
-  >
->;
-export const getPlanOutcome = (state: string | null | undefined) => {
-  const t = trimS(state);
-  return t && Object.hasOwn(planOutcomes, t)
-    ? planOutcomes[t as PlanState]
-    : { label: t || "Неизвестно", tone: "neutral" as const };
-};
-const FATAL_PRE = new Set(
-  "OPERATION_UNSUPPORTED CREATION_UNSUPPORTED ACTIVATION_UNSUPPORTED BUFFER_CHECK_UNSUPPORTED LANDSCAPE_WRITE_FORBIDDEN CLASS_NOT_TRANSPORTABLE INVALID_ARGUMENTS INVALID_TARGET INVALID_SOURCE INVALID_DDIC_DEFINITION INVALID_DDIC_KIND INVALID_PATH INVALID_ETAG".split(
-    " ",
-  ),
-);
 const FATAL_PR = new Set(
   "OPERATION_UNSUPPORTED CREATION_UNSUPPORTED ACTIVATION_UNSUPPORTED LANDSCAPE_WRITE_FORBIDDEN".split(
     " ",
   ),
 );
-export const isFatalPreMutationCode = (c?: string | null): boolean =>
-  Boolean(c && FATAL_PRE.has(c.trim().toUpperCase()));
 export const isFatalUnsupportedPrErrorCode = (c?: string | null): boolean =>
   Boolean(c && FATAL_PR.has(c.trim().toUpperCase()));
-export const asJsonObject = (v: JsonValue | undefined): JsonObject | undefined =>
-  isRec(v) ? (v as JsonObject) : undefined;
-export function parsePlanErrorFields(error: Plan["error"]) {
-  if (typeof error === "string") {
-    const t = error.trim();
-    return t ? { code: "", message: t, detail: "", nextAction: "" } : null;
-  }
-  const r = asJsonObject(error);
-  if (!r) return null;
-  const res = {
-    code: trimS(r.code),
-    message: trimS(r.message),
-    detail: trimS(r.detail),
-    nextAction: trimS(r.nextAction),
-  };
-  return res.code || res.message || res.detail || res.nextAction ? res : null;
-}
-export const isNewTransportSentinel = (v: string | null | undefined): boolean =>
-  typeof v === "string" && v.trim().toUpperCase() === "$NEW_TRANSPORT";
-export function batchStepAfter(step: BatchStep, steps: readonly BatchStep[]): string | undefined {
-  const ids = [
-    ...new Set(
-      (step.dependsOn ?? []).flatMap((t) => {
-        const i = steps.findIndex(
-          (e) =>
-            (e.target && `${e.target.type}:${e.target.name}` === t) ||
-            (t === "TRKORR:$NEW_TRANSPORT" && e.name === "sap_create_transport"),
-        );
-        return i < 0 ? [] : [i + 1];
-      }),
-    ),
-  ].sort((a, b) => a - b);
-  if (ids[0] === undefined) return undefined;
-  const cont = ids.every((v, i) => i === 0 || v === ids[i - 1]! + 1);
-  return `После #${cont && ids.length > 1 ? `${ids[0]}–${ids.at(-1)}` : ids.join(", #")}`;
-}
-export function proposalSummary(plan: Plan): { title?: string; description?: string } {
-  const s = asJsonObject(plan.summary);
-  const [title, description] = [trimS(s?.title), trimS(s?.description)];
-  return { ...(title ? { title } : {}), ...(description ? { description } : {}) };
-}
 const plural = (n: number, one: string, few: string, many: string): string => {
   const [m10, m100] = [Math.abs(n) % 10, Math.abs(n) % 100];
   return m100 >= 11 && m100 <= 14 ? many : m10 === 1 ? one : m10 >= 2 && m10 <= 4 ? few : many;
 };
-export const stepCountRu = (n: number): string => `${n} ${plural(n, "шаг", "шага", "шагов")}`;
-export function formatTransportLine(tr: string | undefined, name?: string): string | undefined {
-  const c = tr?.trim();
-  return !c || c === "-" || c === "$TMP" ? undefined : name?.trim() ? `${c} · ${name.trim()}` : c;
-}
-export const operationName = (name: string): string => OP_NAMES[name] ?? name;
 export const fieldName = (name: string): string => name;
 export const profileName = (p: Profile): string => targetTitle(p);
-export function planTransport(plan: Plan): string {
-  if (
-    typeof plan.createdTransport === "string" &&
-    plan.createdTransport.trim() &&
-    !isNewTransportSentinel(plan.createdTransport)
-  )
-    return plan.createdTransport.trim();
-  const tr = asJsonObject(plan.preview)?.transport;
-  if (typeof tr === "string" && tr && !isNewTransportSentinel(tr)) return tr;
-  return plan.name === "sap_create_transport" || plan.deferredTransport
-    ? "Новый запрос Workbench"
-    : "-";
-}
 
 export interface GitChoice {
   readonly projectId: string;
@@ -1130,7 +907,11 @@ export interface DiffFileEntry {
   readonly deleted: number;
   readonly after?: string | undefined;
   readonly stepIndex?: number | undefined;
-  readonly syntaxMode?: BatchStep["syntaxMode"] | undefined;
+  readonly syntaxMode?:
+    | "verified_at_preflight"
+    | "deferred_upstream"
+    | "backend_post_write"
+    | undefined;
   readonly dependsOn?: readonly string[] | undefined;
   readonly object?: { readonly type: string; readonly name: string } | undefined;
   readonly block?: string | undefined;

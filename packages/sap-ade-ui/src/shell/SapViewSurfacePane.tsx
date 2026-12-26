@@ -22,7 +22,7 @@ import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistory
 import { AtcChecksPane } from "../atc/index";
 import { SapDataExplorer } from "../dataset/index";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
-import { ObjectDefinitionView, ObjectHistoryPane } from "../repository/index";
+import { ObjectDefinitionView } from "../repository/index";
 import { SapTablePane } from "../table/index";
 import { TransportDetailPane } from "../worktree/TransportDetailPane";
 
@@ -415,17 +415,7 @@ export function SapViewSurfacePane({
           target={resolvedView.target}
           workspaceId={workspaceId}
         />
-      ) : (
-        <ObjectHistoryPane
-          client={client}
-          hideTitle
-          key={`${workspaceId}|${resolvedView.viewKey}|${resolvedView.revision}`}
-          nav={nav}
-          profile={resolvedWorkspace?.profile}
-          target={resolvedView.target}
-          workspaceId={workspaceId}
-        />
-      )}
+      ) : null}
     </div>
   );
 }

@@ -124,7 +124,6 @@ describe("post-publish ATC transport visibility", () => {
         state: "pending",
         preview: {},
         createdTransport: "DEVK900001",
-        steps: [],
       },
       {
         id: "p2",

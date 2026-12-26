@@ -8,14 +8,12 @@ import {
   type Workspace,
 } from "../core/models";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
-import type { SapHistoryVersion } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import { TestSapHostProvider } from "../host/testHost.test-util";
 import { DDIC_OBJECT_TYPES } from "../navigation/codeNavigation";
 import * as dm from "./ddicDefinitionModel";
 import { detectLocalDdicKind, parseDdicXml, parseLocalDdicXml } from "./ddicXmlParser";
 import * as od from "./ObjectDefinitionView";
-import * as oh from "./ObjectHistoryPane";
 import * as pb from "./packageBrowserModel";
 import {
   RepositoryCodeSearchTab,
@@ -142,15 +140,9 @@ describe("repository, DDIC & history", () => {
     const nav = makeNav();
     const client = makeClient((m, p) => {
       if (m === "sap.repository.openSource") return { path: "/tmp/zcl_a.abap", opened: true };
-      if (m === "sap.openDiff") return { path: "p.diff" };
-      if (m === "sap.diff.readSnapshot")
-        return {
-          rawText: '{"version":1,"files":[],"warnings":[]}\n\ndiff --git a/x b/x\n',
-          path: "p.diff",
-        };
-      if (m === "sap.view.openTable") {
+      if (m === "sap.table.data") {
         if ((p as { name?: string })?.name === "BAPIRET2") throw err400();
-        return { viewKind: "table", tableName: "MARA", kind: "table" };
+        return { definition: { name: "MARA", fields: [] }, data: { rows: [] } };
       }
       if (m === "sap.repository.children")
         return {
@@ -173,7 +165,9 @@ describe("repository, DDIC & history", () => {
       undefined,
       { line: 12, profileId: "ro-1" },
     );
-    await rs.openRepositoryObjectDiff(client, "ws-1", { type: "CLAS", name: "ZCL_A" }, nav);
+    await expect(
+      rs.openRepositoryObjectDiff(client, "ws-1", { type: "CLAS", name: "ZCL_A" }, nav),
+    ).rejects.toThrow("SAP PR Diff");
     const onOpenDef = vi.fn();
     await rs.openRepositoryTableOrStructure({
       client,
@@ -190,7 +184,7 @@ describe("repository, DDIC & history", () => {
       onOpenDefinition: onOpenDef,
     });
     expect(
-      [nav.openLocalFile, nav.openDiff, nav.openTable, onOpenDef].every(
+      [nav.openLocalFile, nav.openTable, onOpenDef].every(
         (fn) => (fn as ReturnType<typeof vi.fn>).mock.calls.length > 0,
       ),
     ).toBe(true);
@@ -465,95 +459,5 @@ describe("repository, DDIC & history", () => {
     expect(
       render(<od.LocalDdicCard filePath="src/zdo_order_status.doma.xml" xml={DOMA_XML} />),
     ).toContain('data-ddic-link="TABL:ZTAKT_ORD_STAT"');
-  });
-
-  it("loads and compares ObjectHistoryPane versions and renders header", async () => {
-    const versions: readonly SapHistoryVersion[] = [
-      {
-        at: "20261226101500",
-        trkorr: "DEVK900102",
-        author: "ABAP_DEV",
-        text: "Fix",
-        wholeObject: true,
-      },
-      {
-        at: "20261225090000",
-        trkorr: "DEVK900101",
-        author: "ABAP_DEV",
-        text: "Init",
-        wholeObject: true,
-      },
-    ];
-    const client = makeClient((m) =>
-      m === "sap.history.list"
-        ? { moments: versions, total: 2 }
-        : m === "sap.history.compare"
-          ? {
-              path: "diff.patch",
-              rawText:
-                '{"version":1,"files":[],"warnings":[]}\n\ndiff --git a/z b/z\n--- a/z\n+++ b/z\n@@ -1 +1 @@\n-a\n+b\n',
-            }
-          : {},
-    );
-    expect(
-      (
-        await oh.loadHistoryPage(client, {
-          workspaceId: "ws-1",
-          objectType: "CLAS",
-          objectName: "ZCL_TEST",
-        })
-      ).moments,
-    ).toHaveLength(2);
-    const initPair = oh.selectInitialComparisonPair(versions)!;
-    expect(initPair).toEqual({ baseId: "20261226101500", targetId: oh.ACTIVE_VERSION_ID });
-    expect(
-      (
-        await oh.compareHistoryVersions(client, {
-          workspaceId: "ws-1",
-          objectType: "CLAS",
-          objectName: "ZCL_TEST",
-          pair: initPair,
-        })
-      )?.rawText,
-    ).toContain("+b");
-    const custom = oh.selectTargetVersion(
-      oh.selectBaseVersion(initPair, versions[1]!.at, versions),
-      versions[0]!.at,
-      versions,
-    )!;
-    expect(oh.swapComparisonPair(custom)).toEqual({
-      baseId: versions[0]!.at,
-      targetId: versions[1]!.at,
-    });
-    expect([
-      oh.selectRowComparisonPair(versions, 0, "commit"),
-      oh.selectRowComparisonPair(versions, 0, "active"),
-    ]).toEqual([
-      { baseId: versions[1]!.at, targetId: versions[0]!.at },
-      { baseId: versions[0]!.at, targetId: oh.ACTIVE_VERSION_ID },
-    ]);
-    expect([
-      oh.versionDisplayLabel(oh.ACTIVE_VERSION_ID, versions),
-      oh.versionDisplayLabel(versions[0]!.at, versions),
-      oh.mergeHistoryVersions(versions, [
-        versions[0]!,
-        { at: "20261224080000", trkorr: "DEVK900100", wholeObject: true },
-      ]).length,
-    ]).toEqual(["Активный SAP", "DEVK900102", 3]);
-    const hdr = render(
-      <oh.ObjectHistoryHeader
-        backLabel="К коду"
-        mode="commit"
-        onBack={noop}
-        onModeChange={noop}
-        onRefresh={noop}
-        target={{ type: "CLAS", name: "ZCL_TEST" }}
-      />,
-    );
-    expect(
-      hdr.includes("ZCL_TEST") &&
-        hdr.includes("Изменения в версии") &&
-        hdr.includes("С активным SAP"),
-    ).toBe(true);
   });
 });

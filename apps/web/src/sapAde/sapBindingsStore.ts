@@ -29,8 +29,7 @@ const RECONNECT_DELAYS = [500, 1_000, 2_000, 5_000, 15_000] as const;
 const INVALIDATING_TOPICS = new Set([
   "sap.binding.changed",
   "sap.collision.ownershipChanged",
-  "sap.operations.changed",
-  "sap.agent.changed",
+  "sap.pr.changed",
   "sap.status.changed",
 ]);
 let storeDeps: SapBindingsStoreDeps = {};

@@ -46,12 +46,6 @@ export function createObjectLaunchers({
     openSource: (target) =>
       safe("Не удалось открыть исходник.", async () => {
         const object = norm(target);
-        try {
-          const local = await client.request("sap.openLocal", { workspaceId, object });
-          if (local?.path) return nav.openLocalFile(local.path);
-        } catch {
-          /* fallback */
-        }
         const remote = await client.request("sap.repository.openSource", { workspaceId, object });
         if (remote?.path) nav.openLocalFile(remote.path);
         else onInfo?.("Исходник объекта не найден.");
@@ -59,15 +53,7 @@ export function createObjectLaunchers({
     openDiff: (target) =>
       safe("Не удалось загрузить сравнение.", async () => {
         const object = norm(target);
-        const res = await client.request("sap.compare", { workspaceId, object });
-        nav.openDiff({
-          version: 1,
-          title: `${object.type} ${object.name}`,
-          target: object,
-          files: res.files,
-          warnings: res.warnings,
-          rawText: res.patch,
-        });
+        onInfo?.(`Сравнение ${object.type} ${object.name} доступно в SAP PR Diff.`);
       }),
     openClassOverview: (target) =>
       safe("Не удалось открыть обзор класса.", async () => {

@@ -3,7 +3,6 @@ import type * as P from "@sap-ade/core/ports";
 import type {
   AbapUnitTest,
   AttachableWorktree,
-  AvailableProfile,
   BranchCatalog,
   BridgeStatus,
   Checkout,
@@ -11,23 +10,17 @@ import type {
   Collision,
   CollisionReport,
   CredentialMode,
-  DiffFileEntry,
   DiffSnapshotPayload,
   ExportPlan,
-  ExportStep,
-  FmDiagnostics,
   GitChoice,
   InspectorViewDocument,
   JsonObject,
-  JsonValue,
   Login,
   Plan,
   RecoveryPlan,
-  RecoveryReview,
   SapEnvCapabilities,
   SapEnvironment,
   SapLandscapeErrorCode,
-  SettingsProject,
   SettingsSystem,
   Snapshot,
   SourceMatch,
@@ -95,9 +88,6 @@ export type {
   SapAtcScopeKind,
   SapCompareEnvsCanonicalObjectType,
   SapCompareEnvsObjectType,
-  SapDescriptionComponentKind,
-  SapHoverDecodeKind,
-  SapHoverMessageType,
   SapInheritedWritingStyleMode,
   SapJobKind,
   SapJobPhase,
@@ -122,7 +112,11 @@ export type BugReportingConfig = R<P.BugReportingConfig>;
 export type BugReportMetadata = R<P.BugReportMetadata>;
 export type BugReportRecord = R<P.BugReportRecord>;
 export type SapBugReportCheckGlabParams = R<P.SapBugReportCheckGlabParams>;
-export type SapBugReportCheckGlabResult = Omit<R<P.SapBugReportCheckGlabResult>, "message"> & {
+export type SapBugReportCheckGlabResult = Omit<
+  R<P.SapBugReportCheckGlabResult>,
+  "message" | "status"
+> & {
+  readonly status: P.BugReportCheckGlabStatus;
   readonly message?: string | undefined;
 };
 export type SapBugReportConfirmParams = R<P.SapBugReportConfirmParams>;
@@ -156,7 +150,8 @@ export type SapAtcVariant = R<P.SapAtcVariant>;
 export type SapAtcVariantsResult = R<P.SapAtcVariantsResult>;
 export type SapAtcScope = R<P.SapAtcScope>;
 export type SapAtcSummary = R<P.SapAtcSummary>;
-export type SapAtcFinding = R<P.SapAtcFinding> & {
+export type SapAtcFinding = Omit<R<P.SapAtcFinding>, "priority"> & {
+  readonly priority: P.SapAtcPriority;
   readonly checkId?: string | undefined;
   readonly snippet?: string | undefined;
 };
@@ -166,8 +161,9 @@ export type SapAtcCheckResult = Omit<R<P.SapAtcCheckResult>, "findings"> & {
 };
 export type SapPostAtcResult = Omit<
   R<P.SapPrPostAtcResult>,
-  "trigger" | "findings" | "variant" | "scope"
+  "status" | "trigger" | "findings" | "variant" | "scope"
 > & {
+  readonly status: P.SapPrPostAtcStatus;
   readonly trigger?: P.SapPrPostAtcTrigger | undefined;
   readonly variant?: string | undefined;
   readonly scope: SapAtcScope;
@@ -208,25 +204,26 @@ export type SapNavigationOutlineResponse = Omit<
   readonly parseMs?: number | undefined;
   readonly nodes: readonly AbapOutlineNode[];
 };
-export type SapNavigationResolveResult = R<P.SapNavigationResolveResult>;
-export type SapLocksStatusResult = R<P.SapLocksStatusResult>;
+export type SapNavigationResolveResult = Omit<R<P.SapNavigationResolveResult>, "env"> & {
+  readonly env: SapEnvironment;
+};
+export type SapLocksStatusResult = Omit<R<P.SapLocksStatusResult>, "env"> & {
+  readonly env: SapEnvironment;
+};
 export type SapCompareEnvsResult = R<P.SapCompareEnvsResult>;
-export type SapDescriptionComponent = R<P.SapDescriptionComponent>;
-export type SapDescriptionParameter = R<P.SapDescriptionParameter>;
-export type SapDescriptionsReadResult = R<P.SapDescriptionsReadResult>;
-export type SapDescriptionComponentEdit = R<P.SapDescriptionComponentEdit>;
-export type SapDescriptionParameterEdit = R<P.SapDescriptionParameterEdit>;
-export type SapDescriptionChange = R<P.SapDescriptionChange>;
-export type SapDescriptionsPrepareParams = R<P.SapDescriptionsPrepareParams>;
-export type SapDescriptionsPrepareResult = R<P.SapDescriptionsPrepareResult>;
-export type SapDescriptionsSaveParams = R<P.SapDescriptionsSaveParams>;
-export type SapDescriptionsSaveResult = R<P.SapDescriptionsSaveResult>;
 export type SapPackageInfoResult = R<P.SapPackageInfoResult>;
 export type SapPackageChangePreview = R<P.SapPackageChangePreview>;
 export type SapPackageChangeResult = R<P.SapPackageChangeResult>;
 export type SapSyncSnapshot = R<P.SapSyncSnapshot>;
-export type SapSyncImportResult = R<P.SapSyncImportResult>;
-export type SapPrWritingStyleConfig = R<P.SapPrWritingStyleConfig>;
+export type SapSyncImportResult = Omit<R<P.SapSyncImportResult>, "conflicts" | "snapshot"> & {
+  readonly snapshot?: SapSyncSnapshot | null | undefined;
+  readonly conflicts: readonly (Omit<R<P.SapSyncConflictItem>, "resolution"> & {
+    readonly resolution: "kept_local" | "applied_incoming";
+  })[];
+};
+export type SapPrWritingStyleConfig = Omit<R<P.SapPrWritingStyleConfig>, "mode"> & {
+  readonly mode: P.SapPrWritingStyleMode;
+};
 export type SapEffectivePrWritingStyle = R<P.SapEffectivePrWritingStyle>;
 type PrCheckState = P.SapPrCheckState | "failed";
 export type SapPrCheck = Omit<R<P.SapPrCheck>, "status" | "state"> & {
@@ -280,6 +277,8 @@ type PrLockConflict = {
 };
 export type SapPullRequest = Omit<
   R<P.SapPullRequest>,
+  | "status"
+  | "state"
   | "commits"
   | "checks"
   | "comments"
@@ -292,6 +291,8 @@ export type SapPullRequest = Omit<
   | "author"
   | "mergedBy"
 > & {
+  readonly status?: P.SapPrStatus | undefined;
+  readonly state: P.SapPrState;
   readonly recoveryBlock?: SapPrRecoveryBlock | undefined;
   readonly pendingPublication?: boolean | SapPrRecoveryBlock | undefined;
   readonly commits: readonly SapPrCommit[];
@@ -312,7 +313,10 @@ export type SapPullRequest = Omit<
   readonly author?: R<P.SapPrActor> | undefined;
   readonly mergedBy?: R<P.SapPrActor> | undefined;
 };
-export type SapBackgroundJob = R<P.SapBackgroundJob>;
+export type SapBackgroundJob = Omit<R<P.SapBackgroundJob>, "state"> & {
+  readonly state: P.SapJobStatus;
+  readonly status?: P.SapJobStatus | undefined;
+};
 export type SapPrListResult = Omit<R<P.SapPrListResult>, "prs" | "items" | "pullRequests"> & {
   readonly prs: readonly SapPullRequest[];
   readonly items?: readonly SapPullRequest[] | undefined;
@@ -324,9 +328,12 @@ export type SapPrActivityResult = Omit<R<P.SapPrActivityResult>, "comments" | "r
 };
 export type SapPrDiffResult = R<P.SapPrDiffResult>;
 export type SapPrDiffFileContentsResult = R<P.SapPrDiffFileContentsResult>;
-export type SapJobsListResult = R<P.SapJobsListResult>;
-export type SapPrRecheckResult = WithReqPr<P.SapPrRecheckResult, "checks"> & {
+export type SapJobsListResult = Omit<R<P.SapJobsListResult>, "jobs"> & {
+  readonly jobs: readonly SapBackgroundJob[];
+};
+export type SapPrRecheckResult = WithReqPr<P.SapPrRecheckResult, "checks" | "job"> & {
   readonly checks?: readonly SapPrCheck[] | undefined;
+  readonly job?: SapBackgroundJob | undefined;
 };
 export type SapPrPostAtcRerunResult = WithReqPr<
   P.SapPrPostAtcRerunResult,
@@ -354,12 +361,20 @@ export type SapPrResolveThreadResult = WithPr<P.SapPrResolveThreadResult, "threa
   readonly thread?: SapPrThread | undefined;
 };
 export type SapPrCloseResult = WithReqPr<P.SapPrCloseResult>;
-export type SapPrMergeResult = WithPr<P.SapPrMergeResult>;
-export type SapPrReconcileResult = WithPr<P.SapPrReconcileResult, "reconcileReport" | "report"> & {
+export type SapPrMergeResult = WithPr<P.SapPrMergeResult, "job"> & {
+  readonly job?: SapBackgroundJob | undefined;
+};
+export type SapPrReconcileResult = WithPr<
+  P.SapPrReconcileResult,
+  "reconcileReport" | "report" | "job"
+> & {
   readonly reconcileReport?: SapPrReconcileReport | undefined;
   readonly report?: SapPrReconcileReport | undefined;
+  readonly job?: SapBackgroundJob | undefined;
 };
-export type SapPrResumeMergeResult = WithPr<P.SapPrResumeMergeResult>;
+export type SapPrResumeMergeResult = WithPr<P.SapPrResumeMergeResult, "job"> & {
+  readonly job?: SapBackgroundJob | undefined;
+};
 export type SapPrAcceptSapStateResult = WithPr<P.SapPrAcceptSapStateResult>;
 export type SapPrSyncBaselineParams = R<P.SapPrSyncBaselineParams>;
 export type SapPrSyncBaselineResult = WithPr<P.SapPrSyncBaselineResult, "pullRequest"> & {
@@ -367,7 +382,9 @@ export type SapPrSyncBaselineResult = WithPr<P.SapPrSyncBaselineResult, "pullReq
   readonly job?: SapBackgroundJob | undefined;
   readonly pullRequest?: SapPullRequest | undefined;
 };
-export type SapJobChangedEvent = R<P.SapJobChangedEvent>;
+export type SapJobChangedEvent = Omit<R<P.SapJobChangedEvent>, "job"> & {
+  readonly job: SapBackgroundJob;
+};
 export type SapPrChangedEvent = WithPr<P.SapPrChangedEvent>;
 export type SapPrMergeProgressEvent = Omit<R<P.SapPrMergeProgressEvent>, "progress" | "state"> & {
   readonly state: P.SapJobStatus;
@@ -377,14 +394,6 @@ export type SapThreadBinding = R<P.SapBinding>;
 export type SapThreadBindingSetResult = R<P.SapSetBindingResult>;
 export type SapSecretProtection = R<P.SecretProtectionStatus>;
 export type SapSecretBackend = SapSecretProtection["backend"];
-export type SapOperationProgressEvent = Omit<
-  R<P.OperationProgressEvent>,
-  "objectName" | "objectType"
-> & {
-  readonly topic: "sap.operations.progress";
-  readonly objectName?: string | undefined;
-  readonly objectType?: string | undefined;
-};
 
 export type SapCallerSurface = "panel" | "editor" | "settings";
 export type SapContributionId =
@@ -466,7 +475,6 @@ export type SapAdeWsServerFrame =
       readonly timestamp: number;
     };
 export type SapServerEvent =
-  | SapOperationProgressEvent
   | (R<P.BranchOverlapOwnershipChangedEvent> & { readonly topic: "sap.collision.ownershipChanged" })
   | (SapBugReportEvent & {
       readonly topic: "sap.bugReport.pending" | "sap.bugReport.updated" | "sap.bugReport.submitted";
@@ -479,11 +487,6 @@ export type SapServerEvent =
       readonly review: R<P.SapPrReview>;
     })
   | {
-      readonly topic: "sap.operations.changed";
-      readonly workspaceId?: string | undefined;
-      readonly removed?: boolean | undefined;
-    }
-  | {
       readonly topic: "sap.binding.changed";
       readonly workspaceId?: string | undefined;
       readonly threadId?: string | undefined;
@@ -491,7 +494,6 @@ export type SapServerEvent =
       readonly source?: P.SapBindingSource | undefined;
     }
   | { readonly topic: "sap.settings.changed"; readonly workspaceId?: string | undefined }
-  | { readonly topic: "sap.agent.changed"; readonly workspaceId: string }
   | {
       readonly topic: "sap.navigation";
       readonly panel: "sap" | "repository" | "operations";
@@ -537,12 +539,6 @@ export type SapServerEvent =
       readonly tone?: "info" | "success" | "warning" | "error" | undefined;
     };
 
-export interface SapReviewDiffOpened {
-  readonly path: string;
-  readonly token: string;
-  readonly reviewDigest: string;
-  readonly canApprove: boolean;
-}
 export interface SapContextRequest {
   readonly workspaceRoot?: string | undefined;
   readonly projectId?: string | undefined;
@@ -702,17 +698,6 @@ export interface SapLocalListResult extends LocalPage {
   readonly sources: Readonly<Record<string, string>>;
   readonly selectable?: readonly SapLocalFileChange[] | undefined;
 }
-export interface SapLocalMergeResult {
-  readonly status: "merged" | "unchanged" | "conflicts";
-  readonly path: string;
-  readonly conflicts: number;
-  readonly sapEtag?: string | null | undefined;
-  readonly message: string;
-}
-export interface SapRollbackPreviewResult {
-  readonly id: string | null;
-  readonly files: readonly { readonly path: string; readonly action: "restore" | "remove" }[];
-}
 export interface SapLocalFormatResult {
   readonly write: boolean;
   readonly indentSize: number;
@@ -742,17 +727,6 @@ export interface SapObjectChangeEntry {
 export interface SapBridgeStatusResult extends BridgeStatus {
   readonly transports: readonly string[];
   readonly adapterExecutable?: string | undefined;
-}
-export interface SapDiffDecisionResult {
-  readonly state: string;
-  readonly message?: string | undefined;
-  readonly errorCode?: string | undefined;
-  readonly nextAction?: string | undefined;
-  readonly failedStepIndex?: number | undefined;
-  readonly task?: string | undefined;
-  readonly createdTransport?: string | undefined;
-  readonly transport?: string | undefined;
-  readonly displayRef?: string | undefined;
 }
 export interface SapRepositoryObject {
   readonly type: string;
@@ -851,14 +825,6 @@ export interface SapObjectDetails {
   }[];
   readonly ddic?: SapDdicDefinition | undefined;
 }
-export interface SapHistoryVersion {
-  readonly at: string;
-  readonly trkorr?: string | undefined;
-  readonly text?: string | undefined;
-  readonly author?: string | undefined;
-  readonly parts?: readonly string[] | undefined;
-  readonly wholeObject?: boolean | undefined;
-}
 export type SapUnitRunResult = Partial<R<P.SapUnitRunResult>> & {
   readonly tests?: readonly AbapUnitTest[] | undefined;
 };
@@ -886,20 +852,6 @@ export interface SapWhereUsedResult {
         }[]
       | undefined;
   }[];
-}
-export interface SapEditorBufferResult {
-  readonly exists: boolean;
-  readonly lines?: readonly string[] | undefined;
-  readonly savedAt?: string | undefined;
-  readonly etag?: string | undefined;
-  readonly deleted?: boolean | undefined;
-  readonly status?: string | undefined;
-}
-export interface SapViewOpenSourceRequest {
-  readonly viewId: string;
-  readonly object: ObjRef;
-  readonly method?: string | undefined;
-  readonly targetEnv?: SapEnvironment | undefined;
 }
 export type SapAbapUnitGateMode = "off" | "warn" | "block";
 export type SapAutoGroupMode = "jira_cts" | "jira" | "cts" | "off";
@@ -1027,15 +979,7 @@ export interface SapDumpDetailResult extends DumpBase {
   readonly error?: string | null | undefined;
 }
 
-type DiffReq = Ws & { readonly token: string; readonly reviewDigest: string };
-type DiffRes = {
-  readonly state: "confirmed" | "stale" | "unknown";
-  readonly message?: string | undefined;
-};
 type PathRes = { readonly path: string };
-type ViewFmReq = { readonly viewId: string; readonly name: string; readonly expectedEtag: string };
-type ViewPlanRes = { readonly plan: Plan; readonly review: SapReviewDiffOpened };
-type CmpReq = WsObj<{ readonly targetEnv?: SapEnvironment | undefined }>;
 type DumpScope = {
   readonly workspaceId?: string | undefined;
   readonly profileId?: string | undefined;
@@ -1052,41 +996,17 @@ export interface SapRpcMethodMap {
     SapContextRequest,
     Workspace | AttachableWorktree | SapContextResult | null
   >;
-  readonly "sap.creationOptions": Rpc<
-    { readonly projectId?: string | undefined },
-    {
-      readonly projects: readonly SettingsProject[];
-      readonly projectsTruncated: boolean;
-      readonly defaultGit: GitChoice | null;
-      readonly profiles: readonly AvailableProfile[];
-    }
-  >;
-  readonly "sap.attachmentOptions": Rpc<
-    { readonly workspaceId?: string | undefined; readonly workspaceRoot?: string | undefined },
-    | readonly AvailableProfile[]
-    | { readonly profiles: readonly AvailableProfile[]; readonly workspaceId?: string | undefined }
-  >;
   readonly "sap.attach": Rpc<SapAttachRequest, Workspace>;
   readonly "sap.settingsDetach": Rpc<
     Ws & { readonly profileId: string; readonly confirmed: true },
     { readonly detached: boolean }
   >;
-  readonly "sap.create": Rpc<
-    {
-      readonly projectId?: string | undefined;
-      readonly baseBranch?: string | undefined;
-      readonly profileId: string;
-      readonly name: string;
-      readonly expectedGit?: GitChoice | null | undefined;
-      readonly expectedRoute?:
-        | (TargetProfile & { readonly baseUrl?: string | undefined })
-        | undefined;
-    },
-    Workspace & { readonly opened: boolean }
-  >;
   readonly "sap.navigation.outline": Rpc<SapNavigationOutlineRequest, SapNavigationOutlineResponse>;
-  readonly "sap.navigation.resolve": RP<P.SapNavigationResolveParams, P.SapNavigationResolveResult>;
-  readonly "sap.locks.status": RP<P.SapLocksStatusParams, P.SapLocksStatusResult>;
+  readonly "sap.navigation.resolve": Rpc<
+    R<P.SapNavigationResolveParams>,
+    SapNavigationResolveResult
+  >;
+  readonly "sap.locks.status": Rpc<R<P.SapLocksStatusParams>, SapLocksStatusResult>;
   readonly "sap.settings": Rpc<Readonly<Record<string, never>>, SapSettingsSnapshot>;
   readonly "sap.settingsSetAgentMcp": Rpc<
     { readonly enabled: boolean },
@@ -1186,11 +1106,6 @@ export interface SapRpcMethodMap {
     WsNum & { readonly autoExport?: boolean | undefined },
     SapTransportDetails & { readonly exportPlan?: ExportPlan | undefined }
   >;
-  readonly "sap.prepareTransportExport": Rpc<WsNum, ExportPlan>;
-  readonly "sap.exportTransportStep": Rpc<
-    Ws & { readonly planId: string; readonly index: number },
-    ExportStep
-  >;
   readonly "sap.createTransport": Rpc<
     Ws & {
       readonly text?: string | undefined;
@@ -1199,7 +1114,6 @@ export interface SapRpcMethodMap {
     },
     { readonly workspace: Workspace; readonly number: string }
   >;
-  readonly "sap.resetTransportCreation": Rpc<Ws, Workspace>;
   readonly "sap.unbindTransport": Rpc<WsNum, Workspace>;
   readonly "sap.checkoutClass": Rpc<
     WsNum & { readonly object: ObjRef; readonly openDiff?: boolean | undefined },
@@ -1216,13 +1130,7 @@ export interface SapRpcMethodMap {
     },
     SapLocalListResult
   >;
-  readonly "sap.local.merge": Rpc<Ws & { readonly path: string }, SapLocalMergeResult>;
   readonly "sap.collisions": Rpc<Ws, CollisionReport>;
-  readonly "sap.local.rollback.preview": Rpc<Ws, SapRollbackPreviewResult>;
-  readonly "sap.local.rollback.apply": Rpc<
-    Ws & { readonly previewId: string },
-    { readonly total: number }
-  >;
   readonly "sap.local.format": Rpc<
     Ws & {
       readonly paths: readonly string[];
@@ -1233,14 +1141,6 @@ export interface SapRpcMethodMap {
     },
     SapLocalFormatResult
   >;
-  readonly "sap.local.allDiff": Rpc<Ws, PathRes>;
-  readonly "sap.local.diff": Rpc<
-    Ws & {
-      readonly path: string;
-      readonly side: "base" | "working" | "published" | "staged" | "unstaged";
-    },
-    PathRes
-  >;
   readonly "sap.local.objectChanges": Rpc<
     Ws,
     {
@@ -1249,65 +1149,23 @@ export interface SapRpcMethodMap {
       readonly newFileCount?: number | undefined;
     }
   >;
-  readonly "sap.local.objectDiff": Rpc<Ws & { readonly object: string }, PathRes>;
-  readonly "sap.operations.read": Rpc<
-    Ws & {
-      readonly name: string;
-      readonly args?: JsonObject | undefined;
-      readonly argsFile?: string | undefined;
-    },
-    JsonValue
-  >;
-  readonly "sap.operations.list": Rpc<Ws, readonly Plan[]>;
-  readonly "sap.operations.diff": Rpc<
-    Ws & { readonly id: string; readonly refresh?: boolean | undefined },
-    SapReviewDiffOpened
-  >;
-  readonly "sap.operations.dismiss": Rpc<Ws & { readonly id: string }, Plan>;
-  readonly "sap.operations.recovery.inspect": Rpc<
-    Ws & {
-      readonly id: string;
-      readonly argsFile?: string | undefined;
-      readonly ownPlan?: boolean | undefined;
-    },
-    RecoveryReview
-  >;
-  readonly "sap.operations.recovery.dismiss": Rpc<
-    Ws & {
-      readonly id: string;
-      readonly token: string;
-      readonly confirmed: true;
-      readonly ownPlan?: boolean | undefined;
-    },
-    Plan
-  >;
   readonly "sap.bridge.status": Rpc<
     { readonly workspaceId?: string | undefined },
     SapBridgeStatusResult
   >;
-  readonly "sap.bridge.prepareInstall": Rpc<Ws & { readonly transport: string }, ViewPlanRes>;
-  readonly "sap.openLocal": Rpc<WsObj, PathRes>;
-  readonly "sap.compare": Rpc<
-    CmpReq,
+  readonly "sap.bridge.prepareInstall": Rpc<
+    Ws & { readonly transport: string },
     {
-      readonly comparable: boolean;
-      readonly patch: string;
-      readonly files: readonly DiffFileEntry[];
-      readonly warnings: readonly string[];
-      readonly truncated?: boolean | undefined;
+      readonly plan: Plan;
+      readonly review?:
+        | {
+            readonly path: string;
+            readonly token: string;
+            readonly reviewDigest: string;
+            readonly canApprove: boolean;
+          }
+        | undefined;
     }
-  >;
-  readonly "sap.openDiff": Rpc<CmpReq, PathRes>;
-  readonly "sap.diff.rendered": Rpc<DiffReq & { readonly renderedDigest: string }, DiffRes>;
-  readonly "sap.diff.openSource": Rpc<DiffReq, DiffRes & { readonly path?: string | undefined }>;
-  readonly "sap.diff.refresh": Rpc<DiffReq, DiffRes & { readonly path?: string | undefined }>;
-  readonly "sap.diff.approve": Rpc<
-    DiffReq & { readonly renderedDigest?: string | undefined; readonly confirmed: true },
-    SapDiffDecisionResult
-  >;
-  readonly "sap.diff.reject": Rpc<
-    DiffReq & { readonly renderedDigest?: string | undefined; readonly confirmed: true },
-    SapDiffDecisionResult
   >;
   readonly "sap.diff.readSnapshot": Rpc<
     Ws & { readonly token?: string | undefined; readonly viewId?: string | undefined },
@@ -1364,31 +1222,6 @@ export interface SapRpcMethodMap {
     WsObj<{ readonly language?: string | undefined; readonly profileId?: string | undefined }>,
     SapObjectDetails
   >;
-  readonly "sap.history.list": Rpc<
-    WsObj<{ readonly offset?: number | undefined }>,
-    {
-      readonly offset: number;
-      readonly pageSize: number;
-      readonly total: number;
-      readonly moments: readonly SapHistoryVersion[];
-    }
-  >;
-  readonly "sap.history.export": Rpc<
-    WsObj<{ readonly at: string }>,
-    { readonly path: string; readonly paths: readonly string[] }
-  >;
-  readonly "sap.history.compare": Rpc<
-    WsObj<{
-      readonly at: string;
-      readonly toAt?: string | undefined;
-      readonly openInEditor?: boolean | undefined;
-    }>,
-    PathRes & {
-      readonly rawText?: string | undefined;
-      readonly contentBytes?: number | undefined;
-      readonly contentDigest?: string | undefined;
-    }
-  >;
   readonly "sap.unit.run": Rpc<R<P.SapUnitRunParams>, SapUnitRunResult>;
   readonly "sap.table.data": Rpc<
     WsName & {
@@ -1406,92 +1239,6 @@ export interface SapRpcMethodMap {
     SapWhereUsedResult
   >;
   readonly "sap.classOverview": Rpc<WsName, ClassOverview>;
-  readonly "sap.editorBuffer": Rpc<Ws & { readonly name: string }, SapEditorBufferResult>;
-  readonly "sap.view.openTable": Rpc<
-    Ws & {
-      readonly name: string;
-      readonly mode?: "data" | "struct" | undefined;
-      readonly where?: string | undefined;
-      readonly fields?: readonly string[] | undefined;
-      readonly maxRows?: number | undefined;
-      readonly profileId?: string | undefined;
-    },
-    {
-      readonly viewId: string;
-      readonly path: string;
-      readonly document: TableViewDocument;
-      readonly tooLarge?: boolean | undefined;
-    }
-  >;
-  readonly "sap.view.openInspector": Rpc<
-    Ws & {
-      readonly kind: "class" | "whereUsed" | "unit" | "fm";
-      readonly name: string;
-      readonly objectType?: string | undefined;
-      readonly runMode?: "A" | "S" | "D" | "C" | undefined;
-    },
-    {
-      readonly viewId: string;
-      readonly path: string;
-      readonly document: Partial<InspectorViewDocument> & {
-        readonly kind?: "class" | "whereUsed" | "unit" | "fm" | undefined;
-        readonly fm?: FmDiagnostics | undefined;
-      };
-    }
-  >;
-  readonly "sap.view.queryTable": Rpc<
-    {
-      readonly viewId: string;
-      readonly where?: string | undefined;
-      readonly fields?: readonly string[] | undefined;
-      readonly maxRows?: number | undefined;
-      readonly targetEnv?: SapEnvironment | undefined;
-    },
-    SapTableQueryResult
-  >;
-  readonly "sap.view.classOverview": Rpc<
-    {
-      readonly viewId: string;
-      readonly name: string;
-      readonly targetEnv?: SapEnvironment | undefined;
-    },
-    ClassOverview
-  >;
-  readonly "sap.view.whereUsed": Rpc<
-    {
-      readonly viewId: string;
-      readonly name: string;
-      readonly maxResults?: number | undefined;
-      readonly contextLines?: number | undefined;
-      readonly targetEnv?: SapEnvironment | undefined;
-    },
-    SapWhereUsedResult
-  >;
-  readonly "sap.view.unitRun": Rpc<
-    {
-      readonly viewId: string;
-      readonly type: string;
-      readonly name: string;
-      readonly runMode?: "A" | "S" | "D" | "C" | undefined;
-    },
-    SapUnitRunResult
-  >;
-  readonly "sap.view.fmDiagnostics": Rpc<
-    { readonly viewId: string; readonly name: string },
-    FmDiagnostics
-  >;
-  readonly "sap.view.prepareRevert": Rpc<ViewFmReq, ViewPlanRes>;
-  readonly "sap.view.prepareDeleteEditorBuffer": Rpc<ViewFmReq, ViewPlanRes>;
-  readonly "sap.view.openSource": Rpc<
-    SapViewOpenSourceRequest,
-    { readonly path: string; readonly local: boolean; readonly readonly?: boolean | undefined }
-  >;
-  readonly "sap.publications.postAtcRerun": Rpc<
-    R<P.SapPublicationsPostAtcRerunParams>,
-    Omit<R<P.SapPublicationsPostAtcRerunResult>, "postAtc"> & {
-      readonly postAtc?: SapPostAtcResult | undefined;
-    }
-  >;
   readonly "sap.transport.importHistory": Rpc<
     {
       readonly workspaceId?: string | undefined;
@@ -1517,14 +1264,8 @@ export interface SapRpcMethodMap {
   readonly "sap.package.info": RP<P.SapPackageInfoParams, P.SapPackageInfoResult>;
   readonly "sap.package.change": RP<P.SapPackageChangeParams, P.SapPackageChangeResult>;
   readonly "sap.compare.envs": RP<P.SapCompareEnvsParams, P.SapCompareEnvsResult>;
-  readonly "sap.descriptions.read": RP<P.SapDescriptionsReadParams, P.SapDescriptionsReadResult>;
-  readonly "sap.descriptions.prepare": RP<
-    P.SapDescriptionsPrepareParams,
-    P.SapDescriptionsPrepareResult
-  >;
-  readonly "sap.descriptions.save": RP<P.SapDescriptionsSaveParams, P.SapDescriptionsSaveResult>;
   readonly "sap.sync.exportSnapshot": RP<P.SapSyncExportParams, P.SapSyncExportResult>;
-  readonly "sap.sync.importSnapshot": RP<P.SapSyncImportParams, P.SapSyncImportResult>;
+  readonly "sap.sync.importSnapshot": Rpc<R<P.SapSyncImportParams>, SapSyncImportResult>;
   readonly "sap.settingsSetBugReporting": Rpc<
     R<P.SapSettingsSetBugReportingParams>,
     {
@@ -1548,7 +1289,7 @@ export interface SapRpcMethodMap {
     SapBugReportCheckGlabParams,
     SapBugReportCheckGlabResult
   >;
-  readonly "sap.jobs.list": RP<P.SapJobsListParams, P.SapJobsListResult>;
+  readonly "sap.jobs.list": Rpc<R<P.SapJobsListParams>, SapJobsListResult>;
   readonly "sap.pr.list": Rpc<R<P.SapPrListParams>, SapPrListResult>;
   readonly "sap.pr.get": Rpc<
     R<P.SapPrGetParams>,

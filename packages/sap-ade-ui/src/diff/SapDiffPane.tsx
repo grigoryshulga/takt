@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SapDiffPaneProps } from "../core/laneContracts";
-import { formatEnvLabel, formatSapLandscapeError, objectTypeCode } from "../core/models";
+import { objectTypeCode } from "../core/models";
 import { normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -84,47 +84,13 @@ function TrueSapDiffWorkspace(p: SapDiffPaneProps & { readonly parsed: ParsedDif
       return setUi((s) => ({ ...s, base, cmp: null, busy: false, error: "" }));
     if (!target?.type || !target?.name)
       return setUi((s) => ({ ...s, base, cmp: null, busy: false, error: "Нет ABAP-объекта." }));
-    setUi((s) => ({ ...s, base, busy: true, error: "" }));
-    void client
-      .request(
-        "sap.compare",
-        {
-          workspaceId,
-          object: { type: objectTypeCode(target.type), name: target.name },
-          ...(base !== "GIT" ? { targetEnv: base } : {}),
-        },
-        { timeoutMs: 60_000 },
-      )
-      .then((res) =>
-        setUi((s) => ({
-          ...s,
-          base,
-          cmp: parseDiffPayload({
-            version: 1,
-            title,
-            target,
-            files: res.files,
-            warnings: res.warnings,
-            rawText: res.patch,
-          }),
-          busy: false,
-          error: "",
-        })),
-      )
-      .catch((e: unknown) =>
-        setUi((s) => ({
-          ...s,
-          base,
-          cmp: base === "GIT" ? s.cmp : null,
-          busy: false,
-          error:
-            base === "GIT"
-              ? e instanceof Error
-                ? e.message
-                : "Ошибка обновления."
-              : formatSapLandscapeError(e, base, `Ошибка сравнения с ${formatEnvLabel(base)}.`),
-        })),
-      );
+    setUi((s) => ({
+      ...s,
+      base,
+      cmp: null,
+      busy: false,
+      error: "Сравнение с удалённой средой доступно в SAP PR Diff.",
+    }));
   };
 
   const codeFiles = active.files.map((f) => ({

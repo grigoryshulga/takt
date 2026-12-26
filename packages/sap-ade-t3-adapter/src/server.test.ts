@@ -342,20 +342,15 @@ describe("SAP ADE HTTP layer", () => {
       };
 
     for (const [profile, count, mustHave, mustLack] of [
-      ["full", 65, ["sap_call_abap", "sap_list_dumps"], []],
+      ["full", 40, ["sap_sandbox_call", "sap_dumps"], []],
       [
         "read-only",
-        52,
-        ["sap_context_pack", "sap_list_dumps", "state_get"],
-        ["state_cas", "sap_call_abap", "sap_checkout"],
+        30,
+        ["sap_context_pack", "sap_dumps", "sap_transports"],
+        ["sap_sandbox_call", "sap_checkout"],
       ],
-      ["abap-author", 60, ["sap_call_abap", "sap_list_dumps"], []],
-      [
-        "cts-ops",
-        22,
-        ["sap_system_info", "sap_transport_import_history"],
-        ["sap_list_dumps", "sap_call_abap"],
-      ],
+      ["abap-author", 38, ["sap_sandbox_call", "sap_dumps"], []],
+      ["cts-ops", 11, ["sap_system_info", "sap_transports"], ["sap_dumps", "sap_sandbox_call"]],
     ] as const) {
       const names = new Set(
         (
@@ -367,13 +362,13 @@ describe("SAP ADE HTTP layer", () => {
       for (const n of mustLack) expect(names.has(n), `${profile} -${n}`).toBe(false);
     }
     for (const [profile, tool, allowed] of [
-      ["read-only", "sap_list_dumps", true],
-      ["abap-author", "sap_call_abap", true],
-      ["cts-ops", "sap_transport_import_history", true],
-      ["read-only", "sap_call_abap", false],
-      ["read-only", "sap_execute_function_module", false],
-      ["cts-ops", "sap_call_abap", false],
-      ["cts-ops", "sap_list_dumps", false],
+      ["read-only", "sap_dumps", true],
+      ["abap-author", "sap_sandbox_call", true],
+      ["cts-ops", "sap_transports", true],
+      ["read-only", "sap_sandbox_call", false],
+      ["read-only", "sap_checkout", false],
+      ["cts-ops", "sap_sandbox_call", false],
+      ["cts-ops", "sap_dumps", false],
     ] as const) {
       const res = await callMcp(
         { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: {} } },

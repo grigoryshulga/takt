@@ -1,0 +1,633 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "sidecar/cmd/gen-ts-rpc",
+  "counts": {
+    "total": 102,
+    "readOnly": 56,
+    "operate": 46,
+    "operateStateful": 4,
+    "operateStandard": 42
+  },
+  "groups": {
+    "readOnly": [
+      "sap.atc.check",
+      "sap.atc.variants",
+      "sap.audit.list",
+      "sap.binding.get",
+      "sap.bindings.summary",
+      "sap.bridge.status",
+      "sap.bugReports.checkGlab",
+      "sap.bugReports.get",
+      "sap.bugReports.list",
+      "sap.classOverview",
+      "sap.collisions",
+      "sap.compare.envs",
+      "sap.context",
+      "sap.context.read",
+      "sap.dataset.aggregate",
+      "sap.dataset.distinct",
+      "sap.dataset.export",
+      "sap.dataset.meta",
+      "sap.dataset.page",
+      "sap.diff.readSnapshot",
+      "sap.dumps.list",
+      "sap.dumps.read",
+      "sap.jobs.list",
+      "sap.local.list",
+      "sap.local.objectChanges",
+      "sap.local.uncommitted",
+      "sap.locks.status",
+      "sap.navigation.outline",
+      "sap.navigation.resolve",
+      "sap.navigation.typeMetadata",
+      "sap.objectDetails",
+      "sap.package.info",
+      "sap.pr.activity",
+      "sap.pr.diff",
+      "sap.pr.diffFileContents",
+      "sap.pr.get",
+      "sap.pr.list",
+      "sap.repository.children",
+      "sap.repository.search",
+      "sap.repository.source",
+      "sap.settings",
+      "sap.settingsBranches",
+      "sap.sourceSearch",
+      "sap.sync.exportSnapshot",
+      "sap.table.data",
+      "sap.transport",
+      "sap.transport.importHistory",
+      "sap.transportOptions",
+      "sap.transportPackages",
+      "sap.transports.inspect",
+      "sap.transports.search",
+      "sap.transports.trackerGet",
+      "sap.transports.trackerList",
+      "sap.transports.trackerScopes",
+      "sap.whereUsed",
+      "sap.workspacePackages"
+    ],
+    "operateStateful": [
+      "sap.pr.acceptSapState",
+      "sap.pr.merge",
+      "sap.pr.reconcile",
+      "sap.pr.resumeMerge"
+    ],
+    "operateStandard": [
+      "sap.attach",
+      "sap.bindTransport",
+      "sap.binding.assignOwner",
+      "sap.binding.set",
+      "sap.bridge.prepareInstall",
+      "sap.bugReports.confirm",
+      "sap.bugReports.reject",
+      "sap.checkoutClass",
+      "sap.createTransport",
+      "sap.local.format",
+      "sap.navigation.take",
+      "sap.package.change",
+      "sap.pr.close",
+      "sap.pr.comment",
+      "sap.pr.postAtcRerun",
+      "sap.pr.recheck",
+      "sap.pr.replyThread",
+      "sap.pr.resolveThread",
+      "sap.pr.submitReview",
+      "sap.pr.syncBaseline",
+      "sap.pr.update",
+      "sap.refreshPackageTransport",
+      "sap.repository.checkout",
+      "sap.repository.openSource",
+      "sap.settingsCatalog",
+      "sap.settingsDeleteEnvironment",
+      "sap.settingsDeleteProfile",
+      "sap.settingsDetach",
+      "sap.settingsDuplicateProfile",
+      "sap.settingsImport",
+      "sap.settingsSaveEnvironment",
+      "sap.settingsSaveProfile",
+      "sap.settingsSetAdapter",
+      "sap.settingsSetAgentMcp",
+      "sap.settingsSetBugReporting",
+      "sap.settingsSetDefault",
+      "sap.settingsSetPrWritingStyle",
+      "sap.settingsTest",
+      "sap.sync.importSnapshot",
+      "sap.transports.trackerCreate",
+      "sap.unbindTransport",
+      "sap.unit.run"
+    ]
+  },
+  "methods": [
+    {
+      "method": "sap.atc.check",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.atc.variants",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.attach",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.audit.list",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.bindTransport",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.binding.assignOwner",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.binding.get",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.binding.set",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.bindings.summary",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.bridge.prepareInstall",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.bridge.status",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.bugReports.checkGlab",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.bugReports.confirm",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.bugReports.get",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.bugReports.list",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.bugReports.reject",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.checkoutClass",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.classOverview",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.collisions",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.compare.envs",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.context",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.context.read",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.createTransport",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.dataset.aggregate",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.dataset.distinct",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.dataset.export",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.dataset.meta",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.dataset.page",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.diff.readSnapshot",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.dumps.list",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.dumps.read",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.jobs.list",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.local.format",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.local.list",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.local.objectChanges",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.local.uncommitted",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.locks.status",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.navigation.outline",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.navigation.resolve",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.navigation.take",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.navigation.typeMetadata",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.objectDetails",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.package.change",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.package.info",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.acceptSapState",
+      "access": "operate",
+      "stateful": true
+    },
+    {
+      "method": "sap.pr.activity",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.close",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.comment",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.diff",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.diffFileContents",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.get",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.list",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.merge",
+      "access": "operate",
+      "stateful": true
+    },
+    {
+      "method": "sap.pr.postAtcRerun",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.recheck",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.reconcile",
+      "access": "operate",
+      "stateful": true
+    },
+    {
+      "method": "sap.pr.replyThread",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.resolveThread",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.resumeMerge",
+      "access": "operate",
+      "stateful": true
+    },
+    {
+      "method": "sap.pr.submitReview",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.syncBaseline",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.pr.update",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.refreshPackageTransport",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.repository.checkout",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.repository.children",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.repository.openSource",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.repository.search",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.repository.source",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.settings",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsBranches",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsCatalog",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsDeleteEnvironment",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsDeleteProfile",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsDetach",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsDuplicateProfile",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsImport",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsSaveEnvironment",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsSaveProfile",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsSetAdapter",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsSetAgentMcp",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsSetBugReporting",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsSetDefault",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsSetPrWritingStyle",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.settingsTest",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.sourceSearch",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.sync.exportSnapshot",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.sync.importSnapshot",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.table.data",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transport",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transport.importHistory",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transportOptions",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transportPackages",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transports.inspect",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transports.search",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transports.trackerCreate",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.transports.trackerGet",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transports.trackerList",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.transports.trackerScopes",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.unbindTransport",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.unit.run",
+      "access": "operate",
+      "stateful": false
+    },
+    {
+      "method": "sap.whereUsed",
+      "access": "read-only",
+      "stateful": false
+    },
+    {
+      "method": "sap.workspacePackages",
+      "access": "read-only",
+      "stateful": false
+    }
+  ]
+}

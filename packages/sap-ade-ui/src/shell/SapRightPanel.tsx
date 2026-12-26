@@ -371,8 +371,6 @@ export function SapRightPanel({
           store.applyJobEvent({ ...event, environmentId: client.environmentId });
           break;
         case "sap.binding.changed":
-        case "sap.operations.changed":
-        case "sap.agent.changed":
           void store.loadWorkspaceContext(client, workspaceId, {
             workspaceRoot,
             projectId: projectId ?? undefined,

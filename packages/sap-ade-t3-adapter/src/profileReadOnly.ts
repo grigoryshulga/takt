@@ -39,7 +39,6 @@ export interface ResolvedReadOnlyProfile {
 
 const READ_ONLY_METHODS = new Set([
   "sap.table.data",
-  "sap.view.openTable",
   "sap.repository.search",
   "sap.sourceSearch",
   "sap.classOverview",
@@ -282,73 +281,25 @@ export async function executeReadOnlyProfileRpc(
     profileLabel: profile.label,
   };
 
-  if (method === "sap.table.data" || method === "sap.view.openTable") {
+  if (method === "sap.table.data") {
     const table = str(params.name).toUpperCase();
     if (!table) throw new Error("Укажите имя таблицы SAP.");
     const where = str(params.where) || undefined;
     const fields =
       Array.isArray(params.fields) && params.fields.length > 0 ? params.fields : undefined;
-    if (method === "sap.table.data") {
-      const [definition, data] = await Promise.all([
-        call("sap_table_definition", { name: table }),
-        call(
-          "sap_table_data",
-          omitUndef({
-            table,
-            fields,
-            where,
-            maxRows: typeof params.maxRows === "number" ? params.maxRows : undefined,
-          }),
-        ),
-      ]);
-      return { definition, data, ...meta };
-    }
-    const mode = params.mode === "struct" ? "struct" : "data";
-    const maxRows = typeof params.maxRows === "number" ? params.maxRows : 100;
-    const definition = await call("sap_table_definition", { name: table });
-    let data: unknown;
-    let tooLarge = false;
-    if (mode !== "struct") {
-      const defFields =
-        isRec(definition) && Array.isArray(definition.fields)
-          ? definition.fields
-              .map((f) => (isRec(f) ? str(f.fieldname) : ""))
-              .filter(Boolean)
-              .slice(0, 16)
-          : undefined;
-      try {
-        data = await call(
-          "sap_table_data",
-          omitUndef({
-            table,
-            fields: fields ?? (defFields?.length ? defFields : undefined),
-            where,
-            maxRows,
-          }),
-        );
-      } catch (e) {
-        if (/RESPONSE_TOO_LARGE/i.test(e instanceof Error ? e.message : String(e))) tooLarge = true;
-        else throw e;
-      }
-    }
-    return {
-      viewId: "",
-      path: "",
-      ...(tooLarge ? { tooLarge: true } : {}),
-      document: omitUndef({
-        viewKind: "table",
-        kind: mode === "struct" ? "structure" : "table",
-        tableName: table,
-        description: isRec(definition) ? str(definition.description) : "",
-        mode,
-        definition,
-        data,
-        tooLarge: tooLarge || undefined,
-        where: where ?? "",
-        maxRows,
-        ...meta,
-      }),
-    };
+    const [definition, data] = await Promise.all([
+      call("sap_table_definition", { name: table }),
+      call(
+        "sap_table_data",
+        omitUndef({
+          table,
+          fields,
+          where,
+          maxRows: typeof params.maxRows === "number" ? params.maxRows : undefined,
+        }),
+      ),
+    ]);
+    return { definition, data, ...meta };
   }
   if (method === "sap.repository.search") {
     const query = str(params.query);

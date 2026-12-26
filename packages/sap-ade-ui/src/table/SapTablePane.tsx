@@ -240,20 +240,17 @@ function TableSession({
         timeoutMs: 120_000,
         caller: { surface: "editor" as const, contributionId: "sap-table" as const, workspaceId },
       };
-      const res =
-        snapshot.viewId && !effProf && reqEnv === "DEV"
-          ? await client.request("sap.view.queryTable", { viewId: snapshot.viewId, ...base }, opts)
-          : await client.request(
-              "sap.table.data",
-              {
-                workspaceId,
-                name: snapshot.tableName,
-                ...base,
-                ...(effProf ? { profileId: effProf } : {}),
-                ...(reqEnv !== "DEV" ? { targetEnv: reqEnv } : {}),
-              },
-              opts,
-            );
+      const res = await client.request(
+        "sap.table.data",
+        {
+          workspaceId,
+          name: snapshot.tableName,
+          ...base,
+          ...(effProf ? { profileId: effProf } : {}),
+          ...(reqEnv !== "DEV" ? { targetEnv: reqEnv } : {}),
+        },
+        opts,
+      );
       if (cur.signal.aborted) return;
       const m = mergeQueryResult(snapshot, res, reqCols);
       setSnapshot(m.snapshot);
