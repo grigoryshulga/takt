@@ -317,7 +317,7 @@ test(
       await drain("after-reload");
       expect(
         collectedErrors.filter(
-          (e) => !e.startsWith("[before-history]") && /ResizeObserver loop/i.test(e),
+          (e) => !e.startsWith("[before-se16]") && /ResizeObserver loop/i.test(e),
         ),
       ).toEqual([]);
       expect(collectedErrors.filter((e) => !/pageerror: ResizeObserver loop/i.test(e))).toEqual([]);
