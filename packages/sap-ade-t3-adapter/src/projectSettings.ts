@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -14,6 +13,7 @@ import type {
   SapWorkflowSettings,
 } from "./protocol.ts";
 import { normalizeSapPrWritingStyle, sanitizeSapPrWritingStyle } from "./prWritingStyle.ts";
+import { isRec, writeAtomicFile } from "./utils.ts";
 
 export const DEFAULT_SAP_WORKFLOW_SETTINGS: SapWorkflowSettings = {
   atcGateMode: "block",
@@ -77,14 +77,13 @@ export interface SapAdeProjectSettingsStoreOptions {
 }
 export type SapContextBindingStatus = "bound" | "detached" | "unbound";
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const optId = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 const optRoot = (v: unknown): string | null =>
   typeof v === "string" && v.trim() ? canonicalWorkspacePath(v.trim()) : null;
 const nowIso = (): string => new Date().toISOString(); // oxlint-disable-line effecttsgo/global-date -- persisted settings timestamp
-const pick = <T>(v: unknown, allowed: readonly T[], fallback: T): T =>
-  allowed.includes(v as T) ? (v as T) : fallback;
+const pick = <T>(v: unknown, allowed: readonly T[], fb: T): T =>
+  allowed.includes(v as T) ? (v as T) : fb;
+const bool = (v: unknown, fb: boolean): boolean => (typeof v === "boolean" ? v : fb);
 const emptyDoc = (): ProjectSettingsDoc => ({
   schemaVersion: 1,
   projectsById: {},
@@ -95,54 +94,48 @@ const emptyDoc = (): ProjectSettingsDoc => ({
 export const normalizeSapWorkflowSettings = (
   raw: unknown,
   base: SapWorkflowSettings = DEFAULT_SAP_WORKFLOW_SETTINGS,
-): SapWorkflowSettings => {
-  if (!isRec(raw)) return base;
-  const atc = resolveSapAtcGatePolicy(raw, base);
-  return {
-    ...atc,
-    atcCheckVariant:
-      typeof raw.atcCheckVariant === "string"
-        ? raw.atcCheckVariant.trim().slice(0, 60)
-        : base.atcCheckVariant,
-    architectureRulesEnabled:
-      typeof raw.architectureRulesEnabled === "boolean"
-        ? raw.architectureRulesEnabled
-        : base.architectureRulesEnabled,
-    architectureRulesPath:
-      typeof raw.architectureRulesPath === "string" && raw.architectureRulesPath.trim()
-        ? raw.architectureRulesPath.trim().slice(0, 256)
-        : base.architectureRulesPath,
-    abapUnitGateMode: pick(
-      raw.abapUnitGateMode,
-      ["off", "warn", "block"] as const,
-      base.abapUnitGateMode,
-    ),
-    autoGroupEnabled:
-      typeof raw.autoGroupEnabled === "boolean" ? raw.autoGroupEnabled : base.autoGroupEnabled,
-    autoGroupMode: pick(
-      raw.autoGroupMode,
-      ["jira_cts", "jira", "cts", "off"] as const,
-      base.autoGroupMode,
-    ),
-    autoSettleTrigger: pick(
-      raw.autoSettleTrigger,
-      ["off", "after_test", "after_prod"] as const,
-      base.autoSettleTrigger,
-    ),
-    autoSettleAction: pick(
-      raw.autoSettleAction,
-      ["settle", "settle_archive"] as const,
-      base.autoSettleAction,
-    ),
-    agentSyncEnabled:
-      typeof raw.agentSyncEnabled === "boolean" ? raw.agentSyncEnabled : base.agentSyncEnabled,
-    concurrentEditMode: pick(
-      raw.concurrentEditMode,
-      ["pause_warn", "warn_only", "off"] as const,
-      base.concurrentEditMode,
-    ),
-  };
-};
+): SapWorkflowSettings =>
+  isRec(raw)
+    ? {
+        ...resolveSapAtcGatePolicy(raw, base),
+        atcCheckVariant:
+          typeof raw.atcCheckVariant === "string"
+            ? raw.atcCheckVariant.trim().slice(0, 60)
+            : base.atcCheckVariant,
+        architectureRulesEnabled: bool(raw.architectureRulesEnabled, base.architectureRulesEnabled),
+        architectureRulesPath:
+          typeof raw.architectureRulesPath === "string" && raw.architectureRulesPath.trim()
+            ? raw.architectureRulesPath.trim().slice(0, 256)
+            : base.architectureRulesPath,
+        abapUnitGateMode: pick(
+          raw.abapUnitGateMode,
+          ["off", "warn", "block"] as const,
+          base.abapUnitGateMode,
+        ),
+        autoGroupEnabled: bool(raw.autoGroupEnabled, base.autoGroupEnabled),
+        autoGroupMode: pick(
+          raw.autoGroupMode,
+          ["jira_cts", "jira", "cts", "off"] as const,
+          base.autoGroupMode,
+        ),
+        autoSettleTrigger: pick(
+          raw.autoSettleTrigger,
+          ["off", "after_test", "after_prod"] as const,
+          base.autoSettleTrigger,
+        ),
+        autoSettleAction: pick(
+          raw.autoSettleAction,
+          ["settle", "settle_archive"] as const,
+          base.autoSettleAction,
+        ),
+        agentSyncEnabled: bool(raw.agentSyncEnabled, base.agentSyncEnabled),
+        concurrentEditMode: pick(
+          raw.concurrentEditMode,
+          ["pause_warn", "warn_only", "off"] as const,
+          base.concurrentEditMode,
+        ),
+      }
+    : base;
 
 export const normalizeSapUiPreferences = (
   raw: unknown,
@@ -152,10 +145,7 @@ export const normalizeSapUiPreferences = (
     ? {
         diffLayout: pick(raw.diffLayout, ["unified", "split"] as const, base.diffLayout),
         se16RowLimit: pick(raw.se16RowLimit, [50, 100, 200, 500] as const, base.se16RowLimit),
-        collapsePublicationSteps:
-          typeof raw.collapsePublicationSteps === "boolean"
-            ? raw.collapsePublicationSteps
-            : base.collapsePublicationSteps,
+        collapsePublicationSteps: bool(raw.collapsePublicationSteps, base.collapsePublicationSteps),
       }
     : base;
 
@@ -184,21 +174,19 @@ const readDoc = (filePath: string): ProjectSettingsDoc => {
     const parsed: unknown = JSON.parse(NodeFS.readFileSync(filePath, "utf8"));
     if (!isRec(parsed)) return emptyDoc();
     const doc = emptyDoc();
-    if (isRec(parsed.projectsById)) {
+    if (isRec(parsed.projectsById))
       for (const [k, v] of Object.entries(parsed.projectsById)) {
         const e = parseEntry(v);
         const id = e?.projectId ?? optId(k);
         if (e && id) doc.projectsById[id] = { ...e, projectId: id };
       }
-    }
-    if (isRec(parsed.projectsByRoot)) {
+    if (isRec(parsed.projectsByRoot))
       for (const [k, v] of Object.entries(parsed.projectsByRoot)) {
         const e = parseEntry(v);
         const root = e?.workspaceRoot ?? optRoot(k);
         if (e && root) doc.projectsByRoot[root] = { ...e, workspaceRoot: root };
       }
-    }
-    if (isRec(parsed.detachedWorkspaces)) {
+    if (isRec(parsed.detachedWorkspaces))
       for (const [k, v] of Object.entries(parsed.detachedWorkspaces)) {
         if (!isRec(v)) continue;
         const workspaceId = optId(v.workspaceId) ?? optId(k);
@@ -209,32 +197,10 @@ const readDoc = (filePath: string): ProjectSettingsDoc => {
             detachedAt: typeof v.detachedAt === "string" ? v.detachedAt : "",
           };
       }
-    }
     return doc;
   } catch {
     return emptyDoc();
   }
-};
-
-const writeAtomic = (filePath: string, doc: ProjectSettingsDoc): void => {
-  const dir = NodePath.dirname(filePath);
-  NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    NodeFS.chmodSync(dir, 0o700);
-  } catch {}
-  const tmp = `${filePath}.${NodeCrypto.randomUUID()}.tmp`;
-  NodeFS.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
-  try {
-    NodeFS.renameSync(tmp, filePath);
-  } catch (err) {
-    try {
-      NodeFS.unlinkSync(tmp);
-    } catch {}
-    throw err;
-  }
-  try {
-    NodeFS.chmodSync(filePath, 0o600);
-  } catch {}
 };
 
 export const defaultSapProjectSettings = (
@@ -262,7 +228,8 @@ export function createSapAdeProjectSettingsStore(
 ): SapAdeProjectSettingsStore {
   const filePath = NodePath.resolve(options.filePath);
   let doc = readDoc(filePath);
-  const persist = () => writeAtomic(filePath, doc);
+  const persist = () =>
+    writeAtomicFile(filePath, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });
   const toResult = (
     e: StoredProjectEntry,
     projectId = e.projectId,
@@ -288,15 +255,15 @@ export function createSapAdeProjectSettingsStore(
         typeof query.workspaceRoot === "string" && query.workspaceRoot.trim()
           ? NodePath.resolve(query.workspaceRoot.trim())
           : null;
-      const byId = projectId ? doc.projectsById[projectId] : undefined;
-      const byRoot = workspaceRoot
-        ? (doc.projectsByRoot[workspaceRoot] ??
-          (rawRoot && rawRoot !== workspaceRoot ? doc.projectsByRoot[rawRoot] : undefined) ??
-          [...Object.values(doc.projectsByRoot), ...Object.values(doc.projectsById)].find(
-            (e) => e.workspaceRoot && canonicalWorkspacePath(e.workspaceRoot) === workspaceRoot,
-          ))
-        : undefined;
-      const matched = byId ?? byRoot;
+      const matched =
+        (projectId ? doc.projectsById[projectId] : undefined) ??
+        (workspaceRoot
+          ? (doc.projectsByRoot[workspaceRoot] ??
+            (rawRoot && rawRoot !== workspaceRoot ? doc.projectsByRoot[rawRoot] : undefined) ??
+            [...Object.values(doc.projectsByRoot), ...Object.values(doc.projectsById)].find(
+              (e) => e.workspaceRoot && canonicalWorkspacePath(e.workspaceRoot) === workspaceRoot,
+            ))
+          : undefined);
       return matched
         ? toResult(matched, projectId ?? matched.projectId, workspaceRoot ?? matched.workspaceRoot)
         : defaultSapProjectSettings({
@@ -311,11 +278,11 @@ export function createSapAdeProjectSettingsStore(
         throw new Error(
           "Укажите проект (projectId или workspaceRoot) для сохранения настроек SAP ADE.",
         );
-      const existing =
+      const ex =
         (projectId ? doc.projectsById[projectId] : undefined) ??
         (workspaceRoot ? doc.projectsByRoot[workspaceRoot] : undefined);
-      const resolvedId = projectId ?? existing?.projectId ?? null;
-      const resolvedRoot = workspaceRoot ?? existing?.workspaceRoot ?? null;
+      const resolvedId = projectId ?? ex?.projectId ?? null;
+      const resolvedRoot = workspaceRoot ?? ex?.workspaceRoot ?? null;
       const entry: StoredProjectEntry = {
         projectId: resolvedId,
         workspaceRoot: resolvedRoot,
@@ -326,21 +293,21 @@ export function createSapAdeProjectSettingsStore(
           ? {
               workflow: normalizeSapWorkflowSettings(
                 input.workflow,
-                existing?.workflow ?? DEFAULT_SAP_WORKFLOW_SETTINGS,
+                ex?.workflow ?? DEFAULT_SAP_WORKFLOW_SETTINGS,
               ),
             }
-          : existing?.workflow
-            ? { workflow: existing.workflow }
+          : ex?.workflow
+            ? { workflow: ex.workflow }
             : {}),
         ...(input.ui !== undefined
-          ? { ui: normalizeSapUiPreferences(input.ui, existing?.ui ?? DEFAULT_SAP_UI_PREFERENCES) }
-          : existing?.ui
-            ? { ui: existing.ui }
+          ? { ui: normalizeSapUiPreferences(input.ui, ex?.ui ?? DEFAULT_SAP_UI_PREFERENCES) }
+          : ex?.ui
+            ? { ui: ex.ui }
             : {}),
         ...(input.prWritingStyle !== undefined
           ? { prWritingStyle: normalizeSapPrWritingStyle(input.prWritingStyle) }
-          : existing?.prWritingStyle
-            ? { prWritingStyle: existing.prWritingStyle }
+          : ex?.prWritingStyle
+            ? { prWritingStyle: ex.prWritingStyle }
             : {}),
         updatedAt: nowIso(),
       };

@@ -1,4 +1,6 @@
 // oxlint-disable effecttsgo/global-date -- ephemeral UI focus timestamps are wall-clock ISO strings.
+import { isRec, omitUndef } from "./utils.ts";
+
 export type SapUiContextLandscapeEnv = "DEV" | "TEST" | "PROD";
 
 export interface SapUiContextRecord {
@@ -52,16 +54,14 @@ export interface SapAdeUiContextStore {
 }
 
 const VALID_SURFACES = new Set(["worktree", "diff", "repository", "operations", "view"]);
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const bounded = (v: unknown, max: number): string | undefined => {
+const bnd = (v: unknown, max: number): string | undefined => {
   if (typeof v !== "string") return undefined;
   const t = v.trim();
-  return t ? (t.length > max ? t.slice(0, max) : t) : undefined;
+  return t ? t.slice(0, max) : undefined;
 };
 
 export function normalizeUiContextEnvironment(raw: unknown): SapUiContextLandscapeEnv | undefined {
-  const t = bounded(raw, 32)?.toUpperCase();
+  const t = bnd(raw, 32)?.toUpperCase();
   if (!t) return undefined;
   if (t === "PROD" || t === "PRD" || t.includes("PROD")) return "PROD";
   if (t === "TEST" || t === "TST" || t === "QA" || t === "QAS" || t.includes("TEST")) return "TEST";
@@ -76,101 +76,60 @@ export function sanitizeSapUiContextInput(
   } = {},
 ): SapUiContextRecord | null {
   if (!isRec(raw)) return null;
-  const workspaceId = bounded(raw.workspaceId, 256) ?? bounded(fallback.workspaceId, 256);
+  const workspaceId = bnd(raw.workspaceId, 256) ?? bnd(fallback.workspaceId, 256);
   if (!workspaceId) return null;
-  const rawSurface = bounded(raw.activeSurface, 32) ?? "worktree";
-  const rawTr = bounded(raw.transport, 32)?.split(/\s+/)[0]?.toUpperCase();
-  const obj =
-    isRec(raw.activeObject) &&
-    bounded(raw.activeObject.type, 16) &&
-    bounded(raw.activeObject.name, 120)
-      ? {
-          type: bounded(raw.activeObject.type, 16)!.toUpperCase(),
-          name: bounded(raw.activeObject.name, 120)!.toUpperCase(),
-          ...(bounded(raw.activeObject.method, 80)
-            ? { method: bounded(raw.activeObject.method, 80) }
-            : {}),
-        }
-      : undefined;
-  const tbl =
-    isRec(raw.activeTable) && bounded(raw.activeTable.tableName, 64)
-      ? {
-          tableName: bounded(raw.activeTable.tableName, 64)!.toUpperCase(),
-          ...(raw.activeTable.mode === "data" || raw.activeTable.mode === "struct"
-            ? { mode: raw.activeTable.mode as "data" | "struct" }
-            : {}),
-          ...(bounded(raw.activeTable.where, 240)
-            ? { where: bounded(raw.activeTable.where, 240) }
-            : {}),
-        }
-      : undefined;
-  const dmp =
-    isRec(raw.activeDump) &&
-    bounded(raw.activeDump.date, 32) &&
-    bounded(raw.activeDump.time, 32) &&
-    bounded(raw.activeDump.user, 40)
-      ? {
-          date: bounded(raw.activeDump.date, 32)!,
-          time: bounded(raw.activeDump.time, 32)!,
-          user: bounded(raw.activeDump.user, 40)!,
-          ...(bounded(raw.activeDump.runtimeError, 80)
-            ? { runtimeError: bounded(raw.activeDump.runtimeError, 80) }
-            : {}),
-          ...(bounded(raw.activeDump.program, 80)
-            ? { program: bounded(raw.activeDump.program, 80) }
-            : {}),
-        }
-      : undefined;
-  const diff =
-    isRec(raw.activeDiff) &&
-    (bounded(raw.activeDiff.proposalId, 120) ||
-      bounded(raw.activeDiff.title, 160) ||
-      bounded(raw.activeDiff.transport, 32))
-      ? {
-          ...(bounded(raw.activeDiff.proposalId, 120)
-            ? { proposalId: bounded(raw.activeDiff.proposalId, 120) }
-            : {}),
-          ...(bounded(raw.activeDiff.title, 160)
-            ? { title: bounded(raw.activeDiff.title, 160) }
-            : {}),
-          ...(bounded(raw.activeDiff.transport, 32)
-            ? { transport: bounded(raw.activeDiff.transport, 32)!.toUpperCase() }
-            : {}),
-        }
-      : undefined;
-  const act =
-    isRec(raw.lastAction) &&
-    bounded(raw.lastAction.kind, 40) &&
-    bounded(raw.lastAction.summary, 240)
-      ? {
-          kind: bounded(raw.lastAction.kind, 40)!,
-          summary: bounded(raw.lastAction.summary, 240)!,
-          at: bounded(raw.lastAction.at, 64) ?? new Date().toISOString(),
-        }
-      : undefined;
-
-  return {
+  const rawSurface = bnd(raw.activeSurface, 32) ?? "worktree";
+  const rawTr = bnd(raw.transport, 32)?.split(/\s+/)[0]?.toUpperCase();
+  const o = isRec(raw.activeObject) ? raw.activeObject : null;
+  const t = isRec(raw.activeTable) ? raw.activeTable : null;
+  const d = isRec(raw.activeDump) ? raw.activeDump : null;
+  const df = isRec(raw.activeDiff) ? raw.activeDiff : null;
+  const a = isRec(raw.lastAction) ? raw.lastAction : null;
+  const [ot, on] = [bnd(o?.type, 16), bnd(o?.name, 120)];
+  const tn = bnd(t?.tableName, 64);
+  const [dd, dt, du] = [bnd(d?.date, 32), bnd(d?.time, 32), bnd(d?.user, 40)];
+  const [dp, dti, dtr] = [bnd(df?.proposalId, 120), bnd(df?.title, 160), bnd(df?.transport, 32)];
+  const [ak, as] = [bnd(a?.kind, 40), bnd(a?.summary, 240)];
+  return omitUndef({
     workspaceId,
-    ...((bounded(raw.threadId, 160) ?? bounded(fallback.threadId, 160))
-      ? { threadId: bounded(raw.threadId, 160) ?? bounded(fallback.threadId, 160) }
-      : {}),
-    ...(normalizeUiContextEnvironment(raw.environment)
-      ? { environment: normalizeUiContextEnvironment(raw.environment) }
-      : {}),
-    ...(bounded(raw.profileId, 120) ? { profileId: bounded(raw.profileId, 120) } : {}),
-    ...(bounded(raw.profileLabel, 120) ? { profileLabel: bounded(raw.profileLabel, 120) } : {}),
-    ...(rawTr && rawTr !== "$TMP" ? { transport: rawTr } : {}),
-    activeSurface: (VALID_SURFACES.has(rawSurface)
-      ? rawSurface
-      : "worktree") as SapUiContextRecord["activeSurface"],
-    ...(bounded(raw.worktreeTab, 40) ? { worktreeTab: bounded(raw.worktreeTab, 40) } : {}),
-    ...(obj ? { activeObject: obj } : {}),
-    ...(tbl ? { activeTable: tbl } : {}),
-    ...(dmp ? { activeDump: dmp } : {}),
-    ...(diff ? { activeDiff: diff } : {}),
-    ...(act ? { lastAction: act } : {}),
-    updatedAt: bounded(raw.updatedAt, 64) ?? new Date().toISOString(),
-  };
+    threadId: bnd(raw.threadId, 160) ?? bnd(fallback.threadId, 160),
+    environment: normalizeUiContextEnvironment(raw.environment),
+    profileId: bnd(raw.profileId, 120),
+    profileLabel: bnd(raw.profileLabel, 120),
+    transport: rawTr && rawTr !== "$TMP" ? rawTr : undefined,
+    activeSurface: VALID_SURFACES.has(rawSurface) ? rawSurface : "worktree",
+    worktreeTab: bnd(raw.worktreeTab, 40),
+    activeObject:
+      ot && on
+        ? omitUndef({ type: ot.toUpperCase(), name: on.toUpperCase(), method: bnd(o?.method, 80) })
+        : undefined,
+    activeTable: tn
+      ? omitUndef({
+          tableName: tn.toUpperCase(),
+          mode: t?.mode === "data" || t?.mode === "struct" ? t.mode : undefined,
+          where: bnd(t?.where, 240),
+        })
+      : undefined,
+    activeDump:
+      dd && dt && du
+        ? omitUndef({
+            date: dd,
+            time: dt,
+            user: du,
+            runtimeError: bnd(d?.runtimeError, 80),
+            program: bnd(d?.program, 80),
+          })
+        : undefined,
+    activeDiff:
+      dp || dti || dtr
+        ? omitUndef({ proposalId: dp, title: dti, transport: dtr?.toUpperCase() })
+        : undefined,
+    lastAction:
+      ak && as
+        ? { kind: ak, summary: as, at: bnd(a?.at, 64) ?? new Date().toISOString() }
+        : undefined,
+    updatedAt: bnd(raw.updatedAt, 64) ?? new Date().toISOString(),
+  }) as unknown as SapUiContextRecord;
 }
 
 export function createSapAdeUiContextStore(maxEntries = 128): SapAdeUiContextStore {
@@ -191,13 +150,10 @@ export function createSapAdeUiContextStore(maxEntries = 128): SapAdeUiContextSto
       if (record.threadId) touch(byThread, record.threadId, record);
       return record;
     },
-    get(q) {
-      return (
-        (q.threadId ? byThread.get(q.threadId) : undefined) ??
-        (q.workspaceId ? byWs.get(q.workspaceId) : undefined) ??
-        null
-      );
-    },
+    get: (q) =>
+      (q.threadId ? byThread.get(q.threadId) : undefined) ??
+      (q.workspaceId ? byWs.get(q.workspaceId) : undefined) ??
+      null,
     clearWorkspace(workspaceId) {
       byWs.delete(workspaceId);
       for (const [tid, rec] of byThread.entries())

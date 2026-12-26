@@ -22,6 +22,7 @@ import {
   Table2,
   TestTube2,
   Truck,
+  type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -64,46 +65,27 @@ const ENV_DOT_CLASSES: Readonly<Record<SapMcpAppEnv, string>> = {
   PRD: "bg-error",
 };
 
-export function getSapMcpAppOuterBorderClass(tone: SapMcpAppHeaderTone): string {
-  if (tone === "error") return "border-error/35";
-  if (tone === "warning") return "border-warning/35";
-  return "border-border";
-}
+const KIND_ICONS: Readonly<Partial<Record<SapMcpAppKind, LucideIcon>>> = {
+  "table-preview": Table2,
+  "data-explorer": Table2,
+  "transport-status": Truck,
+  benchmark: Gauge,
+  "atc-report": Shield,
+  "abap-unit": TestTube2,
+  "st22-dump": Bug,
+  "where-used": GitFork,
+  enhancements: Puzzle,
+  "version-timeline": History,
+  "locks-queue": Lock,
+  "code-exec": Play,
+};
 
-function KindIcon({
-  kind,
-  className,
-}: {
-  readonly kind: SapMcpAppKind;
-  readonly className?: string;
-}) {
-  switch (kind) {
-    case "table-preview":
-    case "data-explorer":
-      return <Table2 aria-hidden className={className} />;
-    case "transport-status":
-      return <Truck aria-hidden className={className} />;
-    case "benchmark":
-      return <Gauge aria-hidden className={className} />;
-    case "atc-report":
-      return <Shield aria-hidden className={className} />;
-    case "abap-unit":
-      return <TestTube2 aria-hidden className={className} />;
-    case "st22-dump":
-      return <Bug aria-hidden className={className} />;
-    case "where-used":
-      return <GitFork aria-hidden className={className} />;
-    case "enhancements":
-      return <Puzzle aria-hidden className={className} />;
-    case "version-timeline":
-      return <History aria-hidden className={className} />;
-    case "locks-queue":
-      return <Lock aria-hidden className={className} />;
-    case "code-exec":
-      return <Play aria-hidden className={className} />;
-    default:
-      return <AppWindow aria-hidden className={className} />;
-  }
+export function getSapMcpAppOuterBorderClass(tone: SapMcpAppHeaderTone): string {
+  return tone === "error"
+    ? "border-error/35"
+    : tone === "warning"
+      ? "border-warning/35"
+      : "border-border";
 }
 
 export function SapStmsStagePills({
@@ -117,50 +99,49 @@ export function SapStmsStagePills({
 }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-1">
-      {stages.map((stage) => (
+      {stages.map((s) => (
         <SapBadge
-          aria-label={stage.tooltip}
+          aria-label={s.tooltip}
           className={cn(
             "h-4.5 gap-1 rounded-sm px-1.5 font-sans font-medium text-3xs leading-none",
-            SAP_STMS_STAGE_BADGE_CLASSES[stage.status],
+            SAP_STMS_STAGE_BADGE_CLASSES[s.status],
           )}
-          key={stage.env}
+          key={s.env}
           variant="outline"
         >
           <span
             aria-hidden
-            className={cn("size-1.5 rounded-full", SAP_STMS_STAGE_DOT_CLASSES[stage.status])}
+            className={cn("size-1.5 rounded-full", SAP_STMS_STAGE_DOT_CLASSES[s.status])}
           />
-          <span>{stage.env}</span>
+          <span>{s.env}</span>
         </SapBadge>
       ))}
     </span>
   );
 }
 
+const STATUS_STYLE: Record<
+  Exclude<SapMcpAppStatusBadge["kind"], "stms">,
+  readonly [string, LucideIcon | null]
+> = {
+  loading: ["border-transparent bg-muted/70 text-muted-foreground", Loader2],
+  error: ["border-transparent bg-error-surface text-error-foreground", CircleX],
+  warning: ["border-transparent bg-warning/15 text-warning-foreground", AlertTriangle],
+  ready: ["border-transparent bg-muted/70 text-muted-foreground", Check],
+  faster: ["border-transparent bg-success/12 text-success-foreground", Check],
+};
+
 function StatusPill({ status }: { readonly status: SapMcpAppStatusBadge }) {
-  if (status.kind === "stms") {
-    return <SapStmsStagePills stages={status.stages} />;
-  }
-  const cls =
-    status.kind === "error"
-      ? "border-transparent bg-error-surface text-error-foreground"
-      : status.kind === "warning"
-        ? "border-transparent bg-warning/15 text-warning-foreground"
-        : status.kind === "faster"
-          ? "border-transparent bg-success/12 text-success-foreground"
-          : "border-transparent bg-muted/70 text-muted-foreground";
+  if (status.kind === "stms") return <SapStmsStagePills stages={status.stages} />;
+  const [cls, Icon] = STATUS_STYLE[status.kind];
   return (
     <SapBadge
       className={cn("h-4.5 shrink-0 gap-1 rounded-sm px-1.5 font-sans font-medium text-3xs", cls)}
       variant="outline"
     >
-      {status.kind === "loading" && <Loader2 aria-hidden className="size-2.5 animate-spin" />}
-      {status.kind === "error" && <CircleX aria-hidden className="size-2.5" />}
-      {status.kind === "warning" && <AlertTriangle aria-hidden className="size-2.5" />}
-      {(status.kind === "ready" || status.kind === "faster") && (
-        <Check aria-hidden className="size-2.5" />
-      )}
+      {Icon ? (
+        <Icon aria-hidden className={cn("size-2.5", status.kind === "loading" && "animate-spin")} />
+      ) : null}
       <span className="tabular-nums">{status.label}</span>
     </SapBadge>
   );
@@ -201,6 +182,7 @@ export function SapChatWidgetCard({
   emptyMessage = "Нет данных.",
   children,
 }: SapChatWidgetCardProps) {
+  const Icon = KIND_ICONS[kind] ?? AppWindow;
   return (
     <div
       className={cn(
@@ -228,7 +210,7 @@ export function SapChatWidgetCard({
           ) : (
             <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           )}
-          <KindIcon className="size-3.5 shrink-0 text-muted-foreground" kind={kind} />
+          <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="truncate font-medium text-xs">{summary.title}</span>
           {summary.subtitle ? (
             <span className="truncate font-mono text-2xs text-muted-foreground">
@@ -236,7 +218,6 @@ export function SapChatWidgetCard({
             </span>
           ) : null}
         </button>
-
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {summary.showEnvBadge && summary.env ? (
             <SapBadge
@@ -282,7 +263,6 @@ export function SapChatWidgetCard({
               {notice}
             </div>
           ) : null}
-
           {onFilterChange ? (
             <label className="relative flex min-w-0 items-center">
               <Search
@@ -300,7 +280,6 @@ export function SapChatWidgetCard({
               />
             </label>
           ) : null}
-
           {state === "loading" ? (
             <div className="flex items-center gap-2 py-2 text-2xs text-muted-foreground">
               <Loader2 aria-hidden className="size-3.5 animate-spin" />

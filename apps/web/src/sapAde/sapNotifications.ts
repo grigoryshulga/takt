@@ -70,7 +70,6 @@ export interface SapNotificationAdapter {
     conn: SapConnectionConfig,
   ) => Promise<SapJobsListResult>;
 }
-
 export interface SapNotificationPayload {
   readonly environmentId: EnvironmentId;
   readonly workspaceId?: string | undefined;
@@ -88,30 +87,27 @@ export const SAP_HYDRATE_JOBS_LIST_LIMIT = 100;
 
 const asStr = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const asNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-
-function activeRouteParams(router: AnyRouter): {
-  readonly environmentId?: EnvironmentId;
-  readonly threadId?: ThreadId;
-} {
-  return (router.state.matches.at(-1)?.params ?? {}) as {
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const activeRouteParams = (router: AnyRouter) =>
+  (router.state.matches.at(-1)?.params ?? {}) as {
     environmentId?: EnvironmentId;
     threadId?: ThreadId;
   };
-}
 
 function resolveThreadIdForWorkspace(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  workspaceId: string | undefined,
-  worktreePath: string | undefined,
+  workspaceId?: string,
+  worktreePath?: string,
 ): ThreadId | null {
-  const targetPath =
+  const target =
     worktreePath ??
     (workspaceId
       ? findSapBindingByWorkspaceId(environmentId, workspaceId)?.worktreePath
       : undefined);
-  if (!targetPath) return null;
-  const norm = normalizeWorktreePath(targetPath);
+  if (!target) return null;
+  const norm = normalizeWorktreePath(target);
   return (
     registry
       .get(environmentThreadShells.environmentThreadsAtom(environmentId))
@@ -119,13 +115,13 @@ function resolveThreadIdForWorkspace(
   );
 }
 
-function openApprovals(router: AnyRouter, workspaceId?: string) {
+const openApprovals = (router: AnyRouter, workspaceId?: string) => {
   if (workspaceId) useSapStore.getState().setActiveWorkspace(workspaceId);
   void router.navigate({
     to: "/pull-requests",
     search: { involvement: "all", state: "open", host: "sap-pr.local" },
   });
-}
+};
 
 export function createSapNotificationPresenter(
   registry: AtomRegistry.AtomRegistry,
@@ -148,19 +144,13 @@ export function createSapNotificationPresenter(
         input.workspaceId,
         input.worktreePath,
       );
-    const focused = document.visibilityState === "visible" && document.hasFocus();
-
-    if (focused) {
+    if (document.visibilityState === "visible" && document.hasFocus()) {
       const isApproval =
         input.kind === "approval" ||
         (input.kind !== "general" &&
           /подтверждени|публикаци|approval/i.test(`${input.title} ${input.body}`));
       if ((input.tone !== "error" && !isApproval) || !inAppNotificationsEnabled) return;
       const params = activeRouteParams(router);
-      const onRoute =
-        threadId !== null &&
-        params.environmentId === input.environmentId &&
-        params.threadId === threadId;
       const panel = threadId
         ? useRightPanelStore.getState().byThreadKey[
             scopedThreadKey(scopeThreadRef(input.environmentId, threadId))
@@ -169,7 +159,11 @@ export function createSapNotificationPresenter(
       if (
         isApproval
           ? router.state.location?.pathname === "/pull-requests"
-          : onRoute && panel?.isOpen && panel.activeSurfaceId === "sap"
+          : threadId !== null &&
+            params.environmentId === input.environmentId &&
+            params.threadId === threadId &&
+            panel?.isOpen &&
+            panel.activeSurfaceId === "sap"
       )
         return;
       const toastId = toastManager.add({
@@ -190,7 +184,6 @@ export function createSapNotificationPresenter(
       });
       return;
     }
-
     if (hasNotificationSound(mode))
       void playNotificationSound("input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -201,26 +194,22 @@ export function createSapNotificationPresenter(
       Notification.permission !== "granted"
     )
       return;
-
     const tag = `sap-ade:${input.environmentId}:${input.workspaceId ?? "global"}`;
     try {
       pending.get(tag)?.close();
-      const notification = new Notification(input.title, { body: input.body, tag, silent: true });
-      pending.set(tag, notification);
+      const n = new Notification(input.title, { body: input.body, tag, silent: true });
+      pending.set(tag, n);
       setNotificationBadge(pending.size);
-      notification.onclick = () => {
-        notification.close();
+      n.onclick = () => {
+        n.close();
         pending.delete(tag);
         setNotificationBadge(pending.size);
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         openApprovals(router, input.workspaceId);
       };
-    } catch {
-      // Desktop Notification rejected by browser.
-    }
+    } catch {}
   };
-
   return { present, clearPending };
 }
 
@@ -245,7 +234,7 @@ export function startSapNotificationsWithAdapter(
     const key = `${environmentId}\n${workspaceId}`;
     const prev = knownPending.get(key);
     knownPending.set(key, next);
-    if (prev !== undefined && next > prev) {
+    if (prev !== undefined && next > prev)
       presenter.present({
         environmentId,
         workspaceId,
@@ -255,7 +244,6 @@ export function startSapNotificationsWithAdapter(
         tone: "warning",
         kind: "approval",
       });
-    }
   };
 
   const hydrateBugReports = (envId: EnvironmentId, conn: SapConnectionConfig) => {
@@ -265,7 +253,7 @@ export function startSapNotificationsWithAdapter(
         : createSapApiClient(conn).request("sap.bugReports.list", {})
     )
       .then((res) => {
-        if (res && Array.isArray(res.reports)) useSapBugReportStore.getState().hydrate(envId, res);
+        if (Array.isArray(res?.reports)) useSapBugReportStore.getState().hydrate(envId, res);
       })
       .catch(() => undefined);
   };
@@ -349,13 +337,11 @@ export function startSapNotificationsWithAdapter(
               : {}),
           },
         });
-        return;
-      }
-      if (event.topic === "sap.bugReport.pending" && parsed.mode === "consent") {
+      } else if (event.topic === "sap.bugReport.pending" && parsed.mode === "consent") {
         const tid =
           parsed.threadId ??
           (parsed.workspaceId
-            ? resolveThreadIdForWorkspace(registry, environmentId, parsed.workspaceId, undefined)
+            ? resolveThreadIdForWorkspace(registry, environmentId, parsed.workspaceId)
             : null);
         const params = activeRouteParams(router);
         const focused =
@@ -367,7 +353,7 @@ export function startSapNotificationsWithAdapter(
           tid !== null &&
           params.environmentId === environmentId &&
           params.threadId === tid
-        )) {
+        ))
           presenter.present({
             environmentId,
             workspaceId: parsed.workspaceId,
@@ -378,31 +364,24 @@ export function startSapNotificationsWithAdapter(
             kind: "approval",
             actionLabel: "Открыть отчёт",
           });
-        }
       }
       return;
     }
-
     if (event.topic === "sap.settings.changed") {
-      const conn = adapter.readConnection(environmentId);
-      if (conn) hydrateBugReports(environmentId, conn);
+      const c = adapter.readConnection(environmentId);
+      if (c) hydrateBugReports(environmentId, c);
       return;
     }
     if (event.topic === "sap.ws.ready") {
       if (p.reconnected === true || !hydratedPrEnvs.has(environmentId)) {
-        const conn = adapter.readConnection(environmentId);
-        if (conn) hydratePrsAndJobs(environmentId, conn);
+        const c = adapter.readConnection(environmentId);
+        if (c) hydratePrsAndJobs(environmentId, c);
       }
       return;
     }
-    if (
-      event.topic === "sap.job.changed" &&
-      p.job &&
-      typeof p.job === "object" &&
-      !Array.isArray(p.job)
-    ) {
-      const job = p.job as SapBackgroundJob;
-      if (job.id) {
+    if (event.topic === "sap.job.changed" && isObj(p.job)) {
+      const job = p.job as unknown as SapBackgroundJob;
+      if (job.id)
         useSapStore.getState().applyJobEvent({
           environmentId,
           job,
@@ -410,18 +389,12 @@ export function startSapNotificationsWithAdapter(
           prId: asStr(p.prId) ?? job.prId,
           prNumber: asNum(p.prNumber) ?? job.prNumber,
         });
-      }
       return;
     }
     if (event.topic === "sap.pr.mergeProgress") {
-      const jobId = asStr(p.jobId);
-      const prId = asStr(p.prId);
-      const state = asStr(p.state);
-      const prog =
-        p.progress && typeof p.progress === "object" && !Array.isArray(p.progress)
-          ? (p.progress as Record<string, unknown>)
-          : null;
-      if (jobId && prId && state && prog) {
+      const [jobId, prId, state] = [asStr(p.jobId), asStr(p.prId), asStr(p.state)];
+      if (jobId && prId && state && isObj(p.progress)) {
+        const prog = p.progress;
         useSapStore.getState().applyMergeProgressEvent({
           environmentId,
           jobId,
@@ -444,47 +417,41 @@ export function startSapNotificationsWithAdapter(
       return;
     }
     if (event.topic === "sap.pr.changed") {
-      const pr =
-        p.pr && typeof p.pr === "object" && !Array.isArray(p.pr)
-          ? (p.pr as SapPullRequest)
-          : undefined;
+      const pr = isObj(p.pr) ? (p.pr as unknown as SapPullRequest) : undefined;
       const prId = asStr(p.prId) ?? pr?.id;
       if (!prId) return;
+      const prNumber = asNum(p.prNumber) ?? pr?.number;
+      const workspaceId = asStr(p.workspaceId) ?? pr?.workspaceId;
+      const state = asStr(p.state) ?? pr?.state;
       useSapStore.getState().applyPrEvent({
         environmentId,
         prId,
         ...(pr ? { pr } : {}),
-        ...((asNum(p.prNumber) ?? pr?.number) ? { prNumber: asNum(p.prNumber) ?? pr?.number } : {}),
-        ...((asStr(p.workspaceId) ?? pr?.workspaceId)
-          ? { workspaceId: asStr(p.workspaceId) ?? pr?.workspaceId }
-          : {}),
-        ...((asStr(p.state) ?? pr?.state)
-          ? { state: (asStr(p.state) ?? pr?.state) as SapPullRequest["state"] }
-          : {}),
+        ...(prNumber ? { prNumber } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(state ? { state: state as SapPullRequest["state"] } : {}),
         ...(asStr(p.reason) ? { reason: asStr(p.reason) } : {}),
       });
       return;
     }
     if (event.topic === "sap.notification") {
       const body = asStr(p.message) ?? asStr(p.body);
-      if (!body) return;
-      const tone =
-        p.tone === "success" || p.tone === "warning" || p.tone === "error" ? p.tone : "info";
-      presenter.present({
-        environmentId,
-        workspaceId: asStr(p.workspaceId),
-        worktreePath: asStr(p.worktreePath),
-        title: asStr(p.title) ?? "SAP ADE",
-        body,
-        tone,
-      });
+      if (body)
+        presenter.present({
+          environmentId,
+          workspaceId: asStr(p.workspaceId),
+          worktreePath: asStr(p.worktreePath),
+          title: asStr(p.title) ?? "SAP ADE",
+          body,
+          tone:
+            p.tone === "success" || p.tone === "warning" || p.tone === "error" ? p.tone : "info",
+        });
       return;
     }
     if (event.topic === "sap.stms.updated") {
       const workspaceId = asStr(p.workspaceId);
-      if (!workspaceId || !Array.isArray(p.route)) return;
-      const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
-      if (!binding?.worktreePath) return;
+      const binding = workspaceId ? findSapBindingByWorkspaceId(environmentId, workspaceId) : null;
+      if (!workspaceId || !Array.isArray(p.route) || !binding?.worktreePath) return;
       const norm = normalizeWorktreePath(binding.worktreePath);
       const matchingThreads = registry
         .get(environmentThreadShells.environmentThreadsAtom(environmentId))
@@ -497,40 +464,36 @@ export function startSapNotificationsWithAdapter(
         slice?.unresolvedPlans.length ?? 0,
       );
       const dirtyWorktree = (slice?.newFileCount ?? 0) > 0 || p.dirtyWorktree === true;
-      const route = p.route
-        .map((item) => {
-          if (!item || typeof item !== "object") return null;
-          const r = item as Record<string, unknown>;
-          const rawEnv = typeof r.env === "string" ? r.env.toUpperCase() : "";
-          const env =
-            rawEnv === "DEV" || rawEnv === "TEST" || rawEnv === "PRD"
-              ? rawEnv
-              : rawEnv === "PROD"
-                ? "PRD"
-                : null;
-          if (!env) return null;
-          const rc = asNum(r.rc) ?? null;
-          const state: "ok" | "warning" | "error" | "pending" =
-            r.state === "ok" ||
-            r.state === "warning" ||
-            r.state === "error" ||
-            r.state === "pending"
-              ? r.state
-              : rc === null
-                ? "pending"
-                : rc === 0
-                  ? "ok"
-                  : rc <= 4
-                    ? "warning"
-                    : "error";
-          return {
+      const route = p.route.flatMap((r) => {
+        if (!isObj(r)) return [];
+        const rawEnv = typeof r.env === "string" ? r.env.toUpperCase() : "";
+        const env =
+          rawEnv === "DEV" || rawEnv === "TEST" || rawEnv === "PRD"
+            ? rawEnv
+            : rawEnv === "PROD"
+              ? "PRD"
+              : null;
+        if (!env) return [];
+        const rc = asNum(r.rc) ?? null;
+        const state: "ok" | "warning" | "error" | "pending" =
+          r.state === "ok" || r.state === "warning" || r.state === "error" || r.state === "pending"
+            ? r.state
+            : rc === null
+              ? "pending"
+              : rc === 0
+                ? "ok"
+                : rc <= 4
+                  ? "warning"
+                  : "error";
+        return [
+          {
             env: env as "DEV" | "TEST" | "PRD",
             state,
             rc,
             importedAt: asStr(r.importedAt) ?? null,
-          };
-        })
-        .filter((s): s is NonNullable<typeof s> => s !== null);
+          },
+        ];
+      });
       if (route.length === 0) return;
       void handleSapStmsAutoSettleEvent({
         threads: matchingThreads.map((t) => ({
@@ -566,8 +529,7 @@ export function startSapNotificationsWithAdapter(
       return;
     }
     if (event.topic === "sap.agent.changed" || event.topic === "sap.status.changed") {
-      const workspaceId = asStr(p.workspaceId);
-      const nextCount = asNum(p.pendingApprovals);
+      const [workspaceId, nextCount] = [asStr(p.workspaceId), asNum(p.pendingApprovals)];
       if (!workspaceId || nextCount === undefined) return;
       const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
       notifyPendingIncrease(
@@ -594,8 +556,8 @@ export function startSapNotificationsWithAdapter(
       handleWsEvent(envId, ev),
     );
     const unsubSummary = subscribeSapBindingsSummary(envId, conn, () => {
-      for (const item of Object.values(readSapBindingsSummary(envId))) {
-        if (item && typeof item.workspaceId === "string") {
+      for (const item of Object.values(readSapBindingsSummary(envId)))
+        if (item?.workspaceId)
           notifyPendingIncrease(
             envId,
             item.workspaceId,
@@ -603,8 +565,6 @@ export function startSapNotificationsWithAdapter(
             `${item.profileLabel} (${formatSapRoute(item)})`,
             item.worktreePath,
           );
-        }
-      }
     });
     envWatchers.set(envId, () => {
       unsubEvents();

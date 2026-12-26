@@ -73,7 +73,6 @@ export interface SapPrActionDeps {
   }) => Promise<{ readonly _tag: "Success" | "Failure" }>;
   readonly hasOperateScope?: (environmentId: EnvironmentId) => boolean;
 }
-
 export interface SapPrActionTarget {
   readonly environmentId: EnvironmentId;
   readonly pr: Pick<SapPullRequest, "id" | "number" | "workspaceId" | "repository" | "profileId">;
@@ -101,30 +100,28 @@ async function defaultInvalidateNative(environmentId: string, reference?: PullRe
   );
 }
 
-function toCoordDeps(deps?: SapPrActionDeps, notifyErrors = true): SapPrCoordinatorDeps {
-  return {
-    readConnection: (id) => (deps?.readConnection ?? readSapAdeConnection)(id as EnvironmentId),
-    createClient: deps?.createClient ?? createSapApiClient,
-    invalidateNative: (id, ref) =>
-      deps?.invalidateNative
-        ? deps.invalidateNative(id as EnvironmentId, ref as PullRequestRef | undefined)
-        : defaultInvalidateNative(id, ref as PullRequestRef | undefined),
-    readActiveWorkspaceId: (id) => readSapActiveWorkspaceId(id as EnvironmentId),
-    ...(notifyErrors ? { notifyError: notifyErr } : {}),
-    notifySuccess: (title, description) =>
-      toastManager.add({
-        type: "success",
-        title,
-        ...(description === undefined ? {} : { description }),
-      }),
-    notifyInfo: (title, description) =>
-      toastManager.add({
-        type: "info",
-        title,
-        ...(description === undefined ? {} : { description }),
-      }),
-  };
-}
+const toCoordDeps = (deps?: SapPrActionDeps, notifyErrors = true): SapPrCoordinatorDeps => ({
+  readConnection: (id) => (deps?.readConnection ?? readSapAdeConnection)(id as EnvironmentId),
+  createClient: deps?.createClient ?? createSapApiClient,
+  invalidateNative: (id, ref) =>
+    deps?.invalidateNative
+      ? deps.invalidateNative(id as EnvironmentId, ref as PullRequestRef | undefined)
+      : defaultInvalidateNative(id, ref as PullRequestRef | undefined),
+  readActiveWorkspaceId: (id) => readSapActiveWorkspaceId(id as EnvironmentId),
+  ...(notifyErrors ? { notifyError: notifyErr } : {}),
+  notifySuccess: (title, description) =>
+    toastManager.add({
+      type: "success",
+      title,
+      ...(description === undefined ? {} : { description }),
+    }),
+  notifyInfo: (title, description) =>
+    toastManager.add({
+      type: "info",
+      title,
+      ...(description === undefined ? {} : { description }),
+    }),
+});
 
 const toOp = (t: SapPrActionTarget, notifyErrors = true) => ({
   environmentId: t.environmentId,
@@ -135,75 +132,58 @@ const toOp = (t: SapPrActionTarget, notifyErrors = true) => ({
 });
 
 export const invalidateNativePullRequest = (
-  environmentId: EnvironmentId,
-  reference?: PullRequestRef,
-  options?: { readonly force?: boolean | undefined; readonly deps?: SapPrActionDeps | undefined },
+  envId: EnvironmentId,
+  ref?: PullRequestRef,
+  opts?: { readonly force?: boolean; readonly deps?: SapPrActionDeps },
 ) =>
-  invalidateSapPrNative(environmentId, reference, {
-    force: options?.force,
-    invalidateNative: (id, ref) =>
-      options?.deps?.invalidateNative
-        ? options.deps.invalidateNative(id as EnvironmentId, ref as PullRequestRef | undefined)
-        : defaultInvalidateNative(id, ref as PullRequestRef | undefined),
+  invalidateSapPrNative(envId, ref, {
+    force: opts?.force,
+    invalidateNative: (id, r) =>
+      opts?.deps?.invalidateNative
+        ? opts.deps.invalidateNative(id as EnvironmentId, r as PullRequestRef | undefined)
+        : defaultInvalidateNative(id, r as PullRequestRef | undefined),
   });
-
 export const hydrateSapPrDetail = (
-  environmentId: EnvironmentId,
-  repository: string,
-  prNumber: number,
-  options?: {
-    readonly workspaceId?: string | undefined;
-    readonly force?: boolean | undefined;
-    readonly deps?: SapPrActionDeps | undefined;
+  envId: EnvironmentId,
+  repo: string,
+  prNum: number,
+  opts?: {
+    readonly workspaceId?: string;
+    readonly force?: boolean;
+    readonly deps?: SapPrActionDeps;
   },
 ) =>
-  hydrateSapPrDetailCore(environmentId, repository, prNumber, {
-    workspaceId: options?.workspaceId,
-    force: options?.force,
-    deps: toCoordDeps(options?.deps),
+  hydrateSapPrDetailCore(envId, repo, prNum, {
+    workspaceId: opts?.workspaceId,
+    force: opts?.force,
+    deps: toCoordDeps(opts?.deps),
   });
-
 export const hydrateWorkspaceSapPrs = (
-  environmentId: EnvironmentId,
-  workspaceId?: string,
-  options?: { readonly force?: boolean; readonly deps?: SapPrActionDeps },
-) =>
-  hydrateWorkspaceSapPrsCore(environmentId, workspaceId, {
-    force: options?.force,
-    deps: toCoordDeps(options?.deps),
-  });
-
+  envId: EnvironmentId,
+  wsId?: string,
+  opts?: { readonly force?: boolean; readonly deps?: SapPrActionDeps },
+) => hydrateWorkspaceSapPrsCore(envId, wsId, { force: opts?.force, deps: toCoordDeps(opts?.deps) });
 export const mergeSapPr = (
-  t: SapPrActionTarget & {
-    readonly expectedHeadCommitOid?: string | undefined;
-    readonly transport?: string | undefined;
-  },
+  t: SapPrActionTarget & { readonly expectedHeadCommitOid?: string; readonly transport?: string },
 ) =>
   mergeSapPrCore({
     ...toOp(t),
     expectedHeadCommitOid: t.expectedHeadCommitOid,
     transport: t.transport,
   });
-
-export const resumeSapPrMerge = (
-  t: SapPrActionTarget & { readonly fromStep?: number | undefined },
-) => resumeSapPrMergeCore({ ...toOp(t), fromStep: t.fromStep });
-
-export const acceptSapPrState = (t: SapPrActionTarget & { readonly reason?: string | undefined }) =>
+export const resumeSapPrMerge = (t: SapPrActionTarget & { readonly fromStep?: number }) =>
+  resumeSapPrMergeCore({ ...toOp(t), fromStep: t.fromStep });
+export const acceptSapPrState = (t: SapPrActionTarget & { readonly reason?: string }) =>
   acceptSapPrStateCore({ ...toOp(t), reason: t.reason });
-
-export const syncSapPrBaseline = (
-  t: SapPrActionTarget & { readonly workspaceRoot?: string | undefined },
-) => syncSapPrBaselineCore({ ...toOp(t), workspaceRoot: t.workspaceRoot });
-
+export const syncSapPrBaseline = (t: SapPrActionTarget & { readonly workspaceRoot?: string }) =>
+  syncSapPrBaselineCore({ ...toOp(t), workspaceRoot: t.workspaceRoot });
 export const reconcileSapPr = (t: SapPrActionTarget) => reconcileSapPrCore(toOp(t));
 export const recheckSapPr = (t: SapPrActionTarget) => recheckSapPrCore(toOp(t));
-export const rerunSapPrPostAtc = (
-  t: SapPrActionTarget & { readonly variant?: string | undefined },
-) => rerunSapPrPostAtcCore({ ...toOp(t, false), variant: t.variant });
+export const rerunSapPrPostAtc = (t: SapPrActionTarget & { readonly variant?: string }) =>
+  rerunSapPrPostAtcCore({ ...toOp(t, false), variant: t.variant });
 export const detachSapPrDependency = (t: SapPrActionTarget) => detachSapPrDependencyCore(toOp(t));
 export const rebindSapPrDependency = (
-  t: SapPrActionTarget & { readonly dependsOn?: number | string | null | undefined },
+  t: SapPrActionTarget & { readonly dependsOn?: number | string | null },
 ) => rebindSapPrDependencyCore({ ...toOp(t), dependsOn: t.dependsOn });
 
 export async function openSapPrAtcFinding(input: {
@@ -216,27 +196,26 @@ export async function openSapPrAtcFinding(input: {
 }): Promise<void> {
   const conn = (input.deps?.readConnection ?? readSapAdeConnection)(input.environmentId);
   if (!conn) return;
-  const client = (input.deps?.createClient ?? createSapApiClient)(conn);
-  const context = createSapLinkDispatchContext({
+  const ctx = createSapLinkDispatchContext({
     environmentId: input.environmentId,
     threadRef: input.threadRef ?? undefined,
     cwd: undefined,
   });
   await openAtcFindingSource({
-    client,
+    client: (input.deps?.createClient ?? createSapApiClient)(conn),
     workspaceId: input.workspaceId,
     profileId: input.profileId,
     finding: input.finding,
     nav: {
-      openLocalFile: (relativePath, line) => {
+      openLocalFile: (rel, line) => {
         if (!input.threadRef) return false;
-        useRightPanelStore.getState().openFile(input.threadRef, relativePath, line);
+        useRightPanelStore.getState().openFile(input.threadRef, rel, line);
         return true;
       },
       openObjectDefinition: (target) => {
         void dispatchSapLink(
           { kind: "object", objectType: target.type, objectName: target.name, view: "definition" },
-          context,
+          ctx,
         );
       },
     },
@@ -275,16 +254,17 @@ function buildFixPrompt(
       `Порядок: 1. Правки в worktree 2. sap_format 3. sap_check 4. Follow-up коммит в тот же SAP PR 5. Публикация в SAP 6. Post-ATC (${variant}) 7. ABAP Unit. ATC до публикации не вызывать.`,
     ].join("\n\n");
   }
-  const reconcile = pr.reconcileReport ?? pr.lastReconcile;
-  const mergeJob = pr.mergeJob ?? pr.lastMergeJob;
-  const reason = reconcile?.conflictReason || reconcile?.summary || mergeJob?.errorMessage;
+  const reason =
+    (pr.reconcileReport ?? pr.lastReconcile)?.conflictReason ||
+    (pr.reconcileReport ?? pr.lastReconcile)?.summary ||
+    (pr.mergeJob ?? pr.lastMergeJob)?.errorMessage;
   const failed = visiblePrChecks(pr.checks).filter(
     (c) => c.status === "failure" || c.status === "action-required",
   );
   return [
     `Исправь проблемы публикации SAP PR #${pr.number} («${pr.title}»).`,
     ...(reason ? [`Причина: ${reason}`] : []),
-    ...(failed.length > 0
+    ...(failed.length
       ? [
           `Упавшие проверки:\n${failed.map((c) => `- ${c.name ?? c.kind ?? "check"}${c.summary ? `: ${c.summary}` : ""}`).join("\n")}`,
         ]
@@ -342,11 +322,12 @@ export async function fixSapPrWithAgent(input: {
     });
     return { ok: false, reason: "missing_thread" };
   }
-  const canOperate = (
-    input.deps?.hasOperateScope ??
-    ((envId: EnvironmentId) => readEnvironmentScope(envId, AuthOrchestrationOperateScope))
-  )(targetRef.environmentId);
-  if (!canOperate) {
+  if (
+    !(
+      input.deps?.hasOperateScope ??
+      ((id: EnvironmentId) => readEnvironmentScope(id, AuthOrchestrationOperateScope))
+    )(targetRef.environmentId)
+  ) {
     toastManager.add({
       type: "error",
       title: "Недостаточно прав",
@@ -412,15 +393,15 @@ export function openSapPrTransport(input: {
   readonly cwd?: string | undefined;
 }): void {
   const trkorr = input.trkorr.trim().toUpperCase();
-  if (!trkorr) return;
-  void dispatchSapLink(
-    { kind: "transport", trkorr, tab: "transports" },
-    createSapLinkDispatchContext({
-      environmentId: input.environmentId,
-      threadRef: input.threadRef ?? undefined,
-      cwd: input.cwd,
-    }),
-  );
+  if (trkorr)
+    void dispatchSapLink(
+      { kind: "transport", trkorr, tab: "transports" },
+      createSapLinkDispatchContext({
+        environmentId: input.environmentId,
+        threadRef: input.threadRef ?? undefined,
+        cwd: input.cwd,
+      }),
+    );
 }
 
 const SYNTHETIC_PR_RE = /^\/(.+?)\/pull\/([1-9]\d*)(?:\/.*)?$/i;
@@ -443,13 +424,10 @@ export function tryOpenSyntheticSapUrl(
     return false;
   }
   const host = parsed.hostname.toLowerCase();
+  const hostRef = threadRef && !isSentinel(threadRef) ? rightPanelHostRef(threadRef) : undefined;
   if (host === "sap-pr.local") {
     const m = SYNTHETIC_PR_RE.exec(parsed.pathname);
     if (m) {
-      const repository = m[1]!;
-      const prNumber = Number.parseInt(m[2]!, 10);
-      const hostRef =
-        threadRef && !isSentinel(threadRef) ? rightPanelHostRef(threadRef) : undefined;
       const projectId =
         (hostRef
           ? (readThreadShell(hostRef)?.projectId ??
@@ -461,8 +439,8 @@ export function tryOpenSyntheticSapUrl(
           ...(envId ? { environmentId: envId } : {}),
           projectId,
           host: "sap-pr.local",
-          repository,
-          number: prNumber,
+          repository: m[1]!,
+          number: Number.parseInt(m[2]!, 10),
           url: url.trim(),
         });
         if (hostRef || isSentinel(threadRef)) return true;
@@ -476,13 +454,9 @@ export function tryOpenSyntheticSapUrl(
   }
   if (host === "sap-transport.local") {
     const m = SYNTHETIC_TR_RE.exec(parsed.pathname);
-    if (m) {
-      const hostRef =
-        threadRef && !isSentinel(threadRef) ? rightPanelHostRef(threadRef) : undefined;
-      const environmentId = hostRef?.environmentId ?? readProjects()[0]?.environmentId;
-      if (environmentId)
-        openSapPrTransport({ environmentId, trkorr: m[1]!.toUpperCase(), threadRef: hostRef });
-    }
+    const environmentId = hostRef?.environmentId ?? readProjects()[0]?.environmentId;
+    if (m && environmentId)
+      openSapPrTransport({ environmentId, trkorr: m[1]!.toUpperCase(), threadRef: hostRef });
     return true;
   }
   return false;

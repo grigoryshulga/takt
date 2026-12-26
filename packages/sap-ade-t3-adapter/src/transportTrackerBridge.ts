@@ -33,6 +33,7 @@ import {
 import { classifySapContextBinding, type SapAdeProjectSettingsStore } from "./projectSettings.ts";
 import type { SapAdePushTopic } from "./protocol.ts";
 import { materializeTaktWorktreeSkills } from "./skillMaterializer.ts";
+import { collectProjectWorkspaceMatchers, isRec, omitUndef, str } from "./utils.ts";
 
 export interface SapTransportTrackerBridgeDeps {
   readonly goHost: Pick<SapAdeGoHostClient, "rpcCall" | "rpcManifest" | "settingsGetAll">;
@@ -44,10 +45,16 @@ export interface SapTransportTrackerBridgeDeps {
 }
 
 const PANEL_CALLER: RpcCaller = { surface: "panel", contributionId: "sap" };
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const isReleased = (status: string): boolean => /^(R|RELEASED|O)$/i.test(status.trim());
+const ENV_MAP: Record<string, SapTransportEnvTier> = {
+  DEV: "DEV",
+  TEST: "TEST",
+  PRD: "PRD",
+  PROD: "PRD",
+  QAS: "TEST",
+  QA: "TEST",
+  TST: "TEST",
+};
 
 const normalizeScope = (raw: unknown): SapTransportTrackerScope | null => {
   if (!isRec(raw)) return null;
@@ -55,15 +62,9 @@ const normalizeScope = (raw: unknown): SapTransportTrackerScope | null => {
   const system = str(raw.system);
   const scope = normalizeSapTransportScope(str(raw.scope) || system || profileId);
   if (!scope) return null;
-  const rawEnv = str(raw.env ?? raw.tier).toUpperCase();
   const env: SapTransportEnvTier =
-    rawEnv === "DEV" || rawEnv === "TEST" || rawEnv === "PRD"
-      ? rawEnv
-      : rawEnv === "PROD"
-        ? "PRD"
-        : rawEnv === "QAS" || rawEnv === "QA" || rawEnv === "TST"
-          ? "TEST"
-          : (classifySapEnvironmentTone(raw).toUpperCase() as SapTransportEnvTier);
+    ENV_MAP[str(raw.env ?? raw.tier).toUpperCase()] ??
+    (classifySapEnvironmentTone(raw).toUpperCase() as SapTransportEnvTier);
   const label = (str(raw.label) || str(raw.name) || system || scope)
     .replace(/\s*\(\s*\d{3}\s*\)/gu, "")
     .replace(/\s*\/\s*\d{3}\b/gu, "")
@@ -89,7 +90,7 @@ export function createSapTransportTrackerBridge(
   deps: SapTransportTrackerBridgeDeps,
 ): SapTransportTrackerBridge {
   const syncInFlight = new Set<string>();
-  const hasGoMethod = (method: string) => deps.goHost.rpcManifest.some((e) => e.method === method);
+  const hasGoMethod = (m: string) => deps.goHost.rpcManifest.some((e) => e.method === m);
 
   const getScopes = async (): Promise<SapTransportTrackerScopesResult> => {
     const res = await deps.goHost
@@ -109,13 +110,9 @@ export function createSapTransportTrackerBridge(
 
   const findScopeInfo = async (scope: string): Promise<SapTransportTrackerScope | null> => {
     const norm = normalizeSapTransportScope(scope);
-    const { scopes } = await getScopes();
     return (
-      scopes.find(
-        (c) =>
-          normalizeSapTransportScope(c.scope) === norm ||
-          normalizeSapTransportScope(c.system) === norm ||
-          normalizeSapTransportScope(c.profileId) === norm,
+      (await getScopes()).scopes.find((c) =>
+        [c.scope, c.system, c.profileId].some((k) => normalizeSapTransportScope(k) === norm),
       ) ?? null
     );
   };
@@ -142,36 +139,28 @@ export function createSapTransportTrackerBridge(
         .defaultProfileId,
     );
 
-    const [{ workspaces }, threads, summaryRes] = await Promise.all([
+    const [{ workspaces }, threads, sumRes] = await Promise.all([
       deps.workspace.listWorkspaces().catch(() => ({ workspaces: [], truncated: false })),
       Effect.runPromise(deps.host.listActiveThreads().pipe(Effect.orElseSucceed(() => []))),
       deps.goHost.rpcCall("sap.bindings.summary", {}, PANEL_CALLER).catch(() => null),
     ]);
-    if (summaryRes?.ok && isRec(summaryRes.data)) {
-      const paths = new Set<string>();
-      const ids = new Set<string>();
-      for (const ws of workspaces)
-        if (ws.projectId === project.id) {
-          ids.add(ws.id);
-          if (ws.path) paths.add(canonicalWorkspacePath(ws.path));
-        }
-      for (const t of threads)
-        if (t.projectId === project.id && !t.deletedAt && !t.archivedAt && t.worktreePath) {
-          const c = canonicalWorkspacePath(t.worktreePath);
-          paths.add(c);
-          ids.add(workspaceIdForPath(c));
-        }
-      for (const [k, raw] of Object.entries(summaryRes.data)) {
-        if (isRec(raw) && (paths.has(canonicalWorkspacePath(k)) || ids.has(str(raw.workspaceId))))
+    if (sumRes?.ok && isRec(sumRes.data)) {
+      const { paths, wsIds } = collectProjectWorkspaceMatchers(
+        project.id,
+        undefined,
+        workspaces,
+        threads,
+      );
+      for (const [k, raw] of Object.entries(sumRes.data))
+        if (isRec(raw) && (paths.has(canonicalWorkspacePath(k)) || wsIds.has(str(raw.workspaceId))))
           add(str(raw.profileId) || str(raw.systemId));
-      }
     }
     return [...resolved];
   };
 
   const listTransports = async (input: SapTransportListInput): Promise<SapTransportListResult> => {
     const scope = normalizeSapTransportScope(input.scope);
-    const searchOwner =
+    const owner =
       input.involvement !== "all" && input.viewer ? input.viewer : input.owner?.trim() || undefined;
     const includeCopy = Boolean(
       input.query &&
@@ -182,37 +171,42 @@ export function createSapTransportTrackerBridge(
       hasGoMethod("sap.transports.search") || !hasGoMethod("sap.transports.trackerList");
     const res = await deps.goHost.rpcCall(
       useSearch ? "sap.transports.search" : "sap.transports.trackerList",
-      useSearch
-        ? {
-            scope,
-            status:
-              input.state === "open" ? "modifiable" : input.state === "closed" ? "released" : "all",
-            ...(searchOwner ? { owner: searchOwner } : {}),
-            ...(input.query !== undefined ? { query: input.query } : {}),
-            ...(includeCopy ? { includeCopyTransports: true } : {}),
-            limit: input.limit,
-            ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
-          }
-        : {
-            scope,
-            state: input.state,
-            involvement: input.involvement,
-            ...(input.viewer !== undefined ? { viewer: input.viewer } : {}),
-            ...(input.query !== undefined ? { query: input.query } : {}),
-            sort: input.sort,
-            limit: input.limit,
-            ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
-          },
+      omitUndef(
+        useSearch
+          ? {
+              scope,
+              status:
+                input.state === "open"
+                  ? "modifiable"
+                  : input.state === "closed"
+                    ? "released"
+                    : "all",
+              owner,
+              query: input.query,
+              includeCopyTransports: includeCopy || undefined,
+              limit: input.limit,
+              cursor: input.cursor,
+            }
+          : {
+              scope,
+              state: input.state,
+              involvement: input.involvement,
+              viewer: input.viewer,
+              query: input.query,
+              sort: input.sort,
+              limit: input.limit,
+              cursor: input.cursor,
+            },
+      ),
       PANEL_CALLER,
     );
     if (!res.ok) throw new Error(res.error);
     if (!isRec(res.data)) throw new Error("Invalid SAP transport list response.");
-    const items = (
-      Array.isArray(res.data.items) ? res.data.items : []
-    ) as ReadonlyArray<SapTransportListItem>;
     return {
       viewer: str(res.data.viewer) || (input.viewer ?? ""),
-      items,
+      items: (Array.isArray(res.data.items)
+        ? res.data.items
+        : []) as ReadonlyArray<SapTransportListItem>,
       nextCursor: str(res.data.nextCursor) || null,
     };
   };
@@ -260,16 +254,11 @@ export function createSapTransportTrackerBridge(
       throw new Error("ENV_POLICY_DENIED: read-only mode prohibits creating transports.");
     const scope = normalizeSapTransportScope(input.scope);
     const scopeInfo = await findScopeInfo(scope);
-    if (scopeInfo !== null && (!scopeInfo.writable || scopeInfo.env !== "DEV")) {
+    if (scopeInfo !== null && (!scopeInfo.writable || scopeInfo.env !== "DEV"))
       throw new Error(`ENV_POLICY_DENIED: system ${scope} is not writable (${scopeInfo.env}).`);
-    }
     const res = await deps.goHost.rpcCall(
       "sap.transports.trackerCreate",
-      {
-        scope,
-        title: input.title,
-        ...(input.packageName !== undefined ? { packageName: input.packageName } : {}),
-      },
+      omitUndef({ scope, title: input.title, packageName: input.packageName }),
       PANEL_CALLER,
     );
     if (!res.ok) throw new Error(res.error);
@@ -312,14 +301,14 @@ export function createSapTransportTrackerBridge(
             c.id === workspaceId || (c.path && canonicalWorkspacePath(c.path) === canonicalPath),
         ) &&
         NodeFS.existsSync(canonicalPath)
-      ) {
+      )
         deps.workspace.registerPendingWorktree({
           workspaceId,
           worktreePath: canonicalPath,
           projectId: input.projectId,
           name: NodePath.basename(canonicalPath) || transportNumber,
         });
-      }
+
       const caller: RpcCaller = {
         surface: "panel",
         contributionId: "sap",
@@ -332,9 +321,9 @@ export function createSapTransportTrackerBridge(
         isMutating: true,
         caller: { workspaceId, threadId: input.threadId },
       };
-      const ctx = await runWithSapAdeRpcCaller(storeVal, () =>
-        deps.goHost.rpcCall("sap.context", { workspaceId, worktreePath: canonicalPath }, caller),
-      );
+      const callAs = (m: string, p: Record<string, unknown>) =>
+        runWithSapAdeRpcCaller(storeVal, () => deps.goHost.rpcCall(m, p, caller));
+      const ctx = await callAs("sap.context", { workspaceId, worktreePath: canonicalPath });
       if (!ctx.ok) return { status: "skipped_error" };
 
       let attachedProfileId: string | undefined;
@@ -342,14 +331,8 @@ export function createSapTransportTrackerBridge(
       if (binding === "unbound") {
         const scopeInfo = await findScopeInfo(scope);
         if (!scopeInfo) return { status: "skipped_not_found" };
-        const attachRes = await runWithSapAdeRpcCaller(storeVal, () =>
-          deps.goHost.rpcCall(
-            "sap.attach",
-            { workspaceId, profileId: scopeInfo.profileId },
-            caller,
-          ),
-        );
-        if (!attachRes.ok) return { status: "skipped_error" };
+        if (!(await callAs("sap.attach", { workspaceId, profileId: scopeInfo.profileId })).ok)
+          return { status: "skipped_error" };
         attachedProfileId = scopeInfo.profileId;
         await materializeTaktWorktreeSkills(canonicalPath).catch(() => {});
         deps.publish("sap.binding.changed", {
@@ -361,13 +344,13 @@ export function createSapTransportTrackerBridge(
       } else if (binding === "bound")
         await materializeTaktWorktreeSkills(canonicalPath).catch(() => {});
 
-      const rawTransports = isRec(ctx.data)
+      const rawTrs = isRec(ctx.data)
         ? [
             ctx.data.transports,
             isRec(ctx.data.workspace) ? ctx.data.workspace.transports : null,
           ].flat()
         : [];
-      const alreadyBound = rawTransports.some((item) => {
+      const alreadyBound = rawTrs.some((item) => {
         const k =
           typeof item === "string"
             ? item
@@ -391,10 +374,8 @@ export function createSapTransportTrackerBridge(
         await syncGroup();
         return { status: "already_bound", ...(attachedProfileId ? { attachedProfileId } : {}) };
       }
-      const bindRes = await runWithSapAdeRpcCaller(storeVal, () =>
-        deps.goHost.rpcCall("sap.bindTransport", { workspaceId, number: transportNumber }, caller),
-      );
-      if (!bindRes.ok) return { status: "skipped_error" };
+      if (!(await callAs("sap.bindTransport", { workspaceId, number: transportNumber })).ok)
+        return { status: "skipped_error" };
       await syncGroup();
       deps.publish("sap.binding.changed", {
         workspaceId,

@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Materializes managed local SAP ADE skills and updates .git/info/exclude.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -13,6 +12,7 @@ import {
   TAKT_WORKTREE_SKILL_CONTENT,
   TAKT_WORKTREE_SKILL_MARKER,
 } from "./taktWorktreeSkill.generated.ts";
+import { writeAtomicFile } from "./utils.ts";
 
 export {
   TAKT_ABAP_CODING_SKILL_BUNDLE_SHA256,
@@ -55,39 +55,19 @@ const isWithin = (parent: string, child: string) =>
   child.startsWith(parent.endsWith(NodePath.sep) ? parent : `${parent}${NodePath.sep}`);
 
 export const isManagedSkillFile = (content: string): boolean => {
-  const lines = content.split("\n");
+  const lines = content.split("\n").map((l) => l.replace(/\r$/, ""));
   let start = 0;
-  if ((lines[0] ?? "").replace(/\r$/, "") === "---") {
+  if (lines[0] === "---") {
     for (let i = 1; i < lines.length; i += 1) {
-      const l = (lines[i] ?? "").replace(/\r$/, "");
-      if (l === "---") {
+      if (lines[i] === "---") {
         start = i + 1;
         break;
       }
-      if (l.startsWith("```") || l.startsWith("# ")) break;
+      if (lines[i]?.startsWith("```") || lines[i]?.startsWith("# ")) break;
     }
   }
-  for (let i = start; i < lines.length; i += 1) {
-    const l = (lines[i] ?? "").replace(/\r$/, "");
-    if (l.trim()) return MARKER_LINE_RE.test(l);
-  }
-  return false;
-};
-
-const writeAtomic = (target: string, content: string): void => {
-  const tmp = NodePath.join(
-    NodePath.dirname(target),
-    `.${NodePath.basename(target)}.${NodeCrypto.randomUUID()}.tmp`,
-  );
-  try {
-    NodeFS.writeFileSync(tmp, content, { encoding: "utf8", flag: "wx" });
-    NodeFS.renameSync(tmp, target);
-  } catch (err) {
-    try {
-      NodeFS.unlinkSync(tmp);
-    } catch {}
-    throw err;
-  }
+  const first = lines.slice(start).find((l) => l.trim());
+  return first !== undefined && MARKER_LINE_RE.test(first);
 };
 
 const ensureDirChain = (
@@ -154,10 +134,10 @@ const updateGitExcludes = (worktreePath: string): void => {
       const lines = new Set(existing.split(/\r?\n/).map((l) => l.trim()));
       const missing = EXCLUDE_ENTRIES.filter((entry) => !lines.has(entry));
       if (missing.length === 0) continue;
-      NodeFS.mkdirSync(NodePath.dirname(excludePath), { recursive: true });
-      writeAtomic(
+      writeAtomicFile(
         excludePath,
         `${existing}${existing && !existing.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`,
+        { exclusive: true },
       );
     } catch {}
   }
@@ -177,9 +157,7 @@ const materializeFiles = (
       path: skillPath,
       changed: false,
     };
-  let anyCreated = false;
-  let anyUpdated = false;
-  let anyCustom = false;
+  let [anyCreated, anyUpdated, anyCustom] = [false, false, false];
   for (const [relPath, content] of Object.entries(files)) {
     const parts = relPath.split("/").filter(Boolean);
     if (parts.length > 1) {
@@ -211,14 +189,14 @@ const materializeFiles = (
         continue;
       }
       if (existing !== content) {
-        writeAtomic(target, content);
+        writeAtomicFile(target, content, { exclusive: true });
         anyUpdated = true;
       }
     } catch (err) {
       if (!isErr(err, "ENOENT"))
         return { status: "error" as const, path: skillPath, changed: anyCreated || anyUpdated };
       try {
-        writeAtomic(target, content);
+        writeAtomicFile(target, content, { exclusive: true });
         anyCreated = true;
       } catch {
         return { status: "error" as const, path: skillPath, changed: anyCreated || anyUpdated };

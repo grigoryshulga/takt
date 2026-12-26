@@ -143,6 +143,7 @@ import {
   sanitizeSapUiContextInput,
   type SapAdeUiContextStore,
 } from "./uiContextStore.ts";
+import { isRec, omitUndef, optStr as str, safe } from "./utils.ts";
 
 export const SAP_ADE_VERSION = "0.8.0";
 export type SapAdeEngineMode = "go";
@@ -214,28 +215,18 @@ const VALID_MCP_SID_RE = /^[\x21-\x7e]{1,256}$/;
 
 const nowMs = (): number => Date.now(); // oxlint-disable-line effecttsgo/global-date -- wall-clock timestamp for RPC telemetry
 const formatJson = (v: unknown): string => JSON.stringify(v);
+const runSafe = <T, E>(eff: Effect.Effect<T, E>, fb: T): Promise<T> =>
+  Effect.runPromise(eff.pipe(Effect.orElseSucceed(() => fb)));
 const readExplicitAgentMcpSetting = (sapDir: string): boolean | undefined => {
   try {
     const p: unknown = JSON.parse(
       NodeFS.readFileSync(NodePath.join(sapDir, "settings.json"), "utf8"),
     );
-    if (isRec(p) && typeof p.agentMcp === "boolean") return p.agentMcp;
-  } catch {}
-  return undefined;
+    return isRec(p) && typeof p.agentMcp === "boolean" ? p.agentMcp : undefined;
+  } catch {
+    return undefined;
+  }
 };
-const writeMcpBridgeScript = (bridgeScript: string): void => {
-  NodeFS.writeFileSync(bridgeScript, renderSapAdeMcpStdioBridge(), { mode: 0o600 });
-  try {
-    NodeFS.chmodSync(bridgeScript, 0o600);
-  } catch {}
-};
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | undefined =>
-  typeof v === "string" && v.trim() ? v.trim() : undefined;
-const omitUndef = <T extends Record<string, unknown>>(obj: T): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
-
 const publishTo = (
   pubsub: PubSub.PubSub<SapAdePushEvent>,
   topic: SapAdePushTopic,
@@ -248,11 +239,13 @@ const jsonResp = (body: unknown, status = 200, headers?: Readonly<Record<string,
     status,
     headers: { "cache-control": "no-store", "content-type": "application/json", ...headers },
   });
-const unauth = (): SapAdeRpcResponse<never> => ({
-  ok: false,
-  code: "auth_invalid",
-  error: "Authentication required.",
-});
+const failResp = (
+  code: SapAdeRpcResponse extends { ok: false; code: infer C } ? C : string,
+  error: string,
+  status: number,
+  extra?: Record<string, unknown>,
+) => jsonResp({ ok: false, code, error, ...extra }, status);
+const unauthResp = () => failResp("auth_invalid", "Authentication required.", 401);
 const rpcErr = (
   id: string | number | null | undefined,
   code: number,
@@ -264,21 +257,19 @@ const rpcErr = (
   error: omitUndef({ code, message, data }),
 });
 const tokensMatch = (a: string, b: string) => {
-  const l = Buffer.from(a, "utf8");
-  const r = Buffer.from(b, "utf8");
+  const [l, r] = [Buffer.from(a, "utf8"), Buffer.from(b, "utf8")];
   return l.length === r.length && NodeCrypto.timingSafeEqual(l, r);
 };
 
 const sanitizeFailure = (v: unknown): CoreFailure | undefined => {
   if (!isRec(v) || typeof v.code !== "string" || !v.code) return undefined;
-  const { effect, retry } = v;
-  if (!["none", "unknown", "partial", "confirmed"].includes(String(effect))) return undefined;
-  if (!["none", "safe", "after_reconcile", "after_user_action"].includes(String(retry)))
+  if (!["none", "unknown", "partial", "confirmed"].includes(String(v.effect))) return undefined;
+  if (!["none", "safe", "after_reconcile", "after_user_action"].includes(String(v.retry)))
     return undefined;
   return omitUndef({
     code: v.code,
-    effect,
-    retry,
+    effect: v.effect,
+    retry: v.retry,
     phase: str(v.phase),
     message: typeof v.message === "string" ? redactSapSecrets(v.message) : undefined,
     details: isRec(v.details) ? redactSapPayload(v.details) : undefined,
@@ -286,7 +277,7 @@ const sanitizeFailure = (v: unknown): CoreFailure | undefined => {
 };
 
 const rpcEnvelope = (isStateful: boolean, o: RpcOutcome): SapAdeRpcResponse => {
-  if (o.error !== undefined) {
+  if (o.error !== undefined)
     return omitUndef({
       ok: false,
       code: o.code || "rpc_error",
@@ -295,8 +286,7 @@ const rpcEnvelope = (isStateful: boolean, o: RpcOutcome): SapAdeRpcResponse => {
       failure: sanitizeFailure(o.failure),
       details: o.details,
     }) as unknown as SapAdeRpcResponse;
-  }
-  if (isStateful && isRec(o.data) && (o.data.state === "unknown" || o.data.state === "stale")) {
+  if (isStateful && isRec(o.data) && (o.data.state === "unknown" || o.data.state === "stale"))
     return {
       ok: false,
       code: "rpc_error",
@@ -307,7 +297,6 @@ const rpcEnvelope = (isStateful: boolean, o: RpcOutcome): SapAdeRpcResponse => {
       ),
       reviewState: o.data.state,
     };
-  }
   return { ok: true, data: o.data };
 };
 
@@ -327,17 +316,11 @@ const readJsonBody = (request: HttpServerRequest.HttpServerRequest) => {
           return Effect.void;
         }),
       ),
-      Effect.flatMap(() => {
-        const body = new Uint8Array(size);
-        let off = 0;
-        for (const c of chunks) {
-          body.set(c, off);
-          off += c.byteLength;
-        }
-        return decodeJsonBody(new TextDecoder().decode(body)).pipe(
+      Effect.flatMap(() =>
+        decodeJsonBody(new TextDecoder().decode(Buffer.concat(chunks, size))).pipe(
           Effect.mapError(() => "invalid" as const),
-        );
-      }),
+        ),
+      ),
       Effect.match({
         onFailure: (r) => ({
           ok: false as const,
@@ -390,9 +373,7 @@ const resolveProjectIdentity = async (
   const projectId = str(rawId);
   const workspaceRoot = rawRoot?.trim() ? canonicalWorkspacePath(rawRoot.trim()) : undefined;
   if (projectId && workspaceRoot) return { projectId, workspaceRoot };
-  const active = (
-    await Effect.runPromise(host.listProjects().pipe(Effect.orElseSucceed(() => [])))
-  ).filter((p) => !p.deletedAt);
+  const active = (await runSafe(host.listProjects(), [])).filter((p) => !p.deletedAt);
   const match = projectId
     ? active.find((e) => e.id === projectId)
     : workspaceRoot
@@ -433,19 +414,14 @@ const autoAttachNewWorktree = (
     try {
       if (rt.projectSettings.isWorktreeDetached(wsId, canPath)) return "skipped";
       if (ev.threadId) {
-        const t = await Effect.runPromise(
-          rt.host.findThread(ev.threadId as ThreadId).pipe(Effect.orElseSucceed(() => null)),
-        );
+        const t = await runSafe(rt.host.findThread(ev.threadId as ThreadId), null);
         if (t && (t.deletedAt || t.archivedAt)) return "skipped";
       }
       const findWs = async () =>
         (await rt.workspace.listWorkspaces()).workspaces.find(
           (c) => c.id === wsId || (c.path && canonicalWorkspacePath(c.path) === canPath),
         );
-      let [ws, projects] = await Promise.all([
-        findWs(),
-        Effect.runPromise(rt.host.listProjects().pipe(Effect.orElseSucceed(() => []))),
-      ]);
+      let [ws, projects] = await Promise.all([findWs(), runSafe(rt.host.listProjects(), [])]);
       if (!ws && ev.waitForProjection !== false) {
         for (const ms of [25, 50, 100, 200]) {
           await new Promise<void>((r) => setTimeout(r, ms)); // oxlint-disable-line effecttsgo/global-timers -- bounded retry waiting for new worktree visibility
@@ -491,9 +467,7 @@ const autoAttachNewWorktree = (
       let threadId = ev.threadId;
       let projectId = ev.projectId ?? ws.projectId;
       if (!threadId) {
-        const m = (
-          await Effect.runPromise(rt.host.listActiveThreads().pipe(Effect.orElseSucceed(() => [])))
-        ).find(
+        const m = (await runSafe(rt.host.listActiveThreads(), [])).find(
           (c) =>
             !c.deletedAt &&
             !c.archivedAt &&
@@ -521,15 +495,20 @@ const autoAttachNewWorktree = (
         workspaceId: ws.id,
         threadId,
       }) as unknown as RpcCaller;
-      const ctxRes = await runWithSapAdeRpcCaller(
-        {
-          sessionId: "sap-ade-auto-attach",
-          canOperate: false,
-          isMutating: false,
-          caller: omitUndef({ workspaceId: ws.id, threadId }),
-        },
-        () =>
-          rt.goHost.rpcCall("sap.context", { workspaceId: ws.id, worktreePath: resPath }, caller),
+      const callAs = (method: string, params: Record<string, unknown>, mut: boolean) =>
+        runWithSapAdeRpcCaller(
+          {
+            sessionId: "sap-ade-auto-attach",
+            canOperate: mut,
+            isMutating: mut,
+            caller: omitUndef({ workspaceId: ws.id, threadId }),
+          },
+          () => rt.goHost.rpcCall(method, params, caller),
+        );
+      const ctxRes = await callAs(
+        "sap.context",
+        { workspaceId: ws.id, worktreePath: resPath },
+        false,
       );
       if (!ctxRes.ok) return "skipped";
       const status = classifySapContextBinding(ctxRes.data);
@@ -540,19 +519,10 @@ const autoAttachNewWorktree = (
       if (status === "detached" || rt.projectSettings.isWorktreeDetached(ws.id, resPath))
         return "skipped";
 
-      const att = await runWithSapAdeRpcCaller(
-        {
-          sessionId: "sap-ade-auto-attach",
-          canOperate: true,
-          isMutating: true,
-          caller: omitUndef({ workspaceId: ws.id, threadId }),
-        },
-        () =>
-          rt.goHost.rpcCall(
-            "sap.attach",
-            { workspaceId: ws.id, profileId: cfg.defaultProfileId },
-            caller,
-          ),
+      const att = await callAs(
+        "sap.attach",
+        { workspaceId: ws.id, profileId: cfg.defaultProfileId },
+        true,
       );
       if (!att.ok) {
         rt.logAutoAttachWarning("SAP ADE auto-attach skipped: could not attach default profile.", {
@@ -640,12 +610,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   };
   const publish = (topic: SapAdePushTopic, payload: Record<string, unknown>) => {
     publishTo(pubsub, topic, payload);
-    if (!disposed)
-      for (const l of listeners) {
-        try {
-          l(topic, payload);
-        } catch {}
-      }
+    if (!disposed) for (const l of listeners) safe(() => l(topic, payload));
   };
   const publishEditor = (topic: SapAdePushTopic, payload: Record<string, unknown>) => {
     const def = deferredEditorEvents.getStore();
@@ -657,28 +622,8 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     filePath: NodePath.join(sapDir, "project-settings.json"),
   });
   const workspace = createSapAdeWorkspacePort({
-    projectStore: {
-      list: async () =>
-        (await runHost(host.listProjects())).map((p) => ({
-          id: p.id,
-          title: p.title,
-          workspaceRoot: p.workspaceRoot,
-          deletedAt: p.deletedAt,
-        })),
-    },
-    projectionStore: {
-      listActiveThreads: async () =>
-        (await runHost(host.listActiveThreads())).map((r) => ({
-          id: r.id,
-          projectId: r.projectId,
-          title: r.title,
-          branch: r.branch,
-          worktreePath: r.worktreePath,
-          archivedAt: r.archivedAt,
-          deletedAt: r.deletedAt,
-          ...(r.issues ? { issues: r.issues } : {}),
-        })),
-    },
+    projectStore: { list: () => runHost(host.listProjects()) },
+    projectionStore: { listActiveThreads: () => runHost(host.listActiveThreads()) },
     git: { createWorktree: (i) => runHost(host.createGitWorktree(i)) },
     worktreesDir: NodePath.join(sapDir, "worktrees"),
   });
@@ -918,7 +863,8 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     configuredProfile ?? goMcpRoleProfile ?? "full";
   const bridgeToken = NodeCrypto.randomBytes(32).toString("base64url");
   const bridgeScript = NodePath.join(sapDir, SAP_ADE_MCP_STDIO_BRIDGE_FILE_NAME);
-  writeMcpBridgeScript(bridgeScript);
+  NodeFS.writeFileSync(bridgeScript, renderSapAdeMcpStdioBridge(), { mode: 0o600 });
+  safe(() => NodeFS.chmodSync(bridgeScript, 0o600));
   const port =
     Option.isSome(httpServer) && NetAddress.isInetAddress(httpServer.value.address)
       ? httpServer.value.address.port
@@ -1064,15 +1010,11 @@ const executeCoreRpc = async (
             str(rawParams.workspaceId) ?? str(rawParams.workspaceRoot) ?? str(caller.workspaceId);
           let mismatch = false;
           if (cand && caller.threadId) {
-            const persisted = await Effect.runPromise(
-              rt.host
-                .findThread(caller.threadId as ThreadId)
-                .pipe(Effect.orElseSucceed(() => null)),
-            );
+            const persisted = await runSafe(rt.host.findThread(caller.threadId as ThreadId), null);
             if (persisted && !persisted.deletedAt && !persisted.archivedAt) {
-              const owner = (
-                await Effect.runPromise(rt.host.listProjects().pipe(Effect.orElseSucceed(() => [])))
-              ).find((p) => p.id === persisted.projectId && !p.deletedAt);
+              const owner = (await runSafe(rt.host.listProjects(), [])).find(
+                (p) => p.id === persisted.projectId && !p.deletedAt,
+              );
               if (owner) {
                 const expPath = canonicalWorkspacePath(
                   persisted.worktreePath ?? owner.workspaceRoot,
@@ -1080,9 +1022,8 @@ const executeCoreRpc = async (
                 if (
                   cand !== workspaceIdForPath(expPath) &&
                   canonicalWorkspacePath(cand) !== expPath
-                ) {
+                )
                   mismatch = true;
-                }
               }
             }
           }
@@ -1090,9 +1031,7 @@ const executeCoreRpc = async (
           if (!matched && cand && !mismatch && !cand.startsWith("wt:")) {
             const cPath = canonicalWorkspacePath(cand);
             if (!defaultIsWslUncPath(cPath) && NodeFS.existsSync(cPath)) {
-              const projs = await Effect.runPromise(
-                rt.host.listProjects().pipe(Effect.orElseSucceed(() => [])),
-              );
+              const projs = await runSafe(rt.host.listProjects(), []);
               const owner = str(rawParams.projectId)
                 ? projs.find((p) => p.id === str(rawParams.projectId) && !p.deletedAt)
                 : projs.find(
@@ -1248,7 +1187,7 @@ const linkBoundTransport = async (
       );
       if (ctx?.ok) scope = scopeOf(ctx.data);
     }
-    await Effect.runPromise(
+    await runSafe(
       rt.host.linkSapTransportIssue({
         ...omitUndef({
           threadId: input.threadId as ThreadId | undefined,
@@ -1260,10 +1199,11 @@ const linkBoundTransport = async (
         transportNumber: trkorr,
         source: "manual",
       }),
-    ).catch(() => null);
+      null,
+    );
   }
-  if (rt.host.syncSapThreadAutoGroup) {
-    await Effect.runPromise(
+  if (rt.host.syncSapThreadAutoGroup)
+    await runSafe(
       rt.host.syncSapThreadAutoGroup(
         omitUndef({
           threadId: input.threadId as ThreadId | undefined,
@@ -1272,8 +1212,8 @@ const linkBoundTransport = async (
           transportTitle: input.transportText?.trim() || undefined,
         }),
       ),
-    ).catch(() => false);
-  }
+      false,
+    );
 };
 
 const invokeSapAdeRpc = async (
@@ -1388,7 +1328,7 @@ const invokeSapAdeRpc = async (
         void (async () => {
           const [{ workspaces }, threads] = await Promise.all([
             rt.workspace.listWorkspaces(),
-            Effect.runPromise(rt.host.listActiveThreads().pipe(Effect.orElseSucceed(() => []))),
+            runSafe(rt.host.listActiveThreads(), []),
           ]);
           const deps = {
             ...rt,
@@ -1457,7 +1397,7 @@ const invokeSapAdeRpc = async (
         return { error: "Укажите снимок настроек SAP (snapshot) для импорта." };
       const core = await executeCoreRpc(rt, method, rawParams, caller, signal);
       if (core.error !== undefined) return core;
-      if (method === "sap.sync.exportSnapshot") {
+      if (method === "sap.sync.exportSnapshot")
         return isRec(core.data) && isRec(core.data.snapshot)
           ? {
               data: {
@@ -1470,7 +1410,6 @@ const invokeSapAdeRpc = async (
               },
             }
           : core;
-      }
       const res = await mergeCoreAndHostSyncImport(
         core.data as SapSyncImportResult,
         { settings: rt.settings, projectSettings: rt.projectSettings },
@@ -1499,7 +1438,7 @@ const invokeSapAdeRpc = async (
     const [secretProtection, settingsRes] = await Promise.all([
       rt.secrets.protectionStatus().catch(() => null),
       rt.goHost.exited
-        ? Promise.resolve(null)
+        ? null
         : executeCoreRpc(
             rt,
             "sap.settings",
@@ -1513,13 +1452,12 @@ const invokeSapAdeRpc = async (
       str(rt.env.T3CODE_APP_VERSION) ??
       str(rt.env.APP_VERSION) ??
       str(rt.env.npm_package_version) ??
-      [
-        NodePath.resolve(baseDir, "../../../apps/desktop/package.json"),
-        NodePath.resolve(baseDir, "../../../apps/server/package.json"),
-      ]
-        .map((p) => {
+      ["../../../apps/desktop/package.json", "../../../apps/server/package.json"]
+        .map((rel) => {
           try {
-            const j: unknown = JSON.parse(NodeFS.readFileSync(p, "utf8"));
+            const j: unknown = JSON.parse(
+              NodeFS.readFileSync(NodePath.resolve(baseDir, rel), "utf8"),
+            );
             return isRec(j) ? str(j.version) : undefined;
           } catch {
             return undefined;
@@ -1577,9 +1515,7 @@ const invokeSapAdeRpc = async (
     resolveEffectiveSapPrWritingStyle(
       cfg,
       rt.host.getSourceControlWritingStyle
-        ? await Effect.runPromise(
-            rt.host.getSourceControlWritingStyle().pipe(Effect.orElseSucceed(() => null)),
-          )
+        ? await runSafe(rt.host.getSourceControlWritingStyle(), null)
         : null,
     );
 
@@ -1596,7 +1532,7 @@ const invokeSapAdeRpc = async (
         }
       : outcome;
   }
-  if (method === "sap.settings" && isRec(outcome.data) && rt.host.getSourceControlWritingStyle) {
+  if (method === "sap.settings" && isRec(outcome.data) && rt.host.getSourceControlWritingStyle)
     return {
       ...outcome,
       data: {
@@ -1608,7 +1544,6 @@ const invokeSapAdeRpc = async (
         ),
       },
     };
-  }
   if (method === "sap.settingsSetAgentMcp") {
     const enabled =
       typeof params.enabled === "boolean"
@@ -1699,18 +1634,12 @@ const invokeSapAdeRpc = async (
     )
       await materializeTaktWorktreeSkills(effPath).catch(() => {});
     const thread = callerThreadId
-      ? await Effect.runPromise(
-          rt.host.findThread(callerThreadId as ThreadId).pipe(Effect.orElseSucceed(() => null)),
-        )
+      ? await runSafe(rt.host.findThread(callerThreadId as ThreadId), null)
       : null;
     const issues = thread?.issues?.length
       ? thread.issues
       : effPath
-        ? ((
-            await Effect.runPromise(
-              rt.host.listActiveThreads().pipe(Effect.orElseSucceed(() => [])),
-            )
-          ).find(
+        ? ((await runSafe(rt.host.listActiveThreads(), [])).find(
             (x) =>
               !x.deletedAt &&
               !x.archivedAt &&
@@ -1747,8 +1676,8 @@ const invokeSapAdeRpc = async (
     const text = str(d.text) ?? str(d.description) ?? str(params.text) ?? "";
     const wsId = str(params.workspaceId) ?? str(d.workspaceId) ?? caller.workspaceId;
     const ws = await resolveWorkspaceRef(rt, wsId);
-    if (rt.host.linkTransportJiraIssue && trkorr && text) {
-      await Effect.runPromise(
+    if (rt.host.linkTransportJiraIssue && trkorr && text)
+      await runSafe(
         rt.host.linkTransportJiraIssue({
           ...omitUndef({
             threadId: callerThreadId as ThreadId | undefined,
@@ -1758,8 +1687,8 @@ const invokeSapAdeRpc = async (
           transportNumber: trkorr,
           transportText: text,
         }),
-      ).catch(() => null);
-    }
+        null,
+      );
     if (trkorr)
       await linkBoundTransport(rt, {
         threadId: callerThreadId,
@@ -1783,34 +1712,29 @@ const invokeSapAdeRpc = async (
         const s = str(n)?.toUpperCase();
         if (s && /^[A-Z0-9]{4,20}$/u.test(s) && !trs.has(s)) trs.set(s, str(t) ?? "");
       };
-      if (isRec(rec.createdTransport)) {
+      if (isRec(rec.createdTransport))
         add(
           rec.createdTransport.number ?? rec.createdTransport.trkorr ?? rec.createdTransport.key,
           rec.createdTransport.text ?? rec.createdTransport.description,
         );
-      } else add(rec.createdTransport, rec.text ?? rec.description);
-      add(rec.transport, rec.text ?? rec.description);
-      add(rec.trkorr, rec.text ?? rec.description);
-      add(rec.number, rec.text ?? rec.description);
+      else add(rec.createdTransport, rec.text ?? rec.description);
+      for (const k of ["transport", "trkorr", "number"]) add(rec[k], rec.text ?? rec.description);
       if (isRec(rec.result)) scan(rec.result);
       if (isRec(rec.summary)) scan(rec.summary);
       if (isRec(rec.params)) add(rec.params.transport, rec.params.text ?? rec.params.description);
-      if (Array.isArray(rec.steps)) {
-        for (const s of rec.steps) {
+      if (Array.isArray(rec.steps))
+        for (const s of rec.steps)
           if (
             isRec(s) &&
             !["error", "failed_preflight", "unattempted"].includes(String(s.state ?? ""))
-          ) {
+          )
             scan(s);
-          }
-        }
-      }
     };
     scan(outcome.data);
     if (trs.size > 0) {
       const wsId = str(params.workspaceId) ?? str(outcome.data.workspaceId) ?? caller.workspaceId;
       const ws = await resolveWorkspaceRef(rt, wsId);
-      for (const [number, text] of trs) {
+      for (const [number, text] of trs)
         await linkBoundTransport(rt, {
           threadId: callerThreadId,
           projectId: ws?.projectId,
@@ -1820,7 +1744,6 @@ const invokeSapAdeRpc = async (
           transportText: text,
           hintData: outcome.data,
         });
-      }
     }
   }
   return outcome;
@@ -1830,7 +1753,7 @@ const healthRoute = (rt: SapAdeRuntime) =>
   HttpRouter.add("GET", SAP_ADE_HEALTH_PATH, (req) =>
     Effect.gen(function* () {
       const auth = yield* rt.host.authenticateHttp(req).pipe(Effect.option);
-      if (Option.isNone(auth) || !auth.value) return jsonResp(unauth(), 401);
+      if (Option.isNone(auth) || !auth.value) return unauthResp();
       const body: SapAdeHealthResponse = {
         ok: true,
         enabled: true,
@@ -1848,50 +1771,28 @@ const rpcRoute = (rt: SapAdeRuntime) =>
     Effect.gen(function* () {
       const method = (yield* HttpRouter.params)["method"] ?? "";
       const auth = yield* rt.host.authenticateHttp(req).pipe(Effect.option);
-      if (Option.isNone(auth) || !auth.value) return jsonResp(unauth(), 401);
+      if (Option.isNone(auth) || !auth.value) return unauthResp();
       const canOperate = auth.value.scopes.has(AuthOrchestrationOperateScope);
       const access = rt.rpcPolicy.classify(method);
-      if (access === "unknown")
-        return jsonResp(
-          {
-            ok: false,
-            code: "not_found",
-            error: `Unknown SAP ADE RPC: ${method}`,
-          } satisfies SapAdeRpcResponse,
-          404,
-        );
+      if (access === "unknown") return failResp("not_found", `Unknown SAP ADE RPC: ${method}`, 404);
       if (access === "operate" && !canOperate)
-        return jsonResp(
-          {
-            ok: false,
-            code: "insufficient_scope",
-            error: "Insufficient permissions to modify SAP or worktree state.",
-            requiredScope: SAP_ADE_REQUIRED_OPERATE_SCOPE,
-          } satisfies SapAdeRpcResponse,
+        return failResp(
+          "insufficient_scope",
+          "Insufficient permissions to modify SAP or worktree state.",
           403,
+          { requiredScope: SAP_ADE_REQUIRED_OPERATE_SCOPE },
         );
       const body = yield* readJsonBody(req);
       if (!body.ok)
-        return jsonResp(
-          {
-            ok: false,
-            code: "rpc_error",
-            error:
-              body.status === 413
-                ? "The SAP ADE request body is too large."
-                : "The SAP ADE request body could not be read.",
-          } satisfies SapAdeRpcResponse,
+        return failResp(
+          "rpc_error",
+          body.status === 413
+            ? "The SAP ADE request body is too large."
+            : "The SAP ADE request body could not be read.",
           body.status,
         );
       if (!isRec(body.value))
-        return jsonResp(
-          {
-            ok: false,
-            code: "rpc_error",
-            error: "The SAP ADE request body must be a JSON object.",
-          } satisfies SapAdeRpcResponse,
-          400,
-        );
+        return failResp("rpc_error", "The SAP ADE request body must be a JSON object.", 400);
 
       const parsed = body.value as SapAdeRpcRequest;
       const pp = isRec(parsed.params) ? parsed.params : {};
@@ -1947,8 +1848,7 @@ const websocketRoute = <const Path extends `/${string}`>(
       const socket = yield* req.upgrade;
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const reader = yield* socket.reader;
-          const writer = yield* socket.writer;
+          const [reader, writer] = [yield* socket.reader, yield* socket.writer];
           const write = (f: SapAdeWsServerFrame) => writer.write(JSON.stringify(f));
           yield* write({
             type: "ready",
@@ -1990,16 +1890,9 @@ const mcpRoute = (rt: SapAdeRuntime) =>
         typeof req.headers["authorization"] === "string"
           ? /^Bearer\s+(.+)$/i.exec(req.headers["authorization"])?.[1]?.trim()
           : undefined;
-      if (!bearer) return jsonResp(unauth(), 401);
+      if (!bearer) return unauthResp();
       const forbid = () =>
-        jsonResp(
-          {
-            ok: false,
-            code: "insufficient_scope",
-            error: "The worktree is not registered for SAP ADE.",
-          },
-          403,
-        );
+        failResp("insufficient_scope", "The worktree is not registered for SAP ADE.", 403);
 
       let id: { readonly worktreeRoot: string; readonly threadId?: string | undefined };
       if (tokensMatch(bearer, rt.bridgeToken)) {
@@ -2017,7 +1910,7 @@ const mcpRoute = (rt: SapAdeRuntime) =>
         }) as unknown as typeof id;
       } else {
         const scope = yield* rt.host.resolveMcpSessionToken(bearer).pipe(Effect.option);
-        if (Option.isNone(scope) || !scope.value) return jsonResp(unauth(), 401);
+        if (Option.isNone(scope) || !scope.value) return unauthResp();
         const th = yield* rt.host.findThread(scope.value.threadId).pipe(Effect.option);
         if (Option.isNone(th) || !th.value || th.value.deletedAt || th.value.archivedAt)
           return forbid();
@@ -2041,33 +1934,19 @@ const mcpRoute = (rt: SapAdeRuntime) =>
         })();
       const sessionProfile = rawProf ? parseSapAdeMcpRoleProfile(rawProf) : null;
       if (rawProf && !sessionProfile)
-        return jsonResp(
-          {
-            ok: false,
-            code: "rpc_error",
-            error: `Unsupported SAP ADE MCP role profile: ${rawProf}.`,
-          },
-          400,
-        );
+        return failResp("rpc_error", `Unsupported SAP ADE MCP role profile: ${rawProf}.`, 400);
 
       const body = yield* readJsonBody(req);
       if (!body.ok)
-        return jsonResp(
-          {
-            ok: false,
-            code: "rpc_error",
-            error:
-              body.status === 413
-                ? "The MCP request body is too large."
-                : "The MCP request body could not be read.",
-          },
+        return failResp(
+          "rpc_error",
+          body.status === 413
+            ? "The MCP request body is too large."
+            : "The MCP request body could not be read.",
           body.status,
         );
       if (!isRec(body.value))
-        return jsonResp(
-          { ok: false, code: "rpc_error", error: "The MCP request body must be a JSON object." },
-          400,
-        );
+        return failResp("rpc_error", "The MCP request body must be a JSON object.", 400);
       const msg = body.value as {
         readonly id?: string | number | null;
         readonly method?: string;
