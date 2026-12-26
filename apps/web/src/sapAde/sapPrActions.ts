@@ -1,14 +1,4 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-  type PullRequestRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
 import {
   createSapApiClient,
   type SapApiClient,
@@ -36,19 +26,16 @@ import {
   type SapPrCoordinatorDeps,
 } from "@sap-ade/ui/pr-data";
 import { visiblePrChecks } from "@sap-ade/ui/pr-formatting";
-import type {
-  SapAtcFinding,
-  SapPostAtcResult,
-  SapPrAcceptSapStateResult,
-  SapPrMergeResult,
-  SapPrPostAtcRerunResult,
-  SapPrRecheckResult,
-  SapPrReconcileResult,
-  SapPrResumeMergeResult,
-  SapPrSyncBaselineResult,
-  SapPrUpdateResult,
-  SapPullRequest,
-} from "@sap-ade/ui/rpc-types";
+import type { SapAtcFinding, SapPostAtcResult, SapPullRequest } from "@sap-ade/ui/rpc-types";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type PullRequestRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 
 import { readPullRequestListPreferences } from "../components/pullRequest/pullRequestListPreferences";
 import { toastManager } from "../components/ui/toast";
@@ -60,17 +47,17 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProjects, readThreadShell } from "../state/entities";
+import { readEnvironmentScope } from "../state/session";
+import { findSapBindingByWorkspaceId, normalizeWorktreePath } from "./sapBindingsStore";
+import { resolveSapTurnDispatchMode } from "./sapChatBridge";
+import { dispatchSapLink } from "./sapLinks";
 import {
   createSapLinkDispatchContext,
   readRegisteredSapRouter,
   readSapActiveWorkspaceId,
   readSapAdeConnection,
 } from "./sapRuntime";
-import { readProjects, readThreadShell } from "../state/entities";
-import { readEnvironmentScope } from "../state/session";
-import { findSapBindingByWorkspaceId, normalizeWorktreePath } from "./sapBindingsStore";
-import { resolveSapTurnDispatchMode } from "./sapChatBridge";
-import { dispatchSapLink } from "./sapLinks";
 import { readSapBoundThreadRef } from "./sapViewRightPanelBridge";
 
 export interface SapPrActionDeps {
@@ -95,90 +82,72 @@ export interface SapPrActionTarget {
   readonly deps?: SapPrActionDeps | undefined;
 }
 
-export function resetSapPrActionsCachesForTests(): void {
-  resetSapPrCoordinatorCachesForTests();
-}
+export const resetSapPrActionsCachesForTests = () => resetSapPrCoordinatorCachesForTests();
 
-function resolveClient(environmentId: EnvironmentId, deps?: SapPrActionDeps): SapApiClient | null {
-  const connection = (deps?.readConnection ?? readSapAdeConnection)(environmentId);
-  if (!connection) return null;
-  return (deps?.createClient ?? createSapApiClient)(connection);
-}
-
-function errorMessageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
-}
-
-function notifyActionError(title: string, error: unknown, fallback: string): void {
+const notifyErr = (title: string, error: unknown, fallback: string) =>
   toastManager.add({
     type: "error",
     title,
-    description: errorMessageOf(error, fallback),
+    description: error instanceof Error && error.message.trim() ? error.message : fallback,
   });
-}
 
-async function defaultInvalidateNative(
-  environmentId: string,
-  reference?: PullRequestRef,
-): Promise<void> {
+async function defaultInvalidateNative(environmentId: string, reference?: PullRequestRef) {
   const { pullRequestEnvironment } = await import("../state/pullRequests");
   await runAtomCommand(
     appAtomRegistry,
     pullRequestEnvironment.invalidate,
-    {
-      environmentId: environmentId as EnvironmentId,
-      input: reference ? { reference } : {},
-    },
+    { environmentId: environmentId as EnvironmentId, input: reference ? { reference } : {} },
     { reportFailure: false, reportDefect: false },
   );
 }
 
-function toCoordinatorDeps(
-  deps?: SapPrActionDeps,
-  options?: { readonly notifyErrors?: boolean },
-): SapPrCoordinatorDeps {
+function toCoordDeps(deps?: SapPrActionDeps, notifyErrors = true): SapPrCoordinatorDeps {
   return {
-    readConnection: (envId) =>
-      (deps?.readConnection ?? readSapAdeConnection)(envId as EnvironmentId),
+    readConnection: (id) => (deps?.readConnection ?? readSapAdeConnection)(id as EnvironmentId),
     createClient: deps?.createClient ?? createSapApiClient,
-    invalidateNative: (envId, reference) =>
+    invalidateNative: (id, ref) =>
       deps?.invalidateNative
-        ? deps.invalidateNative(envId as EnvironmentId, reference as PullRequestRef | undefined)
-        : defaultInvalidateNative(envId, reference as PullRequestRef | undefined),
-    readActiveWorkspaceId: (envId) => readSapActiveWorkspaceId(envId as EnvironmentId),
-    ...(options?.notifyErrors === false ? {} : { notifyError: notifyActionError }),
-    notifySuccess: (title, description) => {
+        ? deps.invalidateNative(id as EnvironmentId, ref as PullRequestRef | undefined)
+        : defaultInvalidateNative(id, ref as PullRequestRef | undefined),
+    readActiveWorkspaceId: (id) => readSapActiveWorkspaceId(id as EnvironmentId),
+    ...(notifyErrors ? { notifyError: notifyErr } : {}),
+    notifySuccess: (title, description) =>
       toastManager.add({
         type: "success",
         title,
         ...(description === undefined ? {} : { description }),
-      });
-    },
-    notifyInfo: (title, description) => {
+      }),
+    notifyInfo: (title, description) =>
       toastManager.add({
         type: "info",
         title,
         ...(description === undefined ? {} : { description }),
-      });
-    },
+      }),
   };
 }
 
-export function invalidateNativePullRequest(
+const toOp = (t: SapPrActionTarget, notifyErrors = true) => ({
+  environmentId: t.environmentId,
+  pr: t.pr,
+  reference: t.reference,
+  threadId: t.threadRef?.threadId,
+  deps: toCoordDeps(t.deps, notifyErrors),
+});
+
+export const invalidateNativePullRequest = (
   environmentId: EnvironmentId,
   reference?: PullRequestRef,
   options?: { readonly force?: boolean | undefined; readonly deps?: SapPrActionDeps | undefined },
-): Promise<void> {
-  return invalidateSapPrNative(environmentId, reference, {
+) =>
+  invalidateSapPrNative(environmentId, reference, {
     force: options?.force,
-    invalidateNative: (envId, ref) =>
+    invalidateNative: (id, ref) =>
       options?.deps?.invalidateNative
-        ? options.deps.invalidateNative(envId as EnvironmentId, ref as PullRequestRef | undefined)
-        : defaultInvalidateNative(envId, ref as PullRequestRef | undefined),
+        ? options.deps.invalidateNative(id as EnvironmentId, ref as PullRequestRef | undefined)
+        : defaultInvalidateNative(id, ref as PullRequestRef | undefined),
   });
-}
 
-export function hydrateSapPrDetail(
+export const hydrateSapPrDetail = (
   environmentId: EnvironmentId,
   repository: string,
   prNumber: number,
@@ -187,96 +156,55 @@ export function hydrateSapPrDetail(
     readonly force?: boolean | undefined;
     readonly deps?: SapPrActionDeps | undefined;
   },
-): Promise<SapPullRequest | null> {
-  return hydrateSapPrDetailCore(environmentId, repository, prNumber, {
+) =>
+  hydrateSapPrDetailCore(environmentId, repository, prNumber, {
     workspaceId: options?.workspaceId,
     force: options?.force,
-    deps: toCoordinatorDeps(options?.deps),
+    deps: toCoordDeps(options?.deps),
   });
-}
 
-export function hydrateWorkspaceSapPrs(
+export const hydrateWorkspaceSapPrs = (
   environmentId: EnvironmentId,
   workspaceId?: string,
   options?: { readonly force?: boolean; readonly deps?: SapPrActionDeps },
-): Promise<readonly SapPullRequest[]> {
-  return hydrateWorkspaceSapPrsCore(environmentId, workspaceId, {
+) =>
+  hydrateWorkspaceSapPrsCore(environmentId, workspaceId, {
     force: options?.force,
-    deps: toCoordinatorDeps(options?.deps),
+    deps: toCoordDeps(options?.deps),
   });
-}
 
-function toOperationTarget(
-  target: SapPrActionTarget,
-  options?: { readonly notifyErrors?: boolean },
-) {
-  return {
-    environmentId: target.environmentId,
-    pr: target.pr,
-    reference: target.reference,
-    threadId: target.threadRef?.threadId,
-    deps: toCoordinatorDeps(target.deps, options),
-  };
-}
-
-/** Unmount-safe human-only SAP PR merge (ADR-0003: never binds to a component AbortSignal). */
-export function mergeSapPr(
-  target: SapPrActionTarget & {
+export const mergeSapPr = (
+  t: SapPrActionTarget & {
     readonly expectedHeadCommitOid?: string | undefined;
     readonly transport?: string | undefined;
   },
-): Promise<SapPrMergeResult> {
-  return mergeSapPrCore({
-    ...toOperationTarget(target),
-    expectedHeadCommitOid: target.expectedHeadCommitOid,
-    transport: target.transport,
+) =>
+  mergeSapPrCore({
+    ...toOp(t),
+    expectedHeadCommitOid: t.expectedHeadCommitOid,
+    transport: t.transport,
   });
-}
 
-/** Unmount-safe human-only SAP PR resume merge (ADR-0003: survives tab/thread switches). */
-export function resumeSapPrMerge(
-  target: SapPrActionTarget & { readonly fromStep?: number | undefined },
-): Promise<SapPrResumeMergeResult> {
-  return resumeSapPrMergeCore({
-    ...toOperationTarget(target),
-    fromStep: target.fromStep,
-  });
-}
+export const resumeSapPrMerge = (
+  t: SapPrActionTarget & { readonly fromStep?: number | undefined },
+) => resumeSapPrMergeCore({ ...toOp(t), fromStep: t.fromStep });
 
-export function acceptSapPrState(
-  target: SapPrActionTarget & { readonly reason?: string | undefined },
-): Promise<SapPrAcceptSapStateResult> {
-  return acceptSapPrStateCore({
-    ...toOperationTarget(target),
-    reason: target.reason,
-  });
-}
+export const acceptSapPrState = (t: SapPrActionTarget & { readonly reason?: string | undefined }) =>
+  acceptSapPrStateCore({ ...toOp(t), reason: t.reason });
 
-export function syncSapPrBaseline(
-  target: SapPrActionTarget & { readonly workspaceRoot?: string | undefined },
-): Promise<SapPrSyncBaselineResult> {
-  return syncSapPrBaselineCore({
-    ...toOperationTarget(target),
-    workspaceRoot: target.workspaceRoot,
-  });
-}
+export const syncSapPrBaseline = (
+  t: SapPrActionTarget & { readonly workspaceRoot?: string | undefined },
+) => syncSapPrBaselineCore({ ...toOp(t), workspaceRoot: t.workspaceRoot });
 
-export function reconcileSapPr(target: SapPrActionTarget): Promise<SapPrReconcileResult> {
-  return reconcileSapPrCore(toOperationTarget(target));
-}
-
-export function recheckSapPr(target: SapPrActionTarget): Promise<SapPrRecheckResult> {
-  return recheckSapPrCore(toOperationTarget(target));
-}
-
-export function rerunSapPrPostAtc(
-  target: SapPrActionTarget & { readonly variant?: string | undefined },
-): Promise<SapPrPostAtcRerunResult> {
-  return rerunSapPrPostAtcCore({
-    ...toOperationTarget(target, { notifyErrors: false }),
-    variant: target.variant,
-  });
-}
+export const reconcileSapPr = (t: SapPrActionTarget) => reconcileSapPrCore(toOp(t));
+export const recheckSapPr = (t: SapPrActionTarget) => recheckSapPrCore(toOp(t));
+export const rerunSapPrPostAtc = (
+  t: SapPrActionTarget & { readonly variant?: string | undefined },
+) => rerunSapPrPostAtcCore({ ...toOp(t, false), variant: t.variant });
+export const detachSapPrDependency = (t: SapPrActionTarget) => detachSapPrDependencyCore(toOp(t));
+export const rebindSapPrDependency = (
+  t: SapPrActionTarget & { readonly dependsOn?: number | string | null | undefined },
+) => rebindSapPrDependencyCore({ ...toOp(t), dependsOn: t.dependsOn });
 
 export async function openSapPrAtcFinding(input: {
   readonly environmentId: EnvironmentId;
@@ -286,207 +214,117 @@ export async function openSapPrAtcFinding(input: {
   readonly threadRef?: ScopedThreadRef | null | undefined;
   readonly deps?: SapPrActionDeps | undefined;
 }): Promise<void> {
-  const client = resolveClient(input.environmentId, input.deps);
-  if (!client) return;
+  const conn = (input.deps?.readConnection ?? readSapAdeConnection)(input.environmentId);
+  if (!conn) return;
+  const client = (input.deps?.createClient ?? createSapApiClient)(conn);
   const context = createSapLinkDispatchContext({
     environmentId: input.environmentId,
     threadRef: input.threadRef ?? undefined,
     cwd: undefined,
   });
-  const nav = {
-    openLocalFile: (relativePath: string, line?: number | undefined): boolean => {
-      const threadRef = input.threadRef ?? null;
-      if (!threadRef) return false;
-      useRightPanelStore.getState().openFile(threadRef, relativePath, line);
-      return true;
-    },
-    openObjectDefinition: (target: { readonly type: string; readonly name: string }) => {
-      void dispatchSapLink(
-        {
-          kind: "object",
-          objectType: target.type,
-          objectName: target.name,
-          view: "definition",
-        },
-        context,
-      );
-    },
-  };
   await openAtcFindingSource({
     client,
-    nav,
     workspaceId: input.workspaceId,
     profileId: input.profileId,
     finding: input.finding,
+    nav: {
+      openLocalFile: (relativePath, line) => {
+        if (!input.threadRef) return false;
+        useRightPanelStore.getState().openFile(input.threadRef, relativePath, line);
+        return true;
+      },
+      openObjectDefinition: (target) => {
+        void dispatchSapLink(
+          { kind: "object", objectType: target.type, objectName: target.name, view: "definition" },
+          context,
+        );
+      },
+    },
   });
 }
 
-export function detachSapPrDependency(target: SapPrActionTarget): Promise<SapPrUpdateResult> {
-  return detachSapPrDependencyCore(toOperationTarget(target));
-}
-
-export function rebindSapPrDependency(
-  target: SapPrActionTarget & { readonly dependsOn?: number | string | null | undefined },
-): Promise<SapPrUpdateResult | null> {
-  return rebindSapPrDependencyCore({
-    ...toOperationTarget(target),
-    dependsOn: target.dependsOn,
-  });
-}
-
-function resolvePrTransportLabel(pr: SapPullRequest): string {
-  const candidates = [
-    pr.resolvedTransport,
-    pr.transport,
-    pr.mergeJob?.createdTransport,
-    pr.mergeJob?.transport,
-    pr.lastMergeJob?.createdTransport,
-    pr.lastMergeJob?.transport,
-  ];
-  for (const raw of candidates) {
-    const trimmed = raw?.trim();
-    if (!trimmed || trimmed.startsWith("$")) continue;
-    return trimmed.toUpperCase();
-  }
-  return "Объекты публикации";
-}
-
-function formatAtcFindingRule(finding: SapAtcFinding): string {
-  return extractAtcCheckId(finding) || finding.checkTitle?.trim() || "ATC";
-}
-
-function buildPostAtcFixPrompt(
+function buildFixPrompt(
   pr: SapPullRequest,
-  postAtc: SapPostAtcResult,
-  findings: readonly SapAtcFinding[],
+  postAtc?: SapPostAtcResult,
+  findings?: readonly SapAtcFinding[],
 ): string {
-  const variant = postAtc.variant?.trim() || "DEFAULT";
-  const transport = resolvePrTransportLabel(pr);
-  const lines: string[] = [
-    `Исправь замечания ATC после публикации SAP PR #${pr.number} («${pr.title}»).`,
-    `ATC: вариант ${variant} · транспорт ${transport} · DEV.`,
-  ];
-  if (findings.length > 0) {
-    const formatted = findings
-      .map((finding) => {
-        const location = `${finding.objectType} ${finding.objectName}${
-          finding.line > 0 ? `:${finding.line}` : ""
-        }`;
-        return `- ${finding.priority} · ${location} · ${formatAtcFindingRule(finding)} · ${finding.message}`;
-      })
+  if (postAtc) {
+    const variant = postAtc.variant?.trim() || "DEFAULT";
+    const tr =
+      [
+        pr.resolvedTransport,
+        pr.transport,
+        pr.mergeJob?.createdTransport,
+        pr.mergeJob?.transport,
+        pr.lastMergeJob?.createdTransport,
+        pr.lastMergeJob?.transport,
+      ]
+        .map((x) => x?.trim())
+        .find((x) => x && !x.startsWith("$"))
+        ?.toUpperCase() ?? "Объекты публикации";
+    const list = (findings ?? [])
+      .map(
+        (f) =>
+          `- ${f.priority}, ${f.objectType} ${f.objectName}${f.line > 0 ? `:${f.line}` : ""}, ${extractAtcCheckId(f) || f.checkTitle?.trim() || "ATC"}: ${f.message}`,
+      )
       .join("\n");
-    lines.push(`Замечания ATC (${findings.length}):\n${formatted}`);
+    return [
+      `Исправь замечания ATC после публикации SAP PR #${pr.number} («${pr.title}»).`,
+      `ATC: вариант ${variant}, транспорт ${tr}, DEV.`,
+      ...(list ? [`Замечания ATC (${findings?.length ?? 0}):\n${list}`] : []),
+      `Порядок: 1. Правки в worktree 2. sap_format 3. sap_check 4. Follow-up коммит в тот же SAP PR 5. Публикация в SAP 6. Post-ATC (${variant}) 7. ABAP Unit. ATC до публикации не вызывать.`,
+    ].join("\n\n");
   }
-  lines.push(
-    [
-      "Порядок исправления:",
-      "1. Внеси локальные правки в worktree.",
-      "2. Запусти sap_format.",
-      "3. Запусти sap_check.",
-      "4. Закоммить изменения в тот же SAP PR (follow-up коммит).",
-      "5. Опубликуй изменения в SAP.",
-      `6. Дождись результата post-ATC тем же вариантом ATC (${variant}).`,
-      "7. Запусти ABAP Unit.",
-      "",
-      "ATC до публикации не вызывать.",
-    ].join("\n"),
-  );
-  return lines.join("\n\n");
-}
-
-function buildFixSapPrPrompt(pr: SapPullRequest): string {
-  const lines: string[] = [`Исправь проблемы публикации SAP PR #${pr.number} («${pr.title}»).`];
   const reconcile = pr.reconcileReport ?? pr.lastReconcile;
   const mergeJob = pr.mergeJob ?? pr.lastMergeJob;
-  const reason =
-    reconcile?.conflictReason || reconcile?.summary || mergeJob?.errorMessage || undefined;
-  if (reason) {
-    lines.push(`Причина: ${reason}`);
-  }
-  const rawRemainingSteps = reconcile?.remainingSteps;
-  if (Array.isArray(rawRemainingSteps) && rawRemainingSteps.length > 0) {
-    const formatted = rawRemainingSteps
-      .map((step, index) => {
-        const label =
-          (typeof step.label === "string" && step.label.trim()) ||
-          (typeof step.title === "string" && step.title.trim()) ||
-          (typeof step.summary === "string" && step.summary.trim()) ||
-          (typeof step.target === "string" && step.target.trim()) ||
-          `Шаг ${index + 1}`;
-        return `- ${label}`;
-      })
-      .join("\n");
-    lines.push(`Невыполненные шаги (${rawRemainingSteps.length}):\n${formatted}`);
-  } else if (typeof rawRemainingSteps === "number" && Number.isFinite(rawRemainingSteps)) {
-    const remainingCount = Math.max(0, Math.trunc(rawRemainingSteps));
-    if (remainingCount > 0) {
-      lines.push(`Невыполненные шаги: ${remainingCount}`);
-    }
-  }
-  const unknownSteps = reconcile?.unknownSteps;
-  if (typeof unknownSteps === "number" && Number.isFinite(unknownSteps) && unknownSteps > 0) {
-    lines.push(
-      `Шаги с неизвестным исходом: ${Math.trunc(unknownSteps)} (сначала выполните сверку с SAP).`,
-    );
-  }
-  const failedChecks = visiblePrChecks(pr.checks).filter(
-    (check) => check.status === "failure" || check.status === "action-required",
+  const reason = reconcile?.conflictReason || reconcile?.summary || mergeJob?.errorMessage;
+  const failed = visiblePrChecks(pr.checks).filter(
+    (c) => c.status === "failure" || c.status === "action-required",
   );
-  if (failedChecks.length > 0) {
-    const formattedChecks = failedChecks
-      .map((check) => {
-        const name = check.name ?? check.kind ?? "check";
-        const summary = check.summary ?? check.description;
-        return summary ? `- ${name}: ${summary}` : `- ${name}`;
-      })
-      .join("\n");
-    lines.push(`Упавшие проверки:\n${formattedChecks}`);
-  }
-  lines.push(
+  return [
+    `Исправь проблемы публикации SAP PR #${pr.number} («${pr.title}»).`,
+    ...(reason ? [`Причина: ${reason}`] : []),
+    ...(failed.length > 0
+      ? [
+          `Упавшие проверки:\n${failed.map((c) => `- ${c.name ?? c.kind ?? "check"}${c.summary ? `: ${c.summary}` : ""}`).join("\n")}`,
+        ]
+      : []),
     "Подготовь исправление в этом же SAP PR, обнови коммит и проверь готовность к публикации.",
-  );
-  return lines.join("\n\n");
+  ].join("\n\n");
 }
 
 async function resolveLinkedThreadRef(
   environmentId: EnvironmentId,
   pr: SapPullRequest,
-  explicitThreadRef?: ScopedThreadRef | null,
+  explicit?: ScopedThreadRef | null,
 ): Promise<ScopedThreadRef | null> {
-  if (explicitThreadRef) return explicitThreadRef;
+  if (explicit) return explicit;
   if (pr.workspaceId) {
     const bound = readSapBoundThreadRef(pr.workspaceId);
-    if (bound && bound.environmentId === environmentId) {
-      const shell = readThreadShell(bound);
-      if (shell && shell.archivedAt === null) return bound;
-    }
-  }
-  const binding = pr.workspaceId
-    ? findSapBindingByWorkspaceId(environmentId, pr.workspaceId)
-    : null;
-  const targetPath = pr.worktreePath ?? binding?.worktreePath;
-  if (!targetPath) return null;
-  const normalizedTarget = normalizeWorktreePath(targetPath);
-  const { environmentThreadShells } = await import("../state/threads");
-  const threads = appAtomRegistry.get(
-    environmentThreadShells.environmentThreadsAtom(environmentId),
-  );
-  for (const thread of threads) {
     if (
-      thread.archivedAt === null &&
-      thread.worktreePath &&
-      normalizeWorktreePath(thread.worktreePath) === normalizedTarget
-    ) {
-      return scopeThreadRef(environmentId, thread.id);
-    }
+      bound &&
+      bound.environmentId === environmentId &&
+      readThreadShell(bound)?.archivedAt === null
+    )
+      return bound;
   }
-  return null;
+  const targetPath =
+    pr.worktreePath ??
+    (pr.workspaceId
+      ? findSapBindingByWorkspaceId(environmentId, pr.workspaceId)?.worktreePath
+      : undefined);
+  if (!targetPath) return null;
+  const norm = normalizeWorktreePath(targetPath);
+  const { environmentThreadShells } = await import("../state/threads");
+  const match = appAtomRegistry
+    .get(environmentThreadShells.environmentThreadsAtom(environmentId))
+    .find(
+      (t) =>
+        t.archivedAt === null && t.worktreePath && normalizeWorktreePath(t.worktreePath) === norm,
+    );
+  return match ? scopeThreadRef(environmentId, match.id) : null;
 }
 
-/**
- * Zero Human Proxying: sends a structured fix prompt directly to the linked thread via
- * `threadEnvironment.startTurn` without leaving stale drafts in the composer.
- */
 export async function fixSapPrWithAgent(input: {
   readonly environmentId: EnvironmentId;
   readonly pr: SapPullRequest;
@@ -504,7 +342,6 @@ export async function fixSapPrWithAgent(input: {
     });
     return { ok: false, reason: "missing_thread" };
   }
-
   const canOperate = (
     input.deps?.hasOperateScope ??
     ((envId: EnvironmentId) => readEnvironmentScope(envId, AuthOrchestrationOperateScope))
@@ -513,39 +350,30 @@ export async function fixSapPrWithAgent(input: {
     toastManager.add({
       type: "error",
       title: "Недостаточно прав",
-      description: "Нет прав на запуск хода агента в этом окружении.",
+      description: "Нет прав на запуск хода агента.",
     });
     return { ok: false, reason: "forbidden" };
   }
-
-  const threadShell = readThreadShell(targetRef);
-  const dispatchMode = resolveSapTurnDispatchMode(threadShell);
-  const postAtc = input.postAtc;
-  const postAtcFindings = input.findings?.length
+  const shell = readThreadShell(targetRef);
+  const findings = input.findings?.length
     ? input.findings
-    : postAtc
-      ? selectPostAtcActionableFindings(postAtc)
+    : input.postAtc
+      ? selectPostAtcActionableFindings(input.postAtc)
       : [];
-  const promptText = postAtc
-    ? buildPostAtcFixPrompt(input.pr, postAtc, postAtcFindings)
-    : buildFixSapPrPrompt(input.pr);
   const turnInput: StartThreadTurnInput = {
     threadId: targetRef.threadId,
     message: {
       messageId: newMessageId(),
       role: "user",
-      text: promptText,
+      text: buildFixPrompt(input.pr, input.postAtc, findings),
       attachments: [],
     },
-    ...(threadShell?.modelSelection === undefined
-      ? {}
-      : { modelSelection: threadShell.modelSelection }),
-    runtimeMode: threadShell?.runtimeMode ?? "full-access",
-    interactionMode: threadShell?.interactionMode ?? "default",
-    dispatchMode,
+    ...(shell?.modelSelection === undefined ? {} : { modelSelection: shell.modelSelection }),
+    runtimeMode: shell?.runtimeMode ?? "full-access",
+    interactionMode: shell?.interactionMode ?? "default",
+    dispatchMode: resolveSapTurnDispatchMode(shell),
     createdAt: new Date().toISOString(),
   };
-
   try {
     const result = input.deps?.sendTurn
       ? await input.deps.sendTurn({ environmentId: targetRef.environmentId, input: turnInput })
@@ -567,14 +395,12 @@ export async function fixSapPrWithAgent(input: {
     }
     toastManager.add({
       type: "success",
-      title: postAtc ? "Замечания ATC переданы агенту" : "Передано агенту",
-      description: postAtc
-        ? `Замечания ATC по SAP PR #${input.pr.number} отправлены в тред.`
-        : `Контекст SAP PR #${input.pr.number} отправлен напрямую в тред.`,
+      title: input.postAtc ? "Замечания ATC переданы агенту" : "Передано агенту",
+      description: `Контекст SAP PR #${input.pr.number} отправлен в тред.`,
     });
     return { ok: true };
   } catch (error) {
-    notifyActionError("Не удалось отправить задачу агенту", error, "Ошибка запуска хода агента.");
+    notifyErr("Не удалось отправить задачу агенту", error, "Ошибка запуска хода агента.");
     return { ok: false, reason: "dispatch_error" };
   }
 }
@@ -587,131 +413,77 @@ export function openSapPrTransport(input: {
 }): void {
   const trkorr = input.trkorr.trim().toUpperCase();
   if (!trkorr) return;
-  const context = createSapLinkDispatchContext({
-    environmentId: input.environmentId,
-    threadRef: input.threadRef ?? undefined,
-    cwd: input.cwd,
-  });
-  void dispatchSapLink({ kind: "transport", trkorr, tab: "transports" }, context);
-}
-
-const SYNTHETIC_SAP_PR_PATH_RE = /^\/(.+?)\/pull\/([1-9]\d*)(?:\/.*)?$/i;
-const SYNTHETIC_SAP_TRANSPORT_PATH_RE = /^\/(?:[^/]+\/)*([A-Z0-9_]{4,20})\/?$/i;
-
-function isSentinelPanelRef(ref: ScopedThreadRef | null | undefined): boolean {
-  if (!ref) return false;
-  return (
-    ref.environmentId === PULL_REQUESTS_PANEL_REF.environmentId ||
-    ref.environmentId === ISSUES_PANEL_REF.environmentId
+  void dispatchSapLink(
+    { kind: "transport", trkorr, tab: "transports" },
+    createSapLinkDispatchContext({
+      environmentId: input.environmentId,
+      threadRef: input.threadRef ?? undefined,
+      cwd: input.cwd,
+    }),
   );
 }
 
-function resolveProjectIdForSyntheticPr(threadRef: ScopedThreadRef | null | undefined): {
-  readonly environmentId?: EnvironmentId;
-  readonly projectId?: ProjectId;
-  readonly hostThreadRef?: ScopedThreadRef;
-} {
-  if (threadRef && !isSentinelPanelRef(threadRef)) {
-    const hostRef = rightPanelHostRef(threadRef);
-    const shell = readThreadShell(hostRef);
-    if (shell?.projectId) {
-      return {
-        environmentId: hostRef.environmentId,
-        projectId: shell.projectId,
-        hostThreadRef: hostRef,
-      };
-    }
-    const envProject = readProjects().find((p) => p.environmentId === hostRef.environmentId);
-    if (envProject) {
-      return {
-        environmentId: hostRef.environmentId,
-        projectId: envProject.id,
-        hostThreadRef: hostRef,
-      };
-    }
-    return { environmentId: hostRef.environmentId, hostThreadRef: hostRef };
-  }
-  const firstProject = readProjects()[0];
-  if (firstProject) {
-    return { environmentId: firstProject.environmentId, projectId: firstProject.id };
-  }
-  return {};
-}
+const SYNTHETIC_PR_RE = /^\/(.+?)\/pull\/([1-9]\d*)(?:\/.*)?$/i;
+const SYNTHETIC_TR_RE = /^\/(?:[^/]+\/)*([A-Z0-9_]{4,20})\/?$/i;
+const isSentinel = (ref: ScopedThreadRef | null | undefined) =>
+  Boolean(
+    ref &&
+    (ref.environmentId === PULL_REQUESTS_PANEL_REF.environmentId ||
+      ref.environmentId === ISSUES_PANEL_REF.environmentId),
+  );
 
-/**
- * Intercepts ALL synthetic `sap-pr.local` and `sap-transport.local` URLs before they can reach
- * a system browser or web preview, opening the SAP PR or CTS transport natively inside Takt.
- */
 export function tryOpenSyntheticSapUrl(
   url: string,
   threadRef?: ScopedThreadRef | null | undefined,
 ): boolean {
-  const trimmed = url.trim();
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(url.trim());
   } catch {
     return false;
   }
   const host = parsed.hostname.toLowerCase();
-
   if (host === "sap-pr.local") {
-    const prMatch = SYNTHETIC_SAP_PR_PATH_RE.exec(parsed.pathname);
-    if (prMatch) {
-      const repository = prMatch[1]!;
-      const prNumber = Number.parseInt(prMatch[2]!, 10);
-      if (Number.isSafeInteger(prNumber) && prNumber > 0) {
-        const resolved = resolveProjectIdForSyntheticPr(threadRef);
-        if (resolved.hostThreadRef && resolved.projectId) {
-          useRightPanelStore.getState().openPullRequest(resolved.hostThreadRef, {
-            environmentId: resolved.hostThreadRef.environmentId,
-            projectId: resolved.projectId,
-            host: "sap-pr.local",
-            repository,
-            number: prNumber,
-            url: trimmed,
-          });
-          return true;
-        }
-        if (resolved.projectId) {
-          useRightPanelStore.getState().openPullRequest(PULL_REQUESTS_PANEL_REF, {
-            ...(resolved.environmentId ? { environmentId: resolved.environmentId } : {}),
-            projectId: resolved.projectId,
-            host: "sap-pr.local",
-            repository,
-            number: prNumber,
-            url: trimmed,
-          });
-          if (threadRef && isSentinelPanelRef(threadRef)) {
-            return true;
-          }
-        }
-      }
-    }
-    const router = readRegisteredSapRouter();
-    if (router) {
-      void router.navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
-    }
-    return true;
-  }
-
-  if (host === "sap-transport.local") {
-    const transportMatch = SYNTHETIC_SAP_TRANSPORT_PATH_RE.exec(parsed.pathname);
-    if (transportMatch) {
-      const trkorr = transportMatch[1]!.toUpperCase();
-      const realThreadRef =
-        threadRef && !isSentinelPanelRef(threadRef) ? rightPanelHostRef(threadRef) : undefined;
-      const environmentId = realThreadRef?.environmentId ?? readProjects()[0]?.environmentId;
-      if (environmentId) {
-        openSapPrTransport({
-          environmentId,
-          trkorr,
-          threadRef: realThreadRef,
+    const m = SYNTHETIC_PR_RE.exec(parsed.pathname);
+    if (m) {
+      const repository = m[1]!;
+      const prNumber = Number.parseInt(m[2]!, 10);
+      const hostRef =
+        threadRef && !isSentinel(threadRef) ? rightPanelHostRef(threadRef) : undefined;
+      const projectId =
+        (hostRef
+          ? (readThreadShell(hostRef)?.projectId ??
+            readProjects().find((p) => p.environmentId === hostRef.environmentId)?.id)
+          : undefined) ?? readProjects()[0]?.id;
+      const envId = hostRef?.environmentId ?? readProjects()[0]?.environmentId;
+      if (projectId) {
+        useRightPanelStore.getState().openPullRequest(hostRef ?? PULL_REQUESTS_PANEL_REF, {
+          ...(envId ? { environmentId: envId } : {}),
+          projectId,
+          host: "sap-pr.local",
+          repository,
+          number: prNumber,
+          url: url.trim(),
         });
+        if (hostRef || isSentinel(threadRef)) return true;
       }
+    }
+    void readRegisteredSapRouter()?.navigate({
+      to: "/pull-requests",
+      search: readPullRequestListPreferences(),
+    });
+    return true;
+  }
+  if (host === "sap-transport.local") {
+    const m = SYNTHETIC_TR_RE.exec(parsed.pathname);
+    if (m) {
+      const hostRef =
+        threadRef && !isSentinel(threadRef) ? rightPanelHostRef(threadRef) : undefined;
+      const environmentId = hostRef?.environmentId ?? readProjects()[0]?.environmentId;
+      if (environmentId)
+        openSapPrTransport({ environmentId, trkorr: m[1]!.toUpperCase(), threadRef: hostRef });
     }
     return true;
   }
-
   return false;
 }
