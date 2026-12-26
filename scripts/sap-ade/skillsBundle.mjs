@@ -1,388 +1,207 @@
 // Shared zero-dependency validator and loader for the Takt takt-abap-coding skills bundle.
-// Used by both scripts/sap-ade/sync-core.mjs and packages/sap-ade-t3-adapter/scripts/sync-skills.mjs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as RC from "./lib/releaseCommon.mjs";
 
+const [Crypto, FS, Path] = [NodeCrypto, NodeFS, NodePath];
 export const TAKT_ABAP_CODING_SLUG = "takt-abap-coding";
 export const BUNDLE_FORMAT_VERSION = 1;
 export const EXPECTED_TAKT_ABAP_CODING_FILE_COUNT = 9;
 export const TAKT_SKILL_URI_SCHEME = "skill://takt";
 export const SKILL_URI_PREFIX = `${TAKT_SKILL_URI_SCHEME}/${TAKT_ABAP_CODING_SLUG}`;
 
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const REFERENCE_PATH_RE = /^references\/[^/]+\.md$/;
-const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---(?:\n|$)/;
-const FRONTMATTER_NAME_RE = new RegExp(
-  `^name:\\s*(?:"${TAKT_ABAP_CODING_SLUG}"|${TAKT_ABAP_CODING_SLUG})\\s*$`,
-  "m",
-);
-
-const FORBIDDEN_RELATIVE_PARTS = new Set([
-  "formatting.md",
-  "linting.md",
-  "tools",
-  "tests",
-  "agents",
-]);
-
-const FORBIDDEN_Q_ENV_TOKEN = ["Q", "AS"].join("");
-
-const FORBIDDEN_CONTENT_CHECKS = [
-  { label: "format_abap.py", pattern: /format_abap\.py/ },
-  { label: "abap_formatter", pattern: /abap_formatter/ },
-  { label: "node_modules/.bin/abaplint", pattern: /node_modules\/\.bin\/abaplint/ },
-  { label: "abap-repo-setup", pattern: /abap-repo-setup/ },
-  { label: "ABAP-PROJECT.md", pattern: /ABAP-PROJECT\.md/ },
-  { label: "formatting.md", pattern: /formatting\.md/ },
-  { label: "linting.md", pattern: /linting\.md/ },
-  { label: "manual transfer", pattern: /manual transfer/i },
-  { label: "disallowed environment token", pattern: new RegExp(`\\b${FORBIDDEN_Q_ENV_TOKEN}\\b`) },
-  { label: "Cyrillic text", pattern: /[А-Яа-яЁё]/ },
+const must = (c, m) => RC.failIf(c, m, Error);
+const REF_RE = /^references\/[^/]+\.md$/;
+const FM_RE = /^---\n([\s\S]*?)\n---(?:\n|$)/;
+const FM_NAME_RE = /^name:\s*(?:"takt-abap-coding"|takt-abap-coding)\s*$/m;
+const BAD_PARTS = new Set("formatting.md linting.md tools tests agents".split(" "));
+const BAD_CONTENT = [
+  [
+    "legacy tooling",
+    /format_abap\.py|abap_formatter|node_modules\/\.bin\/abaplint|abap-repo-setup|ABAP-PROJECT\.md|formatting\.md|linting\.md/,
+  ],
+  ["manual transfer", /manual transfer/i],
+  ["disallowed environment token", new RegExp(`\\b${["Q", "AS"].join("")}\\b`)],
+  ["Cyrillic text", /[А-Яа-яЁё]/],
 ];
 
-export const computeSha256Hex = (text) =>
-  NodeCrypto.createHash("sha256").update(text, "utf8").digest("hex");
+export const computeSha256Hex = (t) => Crypto.createHash("sha256").update(t, "utf8").digest("hex");
+export const serializeTaktAbapCodingBundle = (b) => `${JSON.stringify(b, null, 2)}\n`;
 
-export const computeManifestBundleSha256 = (skills) => {
-  const digest = NodeCrypto.createHash("sha256");
-  for (const skill of skills) {
-    if (!skill || typeof skill !== "object" || !Array.isArray(skill.files)) {
-      throw new Error("Invalid skill entry in skills-manifest.json.");
-    }
-    for (const entry of skill.files) {
-      if (
-        !entry ||
-        typeof entry !== "object" ||
-        typeof entry.path !== "string" ||
-        typeof entry.sha256 !== "string"
-      ) {
-        throw new Error("Invalid file entry in skills-manifest.json.");
-      }
-      digest.update(`${entry.path}\0${entry.sha256}\n`, "utf8");
+export function computeManifestBundleSha256(skills) {
+  const h = Crypto.createHash("sha256");
+  for (const s of skills) {
+    must(!RC.isRecord(s) || !Array.isArray(s.files), "Invalid skill entry in manifest.");
+    for (const e of s.files) {
+      must(
+        !RC.isRecord(e) || typeof e.path !== "string" || typeof e.sha256 !== "string",
+        "Invalid file entry in manifest.",
+      );
+      h.update(`${e.path}\0${e.sha256}\n`, "utf8");
     }
   }
-  return digest.digest("hex");
-};
+  return h.digest("hex");
+}
 
-const isWithinPath = (parent, child) => {
-  const prefix = parent.endsWith(NodePath.sep) ? parent : `${parent}${NodePath.sep}`;
-  return child === parent || child.startsWith(prefix);
-};
+const isWithin = (p, c) => c === p || c.startsWith(p.endsWith(Path.sep) ? p : `${p}${Path.sep}`);
 
-const assertSafeRealEntry = (rootDir, rootRealPath, segments, expectedType) => {
-  let current = rootDir;
-  for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index];
-    if (!segment || segment === "." || segment === ".." || segment.includes("\\")) {
-      throw new Error(`Unsafe path segment in skills bundle: ${segments.join("/")}`);
-    }
-    current = NodePath.join(current, segment);
-    let stat;
+function assertSafeRealEntry(rootDir, rootReal, segs, type) {
+  let cur = rootDir;
+  const rel = segs.join("/");
+  for (let i = 0; i < segs.length; i += 1) {
+    const s = segs[i];
+    must(!s || s === "." || s === ".." || s.includes("\\"), `Unsafe path segment: ${rel}`);
+    cur = Path.join(cur, s);
+    let st;
     try {
-      stat = NodeFS.lstatSync(current);
+      st = FS.lstatSync(cur);
     } catch {
-      throw new Error(`Missing path in skills bundle: ${segments.join("/")}`);
+      throw new Error(`Missing path in skills bundle: ${rel}`);
     }
-    if (stat.isSymbolicLink()) {
-      throw new Error(`Symlink is not allowed in skills bundle: ${segments.join("/")}`);
-    }
-    const isLast = index === segments.length - 1;
-    if (!isLast && !stat.isDirectory()) {
-      throw new Error(
-        `Expected directory in skills bundle: ${segments.slice(0, index + 1).join("/")}`,
-      );
-    }
-    if (isLast) {
-      if (expectedType === "file" && !stat.isFile()) {
-        throw new Error(`Expected regular file in skills bundle: ${segments.join("/")}`);
-      }
-      if (expectedType === "dir" && !stat.isDirectory()) {
-        throw new Error(`Expected directory in skills bundle: ${segments.join("/")}`);
-      }
-    }
-    const real = NodeFS.realpathSync(current);
-    if (!isWithinPath(rootRealPath, real)) {
-      throw new Error(`Path escapes skills bundle root: ${segments.join("/")}`);
-    }
+    must(st.isSymbolicLink(), `Symlink is not allowed in skills bundle: ${rel}`);
+    const last = i === segs.length - 1;
+    must((!last || type === "dir") && !st.isDirectory(), `Expected directory: ${rel}`);
+    must(last && type === "file" && !st.isFile(), `Expected regular file: ${rel}`);
+    must(!isWithin(rootReal, FS.realpathSync(cur)), `Path escapes skills bundle root: ${rel}`);
   }
-  return current;
-};
+  return cur;
+}
 
-export const validateRelativeSkillFilePath = (relPath) => {
-  if (typeof relPath !== "string" || relPath.length === 0) {
-    throw new Error(`Invalid skill file path: ${String(relPath)}`);
+export function validateRelativeSkillFilePath(rel) {
+  must(
+    typeof rel !== "string" || !rel || rel.startsWith("/") || /[\\\0]/.test(rel),
+    `Disallowed path: ${String(rel)}`,
+  );
+  for (const s of rel.split("/")) {
+    must(!s || s === "." || s === "..", `Disallowed path segment: ${rel}`);
+    must(BAD_PARTS.has(s), `Forbidden skill file path: ${rel}`);
   }
-  if (relPath.startsWith("/") || relPath.includes("\\") || relPath.includes("\0")) {
-    throw new Error(`Disallowed path syntax in skill file path: ${relPath}`);
-  }
-  const segments = relPath.split("/");
-  for (const segment of segments) {
-    if (segment.length === 0 || segment === "." || segment === "..") {
-      throw new Error(`Disallowed path segment in skill file path: ${relPath}`);
-    }
-    if (FORBIDDEN_RELATIVE_PARTS.has(segment)) {
-      throw new Error(`Forbidden skill file path: ${relPath}`);
-    }
-  }
-  if (relPath !== "SKILL.md" && !REFERENCE_PATH_RE.test(relPath)) {
-    throw new Error(
-      `Unexpected skill file path (expected SKILL.md or references/*.md): ${relPath}`,
+  must(rel !== "SKILL.md" && !REF_RE.test(rel), `Unexpected skill file path: ${rel}`);
+}
+
+export function validateBundleFileContent(rel, content) {
+  must(typeof content !== "string", `Invalid content in ${rel}.`);
+  must(content.includes("\r"), `Disallowed CR/CRLF line ending in ${rel}.`);
+  if (rel === "SKILL.md") {
+    const m = FM_RE.exec(content);
+    must(
+      !m || !FM_NAME_RE.test(m[1]),
+      `SKILL.md missing frontmatter name: ${TAKT_ABAP_CODING_SLUG}.`,
     );
   }
-};
+  for (const [lbl, pat] of BAD_CONTENT) must(pat.test(content), `Forbidden (${lbl}) in ${rel}.`);
+}
 
-export const validateBundleFileContent = (relPath, content) => {
-  if (typeof content !== "string") {
-    throw new Error(`Invalid content for ${relPath}: expected string.`);
-  }
-  if (content.includes("\r")) {
-    throw new Error(`Disallowed CR/CRLF line ending in ${relPath}.`);
-  }
-  if (relPath === "SKILL.md") {
-    const match = FRONTMATTER_RE.exec(content);
-    if (!match) {
-      throw new Error("SKILL.md must begin with valid YAML frontmatter (--- at byte 0).");
-    }
-    if (!FRONTMATTER_NAME_RE.test(match[1])) {
-      throw new Error(`SKILL.md frontmatter must declare name: ${TAKT_ABAP_CODING_SLUG}.`);
-    }
-  }
-  for (const check of FORBIDDEN_CONTENT_CHECKS) {
-    if (check.pattern.test(content)) {
-      throw new Error(`Forbidden token (${check.label}) detected in ${relPath}.`);
-    }
-  }
-};
-
-export const validateTaktAbapCodingBundleObject = (bundle) => {
-  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
-    throw new Error("takt-abap-coding bundle must be a JSON object.");
-  }
-  if (bundle.formatVersion !== BUNDLE_FORMAT_VERSION) {
-    throw new Error(
-      `Unsupported takt-abap-coding bundle formatVersion: ${String(bundle.formatVersion)}`,
+export function validateTaktAbapCodingBundleObject(b) {
+  must(
+    !RC.isRecord(b) || b.formatVersion !== BUNDLE_FORMAT_VERSION,
+    "Invalid takt-abap-coding bundle.",
+  );
+  must(
+    typeof b.version !== "string" ||
+      !b.version.trim() ||
+      !RC.isSha256Hex(b.bundleSha256) ||
+      b.slug !== TAKT_ABAP_CODING_SLUG,
+    "Invalid bundle version, sha256, or slug.",
+  );
+  must(
+    !Array.isArray(b.files) || b.files.length !== EXPECTED_TAKT_ABAP_CODING_FILE_COUNT,
+    `Expected ${EXPECTED_TAKT_ABAP_CODING_FILE_COUNT} files.`,
+  );
+  const seen = new Set();
+  b.files.forEach((f, i) => {
+    must(!RC.isRecord(f), `Invalid file entry at ${i}.`);
+    validateRelativeSkillFilePath(f.path);
+    must(
+      (i === 0 ? f.path !== "SKILL.md" : !f.path.startsWith("references/")) || seen.has(f.path),
+      `Invalid or duplicate path: ${f.path}`,
     );
-  }
-  if (typeof bundle.version !== "string" || bundle.version.trim().length === 0) {
-    throw new Error("Missing or invalid takt-abap-coding bundle version.");
-  }
-  if (typeof bundle.bundleSha256 !== "string" || !SHA256_HEX_RE.test(bundle.bundleSha256)) {
-    throw new Error("Missing or invalid takt-abap-coding bundleSha256.");
-  }
-  if (bundle.slug !== TAKT_ABAP_CODING_SLUG) {
-    throw new Error(`Unexpected takt-abap-coding bundle slug: ${String(bundle.slug)}`);
-  }
-  if (
-    !Array.isArray(bundle.files) ||
-    bundle.files.length !== EXPECTED_TAKT_ABAP_CODING_FILE_COUNT
-  ) {
-    throw new Error(
-      `Expected exactly ${EXPECTED_TAKT_ABAP_CODING_FILE_COUNT} files in takt-abap-coding bundle, got ${Array.isArray(bundle.files) ? bundle.files.length : typeof bundle.files}.`,
+    seen.add(f.path);
+    must(i > 1 && !(b.files[i - 1].path < f.path), `References not sorted at ${f.path}.`);
+    const expUri = f.path === "SKILL.md" ? SKILL_URI_PREFIX : `${SKILL_URI_PREFIX}/${f.path}`;
+    must(
+      f.uri !== expUri || !RC.isSha256Hex(f.sha256) || !Number.isInteger(f.bytes) || f.bytes < 0,
+      `Invalid metadata for ${f.path}.`,
     );
-  }
+    validateBundleFileContent(f.path, f.content);
+    must(Buffer.byteLength(f.content, "utf8") !== f.bytes, `Byte length mismatch: ${f.path}.`);
+    must(computeSha256Hex(f.content) !== f.sha256, `SHA-256 mismatch: ${f.path}.`);
+  });
+  return b;
+}
 
-  const seenPaths = new Set();
-  for (let index = 0; index < bundle.files.length; index += 1) {
-    const file = bundle.files[index];
-    if (!file || typeof file !== "object" || Array.isArray(file)) {
-      throw new Error(`Invalid file entry at index ${index} in takt-abap-coding bundle.`);
-    }
-    validateRelativeSkillFilePath(file.path);
-    if (index === 0 && file.path !== "SKILL.md") {
-      throw new Error(`First file in takt-abap-coding bundle must be SKILL.md, got ${file.path}.`);
-    }
-    if (index > 0 && !file.path.startsWith("references/")) {
-      throw new Error(`Expected references/*.md at index ${index}, got ${file.path}.`);
-    }
-    if (seenPaths.has(file.path)) {
-      throw new Error(`Duplicate file path in takt-abap-coding bundle: ${file.path}`);
-    }
-    seenPaths.add(file.path);
-    if (index > 1 && !(bundle.files[index - 1].path < file.path)) {
-      throw new Error(
-        `References in takt-abap-coding bundle must be strictly sorted lexicographically (${bundle.files[index - 1].path} >= ${file.path}).`,
-      );
-    }
-
-    const expectedUri =
-      file.path === "SKILL.md" ? SKILL_URI_PREFIX : `${SKILL_URI_PREFIX}/${file.path}`;
-    if (file.uri !== expectedUri) {
-      throw new Error(
-        `Invalid URI for ${file.path}: expected ${expectedUri}, got ${String(file.uri)}.`,
-      );
-    }
-    if (typeof file.sha256 !== "string" || !SHA256_HEX_RE.test(file.sha256)) {
-      throw new Error(`Invalid sha256 for ${file.path}.`);
-    }
-    if (!Number.isInteger(file.bytes) || file.bytes < 0) {
-      throw new Error(`Invalid byte length for ${file.path}.`);
-    }
-
-    validateBundleFileContent(file.path, file.content);
-
-    const actualBytes = Buffer.byteLength(file.content, "utf8");
-    if (actualBytes !== file.bytes) {
-      throw new Error(
-        `Byte length mismatch for ${file.path}: manifest=${file.bytes}, actual=${actualBytes}.`,
-      );
-    }
-    const actualSha256 = computeSha256Hex(file.content);
-    if (actualSha256 !== file.sha256) {
-      throw new Error(
-        `SHA-256 mismatch for ${file.path}: manifest=${file.sha256}, actual=${actualSha256}.`,
-      );
-    }
-  }
-
-  return bundle;
-};
-
-const collectDiskFilesNoSymlinks = (rootDir, rootRealPath, startSegments) => {
-  const startDir = assertSafeRealEntry(rootDir, rootRealPath, startSegments, "dir");
+function collectDiskFiles(rootDir, rootReal, startSegs) {
+  const startDir = assertSafeRealEntry(rootDir, rootReal, startSegs, "dir");
   const found = [];
-  const walk = (currentDir, currentSegments) => {
-    for (const entry of NodeFS.readdirSync(currentDir, { withFileTypes: true })) {
-      const nextSegments = [...currentSegments, entry.name];
-      const fullPath = NodePath.join(currentDir, entry.name);
-      const stat = NodeFS.lstatSync(fullPath);
-      if (stat.isSymbolicLink()) {
-        throw new Error(`Symlink is not allowed in skills bundle: ${nextSegments.join("/")}`);
-      }
-      const real = NodeFS.realpathSync(fullPath);
-      if (!isWithinPath(rootRealPath, real)) {
-        throw new Error(`Path escapes skills bundle root: ${nextSegments.join("/")}`);
-      }
-      if (FORBIDDEN_RELATIVE_PARTS.has(entry.name)) {
-        throw new Error(`Forbidden entry in skills bundle: ${nextSegments.join("/")}`);
-      }
-      if (stat.isDirectory()) {
-        walk(fullPath, nextSegments);
-      } else if (stat.isFile()) {
-        found.push(nextSegments.join("/"));
-      } else {
-        throw new Error(`Unsupported filesystem entry in skills bundle: ${nextSegments.join("/")}`);
-      }
+  const walk = (dir, segs) => {
+    for (const e of FS.readdirSync(dir, { withFileTypes: true })) {
+      const [next, full] = [[...segs, e.name], Path.join(dir, e.name)];
+      const [rel, st] = [next.join("/"), FS.lstatSync(full)];
+      must(st.isSymbolicLink(), `Symlink is not allowed in skills bundle: ${rel}`);
+      must(!isWithin(rootReal, FS.realpathSync(full)), `Path escapes root: ${rel}`);
+      must(BAD_PARTS.has(e.name), `Forbidden entry in skills bundle: ${rel}`);
+      if (st.isDirectory()) walk(full, next);
+      else if (st.isFile()) found.push(rel);
+      else throw new Error(`Unsupported filesystem entry: ${rel}`);
     }
   };
-  walk(startDir, startSegments);
+  walk(startDir, startSegs);
   return found.sort();
-};
+}
 
-export const readTaktAbapCodingBundleFromSkillsBundleDir = (skillsBundleDir) => {
-  let rootStat;
+export function readTaktAbapCodingBundleFromSkillsBundleDir(dir) {
+  let st;
   try {
-    rootStat = NodeFS.lstatSync(skillsBundleDir);
+    st = FS.lstatSync(dir);
   } catch {
-    throw new Error(`Skills bundle directory does not exist: ${skillsBundleDir}`);
+    throw new Error(`Skills bundle directory does not exist: ${dir}`);
   }
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-    throw new Error(
-      `Skills bundle path must be a real directory (not a symlink): ${skillsBundleDir}`,
-    );
-  }
-  const rootRealPath = NodeFS.realpathSync(skillsBundleDir);
-
-  const manifestPath = assertSafeRealEntry(
-    skillsBundleDir,
-    rootRealPath,
-    ["skills-manifest.json"],
-    "file",
-  );
-  let manifest;
+  must(st.isSymbolicLink() || !st.isDirectory(), `Skills bundle must be a real dir: ${dir}`);
+  const rootReal = FS.realpathSync(dir);
+  const mPath = assertSafeRealEntry(dir, rootReal, ["skills-manifest.json"], "file");
+  let m;
   try {
-    manifest = JSON.parse(NodeFS.readFileSync(manifestPath, "utf8"));
-  } catch (error) {
-    throw new Error(
-      `Failed to parse skills-manifest.json: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+    m = JSON.parse(FS.readFileSync(mPath, "utf8"));
+  } catch (e) {
+    throw new Error(`Failed to parse skills-manifest.json: ${RC.errMsg(e)}`, { cause: e });
   }
-  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
-    throw new Error("skills-manifest.json must contain a JSON object.");
-  }
-  if (manifest.format_version !== BUNDLE_FORMAT_VERSION) {
-    throw new Error(
-      `Unsupported skills-manifest.json format_version: ${String(manifest.format_version)}`,
-    );
-  }
-  if (typeof manifest.version !== "string" || manifest.version.trim().length === 0) {
-    throw new Error("Missing or invalid version in skills-manifest.json.");
-  }
-  if (manifest.uri_scheme !== undefined && manifest.uri_scheme !== TAKT_SKILL_URI_SCHEME) {
-    throw new Error(
-      `Unsupported skills-manifest.json uri_scheme: ${String(manifest.uri_scheme)}; expected ${TAKT_SKILL_URI_SCHEME}.`,
-    );
-  }
-  if (typeof manifest.bundle_sha256 !== "string" || !SHA256_HEX_RE.test(manifest.bundle_sha256)) {
-    throw new Error("Missing or invalid bundle_sha256 in skills-manifest.json.");
-  }
-  if (!Array.isArray(manifest.skills) || manifest.skills.length === 0) {
-    throw new Error("skills-manifest.json contains no skills.");
-  }
-  const recomputedBundleSha256 = computeManifestBundleSha256(manifest.skills);
-  if (recomputedBundleSha256 !== manifest.bundle_sha256) {
-    throw new Error(
-      `skills-manifest.json bundle_sha256 mismatch: manifest=${manifest.bundle_sha256}, computed=${recomputedBundleSha256}.`,
-    );
-  }
-
-  const taktAbapCodingSkill = manifest.skills.find(
-    (skill) => skill?.slug === TAKT_ABAP_CODING_SLUG,
+  const bad =
+    !RC.isRecord(m) ||
+    m.format_version !== BUNDLE_FORMAT_VERSION ||
+    typeof m.version !== "string" ||
+    !m.version.trim() ||
+    !RC.isSha256Hex(m.bundle_sha256);
+  must(bad, "Invalid skills-manifest.json header.");
+  must(
+    m.uri_scheme !== undefined && m.uri_scheme !== TAKT_SKILL_URI_SCHEME,
+    "Unsupported uri_scheme.",
   );
-  if (!taktAbapCodingSkill || !Array.isArray(taktAbapCodingSkill.files)) {
-    throw new Error(`skills-manifest.json does not contain skill "${TAKT_ABAP_CODING_SLUG}".`);
-  }
-
-  const expectedDiskPaths = new Set();
-  const files = [];
-  const skillPathPrefix = `skills/${TAKT_ABAP_CODING_SLUG}/`;
-
-  for (const entry of taktAbapCodingSkill.files) {
-    if (typeof entry.path !== "string" || !entry.path.startsWith(skillPathPrefix)) {
-      throw new Error(
-        `Unexpected file path in ${TAKT_ABAP_CODING_SLUG} manifest entry: ${String(entry.path)}`,
-      );
-    }
-    const relPath = entry.path.slice(skillPathPrefix.length);
+  must(!Array.isArray(m.skills) || !m.skills.length, "skills-manifest.json contains no skills.");
+  const rec = computeManifestBundleSha256(m.skills);
+  must(rec !== m.bundle_sha256, `bundle_sha256 mismatch: ${m.bundle_sha256} != ${rec}.`);
+  const skill = m.skills.find((s) => s?.slug === TAKT_ABAP_CODING_SLUG);
+  must(!skill || !Array.isArray(skill.files), `Manifest missing "${TAKT_ABAP_CODING_SLUG}".`);
+  const prefix = `skills/${TAKT_ABAP_CODING_SLUG}/`;
+  const expected = new Set();
+  const files = skill.files.map((e) => {
+    must(typeof e.path !== "string" || !e.path.startsWith(prefix), `Unexpected path: ${e.path}`);
+    const relPath = e.path.slice(prefix.length);
     validateRelativeSkillFilePath(relPath);
-    expectedDiskPaths.add(entry.path);
-
-    const filePath = assertSafeRealEntry(
-      skillsBundleDir,
-      rootRealPath,
-      entry.path.split("/"),
-      "file",
+    expected.add(e.path);
+    const content = FS.readFileSync(
+      assertSafeRealEntry(dir, rootReal, e.path.split("/"), "file"),
+      "utf8",
     );
-    const content = NodeFS.readFileSync(filePath, "utf8");
-    files.push({
-      path: relPath,
-      uri: entry.uri,
-      sha256: entry.sha256,
-      bytes: entry.bytes,
-      content,
-    });
-  }
-
-  const actualDiskPaths = collectDiskFilesNoSymlinks(skillsBundleDir, rootRealPath, [
-    "skills",
-    TAKT_ABAP_CODING_SLUG,
-  ]);
-  for (const diskPath of actualDiskPaths) {
-    if (!expectedDiskPaths.has(diskPath)) {
-      throw new Error(
-        `Unexpected extra file in skillsbundle/${TAKT_ABAP_CODING_SLUG}: ${diskPath}`,
-      );
-    }
-  }
-
+    return { path: relPath, uri: e.uri, sha256: e.sha256, bytes: e.bytes, content };
+  });
+  for (const p of collectDiskFiles(dir, rootReal, ["skills", TAKT_ABAP_CODING_SLUG]))
+    must(!expected.has(p), `Unexpected extra file in skillsbundle: ${p}`);
   return validateTaktAbapCodingBundleObject({
     formatVersion: BUNDLE_FORMAT_VERSION,
-    version: manifest.version,
-    bundleSha256: manifest.bundle_sha256,
+    version: m.version,
+    bundleSha256: m.bundle_sha256,
     slug: TAKT_ABAP_CODING_SLUG,
     files,
   });
-};
-
-export const serializeTaktAbapCodingBundle = (bundle) => `${JSON.stringify(bundle, null, 2)}\n`;
+}

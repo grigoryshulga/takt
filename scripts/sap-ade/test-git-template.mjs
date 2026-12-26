@@ -3,60 +3,45 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-/**
- * Runs a git command synchronously in `cwd` and throws on failure.
- */
+const [CP, FS, OS, Path] = [NodeChildProcess, NodeFS, NodeOS, NodePath];
+
 export function runTemplateGit(cwd, args, options = {}) {
-  const result = NodeChildProcess.spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    ...options,
-  });
-  if (result.status !== 0 || result.error) {
+  const opts = { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options };
+  const r = CP.spawnSync("git", args, opts);
+  if (r.status !== 0 || r.error)
     throw new Error(
-      `git ${args.join(" ")} failed (${result.status}): ${result.error?.message ?? ""} ${result.stderr ?? ""}`,
+      `git ${args.join(" ")} failed (${r.status}): ${r.error?.message ?? ""} ${r.stderr ?? ""}`,
     );
-  }
-  return result.stdout ?? "";
+  return r.stdout ?? "";
 }
 
-/**
- * Creates a reusable template git repository initialized once (`git init -b main`
- * plus non-signing test identity config and an optional `setup(dir)` callback).
- * Each test clones the template via `cpSync` into an isolated temp directory.
- */
 export function createGitTemplate({
   prefix = "takt-git-template-",
   userName = "Takt Tests",
   userEmail = "takt-tests@example.invalid",
   setup,
 } = {}) {
-  const templateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
+  const templateDir = FS.mkdtempSync(Path.join(OS.tmpdir(), prefix));
   const trackedDirs = [templateDir];
-
-  runTemplateGit(templateDir, ["init", "-b", "main"]);
-  runTemplateGit(templateDir, ["config", "user.name", userName]);
-  runTemplateGit(templateDir, ["config", "user.email", userEmail]);
-  runTemplateGit(templateDir, ["config", "commit.gpgsign", "false"]);
-  runTemplateGit(templateDir, ["config", "tag.gpgsign", "false"]);
-
-  if (typeof setup === "function") {
-    setup(templateDir);
-  }
-
+  const cfgs = [
+    ["init", "-b", "main"],
+    ["config", "user.name", userName],
+    ["config", "user.email", userEmail],
+    ["config", "commit.gpgsign", "false"],
+    ["config", "tag.gpgsign", "false"],
+  ];
+  cfgs.forEach((a) => runTemplateGit(templateDir, a));
+  if (typeof setup === "function") setup(templateDir);
   return {
     templateDir,
     clone(clonePrefix = prefix) {
-      const targetDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), clonePrefix));
+      const targetDir = FS.mkdtempSync(Path.join(OS.tmpdir(), clonePrefix));
       trackedDirs.push(targetDir);
-      NodeFS.cpSync(templateDir, targetDir, { recursive: true });
+      FS.cpSync(templateDir, targetDir, { recursive: true });
       return targetDir;
     },
     cleanup() {
-      for (const dir of trackedDirs.splice(0)) {
-        NodeFS.rmSync(dir, { recursive: true, force: true });
-      }
+      trackedDirs.splice(0).forEach((d) => FS.rmSync(d, { recursive: true, force: true }));
     },
   };
 }

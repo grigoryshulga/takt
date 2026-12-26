@@ -1,240 +1,129 @@
 #!/usr/bin/env node
-// Publishes SAP ADE desktop release artifacts to GitLab Generic Package Registry
-// (both a versioned archive package and the rolling `latest` electron-updater feed),
-// injects release notes into latest*.yml, upserts GitLab Releases, and resolves SemVer build versions.
+// Publishes SAP ADE desktop artifacts to GitLab GPR, injects notes into latest*.yml, and upserts Releases.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import * as NodeStreamPromises from "node:stream/promises";
-import * as NodeURL from "node:url";
+import * as RC from "./lib/releaseCommon.mjs";
 
-const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
-
-export const DEFAULT_GITLAB_API_URL = "https://gl.sdvor.com/api/v4";
-export const DEFAULT_GITLAB_PROJECT_ID = "3991";
-// Keep the generic package name `t3code-sap-ade` so installed <= v0.12.1 clients auto-update seamlessly to Takt v0.13.0+.
-export const DEFAULT_PACKAGE_NAME = "t3code-sap-ade";
-export const DEFAULT_FEED_CHANNEL = "latest";
-export const DEFAULT_GITHUB_REPO = "grigoryshulga/takt";
+const [CP, FS, OS, Path, Proc] = [NodeChildProcess, NodeFS, NodeOS, NodePath, NodeProcess];
+export const { DEFAULT_FEED_CHANNEL, DEFAULT_GITHUB_REPO, DEFAULT_GITLAB_API_URL } = RC;
+export const { DEFAULT_GITLAB_PROJECT_ID, DEFAULT_PACKAGE_NAME, readGhAuthTokenFromCli } = RC;
+export const { resolveBuildVersionFromRef, UsageError } = RC;
 export const DEFAULT_UPLOAD_CONCURRENCY = 4;
 
-const FEED_MANIFEST_FILES = new Set([
-  "latest.yml",
-  "latest-linux.yml",
-  "latest-linux-arm64.yml",
-  "latest-mac.yml",
-  "nightly.yml",
-  "nightly-linux.yml",
-  "nightly-linux-arm64.yml",
-  "nightly-mac.yml",
-]);
+const FEED_MANIFESTS = new Set(
+  "latest.yml latest-linux.yml latest-linux-arm64.yml latest-mac.yml nightly.yml nightly-linux.yml nightly-linux-arm64.yml nightly-mac.yml".split(
+    " ",
+  ),
+);
+const FEED_BIN_RE = /\.(?:AppImage|deb|exe|zip)(?:\.blockmap)?$/i;
+const RELEASE_LINK_RE = /\.(?:AppImage|deb|exe|dmg)$|^SHA256SUMS/i;
+const PRUNE_RE = Object.fromEntries(
+  [
+    ["latest.yml nightly.yml", /\.exe(?:\.blockmap)?$/i],
+    ["latest-linux.yml nightly-linux.yml", /(?:-x64|-amd64)\.(?:AppImage|deb)(?:\.blockmap)?$/i],
+    ["latest-linux-arm64.yml nightly-linux-arm64.yml", /-arm64\.(?:AppImage|deb)(?:\.blockmap)?$/i],
+    ["latest-mac.yml nightly-mac.yml", /\.zip(?:\.blockmap)?$/i],
+  ].flatMap(([ks, re]) => ks.split(" ").map((k) => [k, re])),
+);
+const HELP = `Usage: node scripts/sap-ade/publish-gitlab-updates.mjs (--print-build-version <tag> | --dir <path> | --from-github-release <tag>) [options]`;
+const byName = (a, b) => a.name.localeCompare(b.name);
+const enc = encodeURIComponent;
 
-const FEED_BINARY_PATTERN = /\.(?:AppImage|deb|exe|zip)(?:\.blockmap)?$/i;
-const RELEASE_ASSET_LINK_PATTERN = /\.(?:AppImage|deb|exe|dmg)$|^SHA256SUMS/i;
-
-const PLATFORM_PRUNE_PATTERNS = {
-  "latest.yml": /\.exe(?:\.blockmap)?$/i,
-  "nightly.yml": /\.exe(?:\.blockmap)?$/i,
-  "latest-linux.yml": /(?:-x64|-amd64)\.(?:AppImage|deb)(?:\.blockmap)?$/i,
-  "nightly-linux.yml": /(?:-x64|-amd64)\.(?:AppImage|deb)(?:\.blockmap)?$/i,
-  "latest-linux-arm64.yml": /-arm64\.(?:AppImage|deb)(?:\.blockmap)?$/i,
-  "nightly-linux-arm64.yml": /-arm64\.(?:AppImage|deb)(?:\.blockmap)?$/i,
-  "latest-mac.yml": /\.zip(?:\.blockmap)?$/i,
-  "nightly-mac.yml": /\.zip(?:\.blockmap)?$/i,
-};
-
-export class UsageError extends Error {}
-
-const HELP_TEXT = `Publish SAP ADE desktop artifacts to GitLab Generic Package Registry.
-
-Usage:
-  node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version <tag>
-  node scripts/sap-ade/publish-gitlab-updates.mjs --dir <path> --archive-version <ver> [options]
-  node scripts/sap-ade/publish-gitlab-updates.mjs --from-github-release <tag> [options]
-
-Options:
-  --print-build-version <ref>   Print clean SemVer (X.Y.Z) for electron-builder and exit.
-  --dir <path>                  Directory containing release artifacts to upload.
-  --from-github-release <tag>   Download release assets from GitHub before uploading to GitLab.
-  --github-repo <owner/repo>    GitHub repo for --from-github-release (default: ${DEFAULT_GITHUB_REPO}).
-  --archive-version <ver>       Versioned GPR package version (default: release tag or commit SHA).
-  --release-tag <tag>           GitLab git tag for creating/updating a GitLab Release.
-  --release-notes <path>        Markdown release notes injected into latest*.yml and GitLab Release.
-                                Auto-detected from docs/sap-ade/releases/<semver>.md when omitted.
-  --no-gitlab-release           Skip creating/updating the GitLab Release entry.
-  --channel <name>              Rolling feed package version in GPR (default: ${DEFAULT_FEED_CHANNEL}).
-  --no-feed                     Upload only to --archive-version; do not update the rolling feed.
-  --gitlab-api-url <url>        GitLab API v4 base URL (default: $CI_API_V4_URL or ${DEFAULT_GITLAB_API_URL}).
-  --project-id <id>             GitLab project ID (default: $CI_PROJECT_ID or ${DEFAULT_GITLAB_PROJECT_ID}).
-  --package-name <name>         Generic package name (default: ${DEFAULT_PACKAGE_NAME}).
-  --dry-run                     Print the upload/prune plan without calling GitLab write APIs.
-  --json                        Emit JSON report to stdout.
-  --help, -h                    Show this help.
-
-Auth:
-  GitLab: uses SAP_ADE_GITLAB_TOKEN / GITLAB_TOKEN / PRIVATE_TOKEN, falls back to CI_JOB_TOKEN, then \`glab api\`.
-  GitHub: uses GH_TOKEN / GITHUB_TOKEN (or \`gh auth token\`) via REST API, or tokenless public REST API (\`browser_download_url\`).`;
-
-// Stable tags strip fork suffixes (e.g. sap-ade-v0.5.0-t3.0.1.14 -> 0.5.0) so electron-updater
-// does not reject them as prereleases when allowPrerelease is false.
-export function resolveBuildVersionFromRef(rawRef) {
-  const ref = String(rawRef ?? "")
-    .trim()
-    .replace(/^refs\/tags\//, "");
-  const nightly = /^(?:sap-ade-)?v?(\d+\.\d+\.\d+-nightly\.\d{8}\.\d+)(?:[-+].*)?$/.exec(ref);
-  if (nightly?.[1]) return nightly[1];
-  const stable = /^(?:sap-ade-)?v?(\d+\.\d+\.\d+)(?:[-+].*)?$/.exec(ref);
-  if (stable?.[1]) return stable[1];
-  return null;
-}
-
-export function sanitizeArchiveVersion(rawVersion) {
-  const cleaned = String(rawVersion ?? "")
+export function sanitizeArchiveVersion(raw) {
+  const clean = String(raw ?? "")
     .trim()
     .replace(/^refs\/tags\//, "")
     .replaceAll("+", "-")
     .replace(/[^A-Za-z0-9._-]/g, "-");
-  if (!cleaned) {
-    throw new UsageError("Archive version cannot be empty.");
-  }
-  return cleaned;
+  RC.failIf(!clean, "Archive version cannot be empty.");
+  return clean;
 }
-
-export function defaultReleaseNotesPath(tagOrVersion, repoRoot = REPO_ROOT) {
-  const semver = resolveBuildVersionFromRef(tagOrVersion);
-  if (!semver) return null;
-  return NodePath.join(repoRoot, "docs", "sap-ade", "releases", `${semver}.md`);
-}
-
-function extractManifestVersion(yamlText) {
-  const match = /^version:\s*["']?([^"'\s\r\n]+)["']?/m.exec(String(yamlText));
-  return match?.[1] ?? null;
-}
-
-export function normalizeReleaseTag(rawTag) {
-  const cleaned = String(rawTag ?? "")
+export const defaultReleaseNotesPath = (tagOrVersion, repoRoot = RC.REPO_ROOT) => {
+  const sv = resolveBuildVersionFromRef(tagOrVersion);
+  return sv ? Path.join(repoRoot, `docs/sap-ade/releases/${sv}.md`) : null;
+};
+export function normalizeReleaseTag(raw) {
+  const c = String(raw ?? "")
     .trim()
     .replace(/^refs\/tags\//, "");
-  if (
-    !cleaned ||
-    cleaned === "." ||
-    /[\s\\?#\u0000-\u001f\u007f]/.test(cleaned) ||
-    cleaned.includes("..") ||
-    cleaned.startsWith("/")
-  ) {
-    return null;
-  }
-  return cleaned;
+  return !c ||
+    c === "." ||
+    /[\s\\?#\u0000-\u001f\u007f]/.test(c) ||
+    c.includes("..") ||
+    c.startsWith("/")
+    ? null
+    : c;
 }
 
-// Strips existing releaseTag/releaseName/releaseNotes blocks before injecting fresh YAML fields so
-// electron-updater GenericProvider exposes structured patch notes and exact release tags to DesktopUpdates.
 export function injectReleaseNotesIntoManifest(yamlText, { version, releaseTag, releaseNotes }) {
   const notes = String(releaseNotes ?? "")
     .replace(/\r\n/g, "\n")
     .trim();
-  const normalizedTag = normalizeReleaseTag(releaseTag);
-  if (!notes && !normalizedTag) return String(yamlText);
-
-  const lines = String(yamlText).replace(/\r\n/g, "\n").split("\n");
+  const tag = normalizeReleaseTag(releaseTag);
+  if (!notes && !tag) return String(yamlText);
   const kept = [];
-  let skippingBlock = false;
-  const stripPattern = notes ? /^(?:releaseTag|releaseName|releaseNotes):/ : /^releaseTag:/;
-
-  for (const line of lines) {
-    if (skippingBlock) {
-      if (line === "" || /^[ \t]/.test(line)) {
-        continue;
-      }
-      skippingBlock = false;
+  let skip = false;
+  const strip = notes ? /^(?:releaseTag|releaseName|releaseNotes):/ : /^releaseTag:/;
+  for (const line of String(yamlText).replace(/\r\n/g, "\n").split("\n")) {
+    if (skip) {
+      if (line === "" || /^[ \t]/.test(line)) continue;
+      skip = false;
     }
-    if (stripPattern.test(line)) {
-      skippingBlock = true;
+    if (strip.test(line)) {
+      skip = true;
       continue;
     }
     kept.push(line);
   }
-
-  while (kept.length > 0 && kept.at(-1) === "") {
-    kept.pop();
-  }
-
+  while (kept.length && kept.at(-1) === "") kept.pop();
+  const tagLine = tag && `releaseTag: '${tag.replaceAll("'", "''")}'`;
   if (!notes) {
-    const escapedTag = normalizedTag.replaceAll("'", "''");
-    const tagLine = `releaseTag: '${escapedTag}'`;
-    const insertIndex = kept.findIndex((line) => /^(?:releaseName|releaseNotes):/.test(line));
-    if (insertIndex >= 0) {
-      kept.splice(insertIndex, 0, tagLine);
-    } else {
-      kept.push(tagLine);
-    }
-    kept.push("");
-    return kept.join("\n");
+    const idx = kept.findIndex((l) => /^(?:releaseName|releaseNotes):/.test(l));
+    if (idx >= 0) kept.splice(idx, 0, tagLine);
+    else kept.push(tagLine);
+    return `${kept.join("\n")}\n`;
   }
-
-  if (normalizedTag) {
-    const escapedTag = normalizedTag.replaceAll("'", "''");
-    kept.push(`releaseTag: '${escapedTag}'`);
-  }
-  const resolvedVersion = version ?? extractManifestVersion(yamlText);
-  if (resolvedVersion) {
-    const escapedName = `v${resolvedVersion}`.replaceAll("'", "''");
-    kept.push(`releaseName: '${escapedName}'`);
-  }
-  kept.push("releaseNotes: |-");
-  for (const noteLine of notes.split("\n")) {
-    kept.push(noteLine === "" ? "" : `  ${noteLine}`);
-  }
-  kept.push("");
+  if (tagLine) kept.push(tagLine);
+  const ver =
+    version ?? /^version:\s*["']?([^"'\s\r\n]+)["']?/m.exec(String(yamlText))?.[1] ?? null;
+  if (ver) kept.push(`releaseName: '${`v${ver}`.replaceAll("'", "''")}'`);
+  kept.push("releaseNotes: |-", ...notes.split("\n").map((l) => (l === "" ? "" : `  ${l}`)), "");
   return kept.join("\n");
 }
 
 export function parseManifestReferencedFiles(yamlText) {
-  const referenced = new Set();
-  for (const rawLine of String(yamlText).split(/\r?\n/)) {
-    const line = rawLine.trim();
-    const match = /^(?:-\s*url|path):\s*(.+)$/.exec(line);
-    if (!match?.[1]) continue;
-    const rawValue = match[1].trim();
-    const unquoted =
-      (rawValue.startsWith("'") && rawValue.endsWith("'")) ||
-      (rawValue.startsWith('"') && rawValue.endsWith('"'))
-        ? rawValue.slice(1, -1)
-        : rawValue;
-    if (unquoted) {
-      referenced.add(unquoted);
-      referenced.add(`${unquoted}.blockmap`);
+  const refs = new Set();
+  for (const raw of String(yamlText).split(/\r?\n/)) {
+    const v = /^(?:-\s*url|path):\s*(.+)$/
+      .exec(raw.trim())?.[1]
+      ?.trim()
+      .replace(/^(['"])(.*)\1$/, "$2");
+    if (v) {
+      refs.add(v);
+      refs.add(`${v}.blockmap`);
     }
   }
-  return referenced;
+  return refs;
 }
 
 export function classifyFeedArtifacts(entries) {
-  const manifests = [];
-  const binaries = [];
-  const archiveOnly = [];
-
-  for (const entry of entries) {
-    if (FEED_MANIFEST_FILES.has(entry.name)) {
-      manifests.push(entry);
-    } else if (FEED_BINARY_PATTERN.test(entry.name)) {
-      binaries.push(entry);
-    } else {
-      archiveOnly.push(entry);
-    }
-  }
-
-  // Upload binaries and blockmaps BEFORE manifests so clients never fetch a
-  // manifest pointing to a binary that is not yet available.
-  const feedUploadOrder = [
-    ...binaries.toSorted((a, b) => a.name.localeCompare(b.name)),
-    ...manifests.toSorted((a, b) => a.name.localeCompare(b.name)),
-  ];
-
-  return { manifests, binaries, archiveOnly, feedUploadOrder };
+  const [manifests, binaries, archiveOnly] = [[], [], []];
+  for (const e of entries)
+    (FEED_MANIFESTS.has(e.name)
+      ? manifests
+      : FEED_BIN_RE.test(e.name)
+        ? binaries
+        : archiveOnly
+    ).push(e);
+  return {
+    manifests,
+    binaries,
+    archiveOnly,
+    feedUploadOrder: [...binaries.toSorted(byName), ...manifests.toSorted(byName)],
+  };
 }
 
 export function computeStaleFeedFileIds({
@@ -242,698 +131,330 @@ export function computeStaleFeedFileIds({
   uploadedManifestContents,
   uploadedFileNames,
 }) {
-  const byName = new Map();
-  for (const file of existingFiles) {
-    const list = byName.get(file.file_name) ?? [];
-    list.push(file);
-    byName.set(file.file_name, list);
+  const byF = new Map();
+  for (const f of existingFiles) byF.set(f.file_name, [...(byF.get(f.file_name) ?? []), f]);
+  const del = new Set();
+  for (const n of uploadedFileNames)
+    for (const d of (byF.get(n) ?? []).toSorted((a, b) => a.id - b.id).slice(0, -1)) del.add(d.id);
+  for (const [mName, yaml] of Object.entries(uploadedManifestContents)) {
+    const pat = PRUNE_RE[mName];
+    if (!pat) continue;
+    const refs = parseManifestReferencedFiles(yaml);
+    for (const f of existingFiles)
+      if (!del.has(f.id) && pat.test(f.file_name) && !refs.has(f.file_name)) del.add(f.id);
   }
-
-  const deleteIds = new Set();
-
-  for (const name of uploadedFileNames) {
-    const copies = (byName.get(name) ?? []).toSorted((a, b) => a.id - b.id);
-    for (const duplicate of copies.slice(0, -1)) {
-      deleteIds.add(duplicate.id);
-    }
-  }
-
-  for (const [manifestName, yamlText] of Object.entries(uploadedManifestContents)) {
-    const platformPattern = PLATFORM_PRUNE_PATTERNS[manifestName];
-    if (!platformPattern) continue;
-    const referenced = parseManifestReferencedFiles(yamlText);
-    for (const file of existingFiles) {
-      if (deleteIds.has(file.id)) continue;
-      if (!platformPattern.test(file.file_name)) continue;
-      if (!referenced.has(file.file_name)) {
-        deleteIds.add(file.id);
-      }
-    }
-  }
-
-  return [...deleteIds].toSorted((a, b) => a - b);
+  return [...del].toSorted((a, b) => a - b);
 }
 
-export function buildReleaseAssetLinks({ apiUrl, projectId, packageName, archiveVersion, files }) {
-  const baseUrl = `${apiUrl.replace(/\/+$/, "")}/projects/${encodeURIComponent(projectId)}/packages/generic/${encodeURIComponent(packageName)}/${encodeURIComponent(archiveVersion)}`;
-  return files
-    .filter((file) => RELEASE_ASSET_LINK_PATTERN.test(file.name))
-    .map((file) => ({
-      name: file.name,
-      url: `${baseUrl}/${encodeURIComponent(file.name)}`,
-      link_type: file.name.startsWith("SHA256SUMS") ? "other" : "package",
+export const buildReleaseAssetLinks = ({ apiUrl, projectId, packageName, archiveVersion, files }) =>
+  files
+    .filter((f) => RELEASE_LINK_RE.test(f.name))
+    .map((f) => ({
+      name: f.name,
+      url: RC.buildGprFileUrl(apiUrl, projectId, packageName, archiveVersion, f.name),
+      link_type: f.name.startsWith("SHA256SUMS") ? "other" : "package",
     }));
-}
 
-export function parseArgs(argv, env = NodeProcess.env) {
-  const config = {
-    help: false,
-    json: false,
-    dryRun: false,
-    updateFeed: true,
-    createGitLabRelease: true,
-    printBuildVersion: undefined,
-    dir: undefined,
-    fromGitHubRelease: undefined,
+export function parseArgs(argv, env = Proc.env) {
+  const defaults = {
     githubRepo: env.SAP_ADE_GITHUB_REPO?.trim() || DEFAULT_GITHUB_REPO,
-    archiveVersion: undefined,
-    releaseTag: undefined,
-    releaseNotesPath: undefined,
     channel: DEFAULT_FEED_CHANNEL,
     gitlabApiUrl: (env.CI_API_V4_URL?.trim() || DEFAULT_GITLAB_API_URL).replace(/\/+$/, ""),
     projectId: env.CI_PROJECT_ID?.trim() || DEFAULT_GITLAB_PROJECT_ID,
     packageName: env.SAP_ADE_GITLAB_PACKAGE_NAME?.trim() || DEFAULT_PACKAGE_NAME,
   };
-
-  const valueOptions = new Set([
-    "--print-build-version",
-    "--dir",
-    "--from-github-release",
-    "--github-repo",
-    "--archive-version",
-    "--release-tag",
-    "--release-notes",
-    "--channel",
-    "--gitlab-api-url",
-    "--project-id",
-    "--package-name",
-  ]);
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index];
-    if (token === "--help" || token === "-h") {
-      config.help = true;
-      continue;
-    }
-    if (token === "--json") {
-      config.json = true;
-      continue;
-    }
-    if (token === "--dry-run") {
-      config.dryRun = true;
-      continue;
-    }
-    if (token === "--no-feed") {
-      config.updateFeed = false;
-      continue;
-    }
-    if (token === "--no-gitlab-release") {
-      config.createGitLabRelease = false;
-      continue;
-    }
-    if (!valueOptions.has(token)) {
-      throw new UsageError(`Unknown option "${token}".`);
-    }
-    const value = argv[index + 1];
-    if (value === undefined || value.startsWith("-")) {
-      throw new UsageError(`${token} requires a value.`);
-    }
-    index += 1;
-    if (token === "--print-build-version") config.printBuildVersion = value;
-    else if (token === "--dir") config.dir = NodePath.resolve(value);
-    else if (token === "--from-github-release") config.fromGitHubRelease = value;
-    else if (token === "--github-repo") config.githubRepo = value;
-    else if (token === "--archive-version") config.archiveVersion = value;
-    else if (token === "--release-tag") config.releaseTag = value;
-    else if (token === "--release-notes") config.releaseNotesPath = NodePath.resolve(value);
-    else if (token === "--channel") config.channel = value;
-    else if (token === "--gitlab-api-url") config.gitlabApiUrl = value.replace(/\/+$/, "");
-    else if (token === "--project-id") config.projectId = value;
-    else if (token === "--package-name") config.packageName = value;
-  }
-
-  return config;
+  const vf =
+    "print-build-version dir fromGitHubRelease=from-github-release github-repo archive-version release-tag releaseNotesPath=release-notes channel gitlab-api-url project-id package-name";
+  const bf = "help=help,h json dry-run !updateFeed=no-feed !createGitLabRelease=no-gitlab-release";
+  const c = RC.parseFlags(argv, { defaults, boolFlags: bf, valueFlags: vf, allowEquals: false });
+  if (c.dir) c.dir = Path.resolve(c.dir);
+  if (c.releaseNotesPath) c.releaseNotesPath = Path.resolve(c.releaseNotesPath);
+  c.gitlabApiUrl = c.gitlabApiUrl.replace(/\/+$/, "");
+  return c;
 }
 
-export function resolveGitLabAuth(env = NodeProcess.env) {
-  const privateToken =
+export function resolveGitLabAuth(env = Proc.env) {
+  const tok =
     env.SAP_ADE_GITLAB_TOKEN?.trim() || env.GITLAB_TOKEN?.trim() || env.PRIVATE_TOKEN?.trim();
-  if (privateToken) {
-    return { mode: "fetch", headerName: "PRIVATE-TOKEN", token: privateToken };
-  }
-  if (env.CI_JOB_TOKEN?.trim()) {
+  if (tok) return { mode: "fetch", headerName: "PRIVATE-TOKEN", token: tok };
+  if (env.CI_JOB_TOKEN?.trim())
     return { mode: "fetch", headerName: "JOB-TOKEN", token: env.CI_JOB_TOKEN.trim() };
-  }
   return { mode: "glab" };
 }
 
 function createGitLabClient({ apiUrl, projectId, auth }) {
-  const encodedProject = encodeURIComponent(projectId);
-
-  if (auth.mode === "fetch") {
-    const authHeaders = { [auth.headerName]: auth.token };
-
-    return {
-      async uploadGenericFile(packageName, version, fileName, filePath) {
-        const url = `${apiUrl}/projects/${encodedProject}/packages/generic/${encodeURIComponent(packageName)}/${encodeURIComponent(version)}/${encodeURIComponent(fileName)}`;
-        const body = await NodeFS.promises.readFile(filePath);
-        const response = await fetch(url, {
-          method: "PUT",
-          headers: authHeaders,
-          body,
-        });
-        if (!response.ok) {
-          throw new Error(
-            `GitLab upload failed (${response.status}) for ${packageName}/${version}/${fileName}: ${await response.text()}`,
-          );
-        }
-      },
-      async findPackageId(packageName, version) {
-        const url = `${apiUrl}/projects/${encodedProject}/packages?package_type=generic&package_name=${encodeURIComponent(packageName)}&package_version=${encodeURIComponent(version)}&per_page=20`;
-        const response = await fetch(url, { headers: authHeaders });
-        if (!response.ok) {
-          throw new Error(
-            `GitLab package lookup failed (${response.status}): ${await response.text()}`,
-          );
-        }
-        const packages = await response.json();
-        const match = packages.find(
-          (pkg) =>
-            pkg.name === packageName &&
-            pkg.version === version &&
-            pkg.status !== "pending_destruction",
-        );
-        return match?.id ?? null;
-      },
-      async listPackageFiles(packageId) {
-        const files = [];
-        for (let page = 1; page <= 20; page += 1) {
-          const url = `${apiUrl}/projects/${encodedProject}/packages/${packageId}/package_files?per_page=100&page=${page}`;
-          const response = await fetch(url, { headers: authHeaders });
-          if (!response.ok) {
-            throw new Error(
-              `GitLab package_files lookup failed (${response.status}): ${await response.text()}`,
-            );
-          }
-          const batch = await response.json();
-          files.push(...batch);
-          if (batch.length < 100) break;
-        }
-        return files;
-      },
-      async deletePackageFile(packageId, fileId) {
-        const url = `${apiUrl}/projects/${encodedProject}/packages/${packageId}/package_files/${fileId}`;
-        const response = await fetch(url, { method: "DELETE", headers: authHeaders });
-        if (!response.ok && response.status !== 404) {
-          throw new Error(
-            `GitLab delete package_file ${fileId} failed (${response.status}): ${await response.text()}`,
-          );
-        }
-      },
-      async upsertRelease({ tagName, name, description, assetLinks }) {
-        const encodedTag = encodeURIComponent(tagName);
-        const createUrl = `${apiUrl}/projects/${encodedProject}/releases`;
-        const createRes = await fetch(createUrl, {
-          method: "POST",
-          headers: { ...authHeaders, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            tag_name: tagName,
-            name,
-            description,
-            assets: { links: assetLinks },
-          }),
-        });
-        if (createRes.ok) return { action: "created" };
-        if (createRes.status !== 409) {
-          throw new Error(
-            `GitLab create release failed (${createRes.status}) for ${tagName}: ${await createRes.text()}`,
-          );
-        }
-
-        const updateUrl = `${apiUrl}/projects/${encodedProject}/releases/${encodedTag}`;
-        const updateRes = await fetch(updateUrl, {
-          method: "PUT",
-          headers: { ...authHeaders, "Content-Type": "application/json" },
-          body: JSON.stringify({ name, description }),
-        });
-        if (!updateRes.ok) {
-          throw new Error(
-            `GitLab update release failed (${updateRes.status}) for ${tagName}: ${await updateRes.text()}`,
-          );
-        }
-
-        const linksUrl = `${apiUrl}/projects/${encodedProject}/releases/${encodedTag}/assets/links`;
-        const existingRes = await fetch(linksUrl, { headers: authHeaders });
-        const existingLinks = existingRes.ok ? await existingRes.json() : [];
-        const existingNames = new Set(existingLinks.map((link) => link.name));
-        for (const link of assetLinks) {
-          if (existingNames.has(link.name)) continue;
-          const addRes = await fetch(linksUrl, {
-            method: "POST",
-            headers: { ...authHeaders, "Content-Type": "application/json" },
-            body: JSON.stringify(link),
-          });
-          if (!addRes.ok && addRes.status !== 409) {
-            throw new Error(
-              `GitLab add release asset link ${link.name} failed (${addRes.status}): ${await addRes.text()}`,
-            );
-          }
-        }
-        return { action: "updated" };
-      },
-    };
-  }
-
-  const host = new URL(apiUrl).host;
-  const runGlab = (args, { input, allowStatus } = {}) => {
-    const result = NodeChildProcess.spawnSync("glab", args, {
+  const [epBase, host] = [`projects/${enc(projectId)}`, new URL(apiUrl).host];
+  const req = async (method, path, { jsonBody, filePath, allow = [] } = {}) => {
+    const ep = `${epBase}/${path}`;
+    if (auth.mode === "fetch") {
+      const headers = {
+        [auth.headerName]: auth.token,
+        ...(jsonBody !== undefined && { "Content-Type": "application/json" }),
+      };
+      const body = filePath
+        ? await FS.promises.readFile(filePath)
+        : jsonBody !== undefined
+          ? JSON.stringify(jsonBody)
+          : undefined;
+      const res = await fetch(`${apiUrl}/${ep}`, { method, headers, body });
+      const text = await res.text();
+      if (!res.ok && !allow.includes(res.status))
+        throw new Error(`GitLab ${method} ${ep} (${res.status}): ${text}`);
+      return { ok: res.ok, json: () => JSON.parse(text || "null") };
+    }
+    const inArgs =
+      jsonBody !== undefined
+        ? ["-H", "Content-Type: application/json", "--input", "-"]
+        : filePath
+          ? ["--input", filePath]
+          : [];
+    const args = ["api", ...(method !== "GET" ? ["-X", method] : []), ...inArgs, ep];
+    const input = jsonBody !== undefined ? JSON.stringify(jsonBody) : undefined;
+    const r = CP.spawnSync("glab", args, {
       encoding: "utf8",
       input,
-      env: { ...NodeProcess.env, GITLAB_HOST: host },
-      maxBuffer: 64 * 1024 * 1024,
+      env: { ...Proc.env, GITLAB_HOST: host },
+      maxBuffer: 67_108_864,
     });
-    if (result.error) {
-      throw new Error(`Failed to run glab: ${result.error.message}`, { cause: result.error });
-    }
-    if (result.status !== 0 && !allowStatus?.includes(result.status)) {
-      throw new Error(`glab exited with code ${result.status}: ${result.stderr || result.stdout}`);
-    }
-    return result;
+    if (r.error) throw new Error(`Failed to run glab: ${r.error.message}`, { cause: r.error });
+    const is409 = allow.includes(409) && /409|already exists/i.test(`${r.stderr}\n${r.stdout}`);
+    if (r.status !== 0 && !is409 && !allow.includes(404))
+      throw new Error(`glab ${method} ${ep}: ${r.stderr || r.stdout}`);
+    return { ok: r.status === 0, json: () => JSON.parse(r.stdout || "null") };
   };
-
   return {
-    async uploadGenericFile(packageName, version, fileName, filePath) {
-      const endpoint = `projects/${encodedProject}/packages/generic/${encodeURIComponent(packageName)}/${encodeURIComponent(version)}/${encodeURIComponent(fileName)}`;
-      runGlab(["api", "-X", "PUT", "--input", filePath, endpoint]);
-    },
-    async findPackageId(packageName, version) {
-      const endpoint = `projects/${encodedProject}/packages?package_type=generic&package_name=${encodeURIComponent(packageName)}&package_version=${encodeURIComponent(version)}&per_page=20`;
-      const packages = JSON.parse(runGlab(["api", endpoint]).stdout);
-      const match = packages.find(
-        (pkg) =>
-          pkg.name === packageName &&
-          pkg.version === version &&
-          pkg.status !== "pending_destruction",
+    uploadGenericFile: (pkg, ver, name, filePath) =>
+      req("PUT", `packages/generic/${enc(pkg)}/${enc(ver)}/${enc(name)}`, { filePath }).then(
+        () => {},
+      ),
+    async findPackageId(pkg, ver) {
+      const list = (
+        await req(
+          "GET",
+          `packages?package_type=generic&package_name=${enc(pkg)}&package_version=${enc(ver)}&per_page=20`,
+        )
+      ).json();
+      return (
+        list.find((p) => p.name === pkg && p.version === ver && p.status !== "pending_destruction")
+          ?.id ?? null
       );
-      return match?.id ?? null;
     },
-    async listPackageFiles(packageId) {
+    async listPackageFiles(pkgId) {
       const files = [];
       for (let page = 1; page <= 20; page += 1) {
-        const endpoint = `projects/${encodedProject}/packages/${packageId}/package_files?per_page=100&page=${page}`;
-        const batch = JSON.parse(runGlab(["api", endpoint]).stdout);
+        const batch = (
+          await req("GET", `packages/${pkgId}/package_files?per_page=100&page=${page}`)
+        ).json();
         files.push(...batch);
         if (batch.length < 100) break;
       }
       return files;
     },
-    async deletePackageFile(packageId, fileId) {
-      const endpoint = `projects/${encodedProject}/packages/${packageId}/package_files/${fileId}`;
-      runGlab(["api", "-X", "DELETE", endpoint]);
-    },
+    deletePackageFile: (pkgId, fileId) =>
+      req("DELETE", `packages/${pkgId}/package_files/${fileId}`, { allow: [404] }).then(() => {}),
     async upsertRelease({ tagName, name, description, assetLinks }) {
-      const encodedTag = encodeURIComponent(tagName);
-      const createPayload = JSON.stringify({
-        tag_name: tagName,
-        name,
-        description,
-        assets: { links: assetLinks },
-      });
-      const createRes = runGlab(
-        [
-          "api",
-          "-X",
-          "POST",
-          "-H",
-          "Content-Type: application/json",
-          "--input",
-          "-",
-          `projects/${encodedProject}/releases`,
-        ],
-        { input: createPayload, allowStatus: [1] },
-      );
-      if (createRes.status === 0) return { action: "created" };
-      if (!/409|already exists/i.test(`${createRes.stderr}\n${createRes.stdout}`)) {
-        throw new Error(`glab create release failed: ${createRes.stderr || createRes.stdout}`);
-      }
-
-      runGlab(
-        [
-          "api",
-          "-X",
-          "PUT",
-          "-H",
-          "Content-Type: application/json",
-          "--input",
-          "-",
-          `projects/${encodedProject}/releases/${encodedTag}`,
-        ],
-        { input: JSON.stringify({ name, description }) },
-      );
-
-      const linksEndpoint = `projects/${encodedProject}/releases/${encodedTag}/assets/links`;
-      const existingLinks = JSON.parse(runGlab(["api", linksEndpoint]).stdout);
-      const existingNames = new Set(existingLinks.map((link) => link.name));
-      for (const link of assetLinks) {
-        if (existingNames.has(link.name)) continue;
-        runGlab(
-          [
-            "api",
-            "-X",
-            "POST",
-            "-H",
-            "Content-Type: application/json",
-            "--input",
-            "-",
-            linksEndpoint,
-          ],
-          { input: JSON.stringify(link) },
-        );
-      }
+      const et = enc(tagName);
+      if (
+        (
+          await req("POST", "releases", {
+            jsonBody: { tag_name: tagName, name, description, assets: { links: assetLinks } },
+            allow: [409],
+          })
+        ).ok
+      )
+        return { action: "created" };
+      await req("PUT", `releases/${et}`, { jsonBody: { name, description } });
+      const cur = await req("GET", `releases/${et}/assets/links`, { allow: [404] });
+      const existing = new Set((cur.ok ? cur.json() : []).map((l) => l.name));
+      for (const link of assetLinks)
+        if (!existing.has(link.name))
+          await req("POST", `releases/${et}/assets/links`, { jsonBody: link, allow: [409] });
       return { action: "updated" };
     },
   };
 }
 
 export async function runWithConcurrency(items, concurrency, worker) {
-  if (items.length === 0) return;
-  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
-  let nextIndex = 0;
-  let firstError;
-
-  const runWorker = async () => {
-    while (firstError === undefined) {
-      const current = nextIndex;
-      if (current >= items.length) return;
-      nextIndex += 1;
-      try {
-        await worker(items[current], current);
-      } catch (error) {
-        if (firstError === undefined) firstError = error;
+  if (!items.length) return;
+  let [idx, firstErr] = [0, undefined];
+  const n = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
+  await Promise.all(
+    Array.from({ length: n }, async () => {
+      while (firstErr === undefined && idx < items.length) {
+        const cur = idx++;
+        try {
+          await worker(items[cur], cur);
+        } catch (e) {
+          firstErr ??= e;
+        }
       }
-    }
-  };
-
-  await Promise.all(Array.from({ length: limit }, () => runWorker()));
-  if (firstError !== undefined) {
-    throw firstError;
-  }
-}
-
-export function readGhAuthTokenFromCli(env = NodeProcess.env) {
-  try {
-    const result = NodeChildProcess.spawnSync("gh", ["auth", "token"], {
-      encoding: "utf8",
-      env,
-      timeout: 5000,
-    });
-    if (result.error || result.status !== 0) return null;
-    const token = result.stdout?.trim();
-    return token || null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchWithRetry(fetchFn, url, init, { maxAttempts, retryBaseDelayMs, sleepFn }) {
-  const attempts = Math.max(1, Math.floor(maxAttempts) || 1);
-  let lastError;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      const response = await fetchFn(url, init);
-      if ((response.status === 429 || response.status >= 500) && attempt < attempts) {
-        await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
-        continue;
-      }
-      return response;
-    } catch (error) {
-      lastError = error;
-      if (attempt >= attempts) {
-        throw lastError;
-      }
-      await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
-    }
-  }
-  throw lastError;
-}
-
-const DEFAULT_CHECKSUM_IGNORE_FILES = new Set(["builder-debug.yml"]);
-
-async function sha256File(filePath) {
-  const hash = NodeCrypto.createHash("sha256");
-  await NodeStreamPromises.pipeline(NodeFS.createReadStream(filePath), hash);
-  return hash.digest("hex");
+    }),
+  );
+  if (firstErr !== undefined) throw firstErr;
 }
 
 export async function verifyDirectoryChecksums(
   dir,
-  { ignoreFiles = DEFAULT_CHECKSUM_IGNORE_FILES } = {},
+  { ignoreFiles = new Set(["builder-debug.yml"]) } = {},
 ) {
-  const entries = await NodeFS.promises.readdir(dir, { withFileTypes: true });
+  const entries = await FS.promises.readdir(dir, { withFileTypes: true });
   const checksumFiles = entries
-    .filter((entry) => entry.isFile() && /^SHA256SUMS.*\.txt$/i.test(entry.name))
-    .map((entry) => entry.name)
+    .filter((e) => e.isFile() && /^SHA256SUMS.*\.txt$/i.test(e.name))
+    .map((e) => e.name)
     .toSorted((a, b) => a.localeCompare(b));
-
-  let verified = 0;
-  const skipped = [];
-
-  for (const checksumFile of checksumFiles) {
-    const content = await NodeFS.promises.readFile(NodePath.join(dir, checksumFile), "utf8");
-    const lines = content.replace(/^\uFEFF/, "").split(/\r?\n/);
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#")) continue;
-      const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
-      if (!match) continue;
-      const expected = match[1].toLowerCase();
-      const fileName = match[2].trim().replace(/^\.\//, "");
+  let [verified, skipped] = [0, []];
+  for (const cf of checksumFiles) {
+    const text = (await FS.promises.readFile(Path.join(dir, cf), "utf8")).replace(/^\uFEFF/, "");
+    for (const raw of text.split(/\r?\n/)) {
+      const m = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(raw.trim());
+      if (!m) continue;
+      const [expected, fileName] = [m[1].toLowerCase(), m[2].trim().replace(/^\.\//, "")];
       if (ignoreFiles.has(fileName)) {
         skipped.push(fileName);
         continue;
       }
-      if (
-        !fileName ||
-        fileName.includes("/") ||
-        fileName.includes("\\") ||
-        fileName === "." ||
-        fileName === ".."
-      ) {
-        throw new Error(`Invalid file name "${fileName}" in ${checksumFile}.`);
-      }
-      const targetPath = NodePath.join(dir, fileName);
-      if (!NodeFS.existsSync(targetPath)) {
+      if (!fileName || /[/\\]/.test(fileName) || fileName === "." || fileName === "..")
+        throw new Error(`Invalid file name "${fileName}" in ${cf}.`);
+      const target = Path.join(dir, fileName);
+      if (!FS.existsSync(target))
+        throw new Error(`Checksum verification failed (${cf}): missing "${fileName}".`);
+      const actual = await RC.sha256FileStream(target);
+      if (actual !== expected)
         throw new Error(
-          `Checksum verification failed (${checksumFile}): missing file "${fileName}".`,
+          `Checksum verification failed (${cf}) for "${fileName}": ${actual} != ${expected}.`,
         );
-      }
-      const actual = await sha256File(targetPath);
-      if (actual !== expected) {
-        throw new Error(
-          `Checksum verification failed (${checksumFile}) for "${fileName}": expected ${expected}, got ${actual}.`,
-        );
-      }
       verified += 1;
     }
   }
-
   return { checksumFiles, verified, skipped };
 }
 
-class NonRetryableDownloadError extends Error {}
+class NonRetryableError extends Error {}
+const ghStatusErr = (status, body, what, token, Err = Error) =>
+  status === 403 && /rate limit/i.test(body)
+    ? new Err(`GitHub rate limit (403) for ${what}. Set GH_TOKEN or GITHUB_TOKEN.`)
+    : status === 404
+      ? new Err(`GitHub not found (404) for ${what}.${token ? "" : " Set GH_TOKEN if private."}`)
+      : new Err(`GitHub request failed (${status}) for ${what}: ${body}`);
 
-async function downloadAssetWithRetry({
-  fetchFn,
-  url,
-  headers,
-  destPath,
-  assetName,
-  repo,
-  tag,
-  token,
-  expectedSize,
-  maxAttempts,
-  retryBaseDelayMs,
-  sleepFn,
-}) {
-  const attempts = Math.max(1, Math.floor(maxAttempts) || 1);
-  const partPath = `${destPath}.part`;
-  await NodeFS.promises.rm(partPath, { force: true });
-
-  let lastError;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+async function downloadAssetWithRetry(o) {
+  const attempts = Math.max(1, Math.floor(o.maxAttempts) || 1);
+  const part = `${o.destPath}.part`;
+  await FS.promises.rm(part, { force: true });
+  let lastErr;
+  for (let i = 1; i <= attempts; i += 1) {
     try {
-      let existingBytes = 0;
-      if (attempt > 1) {
-        try {
-          existingBytes = (await NodeFS.promises.stat(partPath)).size;
-        } catch {
-          existingBytes = 0;
-        }
-      }
-
-      const reqHeaders =
-        existingBytes > 0 ? { ...headers, Range: `bytes=${existingBytes}-` } : headers;
-      const assetRes = await fetchFn(url, {
-        headers: reqHeaders,
-        redirect: "follow",
-      });
-
-      if ((assetRes.status === 429 || assetRes.status >= 500) && attempt < attempts) {
-        await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+      const existing =
+        i > 1
+          ? await FS.promises.stat(part).then(
+              (s) => s.size,
+              () => 0,
+            )
+          : 0;
+      const headers = existing > 0 ? { ...o.headers, Range: `bytes=${existing}-` } : o.headers;
+      const res = await o.fetchFn(o.url, { headers, redirect: "follow" });
+      if ((res.status === 429 || res.status >= 500) && i < attempts) {
+        await o.sleepFn(o.retryBaseDelayMs * 2 ** (i - 1));
         continue;
       }
-
-      if (assetRes.status === 416 && existingBytes > 0) {
-        if (typeof expectedSize === "number" && existingBytes === expectedSize) {
-          await NodeFS.promises.rename(partPath, destPath);
+      if (res.status === 416 && existing > 0) {
+        if (typeof o.expectedSize === "number" && existing === o.expectedSize) {
+          await FS.promises.rename(part, o.destPath);
           return;
         }
-        await NodeFS.promises.rm(partPath, { force: true });
-        if (attempt < attempts) {
-          await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+        await FS.promises.rm(part, { force: true });
+        if (i < attempts) {
+          await o.sleepFn(o.retryBaseDelayMs * 2 ** (i - 1));
           continue;
         }
       }
-
-      if (!assetRes.ok) {
-        const body = await assetRes.text();
-        if (assetRes.status === 403 && /rate limit/i.test(body)) {
-          throw new NonRetryableDownloadError(
-            `GitHub asset download rate limited (403) for ${assetName}. Set GH_TOKEN or GITHUB_TOKEN to raise the quota.`,
-          );
-        }
-        if (assetRes.status === 404) {
-          throw new NonRetryableDownloadError(
-            `GitHub asset not found (404) for ${assetName} in ${repo}@${tag}.${token ? "" : " If the repository is private, set GH_TOKEN or GITHUB_TOKEN."}`,
-          );
-        }
-        throw new NonRetryableDownloadError(
-          `GitHub asset download failed (${assetRes.status}) for ${assetName}: ${body}`,
+      if (!res.ok)
+        throw ghStatusErr(
+          res.status,
+          await res.text(),
+          `${o.assetName} in ${o.repo}@${o.tag}`,
+          o.token,
+          NonRetryableError,
         );
-      }
-
-      const append = existingBytes > 0 && assetRes.status === 206;
-      if (assetRes.body) {
-        const fh = await NodeFS.promises.open(partPath, append ? "a" : "w");
+      const append = existing > 0 && res.status === 206;
+      if (res.body) {
+        const fh = await FS.promises.open(part, append ? "a" : "w");
         try {
-          for await (const chunk of assetRes.body) {
-            await fh.write(chunk);
-          }
+          for await (const chunk of res.body) await fh.write(chunk);
         } finally {
           await fh.close();
         }
-      } else {
-        const bytes = Buffer.from(await assetRes.arrayBuffer());
-        if (append) {
-          await NodeFS.promises.appendFile(partPath, bytes);
-        } else {
-          await NodeFS.promises.writeFile(partPath, bytes);
-        }
-      }
-
-      if (typeof expectedSize === "number" && expectedSize >= 0) {
-        const finalSize = (await NodeFS.promises.stat(partPath)).size;
-        if (finalSize > expectedSize) {
-          await NodeFS.promises.rm(partPath, { force: true });
+      } else
+        await (append ? FS.promises.appendFile : FS.promises.writeFile)(
+          part,
+          Buffer.from(await res.arrayBuffer()),
+        );
+      if (typeof o.expectedSize === "number" && o.expectedSize >= 0) {
+        const sz = (await FS.promises.stat(part)).size;
+        if (sz > o.expectedSize) {
+          await FS.promises.rm(part, { force: true });
           throw new Error(
-            `Downloaded asset ${assetName} exceeded expected size (${finalSize} > ${expectedSize} bytes).`,
+            `Asset ${o.assetName} exceeded expected size (${sz} > ${o.expectedSize}).`,
           );
         }
-        if (finalSize < expectedSize) {
-          throw new Error(
-            `Incomplete download for ${assetName} (${finalSize}/${expectedSize} bytes).`,
-          );
-        }
+        if (sz < o.expectedSize)
+          throw new Error(`Incomplete download for ${o.assetName} (${sz}/${o.expectedSize}).`);
       }
-
-      await NodeFS.promises.rename(partPath, destPath);
+      await FS.promises.rename(part, o.destPath);
       return;
-    } catch (error) {
-      if (error instanceof NonRetryableDownloadError) {
-        await NodeFS.promises.rm(partPath, { force: true });
-        throw error;
+    } catch (e) {
+      if (e instanceof NonRetryableError || i >= attempts) {
+        await FS.promises.rm(part, { force: true });
+        throw e;
       }
-      lastError = error;
-      if (attempt >= attempts) {
-        await NodeFS.promises.rm(partPath, { force: true });
-        throw lastError;
-      }
-      await sleepFn(retryBaseDelayMs * 2 ** (attempt - 1));
+      lastErr = e;
+      await o.sleepFn(o.retryBaseDelayMs * 2 ** (i - 1));
     }
   }
-  await NodeFS.promises.rm(partPath, { force: true });
-  throw lastError;
+  await FS.promises.rm(part, { force: true });
+  throw lastErr;
 }
 
-export async function downloadGitHubReleaseAssets({
-  repo,
-  tag,
-  targetDir,
-  env = NodeProcess.env,
-  token: explicitToken,
-  fetchFn = fetch,
-  sleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  resolveGhToken = readGhAuthTokenFromCli,
-  maxAttempts = 5,
-  retryBaseDelayMs = 500,
-}) {
+export async function downloadGitHubReleaseAssets(o) {
+  const [fetchFn, sleepFn] = [
+    o.fetchFn ?? fetch,
+    o.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+  ];
+  const [maxAttempts, retryBaseDelayMs] = [o.maxAttempts ?? 5, o.retryBaseDelayMs ?? 500];
   const token =
-    explicitToken?.trim() ||
-    env.GH_TOKEN?.trim() ||
-    env.GITHUB_TOKEN?.trim() ||
-    resolveGhToken(env)?.trim() ||
+    o.token?.trim() ||
+    RC.resolveGithubToken(o.env ?? Proc.env, o.resolveGhToken ?? readGhAuthTokenFromCli) ||
     "";
-  const baseHeaders = {
+  const baseHdr = {
     "User-Agent": "t3code-sap-ade-publisher",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(token && { Authorization: `Bearer ${token}` }),
   };
-  const retryOptions = { maxAttempts, retryBaseDelayMs, sleepFn };
-
-  const releaseUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
-  const releaseRes = await fetchWithRetry(
+  const apiUrl = `https://api.github.com/repos/${o.repo}/releases/tags/${enc(o.tag)}`;
+  const res = await RC.fetchWithRetry(
     fetchFn,
-    releaseUrl,
-    {
-      headers: {
-        ...baseHeaders,
-        Accept: "application/vnd.github+json",
-      },
-      redirect: "follow",
-    },
-    retryOptions,
+    apiUrl,
+    { headers: { ...baseHdr, Accept: "application/vnd.github+json" }, redirect: "follow" },
+    { maxAttempts, retryBaseDelayMs, sleepFn },
   );
-  if (!releaseRes.ok) {
-    const body = await releaseRes.text();
-    if (releaseRes.status === 403 && /rate limit/i.test(body)) {
-      throw new Error(
-        `GitHub API rate limit reached (403) for ${repo}@${tag}. Set GH_TOKEN or GITHUB_TOKEN to raise the quota.`,
-      );
-    }
-    if (releaseRes.status === 404) {
-      throw new Error(
-        `GitHub release not found (404) for ${repo}@${tag}.${token ? "" : " If the repository is private, set GH_TOKEN or GITHUB_TOKEN."}`,
-      );
-    }
-    throw new Error(
-      `GitHub release lookup failed (${releaseRes.status}) for ${repo}@${tag}: ${body}`,
-    );
-  }
-
-  const release = await releaseRes.json();
-  const assets = Array.isArray(release.assets) ? release.assets : [];
-  if (assets.length === 0) {
-    throw new Error(`GitHub release ${repo}@${tag} has no assets.`);
-  }
-
+  if (!res.ok) throw ghStatusErr(res.status, await res.text(), `${o.repo}@${o.tag}`, token);
+  const rel = await res.json();
+  const assets = Array.isArray(rel.assets) ? rel.assets : [];
+  if (!assets.length) throw new Error(`GitHub release ${o.repo}@${o.tag} has no assets.`);
+  const binHdr = { ...baseHdr, Accept: "application/octet-stream" };
   for (const asset of assets) {
-    const downloadUrl = token ? asset.url : asset.browser_download_url || asset.url;
-    if (!downloadUrl) {
-      throw new Error(`GitHub asset ${asset.name ?? "(unknown)"} is missing a download URL.`);
-    }
+    const url = token ? asset.url : asset.browser_download_url || asset.url;
+    if (!url) throw new Error(`GitHub asset ${asset.name ?? "(unknown)"} missing download URL.`);
+    const expectedSize = typeof asset.size === "number" ? asset.size : undefined;
     await downloadAssetWithRetry({
       fetchFn,
-      url: downloadUrl,
-      headers: {
-        ...baseHeaders,
-        Accept: "application/octet-stream",
-      },
-      destPath: NodePath.join(targetDir, asset.name),
+      url,
+      headers: binHdr,
+      destPath: Path.join(o.targetDir, asset.name),
       assetName: asset.name,
-      repo,
-      tag,
+      repo: o.repo,
+      tag: o.tag,
       token,
-      expectedSize: typeof asset.size === "number" ? asset.size : undefined,
+      expectedSize,
       maxAttempts,
       retryBaseDelayMs,
       sleepFn,
@@ -941,280 +462,194 @@ export async function downloadGitHubReleaseAssets({
   }
 }
 
-export async function publishArtifacts({
-  dir,
-  archiveVersion,
-  channel,
-  updateFeed,
-  packageName,
-  client,
-  releaseNotes,
-  releaseTag,
-  createGitLabRelease = false,
-  apiUrl = DEFAULT_GITLAB_API_URL,
-  projectId = DEFAULT_GITLAB_PROJECT_ID,
-  concurrency = DEFAULT_UPLOAD_CONCURRENCY,
-  dryRun = false,
-  log = (message) => NodeProcess.stderr.write(`${message}\n`),
-}) {
-  const dirEntries = await NodeFS.promises.readdir(dir, { withFileTypes: true });
+export async function publishArtifacts(o) {
+  const {
+    dir,
+    archiveVersion,
+    channel,
+    updateFeed,
+    packageName,
+    client,
+    releaseNotes,
+    releaseTag,
+  } = o;
+  const createGitLabRelease = o.createGitLabRelease ?? false;
+  const apiUrl = o.apiUrl ?? DEFAULT_GITLAB_API_URL;
+  const projectId = o.projectId ?? DEFAULT_GITLAB_PROJECT_ID;
+  const concurrency = o.concurrency ?? DEFAULT_UPLOAD_CONCURRENCY;
+  const dryRun = o.dryRun ?? false;
+  const log = o.log ?? ((m) => Proc.stderr.write(`${m}\n`));
+  const dirEntries = await FS.promises.readdir(dir, { withFileTypes: true });
   const files = dirEntries
-    .filter((entry) => entry.isFile())
-    .map((entry) => ({ name: entry.name, path: NodePath.join(dir, entry.name) }))
-    .toSorted((a, b) => a.name.localeCompare(b.name));
-
-  if (files.length === 0) {
-    throw new Error(`No files found in ${dir}.`);
-  }
-
-  const checksumReport = await verifyDirectoryChecksums(dir);
-  if (checksumReport.verified > 0) {
-    log(
-      `Verified SHA256 for ${checksumReport.verified} artifact(s) from ${checksumReport.checksumFiles.join(", ")}` +
-        (checksumReport.skipped.length > 0
-          ? ` (ignored legacy: ${checksumReport.skipped.join(", ")})`
-          : ""),
-    );
-  }
-
-  const stagingDir = await NodeFS.promises.mkdtemp(
-    NodePath.join(NodeOS.tmpdir(), "sap-ade-manifest-stage-"),
-  );
+    .filter((e) => e.isFile())
+    .map((e) => ({ name: e.name, path: Path.join(dir, e.name) }))
+    .toSorted(byName);
+  if (!files.length) throw new Error(`No files found in ${dir}.`);
+  const cs = await verifyDirectoryChecksums(dir);
+  if (cs.verified > 0) log(`Verified SHA256 for ${cs.verified} artifact(s)`);
+  const staging = await FS.promises.mkdtemp(Path.join(OS.tmpdir(), "sap-ade-manifest-stage-"));
   try {
-    const normalizedReleaseTag = normalizeReleaseTag(releaseTag);
-    const manifestContents = {};
-    const effectiveFiles = [];
-
-    for (const file of files) {
-      if (FEED_MANIFEST_FILES.has(file.name)) {
-        const rawYaml = await NodeFS.promises.readFile(file.path, "utf8");
-        const enrichedYaml =
-          releaseNotes || normalizedReleaseTag
-            ? injectReleaseNotesIntoManifest(rawYaml, {
-                version: resolveBuildVersionFromRef(releaseTag ?? archiveVersion),
-                releaseTag: normalizedReleaseTag,
+    const [normTag, manifestContents, effective] = [normalizeReleaseTag(releaseTag), {}, []];
+    for (const f of files) {
+      if (FEED_MANIFESTS.has(f.name)) {
+        const raw = await FS.promises.readFile(f.path, "utf8");
+        const ver = resolveBuildVersionFromRef(releaseTag ?? archiveVersion);
+        const enriched =
+          releaseNotes || normTag
+            ? injectReleaseNotesIntoManifest(raw, {
+                version: ver,
+                releaseTag: normTag,
                 releaseNotes,
               })
-            : rawYaml;
-        manifestContents[file.name] = enrichedYaml;
-        if (enrichedYaml !== rawYaml) {
-          const stagedPath = NodePath.join(stagingDir, file.name);
-          await NodeFS.promises.writeFile(stagedPath, enrichedYaml, "utf8");
-          effectiveFiles.push({ name: file.name, path: stagedPath });
+            : raw;
+        manifestContents[f.name] = enriched;
+        if (enriched !== raw) {
+          const sp = Path.join(staging, f.name);
+          await FS.promises.writeFile(sp, enriched, "utf8");
+          effective.push({ name: f.name, path: sp });
           continue;
         }
       }
-      effectiveFiles.push(file);
+      effective.push(f);
     }
-
-    const { manifests, binaries, archiveOnly, feedUploadOrder } =
-      classifyFeedArtifacts(effectiveFiles);
-    const sortedBinaries = binaries.toSorted((a, b) => a.name.localeCompare(b.name));
-    const sortedManifests = manifests.toSorted((a, b) => a.name.localeCompare(b.name));
-    const archivePhase1 = [
-      ...sortedBinaries,
-      ...archiveOnly.toSorted((a, b) => a.name.localeCompare(b.name)),
-    ];
-    const uploadedArchive = [];
-    const uploadedFeed = [];
-    let prunedFeedFileIds = [];
-    let gitlabReleaseAction = null;
-
-    const uploadPhase = async (targetVersion, phaseFiles, recorded) => {
-      await runWithConcurrency(phaseFiles, concurrency, async (file) => {
-        log(
-          `${dryRun ? "[dry-run] " : ""}Uploading ${file.name} -> ${packageName}/${targetVersion}`,
-        );
-        if (!dryRun) {
-          await client.uploadGenericFile(packageName, targetVersion, file.name, file.path);
-        }
+    const { manifests, binaries, archiveOnly, feedUploadOrder } = classifyFeedArtifacts(effective);
+    const [sBins, sMans] = [binaries.toSorted(byName), manifests.toSorted(byName)];
+    const [uploadedArchive, uploadedFeed] = [[], []];
+    let [prunedFeedFileIds, gitlabReleaseAction] = [[], null];
+    const upload = async (ver, list, rec) => {
+      await runWithConcurrency(list, concurrency, async (f) => {
+        log(`${dryRun ? "[dry-run] " : ""}Uploading ${f.name} -> ${packageName}/${ver}`);
+        if (!dryRun) await client.uploadGenericFile(packageName, ver, f.name, f.path);
       });
-      for (const file of phaseFiles) {
-        recorded.push(file.name);
-      }
+      rec.push(...list.map((f) => f.name));
     };
-
-    // Strict two-phase invariant: non-manifest assets finish before any feed manifest is uploaded.
-    await uploadPhase(archiveVersion, archivePhase1, uploadedArchive);
-    await uploadPhase(archiveVersion, sortedManifests, uploadedArchive);
-
-    if (updateFeed && feedUploadOrder.length > 0) {
-      await uploadPhase(channel, sortedBinaries, uploadedFeed);
-      await uploadPhase(channel, sortedManifests, uploadedFeed);
-
+    await upload(archiveVersion, [...sBins, ...archiveOnly.toSorted(byName)], uploadedArchive);
+    await upload(archiveVersion, sMans, uploadedArchive);
+    if (updateFeed && feedUploadOrder.length) {
+      await upload(channel, sBins, uploadedFeed);
+      await upload(channel, sMans, uploadedFeed);
       if (!dryRun) {
-        const packageId = await client.findPackageId(packageName, channel);
-        if (packageId !== null) {
-          const existingFiles = await client.listPackageFiles(packageId);
+        const pkgId = await client.findPackageId(packageName, channel);
+        if (pkgId !== null) {
+          const existingFiles = await client.listPackageFiles(pkgId);
           prunedFeedFileIds = computeStaleFeedFileIds({
             existingFiles,
             uploadedManifestContents: manifestContents,
             uploadedFileNames: new Set(uploadedFeed),
           });
-          for (const fileId of prunedFeedFileIds) {
-            log(`Pruning stale file id=${fileId} from ${packageName}/${channel}`);
-            await client.deletePackageFile(packageId, fileId);
+          for (const id of prunedFeedFileIds) {
+            log(`Pruning stale file id=${id} from ${packageName}/${channel}`);
+            await client.deletePackageFile(pkgId, id);
           }
         }
       }
     }
-
     if (createGitLabRelease && releaseTag && typeof client.upsertRelease === "function") {
       const assetLinks = buildReleaseAssetLinks({
         apiUrl,
         projectId,
         packageName,
         archiveVersion,
-        files: effectiveFiles,
+        files: effective,
       });
-      const semver = resolveBuildVersionFromRef(releaseTag);
-      const releaseTitle = semver ? `SAP ADE v${semver} (${releaseTag})` : releaseTag;
+      const sv = resolveBuildVersionFromRef(releaseTag);
+      const name = sv ? `SAP ADE v${sv} (${releaseTag})` : releaseTag;
       const description =
         releaseNotes?.trim() || `Unofficial internal SAP ADE fork release \`${releaseTag}\`.`;
       log(
-        `${dryRun ? "[dry-run] " : ""}Upserting GitLab Release ${releaseTag} (${assetLinks.length} asset link(s))`,
+        `${dryRun ? "[dry-run] " : ""}Upserting GitLab Release ${releaseTag} (${assetLinks.length} links)`,
       );
-      if (!dryRun) {
-        const outcome = await client.upsertRelease({
-          tagName: releaseTag,
-          name: releaseTitle,
-          description,
-          assetLinks,
-        });
-        gitlabReleaseAction = outcome?.action ?? "updated";
-      } else {
-        gitlabReleaseAction = "dry-run";
-      }
+      const res = dryRun
+        ? { action: "dry-run" }
+        : await client.upsertRelease({ tagName: releaseTag, name, description, assetLinks });
+      gitlabReleaseAction = res?.action ?? "updated";
     }
-
-    return {
-      dryRun,
-      packageName,
-      archiveVersion,
-      channel: updateFeed ? channel : null,
+    const base = { dryRun, packageName, archiveVersion, channel: updateFeed ? channel : null };
+    const flags = {
       releaseNotesInjected: Boolean(releaseNotes?.trim()),
-      releaseTagInjected: Boolean(normalizedReleaseTag),
+      releaseTagInjected: Boolean(normTag),
+    };
+    return {
+      ...base,
+      ...flags,
       gitlabReleaseAction,
       uploadedArchive,
       uploadedFeed,
       prunedFeedFileIds,
     };
   } finally {
-    await NodeFS.promises.rm(stagingDir, { recursive: true, force: true });
+    await FS.promises.rm(staging, { recursive: true, force: true });
   }
-}
-
-async function resolveReleaseNotesText(config, releaseTag) {
-  if (config.releaseNotesPath) {
-    return NodeFS.promises.readFile(config.releaseNotesPath, "utf8");
-  }
-  const candidate = defaultReleaseNotesPath(releaseTag ?? config.archiveVersion ?? "");
-  if (candidate && NodeFS.existsSync(candidate)) {
-    return NodeFS.promises.readFile(candidate, "utf8");
-  }
-  return undefined;
 }
 
 async function main() {
-  const config = parseArgs(NodeProcess.argv.slice(2));
-  if (config.help) {
-    NodeProcess.stdout.write(`${HELP_TEXT}\n`);
+  const c = parseArgs(Proc.argv.slice(2));
+  if (c.help) {
+    Proc.stdout.write(`${HELP}\n`);
     return;
   }
-
-  if (config.printBuildVersion !== undefined) {
-    const version = resolveBuildVersionFromRef(config.printBuildVersion);
-    if (!version) {
-      throw new UsageError(
-        `Cannot extract a SemVer build version from "${config.printBuildVersion}". Expected e.g. sap-ade-v0.5.0-t3.0.1.14.`,
-      );
-    }
-    NodeProcess.stdout.write(`${version}\n`);
+  if (c.printBuildVersion !== undefined) {
+    const v = resolveBuildVersionFromRef(c.printBuildVersion);
+    RC.failIf(!v, `Cannot extract SemVer from "${c.printBuildVersion}".`);
+    Proc.stdout.write(`${v}\n`);
     return;
   }
-
-  if (!config.dir && !config.fromGitHubRelease) {
-    throw new UsageError("Provide either --dir <path> or --from-github-release <tag>.");
-  }
-  if (config.dir && config.fromGitHubRelease) {
-    throw new UsageError("--dir and --from-github-release cannot be combined.");
-  }
-
+  RC.failIf(!c.dir && !c.fromGitHubRelease, "Provide --dir or --from-github-release.");
+  RC.failIf(Boolean(c.dir && c.fromGitHubRelease), "--dir and --from-github-release conflict.");
   const releaseTag =
-    config.releaseTag ??
-    config.fromGitHubRelease ??
-    (NodeProcess.env.CI_COMMIT_TAG?.trim() || undefined);
-
+    c.releaseTag ?? c.fromGitHubRelease ?? (Proc.env.CI_COMMIT_TAG?.trim() || undefined);
   const archiveVersion = sanitizeArchiveVersion(
-    config.archiveVersion ?? releaseTag ?? NodeProcess.env.CI_COMMIT_SHORT_SHA ?? "",
+    c.archiveVersion ?? releaseTag ?? Proc.env.CI_COMMIT_SHORT_SHA ?? "",
   );
-  const releaseNotes = await resolveReleaseNotesText(config, releaseTag);
-
-  let tempDir;
-  let sourceDir = config.dir;
+  const autoNotes = defaultReleaseNotesPath(releaseTag ?? archiveVersion ?? "");
+  const notesFile =
+    c.releaseNotesPath ?? (autoNotes && FS.existsSync(autoNotes) ? autoNotes : undefined);
+  const releaseNotes = notesFile ? await FS.promises.readFile(notesFile, "utf8") : undefined;
+  let [tmp, sourceDir] = [undefined, c.dir];
   try {
-    if (config.fromGitHubRelease) {
-      tempDir = await NodeFS.promises.mkdtemp(
-        NodePath.join(NodeOS.tmpdir(), "sap-ade-gh-release-"),
-      );
-      sourceDir = tempDir;
-      NodeProcess.stderr.write(
-        `Downloading assets for ${config.githubRepo}@${config.fromGitHubRelease}...\n`,
-      );
+    if (c.fromGitHubRelease) {
+      tmp = await FS.promises.mkdtemp(Path.join(OS.tmpdir(), "sap-ade-gh-release-"));
+      sourceDir = tmp;
+      Proc.stderr.write(`Downloading assets for ${c.githubRepo}@${c.fromGitHubRelease}...\n`);
       await downloadGitHubReleaseAssets({
-        repo: config.githubRepo,
-        tag: config.fromGitHubRelease,
-        targetDir: tempDir,
+        repo: c.githubRepo,
+        tag: c.fromGitHubRelease,
+        targetDir: tmp,
       });
     }
-
     const client = createGitLabClient({
-      apiUrl: config.gitlabApiUrl,
-      projectId: config.projectId,
+      apiUrl: c.gitlabApiUrl,
+      projectId: c.projectId,
       auth: resolveGitLabAuth(),
     });
-
     const report = await publishArtifacts({
       dir: sourceDir,
       archiveVersion,
-      channel: config.channel,
-      updateFeed: config.updateFeed,
-      packageName: config.packageName,
+      channel: c.channel,
+      updateFeed: c.updateFeed,
+      packageName: c.packageName,
       client,
       releaseNotes,
       releaseTag,
-      createGitLabRelease: config.createGitLabRelease && Boolean(releaseTag),
-      apiUrl: config.gitlabApiUrl,
-      projectId: config.projectId,
-      dryRun: config.dryRun,
+      createGitLabRelease: c.createGitLabRelease && Boolean(releaseTag),
+      apiUrl: c.gitlabApiUrl,
+      projectId: c.projectId,
+      dryRun: c.dryRun,
     });
-
-    const feedUrl = `${config.gitlabApiUrl}/projects/${encodeURIComponent(config.projectId)}/packages/generic/${encodeURIComponent(config.packageName)}/${encodeURIComponent(config.channel)}`;
-    if (config.json) {
-      NodeProcess.stdout.write(`${JSON.stringify({ ...report, feedUrl }, null, 2)}\n`);
-    } else {
-      NodeProcess.stdout.write(
-        `Published ${report.uploadedArchive.length} archive file(s) to ${config.packageName}/${archiveVersion}` +
-          (report.channel
-            ? ` and ${report.uploadedFeed.length} feed file(s) to ${feedUrl} (pruned ${report.prunedFeedFileIds.length} stale file(s)).\n`
-            : ".\n"),
-      );
-    }
+    const feedUrl = `${c.gitlabApiUrl}/projects/${enc(c.projectId)}/packages/generic/${enc(c.packageName)}/${enc(c.channel)}`;
+    const tail = report.channel
+      ? ` and ${report.uploadedFeed.length} feed file(s) to ${feedUrl}.\n`
+      : ".\n";
+    const summary = `Published ${report.uploadedArchive.length} archive file(s) to ${c.packageName}/${archiveVersion}${tail}`;
+    Proc.stdout.write(c.json ? `${JSON.stringify({ ...report, feedUrl }, null, 2)}\n` : summary);
   } finally {
-    if (tempDir) {
-      await NodeFS.promises.rm(tempDir, { recursive: true, force: true });
-    }
+    if (tmp) await FS.promises.rm(tmp, { recursive: true, force: true });
   }
 }
 
-const isEntrypoint =
-  NodeProcess.argv[1] &&
-  NodePath.resolve(NodeProcess.argv[1]) === NodeURL.fileURLToPath(import.meta.url);
-
-if (isEntrypoint) {
-  main().catch((error) => {
-    const exitCode = error instanceof UsageError ? 2 : 1;
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    NodeProcess.exit(exitCode);
+if (RC.isEntrypoint(import.meta.url)) {
+  main().catch((e) => {
+    Proc.stderr.write(`${RC.errMsg(e)}\n`);
+    Proc.exit(e instanceof UsageError ? 2 : 1);
   });
 }

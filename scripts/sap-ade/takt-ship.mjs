@@ -1,320 +1,118 @@
 #!/usr/bin/env node
-// Orchestrates end-to-end Takt releases across the private takt-core repo (GitLab)
-// and the takt app repo (GitLab + public GitHub mirror) without exposing Go sources.
-import * as NodeChildProcess from "node:child_process";
+// End-to-end Takt release orchestrator across takt-core (private) and takt.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import * as NodeURL from "node:url";
-
-import { DEFAULT_GITHUB_REPO } from "./publish-gitlab-updates.mjs";
-import {
-  checkReleaseNotesHygiene,
-  formatReleaseTag,
-  parseUpstreamBaseVersion,
-} from "./release.mjs";
+import * as RC from "./lib/releaseCommon.mjs";
+import { checkReleaseNotesHygiene } from "./release.mjs";
 import { SIDECAR_TARGETS } from "./sidecar-lock.mjs";
 
-const DEFAULT_TAKT_DIR = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
-const SEMVER_PATTERN = /^\d+\.\d+\.\d+$/;
-const RELEASE_WORKFLOW_FILE = "sap-ade-release.yml";
-const CORE_RELEASE_SCRIPT = NodePath.join("scripts", "release-sidecar.mjs");
-const SYNC_SKILLS_SCRIPT = NodePath.join(
-  "packages",
-  "sap-ade-t3-adapter",
-  "scripts",
-  "sync-skills.mjs",
-);
-const SIDECAR_MANIFEST_CANDIDATES = [
-  NodePath.join("dist", "sidecar", "manifest.json"),
-  NodePath.join("build", "sidecar", "manifest.json"),
-  NodePath.join("bin", "manifest.json"),
-];
+const [FS, Path, Proc] = [NodeFS, NodePath, NodeProcess];
+export const { UsageError } = RC;
+const WORKFLOW = "sap-ade-release.yml";
+const CORE_SCRIPT = Path.join("scripts", "release-sidecar.mjs");
+const SKILLS_SCRIPT = Path.join("packages", "sap-ade-t3-adapter", "scripts", "sync-skills.mjs");
+const MANIFESTS = [
+  "dist/sidecar/manifest.json",
+  "build/sidecar/manifest.json",
+  "bin/manifest.json",
+].map((p) => Path.join(...p.split("/")));
+const HELP = `Usage: node scripts/sap-ade/takt-ship.mjs --version <X.Y.Z> [--core-version <X.Y.Z>] [--upstream <X.Y.Z>] [--core-dir <dir>] [--takt-dir <dir>] [--notes-file <path>] [--skip-core] [--skip-wait] [--dry-run] [--yes]`;
 
-export class UsageError extends Error {}
+export const resolveDefaultCoreDir = (taktDir, env = Proc.env) => {
+  const e = env.TAKT_CORE_DIR?.trim() || env.SAP_ADE_CORE_SOURCE?.trim();
+  return e ? Path.resolve(e) : Path.resolve(taktDir, "..", "takt-core");
+};
 
-const HELP_TEXT = `End-to-end Takt release orchestrator across takt-core (private) and takt.
-
-Usage:
-  node scripts/sap-ade/takt-ship.mjs --version <X.Y.Z> [options]
-
-Options:
-  --version <X.Y.Z>       Clean SemVer version for takt release (required).
-  --core-version <X.Y.Z>  Clean SemVer version for takt-core sidecar release (optional).
-  --upstream <X.Y.Z>      Upstream T3 Code base version (default: from .gitlab-ci.yml).
-  --core-dir <dir>        Local takt-core checkout (default: $TAKT_CORE_DIR / $SAP_ADE_CORE_SOURCE / ../takt-core).
-  --takt-dir <dir>        Local takt checkout (default: current repository root).
-  --notes-file <path>     Path to release notes Markdown file (checked for hygiene/leaks).
-  --skip-core             Skip takt-core sidecar release step.
-  --skip-wait             Skip waiting for GitHub Actions (${RELEASE_WORKFLOW_FILE}).
-  --dry-run               Print deterministic step plan without mutating repos or remotes.
-  --yes, -y               Confirm mutating steps (required unless --dry-run).
-  --help, -h              Show this help.`;
-
-function normalizeSemver(value, flagName) {
-  const cleaned = String(value ?? "")
-    .trim()
-    .replace(/^v/, "");
-  if (!SEMVER_PATTERN.test(cleaned)) {
-    throw new UsageError(
-      `Invalid ${flagName} "${value}". Expected clean SemVer X.Y.Z (e.g. 1.4.2).`,
-    );
-  }
-  return cleaned;
-}
-
-export function resolveDefaultCoreDir(taktDir, env = NodeProcess.env) {
-  const fromEnv = env.TAKT_CORE_DIR?.trim() || env.SAP_ADE_CORE_SOURCE?.trim();
-  if (fromEnv) return NodePath.resolve(fromEnv);
-  return NodePath.resolve(taktDir, "..", "takt-core");
-}
-
-export function parseArgs(argv, env = NodeProcess.env) {
-  const config = {
-    help: false,
-    dryRun: false,
-    yes: false,
-    skipCore: false,
-    skipWait: false,
-    version: undefined,
-    coreVersion: undefined,
-    upstream: undefined,
-    coreDir: undefined,
-    taktDir: DEFAULT_TAKT_DIR,
-    notesFile: undefined,
-    githubRepo: env.SAP_ADE_GITHUB_REPO?.trim() || DEFAULT_GITHUB_REPO,
+export function parseArgs(argv, env = Proc.env) {
+  const defaults = {
+    taktDir: RC.REPO_ROOT,
+    githubRepo: env.SAP_ADE_GITHUB_REPO?.trim() || RC.DEFAULT_GITHUB_REPO,
   };
-
-  const valueFlags = new Map([
-    ["--version", "version"],
-    ["--core-version", "coreVersion"],
-    ["--upstream", "upstream"],
-    ["--core-dir", "coreDir"],
-    ["--takt-dir", "taktDir"],
-    ["--notes-file", "notesFile"],
-    ["--github-repo", "githubRepo"],
-  ]);
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index];
-    if (token === "--help" || token === "-h") {
-      config.help = true;
-      continue;
-    }
-    if (token === "--dry-run") {
-      config.dryRun = true;
-      continue;
-    }
-    if (token === "--yes" || token === "-y") {
-      config.yes = true;
-      continue;
-    }
-    if (token === "--skip-core") {
-      config.skipCore = true;
-      continue;
-    }
-    if (token === "--skip-wait") {
-      config.skipWait = true;
-      continue;
-    }
-
-    const equalsIndex = token.indexOf("=");
-    const flag = equalsIndex === -1 ? token : token.slice(0, equalsIndex);
-    const key = valueFlags.get(flag);
-    if (key === undefined) {
-      throw new UsageError(`Unknown option "${token}". Run with --help for usage.`);
-    }
-
-    let value;
-    if (equalsIndex === -1) {
-      value = argv[index + 1];
-      if (value === undefined || value.startsWith("-")) {
-        throw new UsageError(`${flag} requires a value.`);
-      }
-      index += 1;
-    } else {
-      value = token.slice(equalsIndex + 1);
-      if (value.length === 0) {
-        throw new UsageError(`${flag} requires a non-empty value.`);
-      }
-    }
-    config[key] = value;
-  }
-
-  if (config.help) {
-    return config;
-  }
-
-  if (config.version === undefined) {
-    throw new UsageError("--version <X.Y.Z> is required. Run with --help for usage.");
-  }
-  config.version = normalizeSemver(config.version, "--version");
-  if (config.coreVersion !== undefined) {
-    config.coreVersion = normalizeSemver(config.coreVersion, "--core-version");
-  }
-  if (config.upstream !== undefined) {
-    config.upstream = normalizeSemver(config.upstream, "--upstream");
-  }
-  config.taktDir = NodePath.resolve(config.taktDir);
-  config.coreDir =
-    config.coreDir !== undefined
-      ? NodePath.resolve(config.coreDir)
-      : resolveDefaultCoreDir(config.taktDir, env);
-  if (config.notesFile !== undefined) {
-    config.notesFile = NodePath.resolve(config.notesFile);
-  }
-
-  return config;
+  const bf = "help=help,h dry-run yes=yes,y skip-core skip-wait";
+  const vf = "version core-version upstream core-dir takt-dir notes-file github-repo";
+  const c = RC.parseFlags(argv, { defaults, boolFlags: bf, valueFlags: vf });
+  if (c.help) return c;
+  RC.failIf(c.version === undefined, "--version <X.Y.Z> is required.");
+  c.version = RC.assertCleanVer(c.version, "--version");
+  if (c.coreVersion !== undefined)
+    c.coreVersion = RC.assertCleanVer(c.coreVersion, "--core-version");
+  if (c.upstream !== undefined) c.upstream = RC.assertCleanVer(c.upstream, "--upstream");
+  c.taktDir = Path.resolve(c.taktDir);
+  c.coreDir = c.coreDir ? Path.resolve(c.coreDir) : resolveDefaultCoreDir(c.taktDir, env);
+  if (c.notesFile) c.notesFile = Path.resolve(c.notesFile);
+  return c;
 }
 
-export function inspectCoreSidecarArtifacts(coreDir, { existsSync = NodeFS.existsSync } = {}) {
-  const manifestRel = SIDECAR_MANIFEST_CANDIDATES.find((candidate) =>
-    existsSync(NodePath.join(coreDir, candidate)),
-  );
-  if (!manifestRel) {
-    return {
-      found: false,
-      manifestPath: undefined,
-      missingFiles: [...SIDECAR_MANIFEST_CANDIDATES],
-    };
-  }
-  const artifactDir = NodePath.dirname(NodePath.join(coreDir, manifestRel));
-  const missingFiles = [];
-  for (const target of SIDECAR_TARGETS) {
-    const fileName =
-      target === "win32-x64" ? `sap-ade-sidecar-${target}.exe` : `sap-ade-sidecar-${target}`;
-    const nested = NodePath.join(
-      artifactDir,
-      target,
-      target === "win32-x64" ? "sap-ade-sidecar.exe" : "sap-ade-sidecar",
+export function inspectCoreSidecarArtifacts(coreDir, { existsSync = FS.existsSync } = {}) {
+  const rel = MANIFESTS.find((p) => existsSync(Path.join(coreDir, p)));
+  if (!rel) return { found: false, manifestPath: undefined, missingFiles: [...MANIFESTS] };
+  const dir = Path.dirname(Path.join(coreDir, rel));
+  const missingFiles = SIDECAR_TARGETS.filter((t) => {
+    const ext = t === "win32-x64" ? ".exe" : "";
+    return (
+      !existsSync(Path.join(dir, `sap-ade-sidecar-${t}${ext}`)) &&
+      !existsSync(Path.join(dir, t, `sap-ade-sidecar${ext}`))
     );
-    const flat = NodePath.join(artifactDir, fileName);
-    if (!existsSync(flat) && !existsSync(nested)) {
-      missingFiles.push(fileName);
-    }
-  }
-  return {
-    found: missingFiles.length === 0,
-    manifestPath: NodePath.join(coreDir, manifestRel),
-    missingFiles,
-  };
+  }).map((t) => `sap-ade-sidecar-${t}${t === "win32-x64" ? ".exe" : ""}`);
+  return { found: !missingFiles.length, manifestPath: Path.join(coreDir, rel), missingFiles };
 }
 
-export function buildShipPlan(config, { existsSync = NodeFS.existsSync } = {}) {
-  const upstream = config.upstream ?? parseUpstreamBaseVersion(config.taktDir);
-  const tag = formatReleaseTag(config.version, upstream);
-  const coreDirExists = existsSync(config.coreDir);
-  const hasReleaseScript = existsSync(NodePath.join(config.coreDir, CORE_RELEASE_SCRIPT));
-  const coreArtifacts =
-    config.coreVersion && !config.skipCore && !hasReleaseScript
-      ? inspectCoreSidecarArtifacts(config.coreDir, { existsSync })
-      : undefined;
-
-  const steps = [];
-
-  if (config.skipCore) {
-    steps.push({
-      id: "core-release",
-      label: "Release takt-core sidecar",
-      action: "skip",
-      cwd: config.coreDir,
-      skipReason: "--skip-core",
-    });
-  } else if (!config.coreVersion) {
-    steps.push({
-      id: "core-release",
-      label: "Release takt-core sidecar",
-      action: "skip",
-      cwd: config.coreDir,
-      skipReason: "no --core-version",
-    });
-  } else if (hasReleaseScript) {
-    const args = [CORE_RELEASE_SCRIPT, "--version", config.coreVersion];
-    if (config.yes) args.push("--yes");
-    if (config.dryRun) args.push("--dry-run");
-    steps.push({
-      id: "core-release",
-      label: `Release takt-core sidecar v${config.coreVersion}`,
-      action: "exec",
-      cwd: config.coreDir,
-      cmd: "node",
-      args,
-    });
-  } else {
-    steps.push({
-      id: "core-release",
-      label: `Verify takt-core sidecar binaries & manifest for v${config.coreVersion}`,
-      action: "verify-core-artifacts",
-      cwd: config.coreDir,
-      artifacts: coreArtifacts,
-    });
-  }
-
-  const syncCoreArgs = ["scripts/sap-ade/sync-core.mjs"];
-  if (coreDirExists) syncCoreArgs.push("--source", config.coreDir);
-  if (config.coreVersion) syncCoreArgs.push("--core-version", config.coreVersion);
-  if (config.dryRun) syncCoreArgs.push("--check");
-  steps.push({
-    id: "sync-core",
-    label: "Sync takt-core contracts, skills bundle, and sidecar.lock.json",
-    action: "exec",
-    cwd: config.taktDir,
-    cmd: "node",
-    args: syncCoreArgs,
-  });
-
-  const syncSkillsArgs = [SYNC_SKILLS_SCRIPT];
-  if (config.dryRun) syncSkillsArgs.push("--check");
-  steps.push({
-    id: "sync-skills",
-    label: "Sync managed skills in @sap-ade/t3-adapter",
-    action: "exec",
-    cwd: config.taktDir,
-    cmd: "node",
-    args: syncSkillsArgs,
-  });
-
+export function buildShipPlan(c, { existsSync = FS.existsSync } = {}) {
+  const upstream = c.upstream ?? RC.parseUpstreamBaseVersion(c.taktDir);
+  const tag = RC.formatReleaseTag(c.version, upstream);
+  const opt = (cond, ...v) => (cond ? v : []);
+  const exec = (id, label, cwd, args) => ({ id, label, action: "exec", cwd, cmd: "node", args });
+  const skip = (id, label, cwd, skipReason) => ({ id, label, action: "skip", cwd, skipReason });
+  const coreArgs = [
+    CORE_SCRIPT,
+    "--version",
+    c.coreVersion,
+    ...opt(c.yes, "--yes"),
+    ...opt(c.dryRun, "--dry-run"),
+  ];
+  const coreStep = c.skipCore
+    ? skip("core-release", "Release takt-core sidecar", c.coreDir, "--skip-core")
+    : !c.coreVersion
+      ? skip("core-release", "Release takt-core sidecar", c.coreDir, "no --core-version")
+      : existsSync(Path.join(c.coreDir, CORE_SCRIPT))
+        ? exec("core-release", `Release takt-core sidecar v${c.coreVersion}`, c.coreDir, coreArgs)
+        : {
+            id: "core-release",
+            label: `Verify takt-core sidecar binaries for v${c.coreVersion}`,
+            action: "verify-core-artifacts",
+            cwd: c.coreDir,
+            artifacts: inspectCoreSidecarArtifacts(c.coreDir, { existsSync }),
+          };
+  const syncArgs = [
+    "scripts/sap-ade/sync-core.mjs",
+    ...opt(existsSync(c.coreDir), "--source", c.coreDir),
+    ...opt(c.coreVersion, "--core-version", c.coreVersion),
+    ...opt(c.dryRun, "--check"),
+  ];
   const shipArgs = [
     "scripts/sap-ade/release.mjs",
     "ship",
     "--version",
-    config.version,
+    c.version,
     "--upstream",
     upstream,
+    ...opt(c.notesFile, "--notes", c.notesFile),
+    ...opt(c.yes, "--yes"),
+    ...opt(c.dryRun, "--dry-run"),
   ];
-  if (config.notesFile) shipArgs.push("--notes", config.notesFile);
-  if (config.yes) shipArgs.push("--yes");
-  if (config.dryRun) shipArgs.push("--dry-run");
-  steps.push({
-    id: "release-ship",
-    label: `Prepare notes, commit [ci skip], tag & push ${tag}`,
-    action: "exec",
-    cwd: config.taktDir,
-    cmd: "node",
-    args: shipArgs,
-  });
-
-  if (config.skipWait) {
-    steps.push({
-      id: "wait-github-release",
-      label: `Wait for GitHub Actions ${RELEASE_WORKFLOW_FILE}`,
-      action: "skip",
-      cwd: config.taktDir,
-      skipReason: "--skip-wait",
-    });
-  } else {
-    steps.push({
-      id: "wait-github-release",
-      label: `Wait for GitHub Actions ${RELEASE_WORKFLOW_FILE} (${tag})`,
-      action: "wait-github-workflow",
-      cwd: config.taktDir,
-      workflow: RELEASE_WORKFLOW_FILE,
-      tag,
-      githubRepo: config.githubRepo,
-    });
-  }
-
-  const publishArgs = [
+  const waitStep = c.skipWait
+    ? skip("wait-github-release", `Wait for GitHub Actions ${WORKFLOW}`, c.taktDir, "--skip-wait")
+    : {
+        id: "wait-github-release",
+        label: `Wait for GitHub Actions ${WORKFLOW} (${tag})`,
+        action: "wait-github-workflow",
+        cwd: c.taktDir,
+        workflow: WORKFLOW,
+        tag,
+        githubRepo: c.githubRepo,
+      };
+  const pubArgs = [
     "scripts/sap-ade/publish-gitlab-updates.mjs",
     "--from-github-release",
     tag,
@@ -322,100 +120,64 @@ export function buildShipPlan(config, { existsSync = NodeFS.existsSync } = {}) {
     tag,
     "--archive-version",
     tag,
+    ...opt(c.dryRun, "--dry-run"),
   ];
-  if (config.dryRun) publishArgs.push("--dry-run");
-  steps.push({
-    id: "sync-gitlab-updates",
-    label: `Sync ${tag} from GitHub Release to GitLab GPR (LAN)`,
-    action: "exec",
-    cwd: config.taktDir,
-    cmd: "node",
-    args: publishArgs,
-  });
-
-  return {
-    version: config.version,
-    coreVersion: config.coreVersion,
-    upstream,
-    tag,
-    taktDir: config.taktDir,
-    coreDir: config.coreDir,
-    notesFile: config.notesFile,
-    steps,
-  };
+  const steps = [
+    coreStep,
+    exec(
+      "sync-core",
+      "Sync takt-core contracts, skills, and sidecar.lock.json",
+      c.taktDir,
+      syncArgs,
+    ),
+    exec("sync-skills", "Sync managed skills in @sap-ade/t3-adapter", c.taktDir, [
+      SKILLS_SCRIPT,
+      ...opt(c.dryRun, "--check"),
+    ]),
+    exec("release-ship", `Prepare notes, commit [ci skip], tag & push ${tag}`, c.taktDir, shipArgs),
+    waitStep,
+    exec(
+      "sync-gitlab-updates",
+      `Sync ${tag} from GitHub Release to GitLab GPR`,
+      c.taktDir,
+      pubArgs,
+    ),
+  ];
+  const meta = { version: c.version, coreVersion: c.coreVersion, upstream, tag };
+  return { ...meta, taktDir: c.taktDir, coreDir: c.coreDir, notesFile: c.notesFile, steps };
 }
 
 export function formatPlan(plan, { dryRun = false } = {}) {
-  const prefix = dryRun ? "[dry-run] " : "";
+  const p = dryRun ? "[dry-run] " : "";
   const lines = [
-    `${prefix}Takt ship plan for ${plan.tag}:`,
+    `${p}Takt ship plan for ${plan.tag}:`,
     `  takt-dir:     ${plan.taktDir}`,
     `  core-dir:     ${plan.coreDir}`,
     `  core-version: ${plan.coreVersion ?? "(unchanged)"}`,
     `  notes-file:   ${plan.notesFile ?? "(auto-detect / generate)"}`,
     "",
   ];
-  for (let index = 0; index < plan.steps.length; index += 1) {
-    const step = plan.steps[index];
-    const header = `[${index + 1}/${plan.steps.length}] ${step.label}`;
-    if (step.action === "skip") {
-      lines.push(`${prefix}${header} — skipped (${step.skipReason})`);
-    } else if (step.action === "exec") {
-      lines.push(`${prefix}${header}`);
-      lines.push(`      cwd: ${step.cwd}`);
-      lines.push(`      cmd: ${step.cmd} ${step.args.join(" ")}`);
-    } else if (step.action === "verify-core-artifacts") {
-      const status = step.artifacts?.found
-        ? `ready (${step.artifacts.manifestPath})`
-        : `missing: ${(step.artifacts?.missingFiles ?? []).join(", ")}`;
-      lines.push(`${prefix}${header}`);
-      lines.push(`      cwd: ${step.cwd}`);
-      lines.push(`      status: ${status}`);
-    } else if (step.action === "wait-github-workflow") {
-      lines.push(`${prefix}${header}`);
-      lines.push(`      repo: ${step.githubRepo}, workflow: ${step.workflow}, tag: ${step.tag}`);
-    }
-  }
+  plan.steps.forEach((s, i) => {
+    const h = `${p}[${i + 1}/${plan.steps.length}] ${s.label}`;
+    if (s.action === "skip") lines.push(`${h} — skipped (${s.skipReason})`);
+    else if (s.action === "exec")
+      lines.push(h, `      cwd: ${s.cwd}`, `      cmd: ${s.cmd} ${s.args.join(" ")}`);
+    else if (s.action === "verify-core-artifacts") {
+      const st = s.artifacts?.found
+        ? `ready (${s.artifacts.manifestPath})`
+        : `missing: ${(s.artifacts?.missingFiles ?? []).join(", ")}`;
+      lines.push(h, `      cwd: ${s.cwd}`, `      status: ${st}`);
+    } else lines.push(h, `      repo: ${s.githubRepo}, workflow: ${s.workflow}, tag: ${s.tag}`);
+  });
   return `${lines.join("\n")}\n`;
 }
 
-function defaultGetGitStatus(cwd) {
-  const result = NodeChildProcess.spawnSync("git", ["status", "--porcelain"], {
-    cwd,
-    encoding: "utf8",
-  });
-  if (result.error) {
-    throw new Error(`Failed to run git status in ${cwd}: ${result.error.message}`, {
-      cause: result.error,
-    });
-  }
-  if (result.status !== 0) {
-    throw new UsageError(
-      `Directory is not a readable git repository (${cwd}): ${(result.stderr || "").trim()}`,
-    );
-  }
-  return result.stdout.trim();
-}
-
-function defaultRunCommand(cmd, args, { cwd }) {
-  const result = NodeChildProcess.spawnSync(cmd, args, {
-    cwd,
-    stdio: "inherit",
-  });
-  if (result.error) {
-    throw new Error(`Failed to execute ${cmd}: ${result.error.message}`, { cause: result.error });
-  }
-  if (result.status !== 0) {
-    throw new Error(`${cmd} ${args.join(" ")} exited with code ${result.status}.`);
-  }
-}
-
-async function defaultWaitForGithubWorkflow({ githubRepo, workflow, tag }) {
-  const maxAttempts = 60;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const view = NodeChildProcess.spawnSync(
-      "gh",
-      [
+const defaultGitStatus = (cwd) => RC.runGit(["status", "--porcelain"], { cwd }).stdout.trim();
+const defaultRunCmd = (cmd, args, { cwd }) => RC.runCmd(cmd, args, { cwd, inherit: true });
+const defaultWaitGh = ({ githubRepo, workflow, tag }) =>
+  RC.waitPoll(
+    () => {
+      const args = [
         "run",
         "list",
         "--repo",
@@ -428,139 +190,74 @@ async function defaultWaitForGithubWorkflow({ githubRepo, workflow, tag }) {
         "1",
         "--json",
         "databaseId,status,conclusion,url",
-      ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    );
-    if (view.status === 0) {
-      const runs = JSON.parse(view.stdout || "[]");
-      const run = Array.isArray(runs) ? runs[0] : undefined;
-      if (run?.status === "completed") {
-        if (run.conclusion === "success") {
-          NodeProcess.stdout.write(`GitHub Actions ${workflow} succeeded for ${tag}: ${run.url}\n`);
-          return;
-        }
-        throw new Error(
-          `GitHub Actions ${workflow} finished with conclusion "${run.conclusion}" for ${tag}: ${run.url}`,
-        );
-      }
-      if (run) {
-        NodeProcess.stdout.write(
-          `Waiting for ${workflow} run #${run.databaseId} (${run.status}, attempt ${attempt}/${maxAttempts})...\n`,
-        );
-      } else {
-        NodeProcess.stdout.write(
-          `Waiting for ${workflow} run to start for ${tag} (attempt ${attempt}/${maxAttempts})...\n`,
-        );
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 30_000));
-  }
-  throw new Error(`Timed out waiting for GitHub Actions ${workflow} on ${tag}.`);
-}
-
-export async function runTaktShip(
-  config,
-  {
-    existsSync = NodeFS.existsSync,
-    readFileSync = (path) => NodeFS.readFileSync(path, "utf8"),
-    getGitStatus = defaultGetGitStatus,
-    runCommand = defaultRunCommand,
-    waitForGithubWorkflow = defaultWaitForGithubWorkflow,
-    writeStdout = (text) => NodeProcess.stdout.write(text),
-  } = {},
-) {
-  if (config.notesFile !== undefined) {
-    if (!existsSync(config.notesFile)) {
-      throw new UsageError(`Release notes file not found: ${config.notesFile}`);
-    }
-    const notesText = readFileSync(config.notesFile);
-    const violations = checkReleaseNotesHygiene(notesText);
-    if (violations.length > 0) {
-      const summary = violations
-        .map((item) => `  - [${item.rule}] line ${item.line}: ${item.match}`)
-        .join("\n");
-      throw new UsageError(`Release notes failed hygiene/anonymization check:\n${summary}`);
-    }
-  }
-
-  const plan = buildShipPlan(config, { existsSync });
-  writeStdout(formatPlan(plan, { dryRun: config.dryRun }));
-
-  if (config.dryRun) {
-    return { ok: true, dryRun: true, plan };
-  }
-
-  if (!config.yes) {
-    throw new UsageError(
-      `Refusing to execute mutating release pipeline for ${plan.tag} without --yes. Re-run with --yes or preview with --dry-run.`,
-    );
-  }
-
-  if (getGitStatus(config.taktDir)) {
-    throw new UsageError(
-      `Working tree is not clean in takt repo (${config.taktDir}). Commit or stash changes before shipping.`,
-    );
-  }
-
-  if (config.coreVersion && !config.skipCore) {
-    if (!existsSync(config.coreDir)) {
-      throw new UsageError(
-        `takt-core directory not found (${config.coreDir}). Pass --core-dir <dir> or --skip-core.`,
+      ];
+      const v = RC.runGh(args, { allowFailure: true });
+      const run = v.status === 0 ? JSON.parse(v.stdout || "[]")[0] : undefined;
+      if (run?.status !== "completed") return false;
+      if (run.conclusion === "success") return true;
+      throw new Error(
+        `GitHub Actions ${workflow} concluded "${run.conclusion}" for ${tag}: ${run.url}`,
       );
-    }
-    if (getGitStatus(config.coreDir)) {
-      throw new UsageError(
-        `Working tree is not clean in takt-core repo (${config.coreDir}). Commit or stash changes before shipping.`,
-      );
-    }
+    },
+    { timeoutMsg: `Timed out waiting for GitHub Actions ${workflow} on ${tag}.` },
+  );
+
+export async function runTaktShip(c, deps = {}) {
+  const existsSync = deps.existsSync ?? FS.existsSync;
+  const readFileSync = deps.readFileSync ?? ((p) => FS.readFileSync(p, "utf8"));
+  const getGitStatus = deps.getGitStatus ?? defaultGitStatus;
+  const runCommand = deps.runCommand ?? defaultRunCmd;
+  const waitForGithubWorkflow = deps.waitForGithubWorkflow ?? defaultWaitGh;
+  const writeStdout = deps.writeStdout ?? ((t) => Proc.stdout.write(t));
+  if (c.notesFile !== undefined) {
+    RC.failIf(!existsSync(c.notesFile), `Release notes file not found: ${c.notesFile}`);
+    const v = checkReleaseNotesHygiene(readFileSync(c.notesFile));
+    const detail = v.map((x) => `  - [${x.rule}] line ${x.line}: ${x.match}`).join("\n");
+    RC.failIf(v.length > 0, `Release notes failed hygiene/anonymization check:\n${detail}`);
   }
-
-  for (const step of plan.steps) {
-    if (step.action === "skip") continue;
-
-    if (step.action === "verify-core-artifacts") {
-      if (!step.artifacts?.found) {
-        throw new UsageError(
-          `Missing ${CORE_RELEASE_SCRIPT} and incomplete sidecar artifacts in ${step.cwd}: ${(step.artifacts?.missingFiles ?? []).join(", ")}`,
-        );
-      }
+  const plan = buildShipPlan(c, { existsSync });
+  writeStdout(formatPlan(plan, { dryRun: c.dryRun }));
+  if (c.dryRun) return { ok: true, dryRun: true, plan };
+  RC.failIf(!c.yes, `Refusing mutating release for ${plan.tag} without --yes.`);
+  RC.failIf(
+    Boolean(getGitStatus(c.taktDir)),
+    `Working tree is not clean in takt repo (${c.taktDir}).`,
+  );
+  if (c.coreVersion && !c.skipCore) {
+    RC.failIf(!existsSync(c.coreDir), `takt-core directory not found (${c.coreDir}).`);
+    RC.failIf(
+      Boolean(getGitStatus(c.coreDir)),
+      `Working tree is not clean in takt-core repo (${c.coreDir}).`,
+    );
+  }
+  for (const s of plan.steps) {
+    if (s.action === "skip") continue;
+    if (s.action === "verify-core-artifacts") {
+      RC.failIf(
+        !s.artifacts?.found,
+        `Missing ${CORE_SCRIPT} and artifacts in ${s.cwd}: ${(s.artifacts?.missingFiles ?? []).join(", ")}`,
+      );
       continue;
     }
-
-    if (step.action === "wait-github-workflow") {
-      await waitForGithubWorkflow(step);
+    if (s.action === "wait-github-workflow") {
+      await waitForGithubWorkflow(s);
       continue;
     }
-
-    if (step.id === "release-ship" && getGitStatus(config.taktDir)) {
-      throw new UsageError(
-        `sync-core/sync-skills produced uncommitted changes in ${config.taktDir}. Commit them on main before running release.mjs ship.`,
-      );
-    }
-
-    runCommand(step.cmd, step.args, { cwd: step.cwd });
+    RC.failIf(
+      s.id === "release-ship" && Boolean(getGitStatus(c.taktDir)),
+      `sync-core/sync-skills produced uncommitted changes in ${c.taktDir}.`,
+    );
+    runCommand(s.cmd, s.args, { cwd: s.cwd });
   }
-
   return { ok: true, dryRun: false, plan };
 }
 
-async function main() {
-  const config = parseArgs(NodeProcess.argv.slice(2));
-  if (config.help) {
-    NodeProcess.stdout.write(`${HELP_TEXT}\n`);
-    return;
-  }
-  await runTaktShip(config);
-}
-
-const isEntrypoint =
-  NodeProcess.argv[1] !== undefined &&
-  NodePath.resolve(NodeProcess.argv[1]) === NodeURL.fileURLToPath(import.meta.url);
-
-if (isEntrypoint) {
-  main().catch((error) => {
-    const exitCode = error instanceof UsageError ? 2 : 1;
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    NodeProcess.exit(exitCode);
-  });
+if (RC.isEntrypoint(import.meta.url)) {
+  const c = parseArgs(Proc.argv.slice(2));
+  if (c.help) Proc.stdout.write(`${HELP}\n`);
+  else
+    runTaktShip(c).catch((e) => {
+      Proc.stderr.write(`${RC.errMsg(e)}\n`);
+      Proc.exit(e instanceof UsageError ? 2 : 1);
+    });
 }

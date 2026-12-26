@@ -1,298 +1,174 @@
 #!/usr/bin/env node
-// Fails when an MR or push modifies existing upstream T3Code files outside
-// isolated SAP ADE paths and seam-budget exemptions without an explicit
-// justification marker, while skipping planned upstream sync branches and merges.
+// Fails when an MR or push modifies existing upstream T3Code files outside isolated SAP ADE paths without justification.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
-import {
-  DEFAULT_UPSTREAM_BASE_TAG,
-  EXEMPT_UPSTREAM_FILES,
-  EXEMPT_UPSTREAM_PREFIXES,
-  GENERATED_FILES,
-} from "./seam-budget-config.mjs";
+import * as CFG from "./seam-budget-config.mjs";
 
+const [CP, Path, Proc] = [NodeChildProcess, NodePath, NodeProcess];
 const ZERO_SHA = "0000000000000000000000000000000000000000";
-const SYNC_BRANCH_RE = /^sync\/upstream-/i;
-const UPSTREAM_MERGE_SUBJECT_RE = /^Merge branch ['"]?sync\/upstream-[^\s'"]+['"]?/i;
-const UPSTREAM_SYNC_COMMIT_RE =
-  /^(?:chore\(upstream\):\s*merge|chore\(sap-ade\):\s*sync upstream)\b/i;
-const JUSTIFICATION_LABELS = new Set(["upstream-change", "upstream-approved", "seam-change"]);
-const JUSTIFICATION_PATTERNS = [
-  { label: "Upstream-Change", pattern: /^[ \t]*upstream-change[ \t]*:[ \t]*\S+/im },
-  { label: "Upstream-Touch", pattern: /^[ \t]*upstream-touch[ \t]*:[ \t]*\S+/im },
-  { label: "[upstream-change]", pattern: /\[upstream-change\]/i },
-  { label: "[seam-change]", pattern: /\[seam-change\]/i },
+const SYNC_BR_RE = /^sync\/upstream-/i;
+const UP_MERGE_RE = /^Merge branch ['"]?sync\/upstream-[^\s'"]+['"]?/i;
+const UP_SYNC_RE = /^(?:chore\(upstream\):\s*merge|chore\(sap-ade\):\s*sync upstream)\b/i;
+const JUST_LABELS = new Set("upstream-change upstream-approved seam-change".split(" "));
+const JUST_PATS = [
+  ["Upstream-Change", /^[ \t]*upstream-change[ \t]*:[ \t]*\S+/im],
+  ["Upstream-Touch", /^[ \t]*upstream-touch[ \t]*:[ \t]*\S+/im],
+  ["[upstream-change]", /\[upstream-change\]/i],
+  ["[seam-change]", /\[seam-change\]/i],
 ];
-
-export const ISOLATED_PREFIXES = [
-  "packages/sap-ade-",
-  "packages/source-control-sap/",
-  "packages/issue-tracker-sap-transport/",
-  "apps/web/src/sapAde",
-  "apps/server/src/sapAde",
-  "scripts/sap-ade/",
-  "scripts/scenarios/sap-ade-",
-  "docs/sap-ade/",
-  ".agents/",
-  ".gitlab/",
-  ".github/workflows/sap-ade-",
-];
-
+export const ISOLATED_PREFIXES =
+  "packages/sap-ade- packages/source-control-sap/ packages/issue-tracker-sap-transport/ apps/web/src/sapAde apps/server/src/sapAde scripts/sap-ade/ scripts/scenarios/sap-ade- docs/sap-ade/ .agents/ .gitlab/ .github/workflows/sap-ade-".split(
+    " ",
+  );
 export const ISOLATED_FILES = new Set([".gitlab-ci.yml", "CHANGELOG.md"]);
 
-function readFlagValue(argv, index, flag) {
-  const arg = argv[index];
-  if (arg === flag) {
-    const next = argv[index + 1];
-    if (!next || next.startsWith("-")) {
-      throw new Error(`${flag} requires a value that does not start with -.`);
-    }
-    return { value: next, nextIndex: index + 1 };
-  }
-  const prefix = `${flag}=`;
-  if (arg.startsWith(prefix)) {
-    const value = arg.slice(prefix.length).trim();
-    if (!value) throw new Error(`${flag} requires a non-empty value.`);
-    return { value, nextIndex: index };
-  }
-  return null;
-}
-
 export function parseDriftGuardArgs(argv = []) {
-  let base;
-  let head = "HEAD";
-  let upstreamBase;
-  let branch;
-  let json = false;
-  let staged = false;
-
+  const o = {
+    base: undefined,
+    head: "HEAD",
+    upstreamBase: undefined,
+    branch: undefined,
+    json: false,
+    staged: false,
+  };
+  const map = {
+    "--base": "base",
+    "--head": "head",
+    "--upstream-base": "upstreamBase",
+    "--branch": "branch",
+  };
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--json") {
-      json = true;
+    const a = argv[i];
+    if (a === "--json") {
+      o.json = true;
       continue;
     }
-    if (arg === "--staged" || arg === "--cached") {
-      staged = true;
+    if (a === "--staged" || a === "--cached") {
+      o.staged = true;
       continue;
     }
-    const baseFlag = readFlagValue(argv, i, "--base");
-    if (baseFlag) {
-      base = baseFlag.value;
-      i = baseFlag.nextIndex;
-      continue;
-    }
-    const headFlag = readFlagValue(argv, i, "--head");
-    if (headFlag) {
-      head = headFlag.value;
-      i = headFlag.nextIndex;
-      continue;
-    }
-    const upstreamBaseFlag = readFlagValue(argv, i, "--upstream-base");
-    if (upstreamBaseFlag) {
-      upstreamBase = upstreamBaseFlag.value;
-      i = upstreamBaseFlag.nextIndex;
-      continue;
-    }
-    const branchFlag = readFlagValue(argv, i, "--branch");
-    if (branchFlag) {
-      branch = branchFlag.value;
-      i = branchFlag.nextIndex;
-      continue;
-    }
-    throw new Error(`Unknown option: ${arg}`);
+    const eq = a.indexOf("=");
+    const flag = eq === -1 ? a : a.slice(0, eq);
+    const key = map[flag];
+    if (!key) throw new Error(`Unknown option: ${a}`);
+    const val = eq === -1 ? argv[++i] : a.slice(eq + 1).trim();
+    if (!val || (eq === -1 && val.startsWith("-"))) throw new Error(`${flag} requires a value.`);
+    o[key] = val;
   }
-
-  return { base, head, upstreamBase, branch, json, staged };
+  return o;
 }
 
-export function normalizePath(filePath) {
-  return filePath.replaceAll("\\", "/").replace(/^\.\//, "");
-}
-
-export function isIsolatedPath(rawPath) {
-  const filePath = normalizePath(rawPath);
-  if (ISOLATED_FILES.has(filePath)) return true;
-  return ISOLATED_PREFIXES.some((prefix) => filePath.startsWith(prefix));
-}
-
-export function resolveExemptReason(rawPath) {
-  const filePath = normalizePath(rawPath);
-  const exact = EXEMPT_UPSTREAM_FILES.get(filePath);
-  if (exact !== undefined) return exact;
-  for (const [prefix, reason] of EXEMPT_UPSTREAM_PREFIXES) {
-    if (filePath.startsWith(prefix)) return reason;
-  }
-  return undefined;
-}
-
-export function isSyncBranch(branchName) {
-  return typeof branchName === "string" && SYNC_BRANCH_RE.test(branchName.trim());
-}
-
-export function isUpstreamMergeCommit(commit) {
-  if (!commit || typeof commit.subject !== "string") return false;
-  const subject = commit.subject.trim();
-  const isMerge = Array.isArray(commit.parents) && commit.parents.length >= 2;
-  if (isMerge && UPSTREAM_MERGE_SUBJECT_RE.test(subject)) {
-    return true;
-  }
-  return UPSTREAM_SYNC_COMMIT_RE.test(subject);
-}
+export const normalizePath = (p) => p.replaceAll("\\", "/").replace(/^\.\//, "");
+export const isIsolatedPath = (raw) => {
+  const p = normalizePath(raw);
+  return ISOLATED_FILES.has(p) || ISOLATED_PREFIXES.some((pre) => p.startsWith(pre));
+};
+export const resolveExemptReason = (raw) => {
+  const p = normalizePath(raw);
+  return (
+    CFG.EXEMPT_UPSTREAM_FILES.get(p) ??
+    [...CFG.EXEMPT_UPSTREAM_PREFIXES].find(([pre]) => p.startsWith(pre))?.[1]
+  );
+};
+export const isSyncBranch = (b) => typeof b === "string" && SYNC_BR_RE.test(b.trim());
+export const isUpstreamMergeCommit = (c) => {
+  if (!c || typeof c.subject !== "string") return false;
+  const sub = c.subject.trim();
+  return (
+    (Array.isArray(c.parents) && c.parents.length >= 2 && UP_MERGE_RE.test(sub)) ||
+    UP_SYNC_RE.test(sub)
+  );
+};
 
 export function findJustification({ labels = "", texts = [] } = {}) {
-  const parsedLabels = String(labels)
+  for (const l of String(labels)
     .split(",")
-    .map((label) => label.trim().toLowerCase())
-    .filter((label) => label.length > 0);
-  for (const label of parsedLabels) {
-    if (JUSTIFICATION_LABELS.has(label)) {
-      return `label:${label}`;
-    }
-  }
-  for (const text of texts) {
-    if (typeof text !== "string" || text.length === 0) continue;
-    for (const { label, pattern } of JUSTIFICATION_PATTERNS) {
-      if (pattern.test(text)) {
-        return label;
-      }
-    }
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean))
+    if (JUST_LABELS.has(l)) return `label:${l}`;
+  for (const t of texts) {
+    const hit = typeof t === "string" && t ? JUST_PATS.find(([, re]) => re.test(t)) : null;
+    if (hit) return hit[0];
   }
   return null;
 }
 
-export function parseNameStatus(output) {
-  const entries = [];
-  for (const line of String(output).split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const parts = trimmed.split("\t");
-    const status = parts[0] ?? "";
-    const filePath = parts.slice(1).join("\t");
-    if (!status || !filePath) continue;
-    entries.push({ status, path: normalizePath(filePath) });
-  }
-  return entries;
-}
+export const parseNameStatus = (out) =>
+  String(out)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const [status = "", ...rest] = l.split("\t");
+      return status && rest.length ? { status, path: normalizePath(rest.join("\t")) } : null;
+    })
+    .filter(Boolean);
 
-export function parseCommitLog(output) {
-  const commits = [];
-  for (const record of String(output).split("\x1e")) {
-    const cleaned = record.trim();
-    if (!cleaned) continue;
-    const [sha = "", parentLine = "", subject = "", body = ""] = cleaned.split("\x1f");
-    const parents = parentLine
-      .trim()
-      .split(/\s+/)
-      .filter((part) => part.length > 0);
-    commits.push({ sha: sha.trim(), parents, subject: subject.trim(), body: body.trim() });
-  }
-  return commits;
-}
+export const parseCommitLog = (out) =>
+  String(out)
+    .split("\x1e")
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((r) => {
+      const [sha = "", pLine = "", subject = "", body = ""] = r.split("\x1f");
+      const parents = pLine.trim().split(/\s+/).filter(Boolean);
+      return { sha: sha.trim(), parents, subject: subject.trim(), body: body.trim() };
+    });
 
-export function classifyChanges(entries, existedAtUpstreamBase) {
-  const isolated = [];
-  const generated = [];
-  const exempt = [];
-  const upstreamTouched = [];
-  const newNonIsolated = [];
-
-  for (const entry of entries) {
-    if (GENERATED_FILES.has(entry.path)) {
-      generated.push(entry);
-      continue;
-    }
-    if (isIsolatedPath(entry.path)) {
-      isolated.push(entry);
-      continue;
-    }
-    const exemptReason = resolveExemptReason(entry.path);
-    if (exemptReason !== undefined) {
-      exempt.push({ ...entry, reason: exemptReason });
-      continue;
-    }
-    if (existedAtUpstreamBase(entry.path)) {
-      upstreamTouched.push(entry);
-    } else {
-      newNonIsolated.push(entry);
+export function classifyChanges(entries, existedAtBase) {
+  const [isolated, generated, exempt, upstreamTouched, newNonIsolated] = [[], [], [], [], []];
+  for (const e of entries) {
+    if (CFG.GENERATED_FILES.has(e.path)) generated.push(e);
+    else if (isIsolatedPath(e.path)) isolated.push(e);
+    else {
+      const reason = resolveExemptReason(e.path);
+      if (reason !== undefined) exempt.push({ ...e, reason });
+      else (existedAtBase(e.path) ? upstreamTouched : newNonIsolated).push(e);
     }
   }
-
   return { isolated, generated, exempt, upstreamTouched, newNonIsolated };
 }
 
 function runGit(args, { cwd, allowFailure = false } = {}) {
-  const result = NodeChildProcess.spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-  });
-  if (result.status !== 0 && !allowFailure) {
-    throw new Error(`git ${args.join(" ")} failed: ${(result.stderr ?? "").trim()}`);
-  }
-  return result;
+  const r = CP.spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (r.status !== 0 && !allowFailure)
+    throw new Error(`git ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
+  return r;
 }
-
-function isUsableSha(value) {
-  return typeof value === "string" && value.trim().length > 0 && value.trim() !== ZERO_SHA;
-}
-
-function commitExists(ref, cwd) {
-  if (!ref || ref === ZERO_SHA) return false;
-  return (
-    runGit(["rev-parse", "--verify", `${ref}^{commit}`], { cwd, allowFailure: true }).status === 0
+const isSha = (v) => typeof v === "string" && v.trim().length > 0 && v.trim() !== ZERO_SHA;
+const hasCommit = (ref, cwd) =>
+  Boolean(
+    ref &&
+    ref !== ZERO_SHA &&
+    runGit(["rev-parse", "--verify", `${ref}^{commit}`], { cwd, allowFailure: true }).status === 0,
   );
-}
 
-function resolveBranch(explicitBranch, env, cwd) {
-  if (explicitBranch) return explicitBranch;
-  if (env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME) return env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME;
-  if (env.CI_COMMIT_BRANCH) return env.CI_COMMIT_BRANCH;
-  const result = runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd, allowFailure: true });
-  return result.status === 0 ? result.stdout.trim() : "";
-}
-
-function resolveBaseRef(explicitBase, env, cwd, staged) {
-  if (explicitBase) {
-    if (!commitExists(explicitBase, cwd)) {
-      throw new Error(`Base ref does not resolve to a commit: ${explicitBase}`);
-    }
-    return { ref: explicitBase, source: "cli" };
+function resolveBase(exp, env, cwd, staged) {
+  if (exp) {
+    if (!hasCommit(exp, cwd)) throw new Error(`Base ref does not resolve to a commit: ${exp}`);
+    return { ref: exp, source: "cli" };
   }
-  if (staged && commitExists("HEAD", cwd)) {
-    return { ref: "HEAD", source: "HEAD" };
+  if (staged && hasCommit("HEAD", cwd)) return { ref: "HEAD", source: "HEAD" };
+  if (env.CI === "true" && isSha(env.CI_MERGE_REQUEST_DIFF_BASE_SHA)) {
+    const mr = env.CI_MERGE_REQUEST_DIFF_BASE_SHA.trim();
+    if (!hasCommit(mr, cwd))
+      throw new Error(`CI_MERGE_REQUEST_DIFF_BASE_SHA does not resolve to a commit: ${mr}`);
+    return { ref: mr, source: "CI_MERGE_REQUEST_DIFF_BASE_SHA" };
   }
-  if (env.CI === "true" && isUsableSha(env.CI_MERGE_REQUEST_DIFF_BASE_SHA)) {
-    const mrBase = env.CI_MERGE_REQUEST_DIFF_BASE_SHA.trim();
-    if (!commitExists(mrBase, cwd)) {
-      throw new Error(`CI_MERGE_REQUEST_DIFF_BASE_SHA does not resolve to a commit: ${mrBase}`);
-    }
-    return { ref: mrBase, source: "CI_MERGE_REQUEST_DIFF_BASE_SHA" };
-  }
-  const candidates = [
-    { ref: env.CI_MERGE_REQUEST_DIFF_BASE_SHA, source: "CI_MERGE_REQUEST_DIFF_BASE_SHA" },
-    { ref: env.CI_COMMIT_BEFORE_SHA, source: "CI_COMMIT_BEFORE_SHA" },
-    { ref: "origin/main", source: "origin/main" },
-    ...(env.CI === "true" ? [] : [{ ref: "HEAD~1", source: "HEAD~1" }]),
+  const cands = [
+    [env.CI_MERGE_REQUEST_DIFF_BASE_SHA, "CI_MERGE_REQUEST_DIFF_BASE_SHA"],
+    [env.CI_COMMIT_BEFORE_SHA, "CI_COMMIT_BEFORE_SHA"],
+    ["origin/main", "origin/main"],
+    ...(env.CI === "true" ? [] : [["HEAD~1", "HEAD~1"]]),
   ];
-  for (const candidate of candidates) {
-    if (isUsableSha(candidate.ref) && commitExists(candidate.ref, cwd)) {
-      return { ref: candidate.ref.trim(), source: candidate.source };
-    }
-  }
-  return null;
+  const hit = cands.find(([r]) => isSha(r) && hasCommit(r, cwd));
+  return hit ? { ref: hit[0].trim(), source: hit[1] } : null;
 }
 
-function makeSkippedReport({ reason, branch, base = null, upstreamBase, staged }) {
-  return {
-    ok: true,
-    skipped: true,
-    reason,
-    branch,
-    base,
-    upstreamBase,
-    staged,
+const skip = (reason, branch, upstreamBase, staged, base = null) => {
+  const empty = {
     upstreamTouched: [],
     newNonIsolated: [],
     exempt: [],
@@ -300,189 +176,118 @@ function makeSkippedReport({ reason, branch, base = null, upstreamBase, staged }
     generated: [],
     justification: null,
   };
-}
+  return { ok: true, skipped: true, reason, branch, base, upstreamBase, staged, ...empty };
+};
 
 export function runDriftGuard({
-  base: explicitBase,
+  base: expBase,
   head = "HEAD",
-  upstreamBase: explicitUpstreamBase,
-  branch: explicitBranch,
+  upstreamBase: expUp,
+  branch: expBr,
   staged = false,
-  cwd = NodeProcess.cwd(),
-  env = NodeProcess.env,
+  cwd = Proc.cwd(),
+  env = Proc.env,
 } = {}) {
-  const upstreamBase = explicitUpstreamBase || env.SAP_ADE_BASE_TAG || DEFAULT_UPSTREAM_BASE_TAG;
-  const branch = resolveBranch(explicitBranch, env, cwd);
-
-  if (isSyncBranch(branch)) {
-    return makeSkippedReport({
-      reason: `upstream-sync-branch:${branch}`,
-      branch,
-      upstreamBase,
-      staged,
-    });
-  }
-
-  // Post-merge pipelines on the default branch lack CI_MERGE_REQUEST_* labels and
-  // descriptions; MR pipelines already enforced the drift guard before merge.
-  const defaultBranch = env.CI_DEFAULT_BRANCH || "main";
-  if (env.CI === "true" && !env.CI_MERGE_REQUEST_IID && branch === defaultBranch) {
-    return makeSkippedReport({
-      reason: `default-branch-post-merge:${branch}`,
-      branch,
-      upstreamBase,
-      staged,
-    });
-  }
-
-  const resolvedBase = resolveBaseRef(explicitBase, env, cwd, staged);
-  if (!resolvedBase) {
-    return makeSkippedReport({
-      reason: "no-resolvable-base",
-      branch,
-      upstreamBase,
-      staged,
-    });
-  }
-
-  const base = resolvedBase.ref;
-  if (!commitExists(upstreamBase, cwd)) {
+  const upstreamBase = expUp || env.SAP_ADE_BASE_TAG || CFG.DEFAULT_UPSTREAM_BASE_TAG;
+  const branch =
+    expBr ||
+    env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME ||
+    env.CI_COMMIT_BRANCH ||
+    (() => {
+      const r = runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd, allowFailure: true });
+      return r.status === 0 ? r.stdout.trim() : "";
+    })();
+  if (isSyncBranch(branch))
+    return skip(`upstream-sync-branch:${branch}`, branch, upstreamBase, staged);
+  const defBr = env.CI_DEFAULT_BRANCH || "main";
+  if (env.CI === "true" && !env.CI_MERGE_REQUEST_IID && branch === defBr)
+    return skip(`default-branch-post-merge:${branch}`, branch, upstreamBase, staged);
+  const res = resolveBase(expBase, env, cwd, staged);
+  if (!res) return skip("no-resolvable-base", branch, upstreamBase, staged);
+  if (!hasCommit(upstreamBase, cwd))
     throw new Error(`Upstream base ref does not resolve to a commit: ${upstreamBase}`);
-  }
-
+  const base = res.ref;
   const commits =
     base === head
       ? []
       : parseCommitLog(
-          runGit(["log", "--format=%H%x1f%P%x1f%s%x1f%b%x1e", `${base}..${head}`], {
-            cwd,
-          }).stdout,
+          runGit(["log", "--format=%H%x1f%P%x1f%s%x1f%b%x1e", `${base}..${head}`], { cwd }).stdout,
         );
-
-  const syncMerge = commits.find((commit) => isUpstreamMergeCommit(commit));
-  if (syncMerge) {
-    return makeSkippedReport({
-      reason: `upstream-merge:${syncMerge.sha.slice(0, 10)}`,
-      branch,
-      base,
-      upstreamBase,
-      staged,
-    });
-  }
-
+  const merge = commits.find(isUpstreamMergeCommit);
+  if (merge)
+    return skip(`upstream-merge:${merge.sha.slice(0, 10)}`, branch, upstreamBase, staged, base);
   const diffArgs = staged
     ? ["diff", "--cached", "--name-status", "--no-renames", base]
     : ["diff", "--name-status", "--no-renames", `${base}...${head}`];
-  const entries = parseNameStatus(runGit(diffArgs, { cwd }).stdout);
-
-  const existedAtUpstreamBase = (filePath) =>
-    runGit(["cat-file", "-e", `${upstreamBase}:${filePath}`], { cwd, allowFailure: true })
-      .status === 0;
-
-  const classified = classifyChanges(entries, existedAtUpstreamBase);
-
-  const justification = findJustification({
-    labels: env.CI_MERGE_REQUEST_LABELS,
-    texts: [
-      env.CI_MERGE_REQUEST_TITLE,
-      env.CI_MERGE_REQUEST_DESCRIPTION,
-      env.CI_COMMIT_MESSAGE,
-      ...commits.flatMap((commit) => [commit.subject, commit.body]),
-    ],
-  });
-
-  const ok = classified.upstreamTouched.length === 0 || justification !== null;
-
-  return {
+  const existed = (p) =>
+    runGit(["cat-file", "-e", `${upstreamBase}:${p}`], { cwd, allowFailure: true }).status === 0;
+  const classified = classifyChanges(parseNameStatus(runGit(diffArgs, { cwd }).stdout), existed);
+  const texts = [
+    env.CI_MERGE_REQUEST_TITLE,
+    env.CI_MERGE_REQUEST_DESCRIPTION,
+    env.CI_COMMIT_MESSAGE,
+    ...commits.flatMap((c) => [c.subject, c.body]),
+  ];
+  const justification = findJustification({ labels: env.CI_MERGE_REQUEST_LABELS, texts });
+  const ok = !classified.upstreamTouched.length || justification !== null;
+  const reason = ok
+    ? classified.upstreamTouched.length
+      ? "justified-upstream-touch"
+      : "clean"
+    : "unapproved-upstream-drift";
+  const headObj = {
     ok,
     skipped: false,
-    reason: ok
-      ? classified.upstreamTouched.length > 0
-        ? "justified-upstream-touch"
-        : "clean"
-      : "unapproved-upstream-drift",
+    reason,
     branch,
     base,
-    baseSource: resolvedBase.source,
+    baseSource: res.source,
     upstreamBase,
     staged,
     justification,
-    upstreamTouched: classified.upstreamTouched,
-    newNonIsolated: classified.newNonIsolated,
-    exempt: classified.exempt,
-    isolated: classified.isolated,
-    generated: classified.generated,
   };
+  return { ...headObj, ...classified };
 }
 
-export function formatTextReport(report) {
-  const lines = [];
-  if (report.skipped) {
-    lines.push(`Upstream drift guard: skipped (${report.reason}).`);
-    return lines.join("\n");
-  }
-  const scope = `${report.base}...${report.staged ? "INDEX" : "HEAD"} (upstream base ${report.upstreamBase})`;
-  if (report.upstreamTouched.length === 0) {
+export function formatTextReport(r) {
+  if (r.skipped) return `Upstream drift guard: skipped (${r.reason}).`;
+  const scope = `${r.base}...${r.staged ? "INDEX" : "HEAD"} (upstream base ${r.upstreamBase})`;
+  const hint =
+    "Add 'Upstream-Change: <reason>' to commit/MR, label 'upstream-change', or document an exemption in scripts/sap-ade/seam-budget-config.mjs.";
+  const lines = !r.upstreamTouched.length
+    ? [
+        `Upstream drift guard OK: 0 unisolated upstream edits in ${scope} (${r.isolated.length} isolated, ${r.exempt.length} exempt, ${r.generated.length} generated, ${r.newNonIsolated.length} new non-isolated).`,
+      ]
+    : r.ok
+      ? [
+          `Upstream drift guard OK (justified via ${r.justification}): ${r.upstreamTouched.length} upstream file(s) touched in ${scope}.`,
+          ...r.upstreamTouched.map((f) => `  [${f.status}] ${f.path}`),
+        ]
+      : [
+          `Upstream drift guard FAILED: ${r.upstreamTouched.length} unapproved upstream file(s) touched in ${scope}.`,
+          ...r.upstreamTouched.map((f) => `  [${f.status}] ${f.path}`),
+          hint,
+        ];
+  if (r.newNonIsolated.length)
     lines.push(
-      `Upstream drift guard OK: 0 unisolated upstream edits in ${scope} (${report.isolated.length} isolated, ${report.exempt.length} exempt, ${report.generated.length} generated, ${report.newNonIsolated.length} new non-isolated).`,
+      `New non-isolated files (advisory): ${r.newNonIsolated.length}`,
+      ...r.newNonIsolated.map((f) => `  [new] ${f.path}`),
     );
-  } else if (report.ok) {
-    lines.push(
-      `Upstream drift guard OK (justified via ${report.justification}): ${report.upstreamTouched.length} upstream file(s) touched in ${scope}.`,
-    );
-    for (const file of report.upstreamTouched) {
-      lines.push(`  [${file.status}] ${file.path}`);
-    }
-  } else {
-    lines.push(
-      `Upstream drift guard FAILED: ${report.upstreamTouched.length} unapproved upstream file(s) touched in ${scope}.`,
-    );
-    for (const file of report.upstreamTouched) {
-      lines.push(`  [${file.status}] ${file.path}`);
-    }
-    lines.push(
-      "Add 'Upstream-Change: <reason>' to the commit message / MR title, apply label 'upstream-change', or add a documented exemption in scripts/sap-ade/seam-budget-config.mjs.",
-    );
-  }
-  if (report.newNonIsolated.length > 0) {
-    lines.push(`New non-isolated files (advisory): ${report.newNonIsolated.length}`);
-    for (const file of report.newNonIsolated) {
-      lines.push(`  [new] ${file.path}`);
-    }
-  }
   return lines.join("\n");
 }
 
-function main() {
-  let args;
+if (
+  Proc.argv[1] !== undefined &&
+  Path.resolve(Proc.argv[1]) === NodeURL.fileURLToPath(import.meta.url)
+) {
   try {
-    args = parseDriftGuardArgs(NodeProcess.argv.slice(2));
-  } catch (error) {
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    NodeProcess.exit(2);
+    const args = parseDriftGuardArgs(Proc.argv.slice(2));
+    const rep = runDriftGuard(args);
+    if (args.json) Proc.stdout.write(`${JSON.stringify(rep, null, 2)}\n`);
+    else (rep.ok ? Proc.stdout : Proc.stderr).write(`${formatTextReport(rep)}\n`);
+    Proc.exit(rep.ok ? 0 : 1);
+  } catch (e) {
+    Proc.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
+    Proc.exit(2);
   }
-
-  let report;
-  try {
-    report = runDriftGuard(args);
-  } catch (error) {
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    NodeProcess.exit(2);
-  }
-
-  if (args.json) {
-    NodeProcess.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  } else {
-    const stream = report.ok ? NodeProcess.stdout : NodeProcess.stderr;
-    stream.write(`${formatTextReport(report)}\n`);
-  }
-  NodeProcess.exit(report.ok ? 0 : 1);
-}
-
-const isMainModule =
-  NodeProcess.argv[1] !== undefined &&
-  NodePath.resolve(NodeProcess.argv[1]) === NodeURL.fileURLToPath(import.meta.url);
-
-if (isMainModule) {
-  main();
 }
