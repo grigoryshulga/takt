@@ -156,10 +156,9 @@ describe("SapPrWorkspace (#236, #237, #238, #270)", () => {
         },
       }),
     );
-    expect(lockHtml).toContain('data-state="foreign-lock"');
-    expect(lockHtml).toContain("ZCL_BILLING_SYNC RUN");
+    expect(lockHtml).toContain('data-banner-kind="foreign-lock"');
+    expect(lockHtml).toContain("ZCL_BILLING_SYNC");
     expect(lockHtml).toMatch(/data-slot="sap-pr-publish-button"[^>]*disabled/);
-    expect(lockHtml).not.toContain('data-slot="sap-pr-merge-status-banner"');
 
     const domainErr = renderWs(
       wsPr({

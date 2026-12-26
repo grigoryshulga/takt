@@ -8,27 +8,27 @@ import {
   PlayIcon,
   RefreshCwIcon,
   SparklesIcon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 import type { SapUnitRunResult } from "../core/sapRpcTypes";
-import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
+import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
-import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn } from "../core/ui/cn";
 import {
   filterUnitClasses,
-  formatCleanRunBannerText,
   formatUnitDurationRu,
   normalizeAbapUnitResult,
-  summarizeUnitClass,
   type AbapUnitFilterMode,
   type NormalizedAbapUnitMethod,
 } from "../inspector/abapUnitModel";
 import { PrActionBtn } from "./prUiPrimitives";
-import { makeCanonicalEnvProfile } from "./sapPrFormatting";
+import { formatSapPrEnv } from "./sapPrFormatting";
+import type { SapPrTargetObject } from "./useSapPrChecks";
 
 type Opt<T> = { readonly [K in keyof T]?: T[K] | undefined };
 export interface SapPrUnitRunProgress {
@@ -39,6 +39,8 @@ export interface SapPrUnitRunProgress {
 }
 export interface SapPrTestsTabProps extends Opt<{
   unitSupported: boolean;
+  targetObjects: readonly SapPrTargetObject[];
+  onSelectTargetKey: (key: string) => void;
   progress: SapPrUnitRunProgress | null;
   error: string | null;
   onDismissError: () => void;
@@ -78,32 +80,40 @@ function matchesFocus(
   return n === f || n.includes(f);
 }
 
+const positiveDurationRu = (ms: number | undefined): string =>
+  ms !== undefined && Number.isFinite(ms) && ms > 0 ? formatUnitDurationRu(ms) : "";
+
 export function SapPrTestsTab(p: SapPrTestsTabProps) {
-  const {
-    objectType,
-    objectName,
-    baseEnv,
-    unitResult,
-    loading,
-    unitSupported = true,
-    showCleanRunBanner = false,
-    onRunAll,
-  } = p;
+  const { objectType, objectName, unitResult, loading, unitSupported = true, onRunAll } = p;
   const [filter, setFilter] = useState<AbapUnitFilterMode>("all");
   const [expandedMap, setExpandedMap] = useState<Readonly<Record<string, boolean>>>({});
+  const [collapsedClasses, setCollapsedClasses] = useState<Readonly<Record<string, boolean>>>({});
+  const [logExpanded, setLogExpanded] = useState(false);
 
+  const canonicalEnv = formatSapPrEnv(p.baseEnv);
   const norm = normalizeAbapUnitResult(unitResult, { objectType, objectName });
-  const visibleClasses = filterUnitClasses(norm.testClasses, filter);
   const { total: totalCount, failed: failedCount, passed: passedCount } = norm.summary;
+  const effectiveFilter: AbapUnitFilterMode = failedCount > 0 ? filter : "all";
+  const visibleClasses = filterUnitClasses(norm.testClasses, effectiveFilter);
   const explicitFailure = unitResult?.passed === false || (unitResult?.failureCount ?? 0) > 0;
   const diagMsg = norm.message && norm.message !== norm.warning ? norm.message : null;
+  // Passing-run details lines never trigger an amber warning banner.
   const showDiag =
     unitSupported &&
     !loading &&
     !p.error &&
     unitResult !== null &&
-    (Boolean(norm.warning || diagMsg || norm.details.length) ||
-      (explicitFailure && (!norm.testClasses.length || !norm.failedMethods.length)));
+    (Boolean(norm.warning) ||
+      (explicitFailure && (!norm.testClasses.length || !norm.failedMethods.length)) ||
+      (Boolean(diagMsg) && explicitFailure));
+  const showQuietLog =
+    unitSupported &&
+    !loading &&
+    !p.error &&
+    unitResult !== null &&
+    !showDiag &&
+    norm.details.length > 0;
+
   const progressTotal =
     p.progress?.total && p.progress.total > 0 ? p.progress.total : Math.max(totalCount, 1);
   const progressDone = p.progress ? Math.min(progressTotal, Math.max(0, p.progress.completed)) : 0;
@@ -122,6 +132,9 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
       : false);
   const diagCounts = new Map<string, number>();
 
+  const targetObjects = p.targetObjects ?? [];
+  const showTargetSelector = targetObjects.length > 1 && Boolean(p.onSelectTargetKey);
+
   const emptyState =
     !loading && !p.error
       ? !unitSupported && !unitResult
@@ -132,7 +145,7 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
         : unitSupported && unitResult && !norm.testsFound
           ? {
               title: "Тесты ABAP Unit не найдены",
-              desc: "Для этого класса не найдено локальных тест-классов.",
+              desc: "Для этого объекта не найдено локальных тест-классов.",
               action: p.onCreateTestsWithAgent ? (
                 <PrActionBtn
                   dataSlot="sap-pr-create-tests-with-agent"
@@ -153,7 +166,7 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
                 action: (
                   <SapButton onClick={() => void onRunAll()} size="xs" variant="outline">
                     <PlayIcon aria-hidden className="size-3" />
-                    <span>Запустить все</span>
+                    <span>Запустить</span>
                   </SapButton>
                 ),
               }
@@ -162,72 +175,91 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
 
   return (
     <div
+      aria-label={`ABAP Unit ${canonicalEnv}`}
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground",
         p.className,
       )}
+      data-sap-env={canonicalEnv}
       data-slot="sap-pr-tests-tab"
     >
       <div
-        className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-2"
+        className="flex h-8 min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border/60 px-2.5"
         data-slot="sap-pr-tests-toolbar"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-semibold text-xs text-foreground">ABAP Unit</span>
-          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-            {objectName}
-          </span>
-          <SapTargetBadge hideDot profile={makeCanonicalEnvProfile(baseEnv)} />
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+          {showTargetSelector ? (
+            <div className="min-w-0 max-w-[200px] shrink" data-slot="sap-pr-tests-target-select">
+              <SapSelect
+                ariaLabel="Тестируемый ABAP-объект"
+                className="w-full font-mono"
+                disabled={loading}
+                onValueChange={(v) => p.onSelectTargetKey?.(v)}
+                options={targetObjects.map((o) => ({
+                  value: `${o.objectType}:${o.objectName}`,
+                  label: o.objectName,
+                }))}
+                size="compact"
+                value={`${objectType}:${objectName}`}
+              />
+            </div>
+          ) : (
+            <span className="min-w-0 truncate font-mono font-medium text-xs text-foreground">
+              {objectName}
+            </span>
+          )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <div
-            aria-label="Фильтр тестов ABAP Unit"
-            className="inline-flex items-center rounded-[var(--control-radius)] border border-border/60 bg-muted/40 p-0.5"
-            data-slot="sap-pr-tests-filters"
-            role="group"
-          >
-            {(
-              [
-                ["all", `Все ${totalCount}`],
-                ["failed", `Сбой ${failedCount}`],
-                ["passed", `Пройдены ${passedCount}`],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                aria-pressed={filter === id}
-                className={cn(
-                  "cursor-pointer rounded-[calc(var(--control-radius)-2px)] px-2 py-0.5 font-medium text-2xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  filter === id
-                    ? id === "failed"
-                      ? "bg-error-surface text-error-foreground"
-                      : "bg-background text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                data-filter={id}
-                data-slot={`sap-pr-tests-filter-${id}`}
-                key={id}
-                onClick={() => setFilter(id)}
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+          {failedCount > 0 && (
+            <div
+              aria-label="Фильтр тестов ABAP Unit"
+              className="inline-flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5"
+              data-slot="sap-pr-tests-filters"
+              role="group"
+            >
+              {(
+                [
+                  ["all", `Все ${totalCount}`],
+                  ["failed", `Сбой ${failedCount}`],
+                  ...(passedCount > 0 ? ([["passed", `Пройдены ${passedCount}`]] as const) : []),
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  aria-pressed={effectiveFilter === id}
+                  className={cn(
+                    "cursor-pointer rounded-sm px-1.5 py-0.5 font-medium text-2xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    effectiveFilter === id
+                      ? id === "failed"
+                        ? "bg-error-surface text-error-foreground"
+                        : "bg-background text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  data-filter={id}
+                  data-slot={
+                    id === "failed" ? "sap-pr-tests-only-failed" : `sap-pr-tests-filter-${id}`
+                  }
+                  key={id}
+                  onClick={() => setFilter(id)}
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <SapButton
             data-slot="sap-pr-tests-run-all"
             disabled={loading || !unitSupported}
             onClick={() => void onRunAll()}
             pending={loading}
             pendingLabel={
-              p.progress?.total
-                ? `Выполняется ${progressDone}/${p.progress.total}...`
-                : "Выполняется..."
+              p.progress?.total ? `${progressDone}/${p.progress.total}…` : "Выполняется…"
             }
-            size="xs"
+            size="micro"
             variant="outline"
           >
             <PlayIcon aria-hidden className="size-3" />
-            <span>Запустить все</span>
+            <span>Запустить</span>
           </SapButton>
         </div>
       </div>
@@ -273,27 +305,6 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
             </SapAlert>
           </div>
         )}
-
-        {showCleanRunBanner &&
-          unitSupported &&
-          !loading &&
-          !p.error &&
-          !explicitFailure &&
-          !norm.warning &&
-          failedCount === 0 &&
-          passedCount > 0 && (
-            <div className="px-3 pt-2.5">
-              <SapAlert
-                autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
-                dismissKey={`clean-run-tests:${passedCount}`}
-                onDismiss={p.onDismissCleanRunBanner}
-                size="compact"
-                tone="success"
-              >
-                {formatCleanRunBannerText(passedCount)}
-              </SapAlert>
-            </div>
-          )}
 
         {showDiag && (
           <div className="px-3 pt-2.5" data-slot="sap-pr-tests-diagnostic">
@@ -372,10 +383,8 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
         {visibleClasses.length > 0 && (
           <div className="divide-y divide-border/50" data-slot="sap-pr-tests-list">
             {visibleClasses.map((cls) => {
-              const s = summarizeUnitClass(cls);
-              const suffix = formatUnitDurationRu(s.durationMs)
-                ? ` ${formatUnitDurationRu(s.durationMs)}`
-                : "";
+              const isClsCollapsed = Boolean(collapsedClasses[cls.name]);
+              const clsHasFail = cls.methods.some((m) => m.status === "failed");
               return (
                 <section
                   className="min-w-0"
@@ -383,42 +392,99 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
                   data-test-class={cls.name}
                   key={cls.name}
                 >
-                  <header className="flex min-w-0 items-center justify-between gap-2 bg-muted/30 px-3 py-1.5">
-                    <span className="min-w-0 break-words font-mono font-medium text-2xs text-foreground">
-                      {cls.name}
-                    </span>
-                    <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-                      <span className="hidden @[440px]:inline">
-                        {s.failed > 0
-                          ? `${s.passed} пройдено, ${s.failed} сбой${suffix}`
-                          : `${s.passed} пройдено${suffix}`}
+                  <button
+                    aria-expanded={!isClsCollapsed}
+                    className="flex h-7 w-full min-w-0 cursor-pointer items-center justify-between gap-2 bg-muted/25 px-3 text-left transition-colors hover:bg-accent/40"
+                    onClick={() =>
+                      setCollapsedClasses((prev) => ({
+                        ...prev,
+                        [cls.name]: !prev[cls.name],
+                      }))
+                    }
+                    type="button"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      {isClsCollapsed ? (
+                        <ChevronRightIcon
+                          aria-hidden
+                          className="size-3 shrink-0 text-muted-foreground"
+                        />
+                      ) : (
+                        <ChevronDownIcon
+                          aria-hidden
+                          className="size-3 shrink-0 text-muted-foreground"
+                        />
+                      )}
+                      <span className="min-w-0 truncate font-mono font-medium text-2xs text-foreground">
+                        {cls.name}
                       </span>
-                      <span className="@[440px]:hidden">{`${s.passed}/${s.total}${suffix}`}</span>
                     </span>
-                  </header>
-                  <div className="divide-y divide-border/40">
-                    {cls.methods.map((m) => (
-                      <UnitMethodRow
-                        clsName={cls.name}
-                        expanded={isExpanded(m)}
-                        isActiveRunning={p.progress?.activeMethodKey === m.key}
-                        isFocused={matchesFocus(m, p.focusedMethodName, p.targetMethodByTestKey)}
-                        key={m.key}
-                        method={m}
-                        objectName={m.objectName ?? objectName}
-                        onFixWithAgent={p.onFixWithAgent}
-                        onOpenSourceLine={p.onOpenSourceLine}
-                        onRerunTest={p.onRerunTest}
-                        onToggle={() =>
-                          setExpandedMap((prev) => ({ ...prev, [m.key]: !isExpanded(m) }))
-                        }
-                        targetMethod={p.targetMethodByTestKey?.get(m.key)}
+                    {!clsHasFail && (
+                      <CheckIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-success-foreground"
                       />
-                    ))}
-                  </div>
+                    )}
+                  </button>
+                  {!isClsCollapsed && (
+                    <div className="divide-y divide-border/40">
+                      {cls.methods.map((m) => (
+                        <UnitMethodRow
+                          expanded={isExpanded(m)}
+                          isActiveRunning={p.progress?.activeMethodKey === m.key}
+                          isFocused={matchesFocus(m, p.focusedMethodName, p.targetMethodByTestKey)}
+                          key={m.key}
+                          method={m}
+                          objectName={m.objectName ?? objectName}
+                          onFixWithAgent={p.onFixWithAgent}
+                          onOpenSourceLine={p.onOpenSourceLine}
+                          onRerunTest={p.onRerunTest}
+                          onToggle={() =>
+                            setExpandedMap((prev) => ({ ...prev, [m.key]: !isExpanded(m) }))
+                          }
+                          targetMethod={p.targetMethodByTestKey?.get(m.key)}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </section>
               );
             })}
+          </div>
+        )}
+
+        {showQuietLog && (
+          <div className="border-border/50 border-t px-3 py-2" data-slot="sap-pr-tests-run-log">
+            <button
+              aria-expanded={logExpanded}
+              className="inline-flex cursor-pointer items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
+              data-slot="sap-pr-tests-run-log-toggle"
+              onClick={() => setLogExpanded((v) => !v)}
+              type="button"
+            >
+              {logExpanded ? (
+                <ChevronDownIcon aria-hidden className="size-3" />
+              ) : (
+                <ChevronRightIcon aria-hidden className="size-3" />
+              )}
+              <span>Журнал запуска</span>
+            </button>
+            {logExpanded && (
+              <ul className="mt-1.5 flex flex-col gap-0.5 pl-4 font-mono text-2xs text-muted-foreground">
+                {(() => {
+                  const counts = new Map<string, number>();
+                  return norm.details.map((line) => {
+                    const n = (counts.get(line) ?? 0) + 1;
+                    counts.set(line, n);
+                    return (
+                      <li className="break-words" key={`${line}::${n}`}>
+                        {line}
+                      </li>
+                    );
+                  });
+                })()}
+              </ul>
+            )}
           </div>
         )}
 
@@ -455,7 +521,6 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
 }
 
 function UnitMethodRow({
-  clsName,
   method,
   objectName,
   targetMethod,
@@ -467,7 +532,6 @@ function UnitMethodRow({
   onRerunTest,
   onFixWithAgent,
 }: {
-  readonly clsName: string;
   readonly method: NormalizedAbapUnitMethod;
   readonly objectName: string;
   readonly targetMethod?: string | undefined;
@@ -480,12 +544,13 @@ function UnitMethodRow({
   readonly onFixWithAgent?: SapPrTestsTabProps["onFixWithAgent"];
 }) {
   const isFailed = method.status === "failed";
-  const duration = formatUnitDurationRu(method.durationMs);
+  const duration = positiveDurationRu(method.durationMs);
   const locMethod = targetMethod ?? method.name;
+
   return (
     <div
       className={cn(
-        "min-w-0 px-3 py-2 transition-colors",
+        "min-w-0 px-3 py-1.5 transition-colors",
         isFocused && "bg-accent/50",
         isFailed && expanded && "bg-error-surface/40",
       )}
@@ -494,55 +559,65 @@ function UnitMethodRow({
       data-slot="sap-pr-unit-method-row"
       data-status={method.status}
     >
-      <button
-        aria-expanded={isFailed ? expanded : undefined}
-        className={cn(
-          "flex w-full min-w-0 items-start justify-between gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          isFailed ? "cursor-pointer" : "cursor-default",
-        )}
-        onClick={isFailed ? onToggle : undefined}
-        type="button"
-      >
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <button
+          aria-expanded={isFailed ? expanded : undefined}
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            isFailed ? "cursor-pointer" : "cursor-default",
+          )}
+          onClick={isFailed ? onToggle : undefined}
+          type="button"
+        >
           {isActiveRunning ? (
             <LoaderCircleIcon
               aria-hidden
               className="size-3.5 shrink-0 text-info-foreground sap-spinner"
             />
           ) : isFailed ? (
-            <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-error-foreground">
-              {expanded ? (
-                <ChevronDownIcon aria-hidden className="size-3" />
-              ) : (
-                <ChevronRightIcon aria-hidden className="size-3" />
-              )}
-              <span>× Сбой</span>
-            </span>
+            <XIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />
           ) : (
-            <span className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground">
-              <CheckIcon aria-hidden className="size-3.5" />
-              <span>Пройден</span>
-            </span>
+            <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
           )}
-          <span className="min-w-0 break-words font-mono text-foreground">
-            {isFailed ? `${clsName}⇒${method.name}` : method.name}
+          <span
+            className={cn(
+              "min-w-0 truncate font-mono",
+              isFailed ? "font-medium text-error-foreground" : "text-foreground",
+            )}
+          >
+            {method.name}
           </span>
           {!isFailed && targetMethod && (
-            <span className="min-w-0 break-words font-mono text-2xs text-muted-foreground">
+            <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground @[440px]/pr-workspace:inline">
               {targetMethod}
             </span>
           )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {duration && (
+            <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+              {duration}
+            </span>
+          )}
+          {!isFailed && method.line !== undefined && onOpenSourceLine && (
+            <button
+              aria-label={`Открыть исходник ${method.name}`}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+              data-slot="sap-pr-unit-source-link"
+              onClick={() =>
+                onOpenSourceLine({ objectName, method: locMethod, line: method.line! })
+              }
+              type="button"
+            >
+              <ArrowUpRightIcon aria-hidden className="size-3" />
+            </button>
+          )}
         </div>
-        {duration && (
-          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-            {duration}
-          </span>
-        )}
-      </button>
+      </div>
 
       {isFailed && expanded && (
         <div
-          className="mt-2 flex min-w-0 flex-col gap-2 pl-4"
+          className="mt-2 flex min-w-0 flex-col gap-2 pl-5"
           data-slot="sap-pr-unit-failure-detail"
         >
           {method.message && (
@@ -552,63 +627,58 @@ function UnitMethodRow({
           )}
           {(method.expected !== undefined || method.actual !== undefined) && (
             <div
-              className="grid min-w-0 grid-cols-1 gap-1.5 rounded-md border border-border/60 bg-background/80 p-2 font-mono text-2xs @[440px]:grid-cols-2"
+              className="flex min-w-0 flex-col gap-1 font-mono text-2xs"
               data-slot="sap-pr-unit-expected-actual"
             >
-              <div className="min-w-0">
-                <div className="font-sans font-medium text-muted-foreground">Ожидалось</div>
-                <div className="mt-0.5 break-words text-success-foreground">
-                  {method.expected ?? "-"}
+              {method.expected !== undefined && (
+                <div className="min-w-0 break-words text-muted-foreground">
+                  <span className="font-sans">Ожидалось: </span>
+                  <span className="text-foreground">{method.expected}</span>
                 </div>
-              </div>
-              <div className="min-w-0">
-                <div className="font-sans font-medium text-muted-foreground">Получено</div>
-                <div className="mt-0.5 break-words text-error-foreground">
-                  {method.actual ?? "-"}
+              )}
+              {method.actual !== undefined && (
+                <div className="min-w-0 break-words text-muted-foreground">
+                  <span className="font-sans">Получено: </span>
+                  <span className="text-error-foreground">{method.actual}</span>
                 </div>
-              </div>
+              )}
             </div>
           )}
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            {method.line !== undefined && onOpenSourceLine ? (
-              <button
-                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 break-all font-mono text-2xs text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {method.line !== undefined && onOpenSourceLine && (
+              <SapButton
                 data-slot="sap-pr-unit-source-link"
                 onClick={() =>
                   onOpenSourceLine({ objectName, method: locMethod, line: method.line! })
                 }
-                type="button"
+                size="micro"
+                variant="outline"
               >
-                <span>{`${objectName}⇒${locMethod}:${method.line}`}</span>
-                <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
-              </button>
-            ) : (
-              <span />
+                <span>К исходнику</span>
+              </SapButton>
             )}
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              {onRerunTest && (
-                <PrActionBtn
-                  dataSlot="sap-pr-unit-rerun-test"
-                  icon={<RefreshCwIcon aria-hidden className="size-3" />}
-                  label="Повторить тест"
-                  onRun={() => onRerunTest(method)}
-                  pendingLabel="Запуск…"
-                  size="xs"
-                />
-              )}
-              {onFixWithAgent && (
-                <PrActionBtn
-                  dataSlot="sap-pr-unit-fix-with-agent"
-                  icon={<SparklesIcon aria-hidden className="size-3" />}
-                  label="Исправить с агентом"
-                  onRun={() => onFixWithAgent(method)}
-                  pendingLabel="Отправка…"
-                  resetDelayMs={1800}
-                  size="xs"
-                  successLabel="Отправлено"
-                />
-              )}
-            </div>
+            {onRerunTest && (
+              <PrActionBtn
+                dataSlot="sap-pr-unit-rerun-test"
+                icon={<RefreshCwIcon aria-hidden className="size-3" />}
+                label="Повторить тест"
+                onRun={() => onRerunTest(method)}
+                pendingLabel="Запуск…"
+                size="micro"
+              />
+            )}
+            {onFixWithAgent && (
+              <PrActionBtn
+                dataSlot="sap-pr-unit-fix-with-agent"
+                icon={<SparklesIcon aria-hidden className="size-3" />}
+                label="Исправить с агентом"
+                onRun={() => onFixWithAgent(method)}
+                pendingLabel="Отправка…"
+                resetDelayMs={1800}
+                size="micro"
+                successLabel="Отправлено"
+              />
+            )}
           </div>
         </div>
       )}

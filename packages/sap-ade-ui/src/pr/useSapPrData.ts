@@ -68,12 +68,25 @@ const [detailGate, workspaceGate, invalidateGate] = [
   mkGate<readonly Rpc.SapPullRequest[]>(),
   mkGate<void>(),
 ];
+const stepsCache = new Map<string, Rpc.SapPrStepsView>();
+const planStepCountCache = new Map<string, number>();
 export const resetSapPrCoordinatorCachesForTests = () => {
   for (const g of [detailGate, workspaceGate, invalidateGate]) {
     g.inFlight.clear();
     g.lastAt.clear();
   }
+  stepsCache.clear();
+  planStepCountCache.clear();
 };
+
+export const buildSapPrStepsCacheKey = (input: {
+  readonly environmentId: string;
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly prId: string;
+  readonly headCommitOid?: string | undefined;
+}) =>
+  `${input.environmentId}:${input.workspaceId ?? ""}:${input.profileId ?? ""}:${input.prId}:${input.headCommitOid ?? "head"}`;
 
 const errMsg = (e: unknown, fb: string) =>
   e instanceof Error && e.message.trim() ? e.message : fb;
@@ -222,8 +235,16 @@ export function hydrateSapPrDetailCore(
         "sap.pr.get",
         { prNumber, ...def({ prId: ex?.id, workspaceId: wsId }) },
         (r) => {
-          const pr = extractSapPr(r as { pr?: Rpc.SapPullRequest } | null);
-          return { prs: pr ? [pr] : [], out: pr };
+          const res = r as Rpc.SapPrGetResult | null;
+          const pr = extractSapPr(res);
+          const hydrated =
+            pr && typeof res?.planStepCount === "number" && pr.planStepCount === undefined
+              ? { ...pr, planStepCount: res.planStepCount }
+              : pr;
+          if (hydrated && typeof res?.planStepCount === "number") {
+            planStepCountCache.set(`${envId}:${hydrated.id}`, res.planStepCount);
+          }
+          return { prs: hydrated ? [hydrated] : [], out: hydrated };
         },
         clear,
       );
@@ -367,6 +388,46 @@ export const loadSapPrDiffFileContentsCore = mkRead<
   { readonly path: string } & Opt<{ commitOid: string }>,
   Rpc.SapPrDiffFileContentsResult
 >("diffFileContents", "Загрузка файла diff SAP PR");
+
+export async function loadSapPrStepsCore(
+  t: Tgt<Opt<{ headCommitOid: string; force: boolean }>>,
+  o?: ReadOpts,
+): Promise<Rpc.SapPrStepsView | null> {
+  const key = buildSapPrStepsCacheKey({
+    environmentId: t.environmentId,
+    workspaceId: t.pr.workspaceId,
+    profileId: t.pr.profileId,
+    prId: t.pr.id,
+    headCommitOid: t.headCommitOid,
+  });
+  if (!t.force) {
+    const cached = stepsCache.get(key);
+    if (cached) return cached;
+  }
+  const client = needClient(t.environmentId, t.deps, "Загрузка операций SAP PR");
+  const res = (await client.request(
+    "sap.pr.get",
+    {
+      prId: t.pr.id,
+      prNumber: t.pr.number,
+      ...(t.pr.workspaceId ? { workspaceId: t.pr.workspaceId } : {}),
+      includeSteps: true,
+    } as never,
+    { ...o, caller: makeHumanSapCaller(t.pr.workspaceId, t.threadId) },
+  )) as Rpc.SapPrGetResult | null;
+  const pr = extractSapPr(res);
+  const hydrated =
+    pr && typeof res?.planStepCount === "number" && pr.planStepCount === undefined
+      ? { ...pr, planStepCount: res.planStepCount }
+      : pr;
+  if (hydrated) useSapStore.getState().hydratePrs([hydrated], { environmentId: t.environmentId });
+  const steps = res?.steps ?? null;
+  if (steps) stepsCache.set(key, steps);
+  if (hydrated && typeof res?.planStepCount === "number") {
+    planStepCountCache.set(`${t.environmentId}:${hydrated.id}`, res.planStepCount);
+  }
+  return steps;
+}
 export const commentSapPrCore = mkMut<{ readonly body: string }, Rpc.SapPrCommentResult>(
   "comment",
   "Не удалось отправить комментарий",
@@ -621,6 +682,11 @@ export function useSapPrOperations(input: UseSapPrOperationsInput) {
           { ...req(), path: p.path, commitOid: p.commitOid },
           sig(p.signal),
         ),
+      loadSteps: (p?: Opt<{ headCommitOid: string; force: boolean; signal: AbortSignal }>) =>
+        loadSapPrStepsCore(
+          { ...req(), headCommitOid: p?.headCommitOid, force: p?.force },
+          sig(p?.signal),
+        ),
       addComment: (body: string) => commentSapPrCore({ ...req(), body }),
       submitReview: (r: OpInput<typeof submitSapPrReviewCore>) =>
         submitSapPrReviewCore({ ...req(), ...r }),
@@ -788,7 +854,8 @@ export function useSapPrWorkspaceData(input: UseSapPrWorkspaceDataInput) {
   ]);
 
   const hasPr = view !== null;
-  const { loadDiff, loadActivity } = operations;
+  const { loadDiff, loadActivity, loadSteps } = operations;
+  const headOid = view?.pr.headCommitOid ?? view?.pr.commits.at(-1)?.oid ?? "head";
   const diffState = useScopedAsync(
     prKey ? `${prKey}@${input.commitOid ?? "head"}` : "",
     hasPr,
@@ -807,6 +874,32 @@ export function useSapPrWorkspaceData(input: UseSapPrWorkspaceDataInput) {
     ),
     "Не удалось загрузить активность SAP PR.",
   );
+  const stepsScopeKey = prKey && view?.pr ? `${prKey}:steps:${headOid}` : "";
+  const stepsState = useScopedAsync(
+    stepsScopeKey,
+    hasPr,
+    useCallback(
+      (signal: AbortSignal, force?: boolean) =>
+        loadSteps({ headCommitOid: headOid, force, signal }),
+      [headOid, loadSteps],
+    ),
+    "Не удалось загрузить список операций SAP PR.",
+  );
+
+  const cachedStepsKey =
+    environmentId && view?.pr
+      ? buildSapPrStepsCacheKey({
+          environmentId,
+          workspaceId: view.pr.workspaceId,
+          profileId: view.pr.profileId,
+          prId: view.pr.id,
+          headCommitOid: headOid,
+        })
+      : "";
+  const cachedPlanCount =
+    environmentId && view?.pr
+      ? planStepCountCache.get(`${environmentId}:${view.pr.id}`)
+      : undefined;
 
   return {
     environmentId,
@@ -821,8 +914,13 @@ export function useSapPrWorkspaceData(input: UseSapPrWorkspaceDataInput) {
     activity: activityState.data,
     activityLoading: activityState.loading,
     activityError: activityState.error,
+    steps: stepsState.data ?? (cachedStepsKey ? (stepsCache.get(cachedStepsKey) ?? null) : null),
+    planStepCount: view?.pr.planStepCount ?? cachedPlanCount,
+    stepsLoading: stepsState.loading,
+    stepsError: stepsState.error,
     refreshDiff: diffState.run,
     refreshActivity: activityState.run,
+    refreshSteps: stepsState.run,
     operations,
   };
 }

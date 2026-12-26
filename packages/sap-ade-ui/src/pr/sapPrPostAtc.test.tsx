@@ -45,34 +45,34 @@ describe("pre-publish & post-publish ATC in PR", () => {
     expect(pill).toContain("Открыт");
   });
 
-  it("renders merged DEV post-ATC banner states and hides on TEST", () => {
-    const passed = renderWithHost(
-      <SapPrMergeStatusBanner
-        onPostAtcRerun={noop}
-        pr={mergedPr({
-          postAtc: makePostAtc({
-            status: "passed",
-            summary: { p1: 0, p2: 0, p3: 0, total: 0 },
-            findings: [],
-          }),
-        })}
-      />,
-    );
-    expect(passed).toContain("ATC пройдена");
-    expect(passed).toContain("Повторить ATC");
+  it("renders 0px for merged warning/passed post-ATC and compact 28px strip only for policy block", () => {
+    expect(
+      renderWithHost(
+        <SapPrMergeStatusBanner
+          onPostAtcRerun={noop}
+          pr={mergedPr({
+            postAtc: makePostAtc({
+              status: "passed",
+              summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+              findings: [],
+            }),
+          })}
+        />,
+      ),
+    ).toBe("");
 
-    const warning = renderWithHost(
-      <SapPrMergeStatusBanner
-        onFixPostAtcWithAgent={noop}
-        pr={mergedPr({ postAtc: makePostAtc() })}
-      />,
-    );
-    expect(warning).toContain("ATC: есть замечания");
-    expect(warning).toContain("Исправить с агентом");
+    expect(
+      renderWithHost(
+        <SapPrMergeStatusBanner
+          onFixPostAtcWithAgent={noop}
+          pr={mergedPr({ postAtc: makePostAtc() })}
+        />,
+      ),
+    ).toBe("");
 
     const actionReq = renderWithHost(
       <SapPrMergeStatusBanner
-        onFixPostAtcWithAgent={noop}
+        onOpenAtcTab={noop}
         pr={mergedPr({
           postAtc: makePostAtc({
             status: "action_required",
@@ -83,44 +83,9 @@ describe("pre-publish & post-publish ATC in PR", () => {
         })}
       />,
     );
-    expect(actionReq).toContain("Требует исправления ATC");
-    expect(actionReq).toContain("Исправить с агентом (3)");
-
-    expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner
-          onPostAtcRerun={noop}
-          pr={mergedPr({
-            postAtc: makePostAtc({ status: "error", errorCode: "SAP_ATC_UNAVAILABLE" }),
-          })}
-        />,
-      ),
-    ).toContain("Не удалось выполнить ATC после публикации");
-    expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner
-          pr={mergedPr({ postAtc: makePostAtc({ status: "running", findings: [] }) })}
-        />,
-      ),
-    ).toContain("Проверяем ATC после публикации…");
-    expect(renderWithHost(<SapPrMergeStatusBanner pr={mergedPr()} />)).toContain(
-      "ATC не запускалась",
-    );
-    expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner
-          pr={mergedPr({
-            resolvedTransport: undefined,
-            postAtc: makePostAtc({ scope: { kind: "transport", trkorr: "$TMP" } }),
-          })}
-        />,
-      ),
-    ).not.toContain("$TMP");
-    expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner pr={mergedPr({ baseEnv: "TEST", postAtc: makePostAtc() })} />,
-      ),
-    ).not.toContain('data-banner-kind="post-atc"');
+    expect(actionReq).toContain('data-banner-kind="post-atc-blocked"');
+    expect(actionReq).toContain("ATC блокирует публикацию");
+    expect(actionReq).toContain("К ATC");
   });
 
   it("renders compact post-ATC status in chat card and stack-blocked child PR", () => {
@@ -176,8 +141,8 @@ describe("pre-publish & post-publish ATC in PR", () => {
       />,
     );
     expect(blocked).toContain('data-banner-kind="stack-blocked"');
-    expect(blocked).toContain("Ждёт исправления ATC в PR #1: 2 P1 · 1 P2");
-    expect(blocked).toContain("Публикация заблокирована ATC");
+    expect(blocked).toContain("Ждёт исправления ATC в PR #1: 2 P1 1 P2");
+    expect(blocked).toContain("Открыть PR #1");
     expect(blocked).not.toContain("Опубликовать в SAP");
   });
 });

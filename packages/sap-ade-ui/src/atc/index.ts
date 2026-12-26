@@ -1,4 +1,4 @@
-export { AtcChecksPane, type AtcChecksPaneProps } from "./AtcChecksPane";
+export { AtcChecksPane, type AtcChecksPaneProps, type AtcGroupMode } from "./AtcChecksPane";
 export {
   AtcSummaryCard,
   PostAtcBlockedNotice,
