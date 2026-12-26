@@ -1,0 +1,63 @@
+{
+  "checkedAt": "2026-11-09T09:15:51.868Z",
+  "mutations": false,
+  "checks": [
+    {
+      "check": "tools/list",
+      "count": 12,
+      "names": [
+        "sap_connection_info",
+        "sap_list_transports",
+        "sap_get_transport",
+        "sap_read_source",
+        "sap_object_status",
+        "sap_check_source",
+        "sap_bridge_status",
+        "sap_preview_write",
+        "sap_write_source",
+        "sap_create_transport",
+        "sap_record_object",
+        "sap_activate"
+      ]
+    },
+    {
+      "check": "sap_connection_info",
+      "ok": true,
+      "connection": {
+        "baseUrl": "https://sap-mcp.dev.itlabs.io",
+        "system": "erp-dev-100",
+        "writeEnabled": false,
+        "transport": "stdio",
+        "backend": "REST /api/ide",
+        "support": [
+          "REPORT",
+          "INCLUDE",
+          "CLASS",
+          "CLASS method",
+          "CLASS section",
+          "INTERFACE",
+          "FUNCTION source-only"
+        ],
+        "note": "Configuration only; backend and SAP write permissions are checked by the backend during a mutation."
+      }
+    },
+    {
+      "check": "sap_list_transports",
+      "ok": true,
+      "rowCount": 27
+    },
+    {
+      "check": "sap_read_source",
+      "ok": true,
+      "lineCount": 43,
+      "etagPresent": true
+    },
+    {
+      "check": "sap_object_status",
+      "ok": true,
+      "locked": false,
+      "ctsSupported": true
+    }
+  ],
+  "ok": true
+}

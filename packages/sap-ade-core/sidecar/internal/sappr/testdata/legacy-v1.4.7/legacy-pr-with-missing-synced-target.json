@@ -1,0 +1,71 @@
+{
+  "id": "pr-legacy-06",
+  "number": 6,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-06",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR with missing synced target blob",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-06.",
+  "state": "open",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "e4b4238e2fdb7c0905b4c5fc194833cb4a83e42e",
+  "commits": [
+    {
+      "oid": "e4b4238e2fdb7c0905b4c5fc194833cb4a83e42e",
+      "contentHash": "ed2b1c765c629347124091923d01b05ad7ca4be176e26397ebddfb0fe08e3fd0",
+      "title": "init report 06",
+      "message": "init report 06",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_06",
+          "objectKey": "REPORT:ZREP_LEGACY_06",
+          "paths": ["src/zrep_legacy_06.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_06",
+            "path": "src/zrep_legacy_06.prog.abap",
+            "expectedEtag": "\"cb7116b2ef7e923f71bf527ea4457fb63aba5222337b407a53557a591e6b4a1c\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_06.prog.abap": "cb7116b2ef7e923f71bf527ea4457fb63aba5222337b407a53557a591e6b4a1c"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_06.prog.abap": "edc088590cd97c09b7b546c3787e10d87a8f66fc96d38f0d55b46c1d9d09441f"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:00:00Z",
+  "updatedAt": "2026-12-01T10:00:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_06.prog.abap": "cb7116b2ef7e923f71bf527ea4457fb63aba5222337b407a53557a591e6b4a1c"
+  },
+  "syncedTargetFiles": {
+    "src/zrep_legacy_06.prog.abap": "dc3f9e74bfd3a07e86d56c9c440720334f92c23e42c960fc4497776cb5b9b662"
+  }
+}

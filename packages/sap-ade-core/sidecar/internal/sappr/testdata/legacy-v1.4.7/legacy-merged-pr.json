@@ -1,0 +1,107 @@
+{
+  "id": "pr-legacy-12",
+  "number": 12,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-12",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy merged PR",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-12.",
+  "state": "merged",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "8f16e00de97cbc0d3a976907b4a3220ef2b46fd7",
+  "commits": [
+    {
+      "oid": "8f16e00de97cbc0d3a976907b4a3220ef2b46fd7",
+      "contentHash": "ea7cce88286aef98d9450fde280878082fc3c755af34cf07d052a9dda3439235",
+      "title": "merged change 12",
+      "message": "merged change 12",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_12",
+          "objectKey": "REPORT:ZREP_LEGACY_12",
+          "paths": ["src/zrep_legacy_12.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_12",
+            "path": "src/zrep_legacy_12.prog.abap",
+            "expectedEtag": "\"e45df8d44052c1f7dbd90f198552e3e3f062138acff73d47ac998eacef026910\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_12.prog.abap": "e45df8d44052c1f7dbd90f198552e3e3f062138acff73d47ac998eacef026910"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_12.prog.abap": "abb807ff101f09702119fbbc36cfe75e8f550e23aa961face09b6d71abb908aa"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:05:00Z",
+  "updatedAt": "2026-12-01T10:05:00Z",
+  "resolvedTransport": "DEVK900100",
+  "baseBaseline": {
+    "src/zrep_legacy_12.prog.abap": "e45df8d44052c1f7dbd90f198552e3e3f062138acff73d47ac998eacef026910"
+  },
+  "stepBaseEtags": {
+    "REPORT:ZREP_LEGACY_12": "\"abb807ff101f09702119fbbc36cfe75e8f550e23aa961face09b6d71abb908aa\""
+  },
+  "stepExpectedAfterEtags": {
+    "REPORT:ZREP_LEGACY_12": "\"abb807ff101f09702119fbbc36cfe75e8f550e23aa961face09b6d71abb908aa\""
+  },
+  "mergedBy": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "mergedAt": "2026-12-01T10:05:00Z",
+  "postAtc": {
+    "status": "passed",
+    "trigger": "auto",
+    "summary": {
+      "p1": 0,
+      "p2": 0,
+      "p3": 0,
+      "total": 0
+    },
+    "violatingSummary": {
+      "p1": 0,
+      "p2": 0,
+      "p3": 0,
+      "total": 0
+    },
+    "violatingCount": 0,
+    "scope": {
+      "kind": "object",
+      "objectType": "REPORT",
+      "objectName": "ZREP_LEGACY_12"
+    },
+    "findings": [],
+    "checkedAt": "2026-12-01T10:05:00Z",
+    "updatedAt": "2026-12-01T10:05:00Z",
+    "commitOid": "8f16e00de97cbc0d3a976907b4a3220ef2b46fd7"
+  }
+}

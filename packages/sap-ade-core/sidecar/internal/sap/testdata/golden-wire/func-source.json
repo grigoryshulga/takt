@@ -1,0 +1,11 @@
+{
+  "_rpc": "sap.repository.source",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "code": "FUNCTION CONVERSION_EXIT_ALPHA_INPUT.\n*\"----------------------------------------------------------------------\n*\"*\"Lokale Schnittstelle:\n*\"  IMPORTING\n*\"     VALUE(INPUT) TYPE  CLIKE\n*\"  EXPORTING\n*\"     VALUE(OUTPUT) TYPE  CLIKE\n*\"----------------------------------------------------------------------\n\n  CALL 'CONVERSION_EXIT_ALPHA_INPUT'  ID 'INPUT'  FIELD INPUT\n                                      ID 'OUTPUT' FIELD OUTPUT.\n\nENDFUNCTION.",
+      "truncated": false
+    }
+  }
+}

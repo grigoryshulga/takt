@@ -1,0 +1,128 @@
+{
+  "id": "pr-legacy-07",
+  "number": 7,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-07",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR with partial write",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-07.",
+  "state": "needs_attention",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "9e2f2883b6de67e73ce3da12eb29b43981b1c7eb",
+  "commits": [
+    {
+      "oid": "9e2f2883b6de67e73ce3da12eb29b43981b1c7eb",
+      "contentHash": "d6ee42047c62e4ccca51657f0707303934b76f6cd5057ce53a7b00ff2df87fb4",
+      "title": "two-step partial write",
+      "message": "two-step partial write",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_07A",
+          "objectKey": "REPORT:ZREP_LEGACY_07A",
+          "paths": ["src/zrep_legacy_07a.prog.abap"],
+          "package": "ZPKG_DEMO"
+        },
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_07B",
+          "objectKey": "REPORT:ZREP_LEGACY_07B",
+          "paths": ["src/zrep_legacy_07b.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_07A",
+            "path": "src/zrep_legacy_07a.prog.abap",
+            "expectedEtag": "\"682d724b13f0c30c0136cdd328bd3c2185fc72a1e9d89687a4aa13b9662555f5\""
+          }
+        },
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_07B",
+            "path": "src/zrep_legacy_07b.prog.abap",
+            "expectedEtag": "\"4dc10049afcd23102701ec152baa44bc9a07aba53d2b6163f24e364fa97de160\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 2,
+      "beforeFiles": {
+        "src/zrep_legacy_07a.prog.abap": "682d724b13f0c30c0136cdd328bd3c2185fc72a1e9d89687a4aa13b9662555f5",
+        "src/zrep_legacy_07b.prog.abap": "4dc10049afcd23102701ec152baa44bc9a07aba53d2b6163f24e364fa97de160"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_07a.prog.abap": "adb48aca3fe36985a8757f1dddd0c79845f0dc5d4209017f76885275024179af",
+        "src/zrep_legacy_07b.prog.abap": "ae3457b0d0af643a6fe37e49a555ae3d74210c6ad753049ba138c9119b60dbf7"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:05:00Z",
+  "updatedAt": "2026-12-01T10:05:00Z",
+  "resolvedTransport": "DEVK900100",
+  "baseBaseline": {
+    "src/zrep_legacy_07a.prog.abap": "682d724b13f0c30c0136cdd328bd3c2185fc72a1e9d89687a4aa13b9662555f5",
+    "src/zrep_legacy_07b.prog.abap": "4dc10049afcd23102701ec152baa44bc9a07aba53d2b6163f24e364fa97de160"
+  },
+  "lastMergeJob": {
+    "jobId": "job-legacy-07",
+    "commitOid": "9e2f2883b6de67e73ce3da12eb29b43981b1c7eb",
+    "state": "failed",
+    "phase": "applying",
+    "label": "Failed on step 2",
+    "completedSteps": 1,
+    "totalSteps": 2,
+    "pct": 50,
+    "resumeAttempt": 1,
+    "maxResumeAttempts": 3,
+    "transport": "DEVK900100",
+    "startedAt": "2026-12-01T10:00:00Z",
+    "finishedAt": "2026-12-01T10:05:00Z",
+    "errorCode": "HTTP_503",
+    "errorMessage": "HTTP 503 Service Unavailable"
+  },
+  "lastReconcile": {
+    "outcome": "needs_attention",
+    "checkedAt": "2026-12-01T10:05:00Z",
+    "commitOid": "9e2f2883b6de67e73ce3da12eb29b43981b1c7eb",
+    "inSync": false,
+    "recordedSteps": 1,
+    "remainingSteps": 1,
+    "stepStatuses": [
+      {
+        "stepIndex": 0,
+        "objectKey": "REPORT:ZREP_LEGACY_07A",
+        "state": "recorded",
+        "actualEtag": "\"adb48aca3fe36985a8757f1dddd0c79845f0dc5d4209017f76885275024179af\""
+      },
+      {
+        "stepIndex": 1,
+        "objectKey": "REPORT:ZREP_LEGACY_07B",
+        "state": "remaining",
+        "actualEtag": "\"4dc10049afcd23102701ec152baa44bc9a07aba53d2b6163f24e364fa97de160\""
+      }
+    ],
+    "summary": "1 of 2 steps recorded"
+  }
+}

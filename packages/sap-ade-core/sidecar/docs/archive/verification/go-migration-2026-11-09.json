@@ -1,0 +1,67 @@
+{
+  "date": "2026-11-09",
+  "implementation": "Go",
+  "sdk": {
+    "module": "github.com/modelcontextprotocol/go-sdk",
+    "version": "v1.8.0"
+  },
+  "checks": [
+    {
+      "command": "npm test",
+      "client": "original TypeScript MCP SDK client",
+      "server": "Go binary",
+      "passed": 28,
+      "failed": 0,
+      "note": "Executed before retiring TypeScript sources and npm dependencies."
+    },
+    {
+      "command": "make check",
+      "ok": true,
+      "includes": ["gofmt", "go vet ./..."]
+    },
+    {
+      "command": "make test",
+      "ok": true,
+      "transport": "Go MCP SDK client -> child stdio server -> loopback HTTP mock"
+    },
+    {
+      "command": "go test -race ./...",
+      "ok": true
+    },
+    {
+      "check": "read-only smoke",
+      "ok": true,
+      "backend": "loopback HTTP mock",
+      "forcedWriteEnabled": false
+    }
+  ],
+  "covered": [
+    "12 MCP tools and tool annotations",
+    "ETag conflicts and unchanged writes",
+    "own and foreign editor locks",
+    "unknown CTS occupancy and transport conflicts",
+    "method and class section granularity",
+    "source and transport readback",
+    "FUNCTION INACTIVE draft and explicit activation",
+    "HTTP 200 with syntax failure",
+    "HTTP 409/423, timeout, redirect, non-JSON and disconnected writes",
+    "no mutation retries",
+    "concurrent writes and cancellation",
+    "configuration and credential files",
+    "unknown argument stripping",
+    "UTF-16 input length boundaries before backend requests",
+    "child server exit status and stderr checked during test cleanup",
+    "smoke rejects a server that exits unsuccessfully after valid responses"
+  ],
+  "compatibilityNotes": [
+    "Tool names, supported inputs, environment settings, JSON success payloads and domain error codes retained.",
+    "Invalid tool arguments return isError=true and a JSON INVALID_ARGUMENTS error.",
+    "Preview remains unified diff; hunk grouping can differ between diff libraries.",
+    "Input string limits are enforced in UTF-16 code units to preserve Zod behavior in addition to JSON Schema code-point validation."
+  ],
+  "liveSAP": {
+    "testedDuringMigration": false,
+    "mutationsPerformed": false,
+    "historicalReadOnlyReport": "mcp-stdio-erp100-2026-11-09.json"
+  }
+}

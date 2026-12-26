@@ -1,0 +1,82 @@
+{
+  "id": "pr-legacy-04",
+  "number": 4,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-04",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR with expired grant",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-04.",
+  "state": "open",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "a849be0f994474c745952a9cea1231bc7bd16a18",
+  "commits": [
+    {
+      "oid": "a849be0f994474c745952a9cea1231bc7bd16a18",
+      "contentHash": "889859aa10f1948cd3e316937e409768b22de403146df2c4917bd85f257f103b",
+      "title": "init report 04",
+      "message": "init report 04",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_04",
+          "objectKey": "REPORT:ZREP_LEGACY_04",
+          "paths": ["src/zrep_legacy_04.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_04",
+            "path": "src/zrep_legacy_04.prog.abap",
+            "expectedEtag": "\"f166c36985fed8649ccc943dfe4bfe46f6d98bc1350736644a2cfb3dc73c2df1\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_04.prog.abap": "f166c36985fed8649ccc943dfe4bfe46f6d98bc1350736644a2cfb3dc73c2df1"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_04.prog.abap": "5c75dfe546b344363511fe1975cb16d59d2a63ac24be49e5540e8e2400cea5e3"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:00:00Z",
+  "updatedAt": "2026-12-01T10:00:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_04.prog.abap": "f166c36985fed8649ccc943dfe4bfe46f6d98bc1350736644a2cfb3dc73c2df1"
+  },
+  "approvalGrant": {
+    "id": "grant-legacy-04",
+    "prId": "pr-legacy-04",
+    "commitOid": "a849be0f994474c745952a9cea1231bc7bd16a18",
+    "contentHash": "889859aa10f1948cd3e316937e409768b22de403146df2c4917bd85f257f103b",
+    "profileId": "prof-legacy-dev",
+    "approvedBy": {
+      "kind": "user",
+      "id": "dev1",
+      "name": "Dev One"
+    },
+    "approvedAt": "2020-01-01T00:00:00Z",
+    "expiresAt": "2020-01-01T00:30:00Z"
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "id": "pr-legacy-08",
+  "number": 8,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-08",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR with old recorded report",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-08.",
+  "state": "needs_attention",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "4a51654dadd85f03722cb06c92291c86f916dce8",
+  "commits": [
+    {
+      "oid": "4ef207e7cef5f71f8a9827e26c24fc0bcaf72a3b",
+      "contentHash": "2468e7be89f081044250b5c5aaed01ce7169aadb6ac582c63332ded306fbb48d",
+      "title": "commit 1",
+      "message": "commit 1",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_08",
+          "objectKey": "REPORT:ZREP_LEGACY_08",
+          "paths": ["src/zrep_legacy_08.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_08",
+            "path": "src/zrep_legacy_08.prog.abap",
+            "expectedEtag": "\"990ded1a1cf0eee38ace2def9be943bdb0e89f7d0551efd73817999ec9a65ed1\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_08.prog.abap": "990ded1a1cf0eee38ace2def9be943bdb0e89f7d0551efd73817999ec9a65ed1"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_08.prog.abap": "2d50d0bd6e7c156429d545e399cd4cb8d4e539f04c7260d835c95daa78bc73ae"
+      }
+    },
+    {
+      "oid": "4a51654dadd85f03722cb06c92291c86f916dce8",
+      "contentHash": "31f0a0a9602d820451758dcb2c0c4b61c2b890d71aa728a65b478376b0af5883",
+      "title": "commit 2 after old report",
+      "message": "commit 2 after old report",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:05:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_08",
+          "objectKey": "REPORT:ZREP_LEGACY_08",
+          "paths": ["src/zrep_legacy_08.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_08",
+            "path": "src/zrep_legacy_08.prog.abap",
+            "expectedEtag": "\"990ded1a1cf0eee38ace2def9be943bdb0e89f7d0551efd73817999ec9a65ed1\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "parentOid": "4ef207e7cef5f71f8a9827e26c24fc0bcaf72a3b",
+      "beforeFiles": {
+        "src/zrep_legacy_08.prog.abap": "2d50d0bd6e7c156429d545e399cd4cb8d4e539f04c7260d835c95daa78bc73ae"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_08.prog.abap": "25643e4199d24313eb96e32cb068d556c067d46333743d5827f0f20b302dae8b"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:05:00Z",
+  "updatedAt": "2026-12-01T10:05:00Z",
+  "resolvedTransport": "DEVK900100",
+  "baseBaseline": {
+    "src/zrep_legacy_08.prog.abap": "990ded1a1cf0eee38ace2def9be943bdb0e89f7d0551efd73817999ec9a65ed1"
+  },
+  "lastReconcile": {
+    "outcome": "needs_attention",
+    "checkedAt": "2026-12-01T10:00:00Z",
+    "commitOid": "4ef207e7cef5f71f8a9827e26c24fc0bcaf72a3b",
+    "inSync": false,
+    "recordedSteps": 1,
+    "remainingSteps": 0,
+    "stepStatuses": [
+      {
+        "stepIndex": 0,
+        "objectKey": "REPORT:ZREP_LEGACY_08",
+        "state": "recorded",
+        "actualEtag": "\"2d50d0bd6e7c156429d545e399cd4cb8d4e539f04c7260d835c95daa78bc73ae\""
+      }
+    ],
+    "summary": "Stale report for previous commit"
+  }
+}

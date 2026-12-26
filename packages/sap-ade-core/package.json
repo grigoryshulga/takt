@@ -1,6 +1,6 @@
 {
   "name": "@sap-ade/core",
-  "version": "1.3.1",
+  "version": "2.0.0",
   "private": true,
   "description": "Go-only SAP ADE domain core (sap-ade-sidecar binaries) and TypeScript host/protocol contracts.",
   "license": "MIT",
@@ -35,7 +35,17 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --passWithNoTests --config ../../vite.config.ts --dir ."
+    "test": "vp test run --passWithNoTests --config ../../vite.config.ts --dir .",
+    "contracts:generate": "cd sidecar && go run -mod=readonly ./cmd/export-mcp-contract --out ../src/contracts/mcp-tools-contract.json && go run -mod=readonly ./cmd/gen-ts-rpc --write && cd .. && pnpm exec vp fmt src/contracts/mcp-tools-contract.json src/contracts/rpc-types.generated.d.ts src/contracts/rpc-manifest.generated.json",
+    "contracts:parity": "node scripts/check-wire-dto-parity.mjs && node scripts/check-mcp-contract-parity.mjs",
+    "skills:sync": "node scripts/build-skills-bundle.mjs --write",
+    "skills:check": "node scripts/build-skills-bundle.mjs --check",
+    "skills:parity": "node scripts/check-skills-tool-parity.mjs",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "build:sidecar:all": "node scripts/build-sidecar.mjs --all",
+    "lint:sidecar": "cd sidecar && go vet -mod=readonly ./...",
+    "test:sidecar": "cd sidecar && go test -mod=readonly -buildvcs=false -count=1 ./...",
+    "test:contracts": "pnpm run skills:check && pnpm run skills:parity && pnpm run contracts:parity && node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "catalog:",

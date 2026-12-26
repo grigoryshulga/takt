@@ -1,0 +1,44 @@
+{
+  "_rpc": "sap.dumps.list",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "available": true,
+      "env": "DEV",
+      "system": "erp-dev-sample",
+      "client": "100",
+      "defaultUser": "USER_A",
+      "date": "20261221",
+      "error": null,
+      "items": [
+        {
+          "id": "20261221-125914-USER_E",
+          "date": "20261221",
+          "time": "125914",
+          "user": "USER_E",
+          "runtimeError": "SAPSQL_INVALID_FIELDNAME",
+          "exception": "CX_SY_DYNAMIC_OSQL_SEMANTICS",
+          "program": "SAPLSDTX",
+          "objectType": "FUGR",
+          "objectName": "SDTX",
+          "title": "SAPSQL_INVALID_FIELDNAME",
+          "summary": "CX_SY_DYNAMIC_OSQL_SEMANTICS · SDTX"
+        },
+        {
+          "id": "20261221-100114-SAPSYS",
+          "date": "20261221",
+          "time": "100114",
+          "user": "SAPSYS",
+          "runtimeError": "LOAD_PROGRAM_NOT_FOUND",
+          "exception": "",
+          "program": "RSBTCRTE",
+          "objectType": "PROG",
+          "objectName": "RSBTCRTE",
+          "title": "LOAD_PROGRAM_NOT_FOUND",
+          "summary": "RSBTCRTE"
+        }
+      ]
+    }
+  }
+}

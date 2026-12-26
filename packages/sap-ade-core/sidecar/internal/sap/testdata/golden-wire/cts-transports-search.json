@@ -1,0 +1,101 @@
+{
+  "_rpc": "sap.transports.search",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "viewer": "USER_A",
+      "env": "DEV",
+      "items": [
+        {
+          "trkorr": "DEVK900005",
+          "description": "Sample description text",
+          "owner": "USER_A",
+          "status": "Modifiable",
+          "statusCode": "D",
+          "type": "workbench",
+          "requestType": "K",
+          "requestTypeLabel": "Workbench",
+          "targetSystem": "",
+          "createdAt": "2026-12-21T13:40:37Z",
+          "changedAt": "2026-12-21T13:40:37Z",
+          "isOwn": true,
+          "hasOwnTask": true,
+          "taskCount": 1,
+          "objectCount": 0
+        },
+        {
+          "trkorr": "DEVK900001",
+          "description": "Sample description text",
+          "owner": "USER_A",
+          "status": "Modifiable",
+          "statusCode": "D",
+          "type": "workbench",
+          "requestType": "K",
+          "requestTypeLabel": "Workbench",
+          "targetSystem": "",
+          "createdAt": "2026-12-21T11:52:32Z",
+          "changedAt": "2026-12-21T11:52:32Z",
+          "isOwn": true,
+          "hasOwnTask": true,
+          "taskCount": 1,
+          "objectCount": 0
+        },
+        {
+          "trkorr": "DEVK900002",
+          "description": "Sample description text",
+          "owner": "USER_A",
+          "status": "Released",
+          "statusCode": "R",
+          "type": "workbench",
+          "requestType": "K",
+          "requestTypeLabel": "Workbench",
+          "targetSystem": "",
+          "createdAt": "2026-12-17",
+          "changedAt": "2026-12-17",
+          "isOwn": true,
+          "hasOwnTask": true,
+          "taskCount": 1,
+          "objectCount": 0
+        },
+        {
+          "trkorr": "DEVK900003",
+          "description": "Sample description text",
+          "owner": "USER_A",
+          "status": "Modifiable",
+          "statusCode": "D",
+          "type": "workbench",
+          "requestType": "K",
+          "requestTypeLabel": "Workbench",
+          "targetSystem": "",
+          "createdAt": "2026-12-16T16:51:09Z",
+          "changedAt": "2026-12-16T16:51:09Z",
+          "isOwn": true,
+          "hasOwnTask": true,
+          "taskCount": 4,
+          "objectCount": 0
+        },
+        {
+          "trkorr": "DEVK900004",
+          "description": "Sample description text",
+          "owner": "USER_A",
+          "status": "Released",
+          "statusCode": "R",
+          "type": "workbench",
+          "requestType": "K",
+          "requestTypeLabel": "Workbench",
+          "targetSystem": "",
+          "createdAt": "2026-12-16",
+          "changedAt": "2026-12-16",
+          "isOwn": true,
+          "hasOwnTask": true,
+          "taskCount": 1,
+          "objectCount": 0
+        }
+      ],
+      "total": 185,
+      "nextCursor": "5",
+      "truncated": true
+    }
+  }
+}
