@@ -1,3 +1,4 @@
+type Rec<K extends string, V = string> = Readonly<Record<K, V>>;
 export type SapMockFaultMode =
   | "401"
   | "403"
@@ -7,138 +8,71 @@ export type SapMockFaultMode =
   | "vpn_drop"
   | "etag_conflict"
   | "partial_write";
-
-export interface SapMockRequestLog {
-  readonly method: string;
-  readonly pathname: string;
-  readonly search: string;
-  readonly userAgent: string;
-  readonly sapSystem: string;
-  readonly status: number;
-  readonly fault?: string;
-}
-
-export interface SapMockClientPushLog {
-  readonly id: string;
-  readonly payload: Record<string, unknown>;
-  readonly userAgent: string;
-  readonly clientName: string;
-  readonly clientVersion: string;
-  readonly sapSystem: string;
-}
-
-export interface SapMockWriteBarrier {
-  readonly entered: Promise<void>;
-  readonly release: () => void;
-}
-
-export interface SapMockWriteMatcher {
-  readonly objectName?: string;
-  readonly timeoutMs?: number;
-}
-
-export interface SapMockFaultOptions {
+export type SapMockRequestLog = Rec<
+  "method" | "pathname" | "search" | "userAgent" | "sapSystem"
+> & { readonly status: number; readonly fault?: string };
+export type SapMockClientPushLog = Rec<
+  "id" | "userAgent" | "clientName" | "clientVersion" | "sapSystem"
+> & { readonly payload: Record<string, unknown> };
+export type SapMockWriteBarrier = { readonly entered: Promise<void>; readonly release: () => void };
+export type SapMockWriteMatcher = { readonly objectName?: string; readonly timeoutMs?: number };
+export type SapMockFaultOptions = {
   readonly objectName?: string;
   readonly skipCount?: number;
   readonly message?: string;
-}
-
-export interface SapMockFaultRule {
-  readonly mode: SapMockFaultMode;
-  readonly method?: string;
-  readonly pathPrefix?: string;
-  readonly objectName?: string;
-  readonly delayMs?: number;
-  readonly message?: string;
-  readonly owner?: string;
-  readonly lockKey?: string;
-  readonly status?: number;
-  readonly code?: string;
-  readonly once?: boolean;
-  readonly count?: number;
-  readonly replace?: boolean;
-}
-
-export interface SapMockLockInput {
-  readonly type?: string;
-  readonly name: string;
-  readonly locked?: boolean;
-  readonly own?: boolean;
-  readonly owner?: string;
-  readonly code?: string;
-  readonly lockKey?: string;
-  readonly timestamp?: string;
-  readonly message?: string;
-}
-
-export interface SapMockLockState {
+};
+export type SapMockFaultRule = { readonly mode: SapMockFaultMode } & Partial<
+  Rec<"method" | "pathPrefix" | "objectName" | "message" | "owner" | "lockKey" | "code"> &
+    Rec<"delayMs" | "status" | "count", number> &
+    Rec<"once" | "replace", boolean>
+>;
+export type SapMockLockInput = { readonly name: string } & Partial<
+  Rec<"type" | "owner" | "code" | "lockKey" | "timestamp" | "message"> &
+    Rec<"locked" | "own", boolean>
+>;
+export type SapMockLockState = Omit<SapMockLockInput, "type" | "locked" | "own" | "owner"> & {
   readonly locked: boolean;
   readonly type: string;
-  readonly name: string;
   readonly own: boolean;
   readonly owner: string | null;
-  readonly code?: string;
-  readonly lockKey?: string;
   readonly transaction?: string;
-  readonly timestamp?: string;
-  readonly message?: string;
-}
-
-export interface SapMockTransportState {
-  readonly trkorr: string;
-  readonly strkorr: string;
+};
+export type SapMockTransportState = Rec<"trkorr" | "strkorr" | "user" | "text"> & {
   readonly status: "D" | "R";
-  readonly user: string;
-  readonly text: string;
   readonly trfunction: "K" | "S";
   readonly targetSystem?: string;
-  readonly objects: ReadonlyArray<{
-    readonly pgmid: string;
-    readonly type: string;
-    readonly name: string;
-    readonly devclass: string;
-    readonly description: string;
-  }>;
-}
-
-export interface SapMockServerState {
-  readonly systemId: string;
-  readonly client: string;
-  readonly label: string;
-  readonly primaryTransport: string;
-  readonly secondaryTransport: string;
+  readonly objects: ReadonlyArray<Rec<"pgmid" | "type" | "name" | "devclass" | "description">>;
+};
+export type SapMockServerState = Rec<
+  "systemId" | "client" | "label" | "primaryTransport" | "secondaryTransport"
+> & {
   readonly requestCount: number;
   readonly unhandledCount: number;
   readonly faults: ReadonlyArray<SapMockFaultRule>;
   readonly locks: ReadonlyArray<SapMockLockState>;
-}
-
-export interface RuSapMockServerOptions {
-  readonly host?: string;
-  readonly port?: number;
-  readonly enableControlApi?: boolean;
-  readonly defaultFault?: SapMockFaultMode | "none";
-  readonly delayMs?: number;
-  readonly whereUsedDelayMs?: number;
-  readonly systemId?: string;
-  readonly client?: string;
-  readonly label?: string;
-  readonly transportPrefix?: string;
-  readonly primaryTransport?: string;
-  readonly secondaryTransport?: string;
-  readonly initialLocks?: ReadonlyArray<SapMockLockInput>;
-  readonly dataset?: Record<string, unknown> | (() => Record<string, unknown>);
-}
-
-export interface RuSapMockServer {
-  readonly baseUrl: string;
-  readonly host: string;
+};
+export type RuSapMockServerOptions = Partial<
+  Rec<
+    | "host"
+    | "systemId"
+    | "client"
+    | "label"
+    | "transportPrefix"
+    | "primaryTransport"
+    | "secondaryTransport",
+    string | undefined
+  > &
+    Rec<"port" | "delayMs" | "whereUsedDelayMs", number | undefined>
+> & {
+  readonly enableControlApi?: boolean | undefined;
+  readonly defaultFault?: SapMockFaultMode | "none" | undefined;
+  readonly initialLocks?: ReadonlyArray<SapMockLockInput> | undefined;
+  readonly dataset?: Record<string, unknown> | (() => Record<string, unknown>) | undefined;
+};
+export type RuSapMockServer = Rec<
+  "baseUrl" | "host" | "systemId" | "client" | "label" | "primaryTransport" | "secondaryTransport"
+> & {
   readonly port: number;
-  readonly systemId: string;
-  readonly client: string;
-  readonly label: string;
-  readonly primaryTransport: string;
-  readonly secondaryTransport: string;
   readonly requests: ReadonlyArray<SapMockRequestLog>;
   readonly unhandledRequests: ReadonlyArray<SapMockRequestLog>;
   readonly clientPushes: ReadonlyArray<SapMockClientPushLog>;
@@ -153,9 +87,8 @@ export interface RuSapMockServer {
   readonly getTransport: (trkorr: string) => SapMockTransportState | undefined;
   readonly getState: () => SapMockServerState;
   readonly close: () => Promise<void>;
-}
-
-export interface SapWriteBarrierQueue {
+};
+export type SapWriteBarrierQueue = {
   readonly pauseNextWrite: (matcher?: SapMockWriteMatcher) => SapMockWriteBarrier;
   readonly takeMatching: (objectName: string) =>
     | {
@@ -170,8 +103,7 @@ export interface SapWriteBarrierQueue {
   readonly clear: () => void;
   readonly close: () => void;
   readonly isClosed: () => boolean;
-}
-
+};
 export function computeSourceEtag(lines: ReadonlyArray<string>): string;
 export function matchesObjectMask(name: string, rawMask: string): boolean;
 export function extractAbapMethodLines(

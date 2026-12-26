@@ -4,77 +4,53 @@ export const GIF_MAX_BYTES = 3_145_728;
 export const MP4_FPS = 30;
 export const MP4_MIN_DURATION_SEC = 4.0;
 export const MP4_MAX_DURATION_SEC = 8.0;
-
 export const ALLOWED_SECTIONS = ["hero", "sap", "t3", "docs"];
 
+const spec = (id, width, height, kind, slots) => ({
+  id,
+  viewport: { width, height },
+  deviceScaleFactor: 2,
+  pixelWidth: width * 2,
+  pixelHeight: height * 2,
+  kind,
+  themes: kind === "static" ? ["light", "dark"] : ["dark"],
+  formats: kind === "static" ? ["png", "webp"] : ["mp4", "gif", "png"],
+  slots: slots.map(([slotId, title, route = "/", openSap = false]) => ({
+    id: slotId,
+    title,
+    route,
+    openSap,
+  })),
+});
+
 export const SECTION_SPECS = {
-  hero: {
-    id: "hero",
-    viewport: { width: 1200, height: 720 },
-    deviceScaleFactor: 2,
-    pixelWidth: 2400,
-    pixelHeight: 1440,
-    kind: "static",
-    themes: ["light", "dark"],
-    formats: ["png", "webp"],
-    slots: [
-      { id: "hero-01-sap-objects", title: "SAP Objects Panel & Minimal MCP App" },
-      { id: "hero-02-sap-transports", title: "SAP Transports (CTS) & STMS Route" },
-      { id: "hero-03-class-viewer", title: "Unified Class Viewer" },
-      { id: "hero-04-pr-post-atc", title: "Native SAP PR Filter & Post-Publish ATC" },
-    ],
-  },
-  sap: {
-    id: "sap",
-    viewport: { width: 696, height: 444 },
-    deviceScaleFactor: 2,
-    pixelWidth: 1392,
-    pixelHeight: 888,
-    kind: "video",
-    themes: ["dark"],
-    formats: ["mp4", "gif", "png"],
-    slots: [
-      { id: "sap-01-pr-post-atc", title: "Native SAP PR & Post-Publish ATC" },
-      { id: "sap-02-objects-transports", title: "Objects & Transports (CTS) Switching" },
-      { id: "sap-03-legacy-diff", title: "Legacy Diff Context Expansion" },
-      { id: "sap-04-radar-st22-unit", title: "Collision Radar, ST22 & ABAP Unit" },
-    ],
-  },
-  t3: {
-    id: "t3",
-    viewport: { width: 620, height: 396 },
-    deviceScaleFactor: 2,
-    pixelWidth: 1240,
-    pixelHeight: 792,
-    kind: "video",
-    themes: ["dark"],
-    formats: ["mp4", "gif", "png"],
-    slots: [
-      { id: "t3-01-multi-agent", title: "Multi-Agent Model Switching" },
-      { id: "t3-02-worktrees-rollback", title: "Git Worktrees & Checkpoint Rollback" },
-      { id: "t3-03-composer-tools", title: "Composer Triggers & Embedded Tools" },
-      { id: "t3-04-background-mobile", title: "Background Threads & Remote Status" },
-    ],
-  },
-  docs: {
-    id: "docs",
-    viewport: { width: 720, height: 450 },
-    deviceScaleFactor: 2,
-    pixelWidth: 1440,
-    pixelHeight: 900,
-    kind: "static",
-    themes: ["light", "dark"],
-    formats: ["png", "webp"],
-    slots: [
-      { id: "docs-sap-panel", title: "SAP Panel Objects & Transports" },
-      { id: "docs-se16-table", title: "SE16 / DDIC Table Viewer" },
-      { id: "docs-mcp-app", title: "Minimal Interactive MCP App in Chat" },
-      { id: "docs-pr-post-atc", title: "Native SAP PR Filter & Post-Publish ATC" },
-      { id: "docs-settings-sap", title: "Settings / SAP Landscape & Profiles" },
-      { id: "docs-settings-reporting", title: "Settings / SAP Error Reporting" },
-      { id: "docs-profile-switcher", title: "Thread SAP Profile Switcher" },
-    ],
-  },
+  hero: spec("hero", 1200, 720, "static", [
+    ["hero-01-sap-objects", "SAP Objects Panel & Minimal MCP App", "/", true],
+    ["hero-02-sap-transports", "SAP Transports (CTS) & STMS Route", "/", true],
+    ["hero-03-class-viewer", "Unified Class Viewer", "/", true],
+    ["hero-04-pr-post-atc", "Native SAP PR Filter & Post-Publish ATC", "/pull-requests"],
+  ]),
+  sap: spec("sap", 696, 444, "video", [
+    ["sap-01-pr-post-atc", "Native SAP PR & Post-Publish ATC", "/pull-requests"],
+    ["sap-02-objects-transports", "Objects & Transports (CTS) Switching", "/", true],
+    ["sap-03-legacy-diff", "Legacy Diff Context Expansion", "/", true],
+    ["sap-04-radar-st22-unit", "Collision Radar, ST22 & ABAP Unit", "/", true],
+  ]),
+  t3: spec("t3", 620, 396, "video", [
+    ["t3-01-multi-agent", "Multi-Agent Model Switching", "/"],
+    ["t3-02-worktrees-rollback", "Git Worktrees & Checkpoint Rollback", "/"],
+    ["t3-03-composer-tools", "Composer Triggers & Embedded Tools", "/"],
+    ["t3-04-background-mobile", "Background Threads & Remote Status", "/"],
+  ]),
+  docs: spec("docs", 720, 450, "static", [
+    ["docs-sap-panel", "SAP Panel Objects & Transports", "/", true],
+    ["docs-se16-table", "SE16 / DDIC Table Viewer", "/", true],
+    ["docs-mcp-app", "Minimal Interactive MCP App in Chat", "/"],
+    ["docs-pr-post-atc", "Native SAP PR Filter & Post-Publish ATC", "/pull-requests"],
+    ["docs-settings-sap", "Settings / SAP Landscape & Profiles", "/settings/sap/landscape"],
+    ["docs-settings-reporting", "Settings / SAP Error Reporting", "/settings/sap/reporting"],
+    ["docs-profile-switcher", "Thread SAP Profile Switcher", "/"],
+  ]),
 };
 
 export const SYNTHETIC_ENTITIES = {
@@ -99,48 +75,30 @@ export const FORBIDDEN_LEAK_PATTERNS = [
       /\bhttps?:\/\/(?!sap-pr\.local(?:\/|$|[:?#]))[a-z0-9.-]+\.(?:corp|internal|local|lan)\b/i,
   },
   { name: "corporate sap host", regex: /\bsap-(?:dev|prd|erp)\.[a-z0-9.-]+\.[a-z]{2,}\b/i },
-  {
-    name: "personal home path",
-    regex: /\/(?:home|Users)\/(?!devuser\b)[a-z][a-z0-9._-]+\b/i,
-  },
+  { name: "personal home path", regex: /\/(?:home|Users)\/(?!devuser\b)[a-z][a-z0-9._-]+\b/i },
 ];
 
 export function buildExpectedAssets(sections = ALLOWED_SECTIONS) {
   const expected = [];
-  for (const sectionId of sections) {
-    const spec = SECTION_SPECS[sectionId];
-    if (!spec) {
-      throw new Error(`Unknown asset section: ${sectionId}`);
-    }
-    for (const slot of spec.slots) {
-      if (spec.kind === "static") {
-        for (const theme of spec.themes) {
-          for (const format of spec.formats) {
-            expected.push({
-              section: sectionId,
-              slotId: slot.id,
-              theme,
-              format,
-              relativePath: NodePath.posix.join(sectionId, `${slot.id}-${theme}.${format}`),
-              width: spec.pixelWidth,
-              height: spec.pixelHeight,
-            });
-          }
-        }
-      } else {
-        for (const format of spec.formats) {
+  for (const section of sections) {
+    const s = SECTION_SPECS[section];
+    if (!s) throw new Error(`Unknown asset section: ${section}`);
+    for (const slot of s.slots)
+      for (const theme of s.themes)
+        for (const format of s.formats) {
+          const fileName =
+            s.kind === "static" ? `${slot.id}-${theme}.${format}` : `${slot.id}.${format}`;
+          const relativePath = NodePath.posix.join(section, fileName);
           expected.push({
-            section: sectionId,
+            section,
             slotId: slot.id,
-            theme: "dark",
+            theme,
             format,
-            relativePath: NodePath.posix.join(sectionId, `${slot.id}.${format}`),
-            width: spec.pixelWidth,
-            height: spec.pixelHeight,
+            relativePath,
+            width: s.pixelWidth,
+            height: s.pixelHeight,
           });
         }
-      }
-    }
   }
   return expected;
 }

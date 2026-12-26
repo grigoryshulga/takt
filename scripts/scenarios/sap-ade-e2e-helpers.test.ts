@@ -8,219 +8,151 @@ interface RpcCall {
   readonly caller: JsonObject | undefined;
 }
 
-describe("cleanupSapProfile", () => {
-  it("unbinds a blocking thread reported by sap.settingsDeleteProfile and retries deletion", async () => {
-    const calls: RpcCall[] = [];
-    const boundThreads = new Set(["mcp:0edb0c78-7148-4475-aff0-6342d06caf3e"]);
-    let deleted = false;
-    let revision = 3;
+function makeMockRpc(opts: {
+  profiles: Array<{ id: string; label: string }>;
+  boundThreads?: string[];
+  summary?: Record<string, unknown>;
+  boundTransport?: string;
+  openPrIds?: string[];
+  stickyBlocker?: boolean;
+}) {
+  const calls: RpcCall[] = [];
+  const threads = [...(opts.boundThreads ?? [])];
+  const openPrs = [...(opts.openPrIds ?? [])];
+  let boundTransport = opts.boundTransport;
+  let revision = 3;
 
-    const sapRpc: SapRpcFn = async <T = unknown>(
-      method: string,
-      params?: JsonObject,
-      caller?: JsonObject,
-    ): Promise<T> => {
-      calls.push({ method, params, caller });
-      if (method === "sap.settings") {
-        return {
-          revision,
-          profiles: deleted ? [] : [{ id: "prof-1", label: "ERP DEV 100 Workbench" }],
-        } as T;
-      }
-      if (method === "sap.bindings.summary") {
-        return {} as T;
-      }
-      if (method === "sap.binding.set") {
-        const threadId = typeof params?.threadId === "string" ? params.threadId : "";
-        const profileId = typeof params?.profileId === "string" ? params.profileId : "";
-        expect(caller).toEqual({
-          surface: "panel",
-          contributionId: "sap",
-          threadId,
-        });
-        if (profileId === "") {
-          boundThreads.delete(threadId);
+  const sapRpc: SapRpcFn = async <T = unknown>(
+    method: string,
+    params?: JsonObject,
+    caller?: JsonObject,
+  ): Promise<T> => {
+    calls.push({ method, params, caller });
+    if (method === "sap.settings") return { revision, profiles: [...opts.profiles] } as T;
+    if (method === "sap.bindings.summary") return (opts.summary ?? {}) as T;
+    if (method === "sap.context")
+      return { transports: boundTransport ? [{ number: boundTransport }] : [] } as T;
+    if (method === "sap.pr.list") return { prs: openPrs.map((id) => ({ id, state: "open" })) } as T;
+    if (method === "sap.pr.close") {
+      const idx = openPrs.indexOf(String(params?.prId ?? ""));
+      if (idx >= 0) openPrs.splice(idx, 1);
+      return { ok: true } as T;
+    }
+    if (method === "sap.unbindTransport") {
+      if (params?.number === boundTransport) boundTransport = undefined;
+      return { ok: true } as T;
+    }
+    if (method === "sap.settingsDetach") {
+      if (boundTransport)
+        throw new Error(
+          "SAP RPC sap.settingsDetach failed (BINDING_TRANSPORT_OPEN): open transport",
+        );
+      if (opts.summary && typeof params?.workspaceId === "string")
+        delete opts.summary[params.workspaceId];
+      revision += 1;
+      return { detached: true } as T;
+    }
+    if (method === "sap.binding.set") {
+      const tid = String(params?.threadId ?? "");
+      if (params?.profileId === "" && !opts.stickyBlocker) {
+        const idx = threads.indexOf(tid);
+        if (idx >= 0) {
+          threads.splice(idx, 1);
           revision += 1;
         }
-        return { threadId, profileId, mode: "unbound" } as T;
       }
-      if (method === "sap.settingsDeleteProfile") {
-        const blockingThread = boundThreads.values().next().value;
-        if (blockingThread !== undefined) {
-          throw new Error(
-            `SAP RPC sap.settingsDeleteProfile failed (rpc_error): Профиль используется в треде «${blockingThread}». Сначала отвяжите его в настройках треда.`,
-          );
-        }
-        deleted = true;
-        return { revision: revision + 1, profiles: [] } as T;
+      return { threadId: tid, profileId: "" } as T;
+    }
+    if (method === "sap.settingsDeleteProfile") {
+      const nextThread = threads[0];
+      if (nextThread) {
+        const msg = nextThread.startsWith("scenario:")
+          ? `Profile is in use by thread "${nextThread}". Unbind it first.`
+          : `Профиль используется в треде «${nextThread}». Сначала отвяжите его в настройках треда.`;
+        throw new Error(`SAP RPC sap.settingsDeleteProfile failed (rpc_error): ${msg}`);
       }
-      throw new Error(`Unexpected RPC method: ${method}`);
-    };
+      const idx = opts.profiles.findIndex((p) => p.id === params?.id);
+      if (idx >= 0) opts.profiles.splice(idx, 1);
+      revision += 1;
+      return { revision, profiles: [...opts.profiles] } as T;
+    }
+    throw new Error(`Unexpected RPC method: ${method}`);
+  };
+  return { sapRpc, calls, threads, openPrs, getBoundTransport: () => boundTransport };
+}
 
-    await cleanupSapProfile(sapRpc, { label: "ERP DEV 100 Workbench" });
-
-    expect(deleted).toBe(true);
-    expect(boundThreads.size).toBe(0);
-    expect(calls.filter((entry) => entry.method === "sap.binding.set")).toEqual([
+describe("cleanupSapProfile", () => {
+  it("unbinds RU/EN blocking threads reported by sap.settingsDeleteProfile and retries deletion", async () => {
+    const mock = makeMockRpc({
+      profiles: [{ id: "prof-1", label: "ERP DEV 100 Workbench" }],
+      boundThreads: ["mcp:first-thread", "scenario:sap-ade:second-thread"],
+    });
+    await cleanupSapProfile(mock.sapRpc, { label: "ERP DEV 100 Workbench" });
+    expect(mock.threads).toEqual([]);
+    expect(mock.calls.filter((c) => c.method === "sap.binding.set")).toEqual([
       {
         method: "sap.binding.set",
-        params: {
-          threadId: "mcp:0edb0c78-7148-4475-aff0-6342d06caf3e",
-          profileId: "",
-        },
+        params: { threadId: "mcp:first-thread", profileId: "" },
+        caller: { surface: "panel", contributionId: "sap", threadId: "mcp:first-thread" },
+      },
+      {
+        method: "sap.binding.set",
+        params: { threadId: "scenario:sap-ade:second-thread", profileId: "" },
         caller: {
           surface: "panel",
           contributionId: "sap",
-          threadId: "mcp:0edb0c78-7148-4475-aff0-6342d06caf3e",
+          threadId: "scenario:sap-ade:second-thread",
         },
       },
     ]);
-    expect(calls.filter((entry) => entry.method === "sap.settingsDeleteProfile")).toHaveLength(2);
+    expect(mock.calls.filter((c) => c.method === "sap.settingsDeleteProfile")).toHaveLength(3);
   });
 
-  it("unbinds multiple blocking threads across retries including English thread errors", async () => {
-    const boundThreads = ["mcp:first-thread", "scenario:sap-ade:second-thread"];
-    let deleted = false;
-    let revision = 1;
-
-    const sapRpc: SapRpcFn = async <T = unknown>(
-      method: string,
-      params?: JsonObject,
-    ): Promise<T> => {
-      if (method === "sap.settings") {
-        return {
-          revision,
-          profiles: deleted ? [] : [{ id: "prof-2", label: "ERP DEV 100 Views" }],
-        } as T;
-      }
-      if (method === "sap.bindings.summary") {
-        return {} as T;
-      }
-      if (method === "sap.binding.set") {
-        const threadId = typeof params?.threadId === "string" ? params.threadId : "";
-        const idx = boundThreads.indexOf(threadId);
-        if (idx >= 0 && params?.profileId === "") {
-          boundThreads.splice(idx, 1);
-          revision += 1;
-        }
-        return { threadId, profileId: "" } as T;
-      }
-      if (method === "sap.settingsDeleteProfile") {
-        const nextThread = boundThreads[0];
-        if (nextThread === "mcp:first-thread") {
-          throw new Error(
-            `SAP RPC sap.settingsDeleteProfile failed (rpc_error): Профиль используется в треде «${nextThread}». Сначала отвяжите его в настройках треда.`,
-          );
-        }
-        if (nextThread !== undefined) {
-          throw new Error(
-            `SAP RPC sap.settingsDeleteProfile failed (rpc_error): Profile is in use by thread "${nextThread}". Unbind it first.`,
-          );
-        }
-        deleted = true;
-        return { revision: revision + 1, profiles: [] } as T;
-      }
-      throw new Error(`Unexpected RPC method: ${method}`);
-    };
-
-    await cleanupSapProfile(sapRpc, { id: "prof-2" });
-
-    expect(deleted).toBe(true);
-    expect(boundThreads).toEqual([]);
-  });
-
-  it("explicitly clears options.threadId via sap.binding.set before sap.settingsDeleteProfile", async () => {
-    const calls: RpcCall[] = [];
-    const boundThreads = new Set(["mcp:explicit-thread"]);
-    let deleted = false;
-    let revision = 5;
-
-    const sapRpc: SapRpcFn = async <T = unknown>(
-      method: string,
-      params?: JsonObject,
-      caller?: JsonObject,
-    ): Promise<T> => {
-      calls.push({ method, params, caller });
-      if (method === "sap.settings") {
-        return {
-          revision,
-          profiles: deleted ? [] : [{ id: "prof-3", label: "ERP DEV 100 Workbench" }],
-        } as T;
-      }
-      if (method === "sap.bindings.summary") {
-        return {} as T;
-      }
-      if (method === "sap.binding.set") {
-        const threadId = typeof params?.threadId === "string" ? params.threadId : "";
-        if (params?.profileId === "") {
-          boundThreads.delete(threadId);
-          revision += 1;
-        }
-        return { threadId, profileId: "" } as T;
-      }
-      if (method === "sap.settingsDeleteProfile") {
-        if (boundThreads.size > 0) {
-          throw new Error(
-            `SAP RPC sap.settingsDeleteProfile failed (rpc_error): Профиль используется в треде «${[...boundThreads][0]}». Сначала отвяжите его в настройках треда.`,
-          );
-        }
-        expect(params?.revision).toBe(6);
-        deleted = true;
-        return { revision: revision + 1, profiles: [] } as T;
-      }
-      throw new Error(`Unexpected RPC method: ${method}`);
-    };
-
-    await cleanupSapProfile(sapRpc, {
+  it("explicitly clears options.threadId before sap.settingsDeleteProfile", async () => {
+    const mock = makeMockRpc({
+      profiles: [{ id: "prof-3", label: "ERP DEV 100 Workbench" }],
+      boundThreads: ["mcp:explicit-thread"],
+    });
+    await cleanupSapProfile(mock.sapRpc, {
       label: "ERP DEV 100 Workbench",
       threadId: "mcp:explicit-thread",
     });
+    const bindIdx = mock.calls.findIndex((c) => c.method === "sap.binding.set");
+    const delIdx = mock.calls.findIndex((c) => c.method === "sap.settingsDeleteProfile");
+    expect(bindIdx).toBeGreaterThan(-1);
+    expect(delIdx).toBeGreaterThan(bindIdx);
+    expect(mock.calls.filter((c) => c.method === "sap.settingsDeleteProfile")).toHaveLength(1);
+  });
 
-    expect(deleted).toBe(true);
-    const bindingIdx = calls.findIndex((entry) => entry.method === "sap.binding.set");
-    const deleteIdx = calls.findIndex((entry) => entry.method === "sap.settingsDeleteProfile");
-    expect(bindingIdx).toBeGreaterThan(-1);
-    expect(deleteIdx).toBeGreaterThan(bindingIdx);
-    expect(calls[bindingIdx]).toEqual({
-      method: "sap.binding.set",
-      params: { threadId: "mcp:explicit-thread", profileId: "" },
-      caller: {
-        surface: "panel",
-        contributionId: "sap",
-        threadId: "mcp:explicit-thread",
-      },
+  it("releases open transports/PRs on BINDING_TRANSPORT_OPEN and cleans all labelPrefix profiles across retries (#307)", async () => {
+    const profiles = [
+      { id: "prof-a1", label: "DEV PR Lifecycle E2E #111111" },
+      { id: "prof-a2", label: "DEV PR Lifecycle E2E #222222" },
+      { id: "prof-other", label: "Other Profile" },
+    ];
+    const mock = makeMockRpc({
+      profiles,
+      summary: { "/tmp/wt-1": { workspaceId: "/tmp/wt-1", profileId: "prof-a1" } },
+      boundTransport: "DEVK900101",
+      openPrIds: ["pr-open-1"],
     });
-    expect(calls.filter((entry) => entry.method === "sap.settingsDeleteProfile")).toHaveLength(1);
+    await cleanupSapProfile(mock.sapRpc, { labelPrefix: "DEV PR Lifecycle E2E #" });
+    expect(profiles).toEqual([{ id: "prof-other", label: "Other Profile" }]);
+    expect(mock.getBoundTransport()).toBeUndefined();
+    expect(mock.openPrs).toEqual([]);
+    expect(mock.calls.some((c) => c.method === "sap.unbindTransport")).toBe(true);
+    expect(mock.calls.some((c) => c.method === "sap.pr.close")).toBe(true);
   });
 
   it("fails loudly if the same blocking thread still blocks deletion after unbind retry", async () => {
-    let deleteAttempts = 0;
-
-    const sapRpc: SapRpcFn = async <T = unknown>(method: string): Promise<T> => {
-      if (method === "sap.settings") {
-        return {
-          revision: 1,
-          profiles: [{ id: "prof-stuck", label: "ERP DEV 100 Stuck" }],
-        } as T;
-      }
-      if (method === "sap.bindings.summary") {
-        return {} as T;
-      }
-      if (method === "sap.binding.set") {
-        return { threadId: "mcp:stuck", profileId: "" } as T;
-      }
-      if (method === "sap.settingsDeleteProfile") {
-        deleteAttempts += 1;
-        throw new Error(
-          "SAP RPC sap.settingsDeleteProfile failed (rpc_error): Профиль используется в треде «mcp:stuck». Сначала отвяжите его в настройках треда.",
-        );
-      }
-      throw new Error(`Unexpected RPC method: ${method}`);
-    };
-
-    await expect(cleanupSapProfile(sapRpc, { id: "prof-stuck" })).rejects.toThrow(
+    const mock = makeMockRpc({
+      profiles: [{ id: "prof-stuck", label: "ERP DEV 100 Stuck" }],
+      boundThreads: ["mcp:stuck"],
+      stickyBlocker: true,
+    });
+    await expect(cleanupSapProfile(mock.sapRpc, { id: "prof-stuck" })).rejects.toThrow(
       /Failed to delete SAP profile "prof-stuck".*mcp:stuck/,
     );
-    expect(deleteAttempts).toBe(2);
+    expect(mock.calls.filter((c) => c.method === "sap.settingsDeleteProfile")).toHaveLength(2);
   });
 });

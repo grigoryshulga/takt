@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Merges a stable upstream T3 Code release tag into this SAP ADE fork, then
-// proves the seam budget and packaging still hold. It never pushes.
+// Merges an upstream T3 Code release tag into this SAP ADE fork and verifies seam/packaging gates. Never pushes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -8,15 +7,30 @@ import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 import { GENERATED_FILES, RED_ZONE } from "./seam-budget-config.mjs";
 
-const DEFAULT_REMOTE = "upstream";
-const DEFAULT_GATES = ["seam-budget", "desktop-packaging", "typecheck", "tests"];
+const [CP, FS, Path, Proc] = [NodeChildProcess, NodeFS, NodePath, NodeProcess];
+const DEFAULT_GATES = "seam-budget desktop-packaging typecheck tests".split(" ");
 const BACKUP_PREFIX = "refs/sap-ade-backups/pre-sync-";
-const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const REMOTE_NAME = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
-const COMMIT_OID = /^[0-9a-f]{40,64}$/;
+const RELEASE_TAG_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const REMOTE_RE = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
+const OID_RE = /^[0-9a-f]{40,64}$/;
+const HELP = `Merge an upstream T3 Code release tag into the SAP ADE fork.\nUsage: node scripts/sap-ade/sync-upstream.mjs (--tag <vX.Y.Z> | --list) [--remote <name>] [--repo <dir>] [--no-fetch] [--dry-run] [--skip-gates] [--gate <name>] [--allow-nightly] [--regen-script <p>] [--json]`;
+const BOOLS = Object.fromEntries(
+  "help=help,h json=json list=list dryRun=dry-run noFetch=no-fetch skipGates=skip-gates allowNightly=allow-nightly"
+    .split(" ")
+    .flatMap((s) => {
+      const [k, fs] = s.split("=");
+      return fs.split(",").map((f) => [f.length === 1 ? `-${f}` : `--${f}`, k]);
+    }),
+);
+const VALS = {
+  "--tag": "tag",
+  "--remote": "remote",
+  "--repo": "repo",
+  "--gate": "gates",
+  "--regen-script": "regenScript",
+};
 
 class UsageError extends Error {}
-
 class SyncFailure extends Error {
   constructor(message, details = {}) {
     super(message);
@@ -24,38 +38,8 @@ class SyncFailure extends Error {
   }
 }
 
-const HELP_TEXT = `Merge an upstream T3 Code release tag into the SAP ADE fork.
-
-Usage:
-  node scripts/sap-ade/sync-upstream.mjs --tag <vX.Y.Z> [options]
-  node scripts/sap-ade/sync-upstream.mjs --list [options]
-
-Options:
-  --tag <vX.Y.Z>       Release tag to merge. Nightly tags need --allow-nightly.
-  --list               List release tags available for syncing, then exit.
-  --remote <name>      Configured git remote to fetch tags from (default: ${DEFAULT_REMOTE}).
-  --repo <dir>         Repository to operate on (default: current directory).
-  --no-fetch           Skip "git fetch --tags -- <remote>"; use local refs.
-  --dry-run            Preview the merge with git merge-tree; changes nothing.
-                       Unless --no-fetch is passed it still fetches tags from the
-                       remote (refs/tags/*), but never changes HEAD, the index,
-                       the working tree, or refs/sap-ade-backups/*.
-  --skip-gates         Skip verification gates (debugging only).
-  --gate <name>        Run only the named gate (repeatable): ${DEFAULT_GATES.join(", ")}.
-  --allow-nightly      Permit a nightly pre-release tag.
-  --regen-script <p>   Node script that regenerates generated files (testing hook).
-  --json               Print one machine-readable JSON report.
-  --help               Show this help.
-
-Safety:
-  Refuses a dirty working tree unless --dry-run. Creates the backup ref
-  ${BACKUP_PREFIX}<timestamp> at HEAD before merging. Never pushes.
-
-Exit codes:
-  0 success, 1 failed merge or gate, 2 usage or pre-flight error.`;
-
-const parseArgs = (argv) => {
-  const config = {
+function parseArgs(argv) {
+  const c = {
     help: false,
     json: false,
     list: false,
@@ -63,778 +47,507 @@ const parseArgs = (argv) => {
     noFetch: false,
     skipGates: false,
     allowNightly: false,
-    tag: undefined,
-    remote: DEFAULT_REMOTE,
-    repo: undefined,
+    remote: "upstream",
     gates: [],
-    regenScript: undefined,
   };
-  const flags = new Map([
-    ["--help", "help"],
-    ["-h", "help"],
-    ["--json", "json"],
-    ["--list", "list"],
-    ["--dry-run", "dryRun"],
-    ["--no-fetch", "noFetch"],
-    ["--skip-gates", "skipGates"],
-    ["--allow-nightly", "allowNightly"],
-  ]);
-  const valueOptions = new Set(["--tag", "--remote", "--repo", "--gate", "--regen-script"]);
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index];
-    const flagName = flags.get(token);
-    if (flagName !== undefined) {
-      config[flagName] = true;
+  for (let i = 0; i < argv.length; i += 1) {
+    const t = argv[i];
+    if (t in BOOLS) {
+      c[BOOLS[t]] = true;
       continue;
     }
-    if (!valueOptions.has(token)) {
+    if (!(t in VALS))
       throw new UsageError(
-        token.startsWith("-")
-          ? `Unknown option "${token}".`
-          : `Unexpected positional argument "${token}".`,
+        t.startsWith("-") ? `Unknown option "${t}".` : `Unexpected positional argument "${t}".`,
       );
-    }
-    const value = argv[index + 1];
-    if (value === undefined || value.startsWith("-")) {
-      throw new UsageError(`${token} requires a value that does not start with "-".`);
-    }
-    index += 1;
-    if (token === "--tag") config.tag = value;
-    else if (token === "--remote") config.remote = value;
-    else if (token === "--repo") config.repo = value;
-    else if (token === "--gate") config.gates.push(value);
-    else if (token === "--regen-script") config.regenScript = value;
+    const v = argv[++i];
+    if (v === undefined || v.startsWith("-"))
+      throw new UsageError(`${t} requires a value that does not start with "-".`);
+    if (t === "--gate") c.gates.push(v);
+    else c[VALS[t]] = v;
   }
-  return config;
-};
+  return c;
+}
 
-const progress = (config, message) => {
-  const stream = config.json ? NodeProcess.stderr : NodeProcess.stdout;
-  stream.write(`${message}\n`);
-};
-
-const validateTag = (tag, allowNightly) => {
-  if (!RELEASE_TAG.test(tag)) {
-    throw new UsageError(
-      `Invalid tag "${tag}". Expected a semver-like release tag such as v0.1.15.`,
-    );
-  }
-  const prerelease = tag.includes("-") ? tag.slice(tag.indexOf("-") + 1) : "";
-  if (prerelease.length > 0 && /nightly/i.test(prerelease) && !allowNightly) {
-    throw new UsageError(
-      `Refusing nightly tag "${tag}" without --allow-nightly. Sync stable releases only.`,
-    );
-  }
-  return tag;
-};
-
-const spawn = (command, args, options = {}) => {
-  const result = NodeChildProcess.spawnSync(command, args, {
-    cwd: options.cwd,
+const progress = (c, m) => (c.json ? Proc.stderr : Proc.stdout).write(`${m}\n`);
+const spawn = (cmd, args, opts = {}) => {
+  const env = { ...Proc.env, ...opts.env };
+  const r = CP.spawnSync(cmd, args, {
+    cwd: opts.cwd,
     encoding: "utf8",
-    env: { ...NodeProcess.env, ...options.env },
+    env,
     maxBuffer: 64 * 1024 * 1024,
   });
   return {
-    status: result.status ?? (result.error ? 1 : 0),
-    signal: result.signal,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-    error: result.error,
+    status: r.status ?? (r.error ? 1 : 0),
+    signal: r.signal,
+    stdout: r.stdout ?? "",
+    stderr: r.stderr ?? "",
+    error: r.error,
   };
 };
-
-const git = (args, options = {}) => spawn("git", args, { cwd: options.cwd, env: options.env });
-
-const asLines = (text) =>
-  text
+const git = (args, cwd) => spawn("git", args, { cwd });
+const asLines = (t) =>
+  t
     .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-const resolveRepoRoot = (startDir) => {
-  const result = git(["rev-parse", "--show-toplevel"], { cwd: startDir });
-  if (result.status !== 0 || result.stdout.trim().length === 0) {
-    throw new SyncFailure(`Not a git repository: ${startDir}`);
-  }
-  return result.stdout.trim();
+    .map((l) => l.trim())
+    .filter(Boolean);
+const reqGit = (cwd, args, msg) => {
+  const r = git(args, cwd);
+  if (r.status !== 0)
+    throw new SyncFailure(msg, { command: `git ${args.join(" ")}`, stderr: r.stderr.trim() });
+  return r.stdout;
 };
-
-const requireGit = (repoRoot, args, message) => {
-  const result = git(args, { cwd: repoRoot });
-  if (result.status !== 0) {
-    throw new SyncFailure(message, {
-      command: `git ${args.join(" ")}`,
-      stderr: result.stderr.trim(),
-    });
-  }
-  return result.stdout;
+const mergeInProgress = (cwd) => {
+  const r = git(["rev-parse", "--git-path", "MERGE_HEAD"], cwd);
+  if (r.status !== 0) return false;
+  const p = r.stdout.trim();
+  return FS.existsSync(Path.isAbsolute(p) ? p : Path.join(cwd, p));
 };
-
-const validateRemote = (repoRoot, config) => {
-  if (!REMOTE_NAME.test(config.remote)) {
-    throw new UsageError(
-      `Invalid remote name "${config.remote}". Use letters, digits, dots, underscores, or hyphens.`,
-    );
-  }
-  if (config.noFetch) return;
-  const result = git(["remote", "get-url", "--", config.remote], { cwd: repoRoot });
-  if (result.status !== 0) {
-    throw new SyncFailure(`Remote "${config.remote}" is not configured in this repository.`, {
-      stderr: result.stderr.trim(),
-    });
-  }
-};
-
-const fetchTags = (repoRoot, remote) => {
-  requireGit(repoRoot, ["fetch", "--tags", "--", remote], `git fetch --tags -- ${remote} failed.`);
-};
-
-const timestamp = () => new Date().toISOString().replace(/[-:.]/g, "");
-
-const parseMergeTree = (stdout) => {
-  const lines = stdout.split("\n");
-  const tree = (lines[0] ?? "").trim();
-  const blankIndex = lines.indexOf("");
-  const conflictLines = blankIndex === -1 ? lines.slice(1) : lines.slice(1, blankIndex);
-  return {
-    tree,
-    conflicts: conflictLines.map((line) => line.trim()).filter((line) => line.length > 0),
-  };
-};
-
-const classifyConflicts = (conflicts) => ({
-  generated: conflicts.filter((file) => GENERATED_FILES.has(file)),
-  nonGenerated: conflicts.filter((file) => !GENERATED_FILES.has(file)),
+const classifyConflicts = (xs) => ({
+  generated: xs.filter((f) => GENERATED_FILES.has(f)),
+  nonGenerated: xs.filter((f) => !GENERATED_FILES.has(f)),
 });
 
-const selectGates = (config) => {
-  if (config.skipGates) return [];
-  const unique = [...new Set(config.gates)];
-  const unknown = unique.filter((gate) => !DEFAULT_GATES.includes(gate));
-  if (unknown.length > 0) {
-    throw new UsageError(
-      `Unknown gate(s): ${unknown.join(", ")}. Known: ${DEFAULT_GATES.join(", ")}.`,
-    );
-  }
-  return unique.length > 0 ? unique : DEFAULT_GATES;
-};
+function selectGates(c) {
+  if (c.skipGates) return [];
+  const u = [...new Set(c.gates)];
+  const bad = u.filter((g) => !DEFAULT_GATES.includes(g));
+  if (bad.length)
+    throw new UsageError(`Unknown gate(s): ${bad.join(", ")}. Known: ${DEFAULT_GATES.join(", ")}.`);
+  return u.length ? u : DEFAULT_GATES;
+}
 
-const runDryRun = ({ repoRoot, config, report }) => {
-  if (!config.noFetch) {
-    progress(config, `Fetching tags from ${config.remote}...`);
-    fetchTags(repoRoot, config.remote);
-    report.steps.push({ name: "fetch-tags", ok: true, remote: config.remote });
-  } else {
-    report.steps.push({ name: "fetch-tags", ok: true, skipped: true });
+function runGates(root, c, tag, staged) {
+  const runCmd = (name, cmd, args) => {
+    progress(c, `Gate ${name}: ${cmd} ${args.join(" ")}`);
+    const r = spawn(cmd, args, { cwd: root });
+    const tail = r.stdout.trim().split("\n").at(-1) ?? r.stderr.trim().split("\n").at(-1) ?? "";
+    return {
+      name,
+      ok: r.status === 0,
+      exitCode: r.status,
+      summary: tail.slice(0, 400),
+      stderr: r.status === 0 ? "" : r.stderr.trim().slice(-4000),
+    };
+  };
+  const runJson = (name, rel, args) => {
+    const p = Path.join(root, rel);
+    if (!FS.existsSync(p))
+      return {
+        name,
+        ok: false,
+        exitCode: null,
+        summary: `missing ${rel}`,
+        stderr: `Gate script not found: ${rel}`,
+      };
+    progress(c, `Gate ${name}: node ${rel} ${args.join(" ")}`);
+    const r = spawn(Proc.execPath, [p, ...args], { cwd: root });
+    const err = [
+      r.error ? `${r.error.message}${r.error.code ? ` (${r.error.code})` : ""}` : "",
+      r.signal ? `signal ${r.signal}` : "",
+      r.stderr.trim(),
+    ]
+      .filter(Boolean)
+      .join(": ")
+      .slice(-4000);
+    let parsed;
+    try {
+      parsed = JSON.parse(r.stdout);
+    } catch {
+      return {
+        name,
+        ok: false,
+        exitCode: r.status,
+        summary: "gate did not print JSON",
+        stderr: err,
+      };
+    }
+    const summary =
+      name === "seam-budget"
+        ? `${parsed.upstreamLines}/${parsed.upstreamLineBudget} upstream lines, ${(parsed.redZoneViolations ?? []).length} red-zone files`
+        : `${(parsed.checks ?? []).filter((e) => e.ok).length}/${(parsed.checks ?? []).length} checks passed`;
+    return {
+      name,
+      ok: r.status === 0 && parsed.ok === true,
+      exitCode: r.status,
+      summary,
+      stderr: r.status === 0 ? "" : err,
+    };
+  };
+  const out = [];
+  const pkgs = ["@sap-ade/core", "@sap-ade/t3-adapter", "@sap-ade/ui"];
+  for (const g of selectGates(c)) {
+    if (g === "seam-budget") {
+      const a = ["--base", tag, "--json", ...(staged ? ["--staged"] : [])];
+      out.push(runJson(g, "scripts/sap-ade/check-seam-budget.mjs", a));
+    } else if (g === "desktop-packaging") {
+      out.push(runJson(g, "scripts/sap-ade/verify-desktop-packaging.mjs", ["--json"]));
+    } else if (g === "typecheck") {
+      pkgs.forEach((p) => out.push(runCmd(`typecheck:${p}`, "pnpm", ["--filter", p, "typecheck"])));
+    } else if (g === "tests") {
+      pkgs.forEach((p) => out.push(runCmd(`tests:${p}`, "pnpm", ["--filter", p, "test"])));
+      const a = [
+        "exec",
+        "vp",
+        "test",
+        "run",
+        "apps/server/src/sapAde.seam.test.ts",
+        "packages/shared/src/FeatureFlags.test.ts",
+      ];
+      out.push(runCmd("tests:seam", "pnpm", a));
+    }
   }
+  return out;
+}
 
-  const resolved = git(["rev-parse", "--verify", "--quiet", `${config.tag}^{commit}`], {
-    cwd: repoRoot,
-  });
-  if (resolved.status !== 0) {
-    throw new SyncFailure(
-      `Tag "${config.tag}" does not exist locally. Fetch tags or check the name.`,
-    );
-  }
-  const baseCommit = resolved.stdout.trim();
-  report.baseCommit = baseCommit;
-  report.steps.push({ name: "resolve-tag", ok: true, commit: baseCommit });
+function resolveTagCommit(root, c, rep) {
+  if (!c.noFetch) {
+    progress(c, `Fetching tags from ${c.remote}...`);
+    reqGit(root, ["fetch", "--tags", "--", c.remote], `git fetch --tags -- ${c.remote} failed.`);
+    rep.steps.push({ name: "fetch-tags", ok: true, remote: c.remote });
+  } else rep.steps.push({ name: "fetch-tags", ok: true, skipped: true });
+  const r = git(["rev-parse", "--verify", "--quiet", `${c.tag}^{commit}`], root);
+  if (r.status !== 0)
+    throw new SyncFailure(`Tag "${c.tag}" does not exist locally. Fetch tags or check the name.`);
+  const commit = r.stdout.trim();
+  rep.baseCommit = commit;
+  rep.steps.push({ name: "resolve-tag", ok: true, commit });
+  return commit;
+}
 
+function runDryRun(root, c, rep) {
+  const baseCommit = resolveTagCommit(root, c, rep);
   const affected = asLines(
-    requireGit(
-      repoRoot,
-      ["diff", "--name-only", `HEAD...${baseCommit}`],
-      "git diff HEAD...<tag> failed.",
-    ),
+    reqGit(root, ["diff", "--name-only", `HEAD...${baseCommit}`], "git diff HEAD...<tag> failed."),
   );
   const forkChanges = asLines(
-    requireGit(
-      repoRoot,
-      ["diff", "--name-only", `${baseCommit}...HEAD`],
-      "git diff <tag>...HEAD failed.",
-    ),
+    reqGit(root, ["diff", "--name-only", `${baseCommit}...HEAD`], "git diff <tag>...HEAD failed."),
   );
-
-  const mergeTree = git(["merge-tree", "--write-tree", "--name-only", "HEAD", baseCommit], {
-    cwd: repoRoot,
-  });
-  if (mergeTree.error !== undefined || mergeTree.status > 1) {
+  const mt = git(["merge-tree", "--write-tree", "--name-only", "HEAD", baseCommit], root);
+  if (mt.error !== undefined || mt.status > 1)
     throw new SyncFailure("git merge-tree failed; the preview is not trustworthy.", {
-      stderr: mergeTree.stderr.trim(),
+      stderr: mt.stderr.trim(),
     });
-  }
-  const parsed = parseMergeTree(mergeTree.stdout);
-  if (!COMMIT_OID.test(parsed.tree)) {
+  const lines = mt.stdout.split("\n");
+  if (!OID_RE.test((lines[0] ?? "").trim()))
     throw new SyncFailure("git merge-tree did not return a tree OID.", {
-      stdout: mergeTree.stdout.trim().slice(0, 400),
+      stdout: mt.stdout.trim().slice(0, 400),
     });
-  }
-  const conflicts = classifyConflicts(parsed.conflicts);
-  const redZoneTouched = [
-    ...new Set([
-      ...forkChanges.filter((file) => RED_ZONE.has(file)),
-      ...parsed.conflicts.filter((file) => RED_ZONE.has(file)),
-    ]),
-  ];
-  const feasible = conflicts.nonGenerated.length === 0 && redZoneTouched.length === 0;
-
-  report.dryRun = true;
-  report.feasible = feasible;
-  report.affectedFiles = affected;
-  report.forkChangedFiles = forkChanges;
-  report.conflicts = conflicts;
-  report.redZoneTouched = redZoneTouched;
-  report.generatedFiles = affected.filter((file) => GENERATED_FILES.has(file));
-  report.plannedSteps = [
+  const blank = lines.indexOf("");
+  const rawC = (blank === -1 ? lines.slice(1) : lines.slice(1, blank))
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const conflicts = classifyConflicts(rawC);
+  const redZoneTouched = [...new Set([...forkChanges, ...rawC].filter((f) => RED_ZONE.has(f)))];
+  const feasible = !conflicts.nonGenerated.length && !redZoneTouched.length;
+  const plannedSteps = [
     `Create backup ref ${BACKUP_PREFIX}<timestamp> at HEAD`,
-    `Merge ${config.tag} with --no-commit --no-ff`,
+    `Merge ${c.tag} with --no-commit --no-ff`,
     "Auto-resolve generated-only conflicts, then regenerate and stage them",
-    `Run gates: ${selectGates(config).join(", ") || "none"}`,
+    `Run gates: ${selectGates(c).join(", ") || "none"}`,
     "Commit the merge only after every gate passes",
   ];
-  report.ok = feasible;
-  report.steps.push({
-    name: "merge-preview",
-    ok: feasible,
-    conflicts: conflicts.generated.length + conflicts.nonGenerated.length,
+  const generatedFiles = affected.filter((f) => GENERATED_FILES.has(f));
+  Object.assign(rep, {
+    dryRun: true,
+    feasible,
+    affectedFiles: affected,
+    forkChangedFiles: forkChanges,
   });
+  Object.assign(rep, { conflicts, redZoneTouched, generatedFiles, plannedSteps, ok: feasible });
+  rep.steps.push({ name: "merge-preview", ok: feasible, conflicts: rawC.length });
   return feasible ? 0 : 1;
-};
+}
 
-const runCommandGate = (repoRoot, config, name, command, args) => {
-  progress(config, `Gate ${name}: ${command} ${args.join(" ")}`);
-  const result = spawn(command, args, { cwd: repoRoot });
-  const summary = (
-    result.stdout.trim().split("\n").at(-1) ??
-    result.stderr.trim().split("\n").at(-1) ??
-    ""
-  ).slice(0, 400);
-  return {
-    name,
-    ok: result.status === 0,
-    exitCode: result.status,
-    summary,
-    stderr: result.status === 0 ? "" : result.stderr.trim().slice(-4000),
+function runRealSync(root, c, rep) {
+  const st = reqGit(root, ["status", "--porcelain"], "git status failed.");
+  if (st.trim()) {
+    const msg = "Working tree is dirty. Commit or stash your changes first (or use --dry-run).";
+    throw new SyncFailure(msg, { status: st.trim().split("\n").slice(0, 40) });
+  }
+  rep.steps.push({ name: "dirty-check", ok: true });
+  const baseCommit = resolveTagCommit(root, c, rep);
+  const baseRef = `${BACKUP_PREFIX}${new Date().toISOString().replace(/[-:.]/g, "")}`;
+  let backupRef = baseRef;
+  for (let n = 1; git(["show-ref", "--verify", "--quiet", backupRef], root).status === 0; n += 1)
+    backupRef = `${baseRef}-${n}`;
+  reqGit(root, ["update-ref", backupRef, "HEAD"], "Could not create the backup ref.");
+  Object.assign(rep, { backupRef, rollbackCommand: `git reset --hard ${backupRef}` });
+  progress(c, `Backup ref: ${backupRef}`);
+  rep.steps.push({ name: "backup-ref", ok: true, ref: backupRef });
+
+  const merge = git(["merge", "--no-commit", "--no-ff", baseCommit], root);
+  if (mergeInProgress(root)) rep.steps.push({ name: "merge", ok: true, inProgress: true });
+  else if (merge.status === 0) {
+    rep.alreadyUpToDate = true;
+    rep.steps.push({ name: "merge", ok: true, alreadyUpToDate: true });
+    progress(c, `Already up to date with ${c.tag}.`);
+    rep.gates = runGates(root, c, c.tag, false);
+    rep.ok = rep.gates.every((g) => g.ok);
+    return rep.ok ? 0 : 1;
+  } else throw new SyncFailure(`git merge ${c.tag} failed.`, { stderr: merge.stderr.trim() });
+
+  const abort = () => {
+    rep.mergeAborted = git(["merge", "--abort"], root).status === 0;
   };
-};
-
-const runJsonGate = (repoRoot, config, name, scriptRelativePath, scriptArgs) => {
-  const scriptPath = NodePath.join(repoRoot, scriptRelativePath);
-  if (!NodeFS.existsSync(scriptPath)) {
-    return {
-      name,
-      ok: false,
-      exitCode: null,
-      summary: `missing ${scriptRelativePath}`,
-      stderr: `Gate script not found: ${scriptRelativePath}`,
-    };
-  }
-  progress(config, `Gate ${name}: node ${scriptRelativePath} ${scriptArgs.join(" ")}`);
-  const result = spawn(NodeProcess.execPath, [scriptPath, ...scriptArgs], { cwd: repoRoot });
-  let parsed;
-  const errorDetail = [
-    result.error
-      ? `${result.error.message}${result.error.code ? ` (${result.error.code})` : ""}`
-      : "",
-    result.signal ? `signal ${result.signal}` : "",
-    result.stderr.trim(),
-  ]
-    .filter(Boolean)
-    .join(": ")
-    .slice(-4000);
-  try {
-    parsed = JSON.parse(result.stdout);
-  } catch {
-    return {
-      name,
-      ok: false,
-      exitCode: result.status,
-      summary: "gate did not print JSON",
-      stderr: errorDetail,
-    };
-  }
-  const summary =
-    name === "seam-budget"
-      ? `${parsed.upstreamLines}/${parsed.upstreamLineBudget} upstream lines, ${(parsed.redZoneViolations ?? []).length} red-zone files`
-      : `${(parsed.checks ?? []).filter((entry) => entry.ok).length}/${(parsed.checks ?? []).length} checks passed`;
-  return {
-    name,
-    ok: result.status === 0 && parsed.ok === true,
-    exitCode: result.status,
-    summary,
-    stderr: result.status === 0 ? "" : errorDetail,
-  };
-};
-
-const runGates = (repoRoot, config, tag, staged) => {
-  const results = [];
-  for (const gate of selectGates(config)) {
-    if (gate === "seam-budget") {
-      results.push(
-        runJsonGate(repoRoot, config, gate, "scripts/sap-ade/check-seam-budget.mjs", [
-          "--base",
-          tag,
-          "--json",
-          ...(staged ? ["--staged"] : []),
-        ]),
-      );
-    } else if (gate === "desktop-packaging") {
-      results.push(
-        runJsonGate(repoRoot, config, gate, "scripts/sap-ade/verify-desktop-packaging.mjs", [
-          "--json",
-        ]),
-      );
-    } else if (gate === "typecheck") {
-      const packages = ["@sap-ade/core", "@sap-ade/t3-adapter", "@sap-ade/ui"];
-      for (const packageName of packages) {
-        results.push(
-          runCommandGate(repoRoot, config, `typecheck:${packageName}`, "pnpm", [
-            "--filter",
-            packageName,
-            "typecheck",
-          ]),
-        );
-      }
-    } else if (gate === "tests") {
-      const packages = ["@sap-ade/core", "@sap-ade/t3-adapter", "@sap-ade/ui"];
-      for (const packageName of packages) {
-        results.push(
-          runCommandGate(repoRoot, config, `tests:${packageName}`, "pnpm", [
-            "--filter",
-            packageName,
-            "test",
-          ]),
-        );
-      }
-      results.push(
-        runCommandGate(repoRoot, config, "tests:seam", "pnpm", [
-          "exec",
-          "vp",
-          "test",
-          "run",
-          "apps/server/src/sapAde.seam.test.ts",
-          "packages/shared/src/FeatureFlags.test.ts",
-        ]),
-      );
-    }
-  }
-  return results;
-};
-
-const abortMerge = (repoRoot) => {
-  const result = git(["merge", "--abort"], { cwd: repoRoot });
-  return result.status === 0;
-};
-
-const mergeHeadPath = (repoRoot) => {
-  const result = git(["rev-parse", "--git-path", "MERGE_HEAD"], { cwd: repoRoot });
-  if (result.status !== 0) return undefined;
-  const value = result.stdout.trim();
-  return NodePath.isAbsolute(value) ? value : NodePath.join(repoRoot, value);
-};
-
-const mergeInProgress = (repoRoot) => {
-  const filePath = mergeHeadPath(repoRoot);
-  return filePath !== undefined && NodeFS.existsSync(filePath);
-};
-
-const createBackupRef = (repoRoot) => {
-  const base = `${BACKUP_PREFIX}${timestamp()}`;
-  let candidate = base;
-  let counter = 0;
-  while (git(["show-ref", "--verify", "--quiet", candidate], { cwd: repoRoot }).status === 0) {
-    counter += 1;
-    candidate = `${base}-${counter}`;
-  }
-  requireGit(repoRoot, ["update-ref", candidate, "HEAD"], "Could not create the backup ref.");
-  return candidate;
-};
-
-const runList = ({ repoRoot, config, report }) => {
-  if (!config.noFetch) {
-    progress(config, `Fetching tags from ${config.remote}...`);
-    fetchTags(repoRoot, config.remote);
-  }
-  const output = requireGit(
-    repoRoot,
-    ["tag", "--list", "v*", "--sort=-v:refname"],
-    "git tag failed.",
+  const conflicts = asLines(
+    reqGit(root, ["diff", "--name-only", "--diff-filter=U"], "git diff -U failed."),
   );
-  const tags = asLines(output)
-    .filter((tag) => RELEASE_TAG.test(tag))
-    .map((tag) => {
-      const commit = git(["rev-parse", "--verify", "--quiet", `${tag}^{commit}`], {
-        cwd: repoRoot,
-      });
-      return {
-        tag,
-        commit: commit.stdout.trim(),
-        nightly: /nightly/i.test(tag),
-      };
-    });
-  report.list = true;
-  report.tags = tags;
-  report.ok = true;
-  if (!config.json) {
-    for (const entry of tags) {
-      NodeProcess.stdout.write(
-        `${entry.tag} ${entry.commit.slice(0, 12)}${entry.nightly ? " (nightly)" : ""}\n`,
-      );
-    }
-    if (tags.length === 0) NodeProcess.stdout.write("No release tags found.\n");
-  }
-  return 0;
-};
-
-const resolveRegenScript = (repoRoot, config) => {
-  const raw = config.regenScript ?? NodeProcess.env.SAP_ADE_SYNC_REGEN_SCRIPT;
-  if (raw === undefined) return undefined;
-  const scriptPath = NodePath.resolve(repoRoot, raw);
-  let stats;
-  try {
-    stats = NodeFS.statSync(scriptPath);
-  } catch {
-    throw new UsageError(`--regen-script not found: ${raw}`);
-  }
-  if (!stats.isFile()) {
-    throw new UsageError(`--regen-script is not a file: ${raw}`);
-  }
-  return scriptPath;
-};
-
-const regenGeneratedFiles = (repoRoot, config, tag, conflictedGenerated, report) => {
-  const steps = [];
-  const runRegen = (label, command, args) => {
-    progress(config, `Regenerating: ${label}`);
-    const result = spawn(command, args, { cwd: repoRoot });
-    steps.push({ name: label, ok: result.status === 0, stderr: result.stderr.trim().slice(-2000) });
-    if (result.status !== 0) {
-      throw new SyncFailure(`Regeneration step "${label}" failed.`, {
-        stderr: result.stderr.trim(),
-      });
-    }
-  };
-
-  if (config.regenScriptPath !== undefined) {
-    runRegen(NodePath.basename(config.regenScriptPath), NodeProcess.execPath, [
-      config.regenScriptPath,
-    ]);
-  } else {
-    if (conflictedGenerated.includes("pnpm-lock.yaml")) {
-      runRegen("pnpm-lock.yaml", "pnpm", ["install", "--no-frozen-lockfile"]);
-    }
-    if (conflictedGenerated.includes("apps/web/src/routeTree.gen.ts")) {
-      runRegen("routeTree.gen.ts", "pnpm", ["--filter", "@t3tools/web", "build"]);
-    }
-  }
-
-  const add = git(["add", "--", ...conflictedGenerated], { cwd: repoRoot });
-  if (add.status !== 0) {
-    throw new SyncFailure("Could not stage regenerated files.", { stderr: add.stderr.trim() });
-  }
-  report.steps.push({
-    name: "regenerate-generated-files",
-    ok: true,
-    tag,
-    files: conflictedGenerated,
-    steps,
-  });
-};
-
-const runRealSync = ({ repoRoot, config, report }) => {
-  const status = requireGit(repoRoot, ["status", "--porcelain"], "git status failed.");
-  if (status.trim().length > 0) {
-    throw new SyncFailure(
-      "Working tree is dirty. Commit or stash your changes first (or use --dry-run).",
-      { status: status.trim().split("\n").slice(0, 40) },
-    );
-  }
-  report.steps.push({ name: "dirty-check", ok: true });
-
-  if (!config.noFetch) {
-    progress(config, `Fetching tags from ${config.remote}...`);
-    fetchTags(repoRoot, config.remote);
-    report.steps.push({ name: "fetch-tags", ok: true, remote: config.remote });
-  } else {
-    report.steps.push({ name: "fetch-tags", ok: true, skipped: true });
-  }
-
-  const resolved = git(["rev-parse", "--verify", "--quiet", `${config.tag}^{commit}`], {
-    cwd: repoRoot,
-  });
-  if (resolved.status !== 0) {
-    throw new SyncFailure(
-      `Tag "${config.tag}" does not exist locally. Fetch tags or check the name.`,
-    );
-  }
-  const baseCommit = resolved.stdout.trim();
-  report.baseCommit = baseCommit;
-  report.steps.push({ name: "resolve-tag", ok: true, commit: baseCommit });
-
-  const backupRef = createBackupRef(repoRoot);
-  report.backupRef = backupRef;
-  report.rollbackCommand = `git reset --hard ${backupRef}`;
-  progress(config, `Backup ref: ${backupRef}`);
-  report.steps.push({ name: "backup-ref", ok: true, ref: backupRef });
-
-  const merge = git(["merge", "--no-commit", "--no-ff", baseCommit], { cwd: repoRoot });
-  if (mergeInProgress(repoRoot)) {
-    report.steps.push({ name: "merge", ok: true, inProgress: true });
-  } else if (merge.status === 0) {
-    report.alreadyUpToDate = true;
-    report.steps.push({ name: "merge", ok: true, alreadyUpToDate: true });
-    progress(config, `Already up to date with ${config.tag}.`);
-    const gates = runGates(repoRoot, config, config.tag, false);
-    report.gates = gates;
-    report.ok = gates.every((gate) => gate.ok);
-    return report.ok ? 0 : 1;
-  } else {
-    throw new SyncFailure(`git merge ${config.tag} failed.`, { stderr: merge.stderr.trim() });
-  }
-
-  const conflictOutput = requireGit(
-    repoRoot,
-    ["diff", "--name-only", "--diff-filter=U"],
-    "git diff --name-only --diff-filter=U failed.",
-  );
-  const conflicts = asLines(conflictOutput);
   const classified = classifyConflicts(conflicts);
-  report.conflicts = classified;
-
-  if (conflicts.length > 0) {
-    if (classified.nonGenerated.length > 0) {
-      report.mergeAborted = abortMerge(repoRoot);
+  rep.conflicts = classified;
+  if (conflicts.length) {
+    if (classified.nonGenerated.length) {
+      abort();
+      const recovery = [
+        "Nothing was committed and the merge was aborted.",
+        `Resolve manually: git merge ${c.tag}`,
+        `Rollback if needed: git reset --hard ${backupRef}`,
+      ];
       throw new SyncFailure(
         `Merge conflicts in non-generated files: ${classified.nonGenerated.join(", ")}`,
         {
           conflictFiles: classified.nonGenerated,
-          recovery: [
-            "Nothing was committed and the merge was aborted.",
-            `Resolve manually: git merge ${config.tag}`,
-            `Then rerun: node scripts/sap-ade/sync-upstream.mjs --tag ${config.tag} --no-fetch`,
-            `Rollback if needed: git reset --hard ${backupRef}`,
-          ],
+          recovery,
         },
       );
     }
-
-    progress(config, `Auto-resolving generated-file conflicts: ${classified.generated.join(", ")}`);
+    progress(c, `Auto-resolving generated-file conflicts: ${classified.generated.join(", ")}`);
     for (const file of classified.generated) {
-      const checkout = git(["checkout", "--ours", "--", file], { cwd: repoRoot });
-      if (checkout.status !== 0) {
-        report.mergeAborted = abortMerge(repoRoot);
+      const co = git(["checkout", "--ours", "--", file], root);
+      if (co.status !== 0) {
+        abort();
         throw new SyncFailure(`Could not take --ours for generated file ${file}.`, {
-          stderr: checkout.stderr.trim(),
+          stderr: co.stderr.trim(),
         });
       }
     }
     try {
-      regenGeneratedFiles(repoRoot, config, config.tag, classified.generated, report);
-    } catch (error) {
-      report.mergeAborted = abortMerge(repoRoot);
-      throw error;
+      const steps = [];
+      const regen = (name, cmd, args) => {
+        progress(c, `Regenerating: ${name}`);
+        const r = spawn(cmd, args, { cwd: root });
+        steps.push({ name, ok: r.status === 0, stderr: r.stderr.trim().slice(-2000) });
+        if (r.status !== 0)
+          throw new SyncFailure(`Regeneration step "${name}" failed.`, { stderr: r.stderr.trim() });
+      };
+      if (c.regenScriptPath)
+        regen(Path.basename(c.regenScriptPath), Proc.execPath, [c.regenScriptPath]);
+      else {
+        if (classified.generated.includes("pnpm-lock.yaml"))
+          regen("pnpm-lock.yaml", "pnpm", ["install", "--no-frozen-lockfile"]);
+        if (classified.generated.includes("apps/web/src/routeTree.gen.ts"))
+          regen("routeTree.gen.ts", "pnpm", ["--filter", "@t3tools/web", "build"]);
+      }
+      if (git(["add", "--", ...classified.generated], root).status !== 0)
+        throw new SyncFailure("Could not stage regenerated files.");
+      rep.steps.push({
+        name: "regenerate-generated-files",
+        ok: true,
+        tag: c.tag,
+        files: classified.generated,
+        steps,
+      });
+    } catch (e) {
+      abort();
+      throw e;
     }
-    const remaining = asLines(
-      requireGit(repoRoot, ["diff", "--name-only", "--diff-filter=U"], "git diff failed."),
+    const rem = asLines(
+      reqGit(root, ["diff", "--name-only", "--diff-filter=U"], "git diff failed."),
     );
-    if (remaining.length > 0) {
-      report.mergeAborted = abortMerge(repoRoot);
+    if (rem.length) {
+      abort();
       throw new SyncFailure("Generated files are still conflicted after regeneration.", {
-        conflictFiles: remaining,
+        conflictFiles: rem,
       });
     }
   }
-
-  const gates = runGates(repoRoot, config, config.tag, mergeInProgress(repoRoot));
-  report.gates = gates;
-  if (!gates.every((gate) => gate.ok)) {
-    report.skippedCommit = true;
-    report.ok = false;
-    report.recovery = [
+  rep.gates = runGates(root, c, c.tag, mergeInProgress(root));
+  if (!rep.gates.every((g) => g.ok)) {
+    const recovery = [
       "Merge is staged but not committed because a gate failed.",
-      `Inspect: git status`,
-      `Retry gates after fixing, then commit: git commit --no-edit`,
+      "Inspect: git status",
+      "Retry gates after fixing, then commit: git commit --no-edit",
       `Rollback: git reset --hard ${backupRef}`,
     ];
+    Object.assign(rep, { skippedCommit: true, ok: false, recovery });
     return 1;
   }
-
-  const commit = git(["commit", "--no-edit", "-m", `chore(sap-ade): sync upstream ${config.tag}`], {
-    cwd: repoRoot,
-  });
-  if (commit.status !== 0) {
+  const cm = git(["commit", "--no-edit", "-m", `chore(sap-ade): sync upstream ${c.tag}`], root);
+  if (cm.status !== 0)
     throw new SyncFailure("Gates passed but committing the merge failed.", {
-      stderr: commit.stderr.trim(),
+      stderr: cm.stderr.trim(),
     });
-  }
-  const sha = requireGit(
-    repoRoot,
-    ["rev-parse", "HEAD"],
-    "Could not read the merge commit.",
-  ).trim();
-  report.commit = sha;
-  report.steps.push({ name: "commit", ok: true, commit: sha });
-  report.ok = true;
+  rep.commit = reqGit(root, ["rev-parse", "HEAD"], "Could not read the merge commit.").trim();
+  rep.steps.push({ name: "commit", ok: true, commit: rep.commit });
+  rep.ok = true;
   return 0;
-};
+}
 
-const printReport = (report, config) => {
-  if (config.json) {
-    NodeProcess.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+function printReport(rep, c) {
+  if (c.json) {
+    Proc.stdout.write(`${JSON.stringify(rep, null, 2)}\n`);
     return;
   }
-  if (report.list) return;
-  for (const step of report.steps) {
-    NodeProcess.stdout.write(
-      `${step.ok ? "ok  " : "FAIL"} ${step.name}${step.detail ? ` (${step.detail})` : ""}\n`,
-    );
-  }
-  for (const gate of report.gates) {
-    NodeProcess.stdout.write(`${gate.ok ? "ok  " : "FAIL"} gate ${gate.name}: ${gate.summary}\n`);
-    if (!gate.ok && gate.stderr) NodeProcess.stderr.write(`${gate.stderr}\n`);
-  }
-  if (report.dryRun && Array.isArray(report.affectedFiles)) {
-    NodeProcess.stdout.write(`\nAffected files (${report.affectedFiles.length}):\n`);
-    for (const file of report.affectedFiles) NodeProcess.stdout.write(`  ${file}\n`);
-    const generated = Array.isArray(report.generatedFiles) ? report.generatedFiles : [];
-    const redZone = Array.isArray(report.redZoneTouched) ? report.redZoneTouched : [];
-    const conflicts = [
-      ...(report.conflicts?.generated ?? []),
-      ...(report.conflicts?.nonGenerated ?? []),
+  if (rep.list) return;
+  rep.steps.forEach((s) =>
+    Proc.stdout.write(`${s.ok ? "ok  " : "FAIL"} ${s.name}${s.detail ? ` (${s.detail})` : ""}\n`),
+  );
+  rep.gates.forEach((g) => {
+    Proc.stdout.write(`${g.ok ? "ok  " : "FAIL"} gate ${g.name}: ${g.summary}\n`);
+    if (!g.ok && g.stderr) Proc.stderr.write(`${g.stderr}\n`);
+  });
+  if (rep.dryRun && Array.isArray(rep.affectedFiles)) {
+    const cf = [...(rep.conflicts?.generated ?? []), ...(rep.conflicts?.nonGenerated ?? [])];
+    const body = [
+      `\nAffected files (${rep.affectedFiles.length}):`,
+      ...rep.affectedFiles.map((f) => `  ${f}`),
+      `Generated files: ${(rep.generatedFiles ?? []).join(", ") || "none"}`,
+      `Red-zone files: ${(rep.redZoneTouched ?? []).join(", ") || "none"}`,
+      `Conflicts: ${cf.join(", ") || "none"}`,
+      "Planned steps:",
+      ...(rep.plannedSteps ?? []).map((s) => `  - ${s}`),
     ];
-    NodeProcess.stdout.write(
-      `Generated files: ${generated.length > 0 ? generated.join(", ") : "none"}\n`,
-    );
-    NodeProcess.stdout.write(
-      `Red-zone files: ${redZone.length > 0 ? redZone.join(", ") : "none"}\n`,
-    );
-    NodeProcess.stdout.write(
-      `Conflicts: ${conflicts.length > 0 ? conflicts.join(", ") : "none"}\n`,
-    );
-    const planned = Array.isArray(report.plannedSteps) ? report.plannedSteps : [];
-    NodeProcess.stdout.write("Planned steps:\n");
-    for (const step of planned) NodeProcess.stdout.write(`  - ${step}\n`);
+    Proc.stdout.write(`${body.join("\n")}\n`);
   }
-  if (report.ok) {
-    NodeProcess.stdout.write(
-      `\nSynced ${report.tag}${report.commit ? ` as ${report.commit}` : ""}.\n`,
-    );
-  } else {
-    NodeProcess.stderr.write(`\nFailed: ${report.error ?? "merge was not feasible"}\n`);
-    if (report.rollbackCommand) NodeProcess.stderr.write(`Rollback: ${report.rollbackCommand}\n`);
-    for (const hint of report.recovery ?? []) NodeProcess.stderr.write(`${hint}\n`);
+  if (rep.ok) Proc.stdout.write(`\nSynced ${rep.tag}${rep.commit ? ` as ${rep.commit}` : ""}.\n`);
+  else {
+    Proc.stderr.write(`\nFailed: ${rep.error ?? "merge was not feasible"}\n`);
+    if (rep.rollbackCommand) Proc.stderr.write(`Rollback: ${rep.rollbackCommand}\n`);
+    (rep.recovery ?? []).forEach((h) => Proc.stderr.write(`${h}\n`));
   }
-};
+}
 
-const main = (rawArgs = NodeProcess.argv.slice(2), defaultCwd = NodeProcess.cwd()) => {
-  let config;
+function main(rawArgs = Proc.argv.slice(2), defaultCwd = Proc.cwd()) {
+  let c;
   try {
-    config = parseArgs(rawArgs);
-  } catch (error) {
-    if (!(error instanceof UsageError)) throw error;
-    if (rawArgs.includes("--json")) {
-      NodeProcess.stdout.write(
-        `${JSON.stringify({ ok: false, usageError: error.message }, null, 2)}\n`,
-      );
-    }
-    NodeProcess.stderr.write(`${error.message}\n\n${HELP_TEXT}\n`);
+    c = parseArgs(rawArgs);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    if (rawArgs.includes("--json"))
+      Proc.stdout.write(`${JSON.stringify({ ok: false, usageError: e.message }, null, 2)}\n`);
+    Proc.stderr.write(`${e.message}\n\n${HELP}\n`);
     return 2;
   }
-
-  if (config.help) {
-    NodeProcess.stdout.write(`${HELP_TEXT}\n`);
+  if (c.help) {
+    Proc.stdout.write(`${HELP}\n`);
     return 0;
   }
-
-  const report = {
+  const rep = {
     ok: false,
-    dryRun: config.dryRun,
-    noFetch: config.noFetch,
-    skipGates: config.skipGates,
+    dryRun: c.dryRun,
+    noFetch: c.noFetch,
+    skipGates: c.skipGates,
     gates: [],
     steps: [],
   };
-
-  let repoRoot;
+  let root;
   try {
-    repoRoot = resolveRepoRoot(config.repo ?? defaultCwd);
-    report.remote = config.remote;
-    report.repoRoot = repoRoot;
-    validateRemote(repoRoot, config);
-
-    if (config.list) {
-      const code = runList({ repoRoot, config, report });
-      printReport(report, config);
-      return code;
-    }
-
-    if (config.tag === undefined) {
-      throw new UsageError("--tag is required unless --list or --help is used.");
-    }
-    config.tag = validateTag(config.tag, config.allowNightly);
-    report.tag = config.tag;
-    config.regenScriptPath = resolveRegenScript(repoRoot, config);
-
-    if (config.dryRun) {
-      const code = runDryRun({ repoRoot, config, report });
-      report.ok = report.feasible === true;
-      printReport(report, config);
-      return code;
-    }
-
-    const code = runRealSync({ repoRoot, config, report });
-    printReport(report, config);
-    return code;
-  } catch (error) {
-    if (error instanceof UsageError) {
-      report.ok = false;
-      report.usageError = error.message;
-      if (config.json) {
-        NodeProcess.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    const startDir = c.repo ?? defaultCwd;
+    const top = git(["rev-parse", "--show-toplevel"], startDir);
+    if (top.status !== 0 || !top.stdout.trim())
+      throw new SyncFailure(`Not a git repository: ${startDir}`);
+    root = top.stdout.trim();
+    Object.assign(rep, { remote: c.remote, repoRoot: root });
+    if (!REMOTE_RE.test(c.remote)) throw new UsageError(`Invalid remote name "${c.remote}".`);
+    if (!c.noFetch && git(["remote", "get-url", "--", c.remote], root).status !== 0)
+      throw new SyncFailure(`Remote "${c.remote}" is not configured in this repository.`);
+    if (c.list) {
+      if (!c.noFetch)
+        reqGit(
+          root,
+          ["fetch", "--tags", "--", c.remote],
+          `git fetch --tags -- ${c.remote} failed.`,
+        );
+      const tags = asLines(
+        reqGit(root, ["tag", "--list", "v*", "--sort=-v:refname"], "git tag failed."),
+      )
+        .filter((t) => RELEASE_TAG_RE.test(t))
+        .map((tag) => ({
+          tag,
+          commit: git(["rev-parse", "--verify", "--quiet", `${tag}^{commit}`], root).stdout.trim(),
+          nightly: /nightly/i.test(tag),
+        }));
+      Object.assign(rep, { list: true, tags, ok: true });
+      if (c.json) printReport(rep, c);
+      else {
+        const txt = tags.length
+          ? tags
+              .map((e) => `${e.tag} ${e.commit.slice(0, 12)}${e.nightly ? " (nightly)" : ""}\n`)
+              .join("")
+          : "No release tags found.\n";
+        Proc.stdout.write(txt);
       }
-      NodeProcess.stderr.write(`${error.message}\n\n${HELP_TEXT}\n`);
+      return 0;
+    }
+    if (c.tag === undefined)
+      throw new UsageError("--tag is required unless --list or --help is used.");
+    if (!RELEASE_TAG_RE.test(c.tag))
+      throw new UsageError(
+        `Invalid tag "${c.tag}". Expected a semver-like release tag such as v0.1.15.`,
+      );
+    if (
+      c.tag.includes("-") &&
+      /nightly/i.test(c.tag.slice(c.tag.indexOf("-") + 1)) &&
+      !c.allowNightly
+    )
+      throw new UsageError(
+        `Refusing nightly tag "${c.tag}" without --allow-nightly. Sync stable releases only.`,
+      );
+    rep.tag = c.tag;
+    const rawRegen = c.regenScript ?? Proc.env.SAP_ADE_SYNC_REGEN_SCRIPT;
+    if (rawRegen !== undefined) {
+      const p = Path.resolve(root, rawRegen);
+      let s;
+      try {
+        s = FS.statSync(p);
+      } catch {
+        throw new UsageError(`--regen-script not found: ${rawRegen}`);
+      }
+      if (!s.isFile()) throw new UsageError(`--regen-script is not a file: ${rawRegen}`);
+      c.regenScriptPath = p;
+    }
+    const code = c.dryRun ? runDryRun(root, c, rep) : runRealSync(root, c, rep);
+    if (c.dryRun) rep.ok = rep.feasible === true;
+    printReport(rep, c);
+    return code;
+  } catch (e) {
+    if (e instanceof UsageError) {
+      Object.assign(rep, { ok: false, usageError: e.message });
+      if (c.json) Proc.stdout.write(`${JSON.stringify(rep, null, 2)}\n`);
+      Proc.stderr.write(`${e.message}\n\n${HELP}\n`);
       return 2;
     }
-    const failure = error instanceof SyncFailure ? error : new SyncFailure(String(error));
-    report.ok = false;
-    report.error = failure.message;
-    Object.assign(report, failure.details);
-    if (repoRoot !== undefined && !report.skippedCommit && mergeInProgress(repoRoot)) {
-      report.mergeAborted = abortMerge(repoRoot);
-    }
-    printReport(report, config);
+    const fail = e instanceof SyncFailure ? e : new SyncFailure(String(e));
+    Object.assign(rep, { ok: false, error: fail.message }, fail.details);
+    if (root && !rep.skippedCommit && mergeInProgress(root))
+      rep.mergeAborted = git(["merge", "--abort"], root).status === 0;
+    printReport(rep, c);
     return 1;
   }
-};
+}
 
-export function runSyncUpstream(args, { cwd = NodeProcess.cwd() } = {}) {
-  let stdout = "";
-  let stderr = "";
-  const origStdoutWrite = NodeProcess.stdout.write.bind(NodeProcess.stdout);
-  const origStderrWrite = NodeProcess.stderr.write.bind(NodeProcess.stderr);
-  NodeProcess.stdout.write = (chunk) => {
-    stdout += String(chunk);
+export function runSyncUpstream(args, { cwd = Proc.cwd() } = {}) {
+  let [stdout, stderr] = ["", ""];
+  const [oOut, oErr] = [Proc.stdout.write.bind(Proc.stdout), Proc.stderr.write.bind(Proc.stderr)];
+  Proc.stdout.write = (c) => {
+    stdout += String(c);
     return true;
   };
-  NodeProcess.stderr.write = (chunk) => {
-    stderr += String(chunk);
+  Proc.stderr.write = (c) => {
+    stderr += String(c);
     return true;
   };
   try {
-    const status = main(args, cwd);
-    return { status, stdout, stderr };
+    return { status: main(args, cwd), stdout, stderr };
   } finally {
-    NodeProcess.stdout.write = origStdoutWrite;
-    NodeProcess.stderr.write = origStderrWrite;
+    Proc.stdout.write = oOut;
+    Proc.stderr.write = oErr;
   }
 }
 
-const isEntrypoint =
-  NodeProcess.argv[1] !== undefined &&
-  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href;
-
-if (isEntrypoint) {
-  NodeProcess.default.exitCode = main();
-}
+if (
+  Proc.argv[1] !== undefined &&
+  import.meta.url === NodeURL.pathToFileURL(Path.resolve(Proc.argv[1])).href
+)
+  Proc.default.exitCode = main();

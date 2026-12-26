@@ -4,191 +4,111 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import * as NodeURL from "node:url";
-
-import {
-  HELP_TEXT,
-  StagingQaConfigError,
-  assertIsolatedBaseDir,
-  assertPortAvailable,
-  resolveStagingQaConfig,
-} from "./staging-qa/config.mjs";
+import * as RC from "./lib/releaseCommon.mjs";
+import * as CFG from "./staging-qa/config.mjs";
 import { deriveForbiddenDomainsFromHostnames } from "./staging-qa/dom-gate.mjs";
-import {
-  StagingQaIsolationError,
-  assertGitWorkingTreeClean,
-  backupSqliteDatabase,
-  getGitHeadCommit,
-  prepareIsolatedStagingHome,
-  readRepoPackageVersion,
-  resolveWorkspaceVpBinary,
-  sanitizeSapStateSqlite,
-  verifyDevOnlySqlite,
-  verifySidecarBinary,
-} from "./staging-qa/isolation.mjs";
+import * as ISO from "./staging-qa/isolation.mjs";
 import { buildStagingQaReport, writeReportAtomic } from "./staging-qa/report.mjs";
 import { runStagingScenarios } from "./staging-qa/scenarios.mjs";
 import { startStagingStack } from "./staging-qa/server-lifecycle.mjs";
-
-const REPO_ROOT = NodePath.resolve(
-  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
-  "../..",
-);
+const [FS, Path, Proc] = [NodeFS, NodePath, NodeProcess];
 
 export async function buildDryRunPlan(
   config,
-  { repoRoot = REPO_ROOT, materializeSidecar = true } = {},
+  { repoRoot = RC.REPO_ROOT, materializeSidecar = true } = {},
 ) {
-  await assertPortAvailable(config.port);
-  const vpBinaryPath = resolveWorkspaceVpBinary(repoRoot);
-  const gitStatus = assertGitWorkingTreeClean(repoRoot, "dry-run");
-  const sidecar = verifySidecarBinary({
-    repoRoot,
-    materialize: materializeSidecar,
-  });
-
+  await CFG.assertPortAvailable(config.port);
+  const vpBinaryPath = ISO.resolveWorkspaceVpBinary(repoRoot);
+  const gitStatus = ISO.assertGitWorkingTreeClean(repoRoot, "dry-run");
+  const sc = ISO.verifySidecarBinary({ repoRoot, materialize: materializeSidecar });
   const plannedBaseDir =
-    config.baseDir ?? NodePath.join(NodeOS.tmpdir(), "takt-staging-qa-<ephemeral>");
-  assertIsolatedBaseDir(plannedBaseDir, config.sourceHome);
-
-  // Inspect source home safely in a temporary copy (never mutates --source-home).
-  let isolationCheck = {
-    sourceHomeExists: NodeFS.existsSync(config.sourceHome),
-    sourceSqlitePresent: false,
-    devProfilesEligible: 0,
-    strippedEnvironments: [],
-    verifiedDevOnly: false,
-  };
-
-  const sourceSqlite = NodePath.join(config.sourceHome, "userdata", "sap-ade", "state.sqlite");
-  if (!isolationCheck.sourceHomeExists || !NodeFS.existsSync(sourceSqlite)) {
-    throw new StagingQaIsolationError(
-      `Fail-closed: source SAP state database not found at ${sourceSqlite}.`,
-      "SOURCE_SQLITE_MISSING",
-    );
-  }
-  isolationCheck.sourceSqlitePresent = true;
-
-  const probeDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "takt-staging-qa-dryrun-"));
+    config.baseDir ?? Path.join(NodeOS.tmpdir(), "takt-staging-qa-<ephemeral>");
+  CFG.assertIsolatedBaseDir(plannedBaseDir, config.sourceHome);
+  const sourceSqlite = Path.join(config.sourceHome, "userdata/sap-ade/state.sqlite");
+  if (!FS.existsSync(config.sourceHome) || !FS.existsSync(sourceSqlite))
+    throw new ISO.StagingQaIsolationError(`Missing ${sourceSqlite}.`, "SOURCE_SQLITE_MISSING");
+  const probeDir = FS.mkdtempSync(Path.join(NodeOS.tmpdir(), "takt-staging-qa-dryrun-"));
+  let isolation;
   try {
-    const probeDb = NodePath.join(probeDir, "state.sqlite");
-    const backup = backupSqliteDatabase(sourceSqlite, probeDb);
-    const sanitized = sanitizeSapStateSqlite(probeDb, {
-      targetClient: config.client,
-      profileSelector: config.profile,
-    });
-    const verification = verifyDevOnlySqlite(probeDb, config.client);
-    if (!verification.ok) {
-      throw new StagingQaIsolationError(
-        `Fail-closed: dry-run SQLite DEV-only check failed: ${verification.violations.join("; ")}`,
-        "SQLITE_VERIFICATION_FAILED",
-      );
-    }
-    isolationCheck = {
-      sourceHomeExists: true,
-      sourceSqlitePresent: true,
-      backupMethod: backup.method,
-      devProfilesEligible: sanitized.keptProfiles.length,
-      devProfileLabels: sanitized.keptProfiles.map((profile) => profile.label),
-      strippedEnvironments: sanitized.removedEnvNames,
-      removedCacheKeys: sanitized.removedCacheKeys,
-      verifiedDevOnly: verification.ok,
+    const probeDb = Path.join(probeDir, "state.sqlite");
+    const opts = { targetClient: config.client, profileSelector: config.profile };
+    const {
+      backup,
+      sanitized: san,
+      verification: ver,
+    } = ISO.backupAndSanitizeSqlite(sourceSqlite, probeDb, opts);
+    const meta = { sourceHomeExists: true, sourceSqlitePresent: true, backupMethod: backup.method };
+    const counts = {
+      devProfilesEligible: san.keptProfiles.length,
+      devProfileLabels: san.keptProfiles.map((p) => p.label),
     };
+    const stripped = {
+      strippedEnvironments: san.removedEnvNames,
+      removedCacheKeys: san.removedCacheKeys,
+      verifiedDevOnly: ver.ok,
+    };
+    isolation = { ...meta, ...counts, ...stripped };
   } finally {
-    NodeFS.rmSync(probeDir, { recursive: true, force: true });
+    FS.rmSync(probeDir, { recursive: true, force: true });
   }
-
-  return {
+  const mkShot = (theme, scId) =>
+    scId === "B09" ? null : Path.join(config.outDir, theme, `${scId}.png`);
+  const executionPlan = config.themes.flatMap((theme) =>
+    config.scenarios.map((scenario) => ({ theme, scenario, screenshot: mkShot(theme, scenario) })),
+  );
+  const sidecar = {
+    target: sc.target,
+    binaryPath: sc.binaryPath,
+    lockVersion: sc.lockVersion,
+    actualVersion: sc.actualVersion,
+  };
+  const head = {
     mode: "dry-run",
     ok: true,
-    version: readRepoPackageVersion(repoRoot),
-    commit: getGitHeadCommit(repoRoot),
-    sidecar: {
-      target: sidecar.target,
-      binaryPath: sidecar.binaryPath,
-      lockVersion: sidecar.lockVersion,
-      actualVersion: sidecar.actualVersion,
-    },
-    tooling: {
-      vpBinaryPath,
-      gitClean: gitStatus.clean,
-    },
-    config: {
-      port: config.port,
-      themes: config.themes,
-      scenarios: config.scenarios,
-      className: config.className,
-      tableName: config.tableName,
-      tableSecondary: config.tableSecondary,
-      searchQuery: config.searchQuery,
-      client: config.client,
-      profile: config.profile,
-      sourceHome: config.sourceHome,
-      baseDir: plannedBaseDir,
-      outDir: config.outDir,
-      configFile: config.configFile,
-    },
-    isolation: isolationCheck,
+    version: ISO.readRepoPackageVersion(repoRoot),
+    commit: ISO.getGitHeadCommit(repoRoot),
+  };
+  return {
+    ...head,
+    sidecar,
+    tooling: { vpBinaryPath, gitClean: gitStatus.clean },
+    config: { ...config, baseDir: plannedBaseDir },
+    isolation,
     readOnlyMode: true,
-    executionPlan: config.themes.flatMap((theme) =>
-      config.scenarios.map((scenarioId) => ({
-        theme,
-        scenario: scenarioId,
-        screenshot:
-          scenarioId === "B09" ? null : NodePath.join(config.outDir, theme, `${scenarioId}.png`),
-      })),
-    ),
+    executionPlan,
   };
 }
 
-export async function runCli(
-  argv = NodeProcess.argv.slice(2),
-  { repoRoot = REPO_ROOT, stdout = NodeProcess.stdout, stderr = NodeProcess.stderr } = {},
-) {
+export async function runCli(argv = Proc.argv.slice(2), o = {}) {
+  const { repoRoot = RC.REPO_ROOT, stdout = Proc.stdout, stderr = Proc.stderr } = o;
   let config;
   try {
-    config = resolveStagingQaConfig(argv, { cwd: repoRoot });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    stderr.write(`${message}\n`);
+    config = CFG.resolveStagingQaConfig(argv, { cwd: repoRoot });
+  } catch (e) {
+    stderr.write(`${RC.errMsg(e)}\n`);
     return 2;
   }
-
   if (config.help) {
-    stdout.write(HELP_TEXT);
+    stdout.write(CFG.HELP_TEXT);
     return 0;
   }
-
   if (config.dryRun) {
     try {
-      const plan = await buildDryRunPlan(config, { repoRoot });
-      stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+      stdout.write(`${JSON.stringify(await buildDryRunPlan(config, { repoRoot }), null, 2)}\n`);
       return 0;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      stderr.write(`${message}\n`);
-      return error instanceof StagingQaConfigError || error instanceof StagingQaIsolationError
+    } catch (e) {
+      stderr.write(`${RC.errMsg(e)}\n`);
+      return e instanceof CFG.StagingQaConfigError || e instanceof ISO.StagingQaIsolationError
         ? 2
         : 1;
     }
   }
-
   const startedAt = new Date().toISOString();
-  const version = readRepoPackageVersion(repoRoot);
-  const commit = getGitHeadCommit(repoRoot);
-  let sidecarVersion = "unknown";
-  let stack = null;
-  let isolated = null;
-  let teardownVerified = false;
-  let scenarios = [];
-  let readOnlyViolations = [];
-  let fatalError = null;
-  let signalTriggered = false;
-
-  let cleanupPromise = null;
-  const cleanup = () => {
-    if (cleanupPromise !== null) return cleanupPromise;
-    cleanupPromise = (async () => {
+  const [version, commit] = [ISO.readRepoPackageVersion(repoRoot), ISO.getGitHeadCommit(repoRoot)];
+  let [sidecarVersion, stack, isolated, teardownVerified] = ["unknown", null, null, false];
+  let [scenarios, readOnlyViolations, fatalError, sigSeen, cleanP] = [[], [], null, false, null];
+  const cleanup = () =>
+    (cleanP ??= (async () => {
       if (stack) {
         const res = await stack.teardown();
         teardownVerified = res.verified;
@@ -196,74 +116,52 @@ export async function runCli(
       }
       if (isolated) {
         try {
-          NodeFS.rmSync(isolated.baseDir, { recursive: true, force: true });
-        } catch {
-          // Checked below.
-        }
-        teardownVerified = !NodeFS.existsSync(isolated.baseDir);
-        const details = teardownVerified
-          ? []
-          : [`Temporary base directory ${isolated.baseDir} still exists.`];
+          FS.rmSync(isolated.baseDir, { recursive: true, force: true });
+        } catch {}
+        teardownVerified = !FS.existsSync(isolated.baseDir);
+        const details = teardownVerified ? [] : [`Temp base dir ${isolated.baseDir} still exists.`];
         return { verified: teardownVerified, details };
       }
       teardownVerified = true;
       return { verified: true, details: [] };
-    })();
-    return cleanupPromise;
+    })());
+  const mkSig = (sig, code) => () => {
+    if (sigSeen) return;
+    sigSeen = true;
+    fatalError = `Interrupted by ${sig}`;
+    void cleanup().finally(() => Proc.exit(code));
   };
-
-  const onSigInt = () => {
-    if (signalTriggered) return;
-    signalTriggered = true;
-    fatalError = "Interrupted by SIGINT";
-    void cleanup().finally(() => {
-      NodeProcess.exit(130);
-    });
-  };
-  const onSigTerm = () => {
-    if (signalTriggered) return;
-    signalTriggered = true;
-    fatalError = "Interrupted by SIGTERM";
-    void cleanup().finally(() => {
-      NodeProcess.exit(143);
-    });
-  };
-  NodeProcess.default.on("SIGINT", onSigInt);
-  NodeProcess.default.on("SIGTERM", onSigTerm);
-
+  const [onInt, onTerm] = [mkSig("SIGINT", 130), mkSig("SIGTERM", 143)];
+  Proc.default.on("SIGINT", onInt);
+  Proc.default.on("SIGTERM", onTerm);
   try {
-    await assertPortAvailable(config.port);
-    const vpBinaryPath = resolveWorkspaceVpBinary(repoRoot);
-    assertGitWorkingTreeClean(repoRoot, "pre-run");
-
-    const sidecar = verifySidecarBinary({ repoRoot, materialize: true });
+    await CFG.assertPortAvailable(config.port);
+    const vpBinaryPath = ISO.resolveWorkspaceVpBinary(repoRoot);
+    ISO.assertGitWorkingTreeClean(repoRoot, "pre-run");
+    const sidecar = ISO.verifySidecarBinary({ repoRoot, materialize: true });
     sidecarVersion = sidecar.actualVersion;
-
-    isolated = prepareIsolatedStagingHome({
+    const isoOpts = {
       sourceHome: config.sourceHome,
       explicitBaseDir: config.baseDir,
       targetClient: config.client,
       profileSelector: config.profile,
-    });
-
+    };
+    isolated = ISO.prepareIsolatedStagingHome(isoOpts);
     const forbiddenDomains = deriveForbiddenDomainsFromHostnames(
       isolated.sanitized.hostnames,
       config.forbiddenDomains,
     );
-
-    stack = await startStagingStack({
+    const stackOpts = {
       repoRoot,
       baseDir: isolated.baseDir,
       serverPort: config.port,
       authToken: isolated.authToken,
       sidecarPath: sidecar.binaryPath,
       vpBinaryPath,
-      onSpawned: (handle) => {
-        stack = handle;
-      },
-    });
-
-    const runResult = await runStagingScenarios({
+      onSpawned: (h) => (stack = h),
+    };
+    stack = await startStagingStack(stackOpts);
+    const res = await runStagingScenarios({
       repoRoot,
       config,
       stack,
@@ -271,53 +169,45 @@ export async function runCli(
       sidecar,
       forbiddenDomains,
     });
-    scenarios = runResult.scenarios;
-    readOnlyViolations = runResult.readOnlyViolations;
-
-    assertGitWorkingTreeClean(repoRoot, "post-run");
-  } catch (error) {
-    fatalError = error instanceof Error ? error.message : String(error);
+    [scenarios, readOnlyViolations] = [res.scenarios, res.readOnlyViolations];
+    ISO.assertGitWorkingTreeClean(repoRoot, "post-run");
+  } catch (e) {
+    fatalError = RC.errMsg(e);
     stderr.write(`Staging QA failed: ${fatalError}\n`);
   } finally {
-    NodeProcess.default.off("SIGINT", onSigInt);
-    NodeProcess.default.off("SIGTERM", onSigTerm);
-    const teardownResult = await cleanup();
-    if (!teardownResult.verified) {
-      const detail = teardownResult.details.join("; ");
-      fatalError = fatalError
-        ? `${fatalError} | Teardown failed: ${detail}`
-        : `Teardown failed: ${detail}`;
-      stderr.write(`Teardown verification failed: ${detail}\n`);
+    Proc.default.off("SIGINT", onInt);
+    Proc.default.off("SIGTERM", onTerm);
+    const td = await cleanup();
+    if (!td.verified) {
+      const d = td.details.join("; ");
+      fatalError = fatalError ? `${fatalError} | Teardown failed: ${d}` : `Teardown failed: ${d}`;
+      stderr.write(`Teardown verification failed: ${d}\n`);
     }
   }
-
-  const finishedAt = new Date().toISOString();
-  const report = buildStagingQaReport({
+  const repArgs = {
     version,
     commit,
     sidecarVersion,
     startedAt,
-    finishedAt,
+    finishedAt: new Date().toISOString(),
     themes: config.themes,
+  };
+  const report = buildStagingQaReport({
+    ...repArgs,
     scenarios,
     readOnlyViolations,
     teardownVerified,
     fatalError,
   });
-
   const reportPath = writeReportAtomic(config.outDir, report);
-  NodeProcess.stdout.write(
-    `${JSON.stringify({ reportPath, overallStatus: report.overallStatus, summary: report.summary, teardownVerified: report.teardownVerified }, null, 2)}\n`,
-  );
-
+  const out = {
+    reportPath,
+    overallStatus: report.overallStatus,
+    summary: report.summary,
+    teardownVerified: report.teardownVerified,
+  };
+  Proc.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
   return report.overallStatus === "pass" ? 0 : 1;
 }
 
-const isEntrypoint =
-  NodeProcess.argv[1] !== undefined &&
-  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href;
-
-if (isEntrypoint) {
-  const exitCode = await runCli(NodeProcess.argv.slice(2));
-  NodeProcess.exit(exitCode);
-}
+if (RC.isEntrypoint(import.meta.url)) Proc.exit(await runCli(Proc.argv.slice(2)));

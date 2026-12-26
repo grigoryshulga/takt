@@ -1,10 +1,8 @@
 // Development only: serves the deterministic Russian-fixture SAP REST/MCP mock server until Ctrl-C.
-// Usage: pnpm run dev:fake-sap [--port 4080] [--fault none|401|403|500|sm12|timeout|vpn_drop] [--delay-ms 40]
 // oxlint-disable effecttsgo/node-builtin-import -- Standalone Node dev CLI boundary outside the Effect runtime.
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
-
 import {
   parseFaultMode,
   startRuSapMockServer,
@@ -23,128 +21,71 @@ export interface DevFakeSapOptions {
   readonly initialLocks: ReadonlyArray<SapMockLockInput>;
 }
 
-const requireFlagValue = (argv: ReadonlyArray<string>, index: number, flag: string): string => {
-  const value = argv[index + 1];
-  if (!value || value.startsWith("-")) {
-    throw new Error(`${flag} requires a value.`);
-  }
-  return value;
-};
+const KNOWN = new Set(
+  "--host --port --fault --delay-ms --system-id --client --label --lock-object --lock-owner".split(
+    " ",
+  ),
+);
 
 export function parseDevFakeSapArgs(argv: ReadonlyArray<string> = []): DevFakeSapOptions {
-  let host = "127.0.0.1";
-  let port = 4080;
-  let defaultFault: SapMockFaultMode | undefined;
-  let delayMs: number | undefined;
-  let systemId: string | undefined;
-  let client: string | undefined;
-  let label: string | undefined;
-  let lockObject: string | undefined;
-  let lockOwner: string | undefined;
-
   const args = argv[0] === "--" ? argv.slice(1) : argv;
+  const raw: Record<string, string> = {};
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? "";
-    const [flag, inlineValue] = arg.includes("=")
-      ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]
-      : [arg, undefined];
-    const readValue = () =>
-      inlineValue !== undefined ? inlineValue : requireFlagValue(args, i++, flag);
-
-    if (flag === "--host") {
-      host = readValue();
-    } else if (flag === "--port") {
-      const parsed = Number.parseInt(readValue(), 10);
-      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
-        throw new Error("--port must be an integer between 0 and 65535.");
-      }
-      port = parsed;
-    } else if (flag === "--fault") {
-      const raw = readValue();
-      const parsed = parseFaultMode(raw);
-      if (raw.trim().toLowerCase() !== "none" && !parsed) {
-        throw new Error(`Unsupported --fault value: ${raw}`);
-      }
-      defaultFault = parsed;
-    } else if (flag === "--delay-ms") {
-      const parsed = Number.parseInt(readValue(), 10);
-      if (!Number.isInteger(parsed) || parsed < 0) {
-        throw new Error("--delay-ms must be a non-negative integer.");
-      }
-      delayMs = parsed;
-    } else if (flag === "--system-id") {
-      systemId = readValue();
-    } else if (flag === "--client") {
-      client = readValue();
-    } else if (flag === "--label") {
-      label = readValue();
-    } else if (flag === "--lock-object") {
-      lockObject = readValue();
-    } else if (flag === "--lock-owner") {
-      lockOwner = readValue();
-    } else {
-      throw new Error(`Unknown option: ${arg}`);
-    }
+    const eq = arg.indexOf("=");
+    const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+    if (!KNOWN.has(flag)) throw new Error(`Unknown option: ${arg}`);
+    const val = eq >= 0 ? arg.slice(eq + 1) : args[++i];
+    if (!val || (eq < 0 && val.startsWith("-"))) throw new Error(`${flag} requires a value.`);
+    raw[flag] = val;
   }
-
+  const port = raw["--port"] !== undefined ? Number.parseInt(raw["--port"], 10) : 4080;
+  if (!Number.isInteger(port) || port < 0 || port > 65535)
+    throw new Error("--port must be 0..65535.");
+  const defaultFault = raw["--fault"] !== undefined ? parseFaultMode(raw["--fault"]) : undefined;
+  if (
+    raw["--fault"] !== undefined &&
+    raw["--fault"].trim().toLowerCase() !== "none" &&
+    !defaultFault
+  )
+    throw new Error(`Unsupported --fault value: ${raw["--fault"]}`);
+  const delayMs =
+    raw["--delay-ms"] !== undefined ? Number.parseInt(raw["--delay-ms"], 10) : undefined;
+  if (delayMs !== undefined && (!Number.isInteger(delayMs) || delayMs < 0))
+    throw new Error("--delay-ms must be >= 0.");
   const initialLocks: SapMockLockInput[] = [];
-  if (lockObject) {
-    const parts = lockObject.split(":");
-    const type = parts.length > 1 ? (parts[0] ?? "CLAS") : "CLAS";
-    const name = parts.length > 1 ? parts.slice(1).join(":") : (parts[0] ?? "");
+  if (raw["--lock-object"]) {
+    const parts = raw["--lock-object"].split(":");
     initialLocks.push({
-      type,
-      name,
+      type: parts.length > 1 ? (parts[0] ?? "CLAS") : "CLAS",
+      name: parts.length > 1 ? parts.slice(1).join(":") : (parts[0] ?? ""),
       locked: true,
-      ...(lockOwner ? { owner: lockOwner } : {}),
+      ...(raw["--lock-owner"] && { owner: raw["--lock-owner"] }),
     });
   }
-
   return {
-    host,
+    host: raw["--host"] ?? "127.0.0.1",
     port,
-    ...(defaultFault ? { defaultFault } : {}),
-    ...(delayMs !== undefined ? { delayMs } : {}),
-    ...(systemId ? { systemId } : {}),
-    ...(client ? { client } : {}),
-    ...(label ? { label } : {}),
+    ...(defaultFault && { defaultFault }),
+    ...(delayMs !== undefined && { delayMs }),
+    ...(raw["--system-id"] && { systemId: raw["--system-id"] }),
+    ...(raw["--client"] && { client: raw["--client"] }),
+    ...(raw["--label"] && { label: raw["--label"] }),
     initialLocks,
   };
 }
 
 async function main(): Promise<void> {
-  const options = parseDevFakeSapArgs(NodeProcess.argv.slice(2));
-  const server = await startRuSapMockServer({
-    host: options.host,
-    port: options.port,
-    ...(options.defaultFault ? { defaultFault: options.defaultFault } : {}),
-    ...(options.delayMs !== undefined ? { delayMs: options.delayMs } : {}),
-    ...(options.systemId ? { systemId: options.systemId } : {}),
-    ...(options.client ? { client: options.client } : {}),
-    ...(options.label ? { label: options.label } : {}),
-    initialLocks: options.initialLocks,
-  });
-
+  const opts = parseDevFakeSapArgs(NodeProcess.argv.slice(2));
+  const server = await startRuSapMockServer(opts);
   NodeProcess.stdout.write(
-    [
-      `Fake SAP mock server (${server.label}) is up at ${server.baseUrl}`,
-      `  System: ${server.systemId} (client ${server.client})`,
-      `  Transports: ${server.primaryTransport}, ${server.secondaryTransport}`,
-      `  Default fault: ${options.defaultFault ?? "none"}`,
-      `  Control API: GET ${server.baseUrl}/__mock/state | POST ${server.baseUrl}/__mock/fault | POST ${server.baseUrl}/__mock/locks | POST ${server.baseUrl}/__mock/reset`,
-      `  Header fault override: x-mock-sap-fault: 401|403|500|sm12|timeout|vpn_drop|etag_conflict|partial_write`,
-      "Ctrl-C stops the server.",
-      "",
-    ].join("\n"),
+    `Fake SAP mock server (${server.label}) at ${server.baseUrl} [${server.systemId}/${server.client}, TR: ${server.primaryTransport}, fault: ${opts.defaultFault ?? "none"}]\n`,
   );
-
   let closing = false;
   const shutdown = () => {
     if (closing) return;
     closing = true;
-    void server.close().finally(() => {
-      NodeProcess.exit(0);
-    });
+    void server.close().finally(() => NodeProcess.exit(0));
   };
   const proc =
     (NodeProcess as unknown as { readonly default?: NodeJS.Process }).default ?? NodeProcess;
@@ -152,13 +93,11 @@ async function main(): Promise<void> {
   proc.on("SIGTERM", shutdown);
 }
 
-const isEntrypoint =
+if (
   NodeProcess.argv[1] !== undefined &&
-  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href;
-
-if (isEntrypoint) {
-  void main().catch((error: unknown) => {
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href
+)
+  void main().catch((e: unknown) => {
+    NodeProcess.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
     NodeProcess.exit(1);
   });
-}

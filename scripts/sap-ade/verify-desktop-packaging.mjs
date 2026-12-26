@@ -1,310 +1,175 @@
 #!/usr/bin/env node
-// Verifies SAP ADE desktop packaging invariants: electron-builder staging covers the three
-// supported targets, sidecar binaries are not tracked in Git, sidecar.lock.json is consistent,
-// the adapter resolves the same resources layout, and @sap-ade/* license metadata is present.
-// Pass --require-binary to additionally verify one target binary on disk (and its lock hash).
-import * as NodeChildProcess from "node:child_process";
+// Verifies SAP ADE desktop packaging invariants (staging layout, no tracked binaries, lockfile, licenses).
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import * as NodeURL from "node:url";
+import * as RC from "./lib/releaseCommon.mjs";
+import * as SL from "./sidecar-lock.mjs";
 
-import {
-  SIDECAR_TARGETS,
-  SidecarLockError,
-  hashFileSha256,
-  readSidecarLock,
-} from "./sidecar-lock.mjs";
-
-const repoRoot = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
-const BIN_DIR_RELATIVE = NodePath.join("packages", "sap-ade-core", "bin");
-const DESKTOP_RESOURCE_RELATIVE = NodePath.join("scripts", "sap-ade", "desktop-resource.ts");
-const DESKTOP_BUILD_RELATIVE = NodePath.join("scripts", "build-desktop-artifact.ts");
-const SIDECAR_PATH_RELATIVE = NodePath.join(
-  "packages",
-  "sap-ade-t3-adapter",
-  "src",
-  "sidecarPath.ts",
-);
-const LICENSE_PACKAGES = ["sap-ade-core", "sap-ade-t3-adapter", "sap-ade-ui"];
-const ALLOWED_TRACKED_BIN_FILES = new Set([
+const [FS, Path, Proc] = [NodeFS, NodePath, NodeProcess];
+const BIN_REL = Path.join("packages", "sap-ade-core", "bin");
+const ALLOWED_TRACKED = new Set([
   "packages/sap-ade-core/bin/.gitignore",
   "packages/sap-ade-core/bin/.gitkeep",
 ]);
-
-const HELP_TEXT = `Verify SAP ADE desktop packaging.
-
-Usage:
-  node scripts/sap-ade/verify-desktop-packaging.mjs [options]
-
-Options:
-  --json                       Print a machine-readable JSON report.
-  --require-binary             Also require one target sidecar binary on disk.
-  --target <platform>-<arch>   Target for --require-binary (default: host).
-  --allow-local-build          With --require-binary: allow a local build whose size/SHA-256
-                               differs from sidecar.lock.json (still requires a non-empty binary).
-  --help, -h                   Show this help.`;
+const LICENSE_PKGS = ["sap-ade-core", "sap-ade-t3-adapter", "sap-ade-ui"];
+const HELP = `Verify SAP ADE desktop packaging.\nUsage: node scripts/sap-ade/verify-desktop-packaging.mjs [--json] [--require-binary] [--target <p>-<a>] [--allow-local-build]`;
+const must = (c, m) => RC.failIf(c, m, Error);
 
 export class PackagingUsageError extends Error {}
 
 export function parsePackagingArgs(argv = []) {
-  const options = {
+  const defaults = {
     help: false,
     json: false,
     requireBinary: false,
     allowLocalBuild: false,
     target: undefined,
   };
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index];
-    if (token === "--help" || token === "-h") {
-      options.help = true;
-      continue;
-    }
-    if (token === "--json") {
-      options.json = true;
-      continue;
-    }
-    if (token === "--require-binary") {
-      options.requireBinary = true;
-      continue;
-    }
-    if (token === "--allow-local-build") {
-      options.allowLocalBuild = true;
-      continue;
-    }
-    if (token === "--target" || token.startsWith("--target=")) {
-      let value;
-      if (token === "--target") {
-        value = argv[index + 1];
-        if (value === undefined || value.startsWith("-")) {
-          throw new PackagingUsageError("--target requires a value.");
-        }
-        index += 1;
-      } else {
-        value = token.slice("--target=".length);
-        if (value.length === 0) {
-          throw new PackagingUsageError("--target requires a non-empty value.");
-        }
-      }
-      if (!/^[a-z0-9]+-[a-z0-9]+$/i.test(value)) {
-        throw new PackagingUsageError(`Invalid --target "${value}". Expected <platform>-<arch>.`);
-      }
-      options.target = value;
-      continue;
-    }
-    throw new PackagingUsageError(`Unknown option "${token}".`);
-  }
-  return options;
+  const opts = RC.parseFlags(argv, {
+    defaults,
+    boolFlags: "help=help,h json require-binary allow-local-build",
+    valueFlags: "target",
+    Err: PackagingUsageError,
+  });
+  const badTarget = opts.target !== undefined && !/^[a-z0-9]+-[a-z0-9]+$/i.test(opts.target);
+  RC.failIf(badTarget, `Invalid --target "${opts.target}".`, PackagingUsageError);
+  return opts;
 }
 
-const readText = (root, relativePath) => {
+const readText = (root, rel) => {
   try {
-    return NodeFS.readFileSync(NodePath.join(root, relativePath), "utf8");
+    return FS.readFileSync(Path.join(root, rel), "utf8");
   } catch {
-    throw new Error(`Missing file: ${relativePath}`);
+    throw new Error(`Missing file: ${rel}`);
   }
 };
-
-const readJson = (root, relativePath) => {
-  try {
-    return JSON.parse(readText(root, relativePath));
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      throw new Error(`Cannot parse ${relativePath}: ${error.message}`, { cause: error });
-    }
-    throw error;
-  }
-};
-
-const normalize = (text) => text.replace(/\s+/g, " ");
-
-const stripComments = (text) =>
-  text
+const cleanSrc = (t) =>
+  t
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .split("\n")
-    .filter((line) => !line.trim().startsWith("//"))
-    .join("\n");
+    .filter((l) => !l.trim().startsWith("//"))
+    .join("\n")
+    .replace(/\s+/g, " ");
 
-const extractExtraResources = (source) => {
+function extractExtraResources(src) {
   const marker = "extraResources: [";
-  const start = source.indexOf(marker);
-  if (start === -1) {
-    throw new Error("scripts/build-desktop-artifact.ts has no extraResources: [...] array.");
-  }
-  let depth = 0;
-  let inString = null;
-  let inLineComment = false;
-  let inBlockComment = false;
-  for (let index = start + marker.length - 1; index < source.length; index += 1) {
-    const character = source[index];
-    const next = source[index + 1];
-    if (inLineComment) {
-      if (character === "\n") inLineComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      if (character === "*" && next === "/") {
-        inBlockComment = false;
-        index += 1;
+  const start = src.indexOf(marker);
+  must(start === -1, "scripts/build-desktop-artifact.ts has no extraResources: [...] array.");
+  let [depth, q, lc, bc] = [0, null, false, false];
+  for (let i = start + marker.length - 1; i < src.length; i += 1) {
+    const [ch, nx] = [src[i], src[i + 1]];
+    if (lc) {
+      if (ch === "\n") lc = false;
+    } else if (bc) {
+      if (ch === "*" && nx === "/") {
+        bc = false;
+        i += 1;
       }
-      continue;
-    }
-    if (inString !== null) {
-      if (character === "\\") {
-        index += 1;
-        continue;
-      }
-      if (character === inString) inString = null;
-      continue;
-    }
-    if (character === '"' || character === "'" || character === "`") {
-      inString = character;
-      continue;
-    }
-    if (character === "/" && next === "/") {
-      inLineComment = true;
-      index += 1;
-      continue;
-    }
-    if (character === "/" && next === "*") {
-      inBlockComment = true;
-      index += 1;
-      continue;
-    }
-    if (character === "[") depth += 1;
-    if (character === "]") {
-      depth -= 1;
-      if (depth === 0) return source.slice(start, index + 1);
-    }
+    } else if (q !== null) {
+      if (ch === "\\") i += 1;
+      else if (ch === q) q = null;
+    } else if (ch === '"' || ch === "'" || ch === "`") q = ch;
+    else if (ch === "/" && nx === "/") {
+      lc = true;
+      i += 1;
+    } else if (ch === "/" && nx === "*") {
+      bc = true;
+      i += 1;
+    } else if (ch === "[") depth += 1;
+    else if (ch === "]" && --depth === 0) return src.slice(start, i + 1);
   }
   throw new Error("Could not find the end of extraResources: [...].");
-};
-
-const listTrackedBinFiles = (root) => {
-  const result = NodeChildProcess.spawnSync("git", ["ls-files", "packages/sap-ade-core/bin"], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (result.error) {
-    throw new Error(`git ls-files failed: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    throw new Error(
-      `git ls-files packages/sap-ade-core/bin failed: ${(result.stderr ?? "").trim()}`,
-    );
-  }
-  return (result.stdout ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim().replaceAll("\\", "/"))
-    .filter((line) => line.length > 0);
-};
+}
 
 export function runPackagingChecks({
-  repoRoot: root = repoRoot,
+  repoRoot = RC.REPO_ROOT,
   requireBinary = false,
   target,
   allowLocalBuild = false,
 } = {}) {
   const checks = [];
-  const check = (name, run) => {
+  const run = (name, fn) => {
     try {
-      const detail = run();
-      checks.push({ name, ok: true, detail: detail ?? null });
-    } catch (error) {
-      checks.push({
-        name,
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      checks.push({ name, ok: true, detail: fn() ?? null });
+    } catch (e) {
+      checks.push({ name, ok: false, error: RC.errMsg(e) });
     }
   };
+  const binDir = Path.join(repoRoot, BIN_REL);
 
-  const binDir = NodePath.join(root, BIN_DIR_RELATIVE);
-
-  check("desktop-extra-resources", () => {
-    const source = readText(root, DESKTOP_BUILD_RELATIVE);
-    const arrayText = normalize(stripComments(extractExtraResources(source)));
-    const helperCallPattern = /sapAdeExtraResource\(\s*yield\* RepoRoot,\s*platform,\s*arch\s*\),?/;
-    if (!helperCallPattern.test(arrayText)) {
-      throw new Error(
-        "scripts/build-desktop-artifact.ts does not stage sapAdeExtraResource(yield* RepoRoot, platform, arch) in extraResources.",
-      );
-    }
-    const helperSource = normalize(stripComments(readText(root, DESKTOP_RESOURCE_RELATIVE)));
-    const requiredHelper = [
+  run("desktop-extra-resources", () => {
+    const arr = cleanSrc(
+      extractExtraResources(readText(repoRoot, "scripts/build-desktop-artifact.ts")),
+    );
+    must(
+      !/sapAdeExtraResource\(\s*yield\* RepoRoot,\s*platform,\s*arch\s*\),?/.test(arr),
+      "build-desktop-artifact.ts does not stage sapAdeExtraResource in extraResources.",
+    );
+    const helper = cleanSrc(readText(repoRoot, "scripts/sap-ade/desktop-resource.ts"));
+    const req = [
       'NodePath.join(repoRoot, "packages", "sap-ade-core", "bin")',
       'to: "sap-ade/bin"',
-      ...SIDECAR_TARGETS.map((targetName) => `"${targetName}"`),
+      ...SL.SIDECAR_TARGETS.map((t) => `"${t}"`),
     ];
-    const missing = requiredHelper.filter((snippet) => !helperSource.includes(snippet));
-    if (missing.length > 0) {
-      throw new Error(
-        `scripts/sap-ade/desktop-resource.ts is missing the 3-target SAP ADE layout: ${missing.join(" | ")}`,
-      );
-    }
-    const forbidden = ["darwin-x64", "win32-arm64", '"universal"', "'universal'"].filter(
-      (snippet) => helperSource.includes(snippet),
+    const miss = req.filter((s) => !helper.includes(s));
+    must(miss.length > 0, `desktop-resource.ts missing: ${miss.join(" | ")}`);
+    const bad = ["darwin-x64", "win32-arm64", '"universal"', "'universal'"].filter((s) =>
+      helper.includes(s),
     );
-    if (forbidden.length > 0) {
-      throw new Error(
-        `scripts/sap-ade/desktop-resource.ts still mentions unsupported targets: ${forbidden.join(" | ")}`,
-      );
-    }
-    return "sapAdeExtraResource(yield* RepoRoot, platform, arch) -> sap-ade/bin (3 targets)";
+    must(bad.length > 0, `desktop-resource.ts mentions unsupported targets: ${bad.join(" | ")}`);
+    return "sapAdeExtraResource -> sap-ade/bin (3 targets)";
   });
-
-  check("sidecar-bin-directory", () => {
-    if (!NodeFS.existsSync(binDir) || !NodeFS.statSync(binDir).isDirectory()) {
-      throw new Error(`Missing directory: ${BIN_DIR_RELATIVE}`);
-    }
-    return BIN_DIR_RELATIVE;
+  run("sidecar-bin-directory", () => {
+    must(
+      !FS.existsSync(binDir) || !FS.statSync(binDir).isDirectory(),
+      `Missing directory: ${BIN_REL}`,
+    );
+    return BIN_REL;
   });
-
-  check("binary:.gitkeep", () => {
-    const filePath = NodePath.join(binDir, ".gitkeep");
-    if (!NodeFS.existsSync(filePath) || !NodeFS.statSync(filePath).isFile()) {
-      throw new Error("Missing packages/sap-ade-core/bin/.gitkeep");
-    }
+  run("binary:.gitkeep", () => {
+    const p = Path.join(binDir, ".gitkeep");
+    must(
+      !FS.existsSync(p) || !FS.statSync(p).isFile(),
+      "Missing packages/sap-ade-core/bin/.gitkeep",
+    );
     return "packages/sap-ade-core/bin/.gitkeep";
   });
-
-  check("binary:.gitignore", () => {
-    const filePath = NodePath.join(binDir, ".gitignore");
-    if (!NodeFS.existsSync(filePath) || !NodeFS.statSync(filePath).isFile()) {
-      throw new Error("Missing packages/sap-ade-core/bin/.gitignore");
-    }
-    const lines = NodeFS.readFileSync(filePath, "utf8")
+  run("binary:.gitignore", () => {
+    const p = Path.join(binDir, ".gitignore");
+    must(
+      !FS.existsSync(p) || !FS.statSync(p).isFile(),
+      "Missing packages/sap-ade-core/bin/.gitignore",
+    );
+    const ls = FS.readFileSync(p, "utf8")
       .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    const missing = ["*", "!.gitignore", "!.gitkeep"].filter((rule) => !lines.includes(rule));
-    if (missing.length > 0) {
-      throw new Error(`packages/sap-ade-core/bin/.gitignore must contain ${missing.join(", ")}`);
-    }
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const miss = ["*", "!.gitignore", "!.gitkeep"].filter((r) => !ls.includes(r));
+    must(miss.length > 0, `bin/.gitignore missing ${miss.join(", ")}`);
     return "packages/sap-ade-core/bin/.gitignore";
   });
-
-  check("sidecar-no-tracked-binaries", () => {
-    const tracked = listTrackedBinFiles(root);
-    const unexpected = tracked.filter((filePath) => !ALLOWED_TRACKED_BIN_FILES.has(filePath));
-    if (unexpected.length > 0) {
-      throw new Error(
-        `Tracked sidecar binaries are forbidden under packages/sap-ade-core/bin/: ${unexpected.join(", ")}`,
-      );
-    }
+  run("sidecar-no-tracked-binaries", () => {
+    const r = RC.spawnUtf8("git", ["ls-files", "packages/sap-ade-core/bin"], { cwd: repoRoot });
+    must(r.error || r.status !== 0, `git ls-files failed: ${r.error?.message ?? r.stderr}`);
+    const tracked = (r.stdout ?? "")
+      .split(/\r?\n/)
+      .map((l) => l.trim().replaceAll("\\", "/"))
+      .filter(Boolean);
+    const bad = tracked.filter((p) => !ALLOWED_TRACKED.has(p));
+    must(
+      bad.length > 0,
+      `Tracked sidecar binaries are forbidden under packages/sap-ade-core/bin/: ${bad.join(", ")}`,
+    );
     return { tracked };
   });
 
   let lock;
-  check("sidecar-lock", () => {
-    const lockPath = NodePath.join(root, "packages", "sap-ade-core", "sidecar.lock.json");
+  run("sidecar-lock", () => {
     try {
-      lock = readSidecarLock(lockPath);
-    } catch (error) {
-      if (error instanceof SidecarLockError) throw new Error(error.message, { cause: error });
-      throw error;
+      lock = SL.readSidecarLock(Path.join(repoRoot, "packages/sap-ade-core/sidecar.lock.json"));
+    } catch (e) {
+      throw e instanceof SL.SidecarLockError ? new Error(e.message, { cause: e }) : e;
     }
     return {
       version: lock.version,
@@ -313,154 +178,109 @@ export function runPackagingChecks({
       githubReleaseTag: lock.githubReleaseTag,
     };
   });
-
-  check("sidecar-path-parity", () => {
-    const source = normalize(readText(root, SIDECAR_PATH_RELATIVE));
-    const required = [
+  run("sidecar-path-parity", () => {
+    const src = readText(repoRoot, "packages/sap-ade-t3-adapter/src/sidecarPath.ts").replace(
+      /\s+/g,
+      " ",
+    );
+    const req = [
       "const targetDir = `${input.platform}-${input.arch}`;",
       'NodePath.join(input.resourcesPath, "sap-ade", "bin", targetDir, binaryName)',
       'platform === "win32" ? "sap-ade-sidecar.exe" : "sap-ade-sidecar"',
     ];
-    const missing = required.filter((fragment) => !source.includes(fragment));
-    if (missing.length > 0) {
-      throw new Error(
-        `packages/sap-ade-t3-adapter/src/sidecarPath.ts no longer matches sap-ade/bin/<platform>-<arch>: ${missing.join(" | ")}`,
-      );
-    }
+    const miss = req.filter((f) => !src.includes(f));
+    must(miss.length > 0, `sidecarPath.ts mismatch: ${miss.join(" | ")}`);
     return "resourcesPath -> sap-ade/bin/<platform>-<arch>/sap-ade-sidecar[.exe]";
   });
-
-  for (const packageName of LICENSE_PACKAGES) {
-    check(`license:${packageName}`, () => {
-      const packageRelative = NodePath.join("packages", packageName);
-      const packageDir = NodePath.join(root, packageRelative);
-      const licensePath = NodePath.join(packageDir, "LICENSE");
-      let licenseStats;
-      try {
-        licenseStats = NodeFS.statSync(licensePath);
-      } catch {
-        throw new Error(`Missing packages/${packageName}/LICENSE`);
-      }
-      if (!licenseStats.isFile() || licenseStats.size === 0) {
-        throw new Error(`Missing or empty packages/${packageName}/LICENSE`);
-      }
-      const manifest = readJson(root, NodePath.join(packageRelative, "package.json"));
-      if (manifest.license !== "MIT") {
-        throw new Error(`packages/${packageName}/package.json license must be "MIT".`);
-      }
-      const repository = manifest.repository;
-      if (typeof repository !== "object" || repository === null) {
-        throw new Error(`packages/${packageName}/package.json is missing a repository object.`);
-      }
-      if (typeof repository.url !== "string" || repository.url.length === 0) {
-        throw new Error(`packages/${packageName}/package.json repository.url is missing.`);
-      }
-      if (repository.directory !== `packages/${packageName}`) {
-        throw new Error(
-          `packages/${packageName}/package.json repository.directory must be "packages/${packageName}".`,
-        );
-      }
-      return { license: manifest.license, repository: repository.directory };
+  for (const pkg of LICENSE_PKGS) {
+    run(`license:${pkg}`, () => {
+      const lic = Path.join(repoRoot, "packages", pkg, "LICENSE");
+      must(
+        !FS.existsSync(lic) || !FS.statSync(lic).isFile() || !FS.statSync(lic).size,
+        `Missing or empty packages/${pkg}/LICENSE`,
+      );
+      const m = JSON.parse(readText(repoRoot, `packages/${pkg}/package.json`));
+      must(m.license !== "MIT", `packages/${pkg}/package.json license must be "MIT".`);
+      must(
+        !m.repository || typeof m.repository.url !== "string" || !m.repository.url,
+        `packages/${pkg}/package.json repository.url missing.`,
+      );
+      must(
+        m.repository.directory !== `packages/${pkg}`,
+        `packages/${pkg}/package.json repository.directory mismatch.`,
+      );
+      return { license: m.license, repository: m.repository.directory };
     });
   }
-
   if (requireBinary) {
-    const selectedTarget = target ?? `${NodeProcess.platform}-${NodeProcess.arch}`;
-    check(`binary:${selectedTarget}`, () => {
-      if (!lock) {
-        throw new Error("Cannot verify sidecar binary because sidecar.lock.json is invalid.");
-      }
-      const targetLock = lock.targets[selectedTarget];
-      if (!targetLock) {
-        throw new Error(
-          `Unsupported sidecar target "${selectedTarget}". sidecar.lock.json supports: ${SIDECAR_TARGETS.join(", ")}.`,
-        );
-      }
-      const filePath = NodePath.join(binDir, ...targetLock.file.split("/"));
-      const relative = NodePath.relative(root, filePath);
-      let stats;
+    const sel = target ?? `${Proc.platform}-${Proc.arch}`;
+    run(`binary:${sel}`, () => {
+      must(!lock, "Cannot verify sidecar binary because sidecar.lock.json is invalid.");
+      const tl = lock.targets[sel];
+      must(!tl, `Unsupported sidecar target "${sel}". Supports: ${SL.SIDECAR_TARGETS.join(", ")}.`);
+      const p = Path.join(binDir, ...tl.file.split("/"));
+      const rel = Path.relative(repoRoot, p);
+      let st;
       try {
-        stats = NodeFS.statSync(filePath);
+        st = FS.statSync(p);
       } catch {
-        throw new Error(`Missing binary: ${relative}`);
+        throw new Error(`Missing binary: ${rel}`);
       }
-      if (!stats.isFile()) throw new Error(`Not a file: ${relative}`);
-      if (stats.size === 0) throw new Error(`Empty binary: ${relative}`);
-      if (!selectedTarget.startsWith("win32-") && (stats.mode & 0o111) === 0) {
-        throw new Error(
-          `Binary is not executable (mode ${(stats.mode & 0o777).toString(8)}): ${relative}`,
-        );
-      }
-      if (!allowLocalBuild) {
-        if (stats.size !== targetLock.size) {
-          throw new Error(
-            `Sidecar binary size mismatch for ${relative}: expected ${targetLock.size}, got ${stats.size}`,
-          );
-        }
-        const sha256 = hashFileSha256(filePath);
-        if (sha256 !== targetLock.sha256) {
-          throw new Error(
-            `Sidecar binary SHA-256 mismatch for ${relative}: expected ${targetLock.sha256}, got ${sha256}`,
-          );
-        }
-        return { path: relative, bytes: stats.size, sha256 };
-      }
-      return { path: relative, bytes: stats.size, localBuild: true };
+      must(!st.isFile() || !st.size, `Invalid or empty binary: ${rel}`);
+      must(
+        !sel.startsWith("win32-") && (st.mode & 0o111) === 0,
+        `Binary is not executable: ${rel}`,
+      );
+      if (allowLocalBuild) return { path: rel, bytes: st.size, localBuild: true };
+      must(
+        st.size !== tl.size,
+        `Sidecar binary size mismatch for ${rel}: expected ${tl.size}, got ${st.size}`,
+      );
+      const sha256 = SL.hashFileSha256(p);
+      must(
+        sha256 !== tl.sha256,
+        `Sidecar binary SHA-256 mismatch for ${rel}: expected ${tl.sha256}, got ${sha256}`,
+      );
+      return { path: rel, bytes: st.size, sha256 };
     });
   }
-
-  const ok = checks.every((entry) => entry.ok);
+  const failures = checks.filter((c) => !c.ok);
+  const tgt = requireBinary ? { target: target ?? `${Proc.platform}-${Proc.arch}` } : {};
   return {
-    ok,
-    repoRoot: root,
+    ok: !failures.length,
+    repoRoot,
     mode: requireBinary ? "binary" : "static",
     requireBinary,
-    ...(requireBinary ? { target: target ?? `${NodeProcess.platform}-${NodeProcess.arch}` } : {}),
+    ...tgt,
     checks,
-    failures: checks.filter((entry) => !entry.ok),
+    failures,
   };
 }
 
-function writeReport(report, json) {
-  if (json) {
-    NodeProcess.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    return;
-  }
-  for (const entry of report.checks) {
-    NodeProcess.stdout.write(`${entry.ok ? "ok  " : "FAIL"} ${entry.name}\n`);
-    if (!entry.ok) NodeProcess.stderr.write(`     ${entry.error}\n`);
-  }
-  NodeProcess.stdout.write(
-    `\nDesktop packaging${report.requireBinary ? ` (${report.target} binary required)` : ""}: ${report.ok ? "verified" : `${report.failures.length} failure(s)`}.\n`,
-  );
-}
-
-export function main(argv = NodeProcess.argv.slice(2)) {
-  let options;
+export function main(argv = Proc.argv.slice(2)) {
+  let opts;
   try {
-    options = parsePackagingArgs(argv);
-  } catch (error) {
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    opts = parsePackagingArgs(argv);
+  } catch (e) {
+    Proc.stderr.write(`${RC.errMsg(e)}\n`);
     return 2;
   }
-  if (options.help) {
-    NodeProcess.stdout.write(`${HELP_TEXT}\n`);
+  if (opts.help) {
+    Proc.stdout.write(`${HELP}\n`);
     return 0;
   }
-  const report = runPackagingChecks({
-    repoRoot,
-    requireBinary: options.requireBinary,
-    target: options.target,
-    allowLocalBuild: options.allowLocalBuild,
-  });
-  writeReport(report, options.json);
-  return report.ok ? 0 : 1;
+  const rep = runPackagingChecks({ repoRoot: RC.REPO_ROOT, ...opts });
+  if (opts.json) Proc.stdout.write(`${JSON.stringify(rep, null, 2)}\n`);
+  else {
+    rep.checks.forEach((c) => {
+      Proc.stdout.write(`${c.ok ? "ok  " : "FAIL"} ${c.name}\n`);
+      if (!c.ok) Proc.stderr.write(`     ${c.error}\n`);
+    });
+    Proc.stdout.write(
+      `\nDesktop packaging: ${rep.ok ? "verified" : `${rep.failures.length} failure(s)`}.\n`,
+    );
+  }
+  return rep.ok ? 0 : 1;
 }
 
-const isEntrypoint =
-  NodeProcess.argv[1] !== undefined &&
-  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href;
-
-if (isEntrypoint) {
-  NodeProcess.exit(main());
-}
+if (RC.isEntrypoint(import.meta.url)) Proc.exit(main());

@@ -1,168 +1,141 @@
-// Automated validator for generated Takt Docs assets (existence, dimensions, codecs, GIF <= 3MB, 0 corporate leaks).
+// Automated validator for generated Takt Docs assets (existence, dimensions, codecs, GIF <= 3MB, 0 leaks).
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as M from "./manifest.mjs";
 
-import {
-  ALLOWED_SECTIONS,
-  buildExpectedAssets,
-  FORBIDDEN_LEAK_PATTERNS,
-  GIF_MAX_BYTES,
-  MP4_FPS,
-  MP4_MAX_DURATION_SEC,
-  MP4_MIN_DURATION_SEC,
-} from "./manifest.mjs";
-import { probeMedia } from "./media.mjs";
+const [CP, FS, Path] = [NodeChildProcess, NodeFS, NodePath];
+const parseFps = (raw) => {
+  if (typeof raw !== "string" || !raw.trim()) return 0;
+  const [n, d] = raw.split("/");
+  return d !== undefined ? (+d > 0 ? +n / +d : 0) : +raw || 0;
+};
 
-function parseFpsRatio(raw) {
-  if (typeof raw !== "string" || raw.trim().length === 0) return 0;
-  const parts = raw.split("/");
-  if (parts.length === 2) {
-    const num = Number(parts[0]);
-    const den = Number(parts[1]);
-    return den > 0 ? num / den : 0;
-  }
-  return Number(raw) || 0;
+export function probeMedia(filePath) {
+  const args = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", filePath];
+  const r = CP.spawnSync("ffprobe", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  if (r.error) throw new Error(`Failed to run ffprobe: ${r.error.message}`);
+  if (r.status !== 0)
+    throw new Error(`ffprobe exited ${r.status}: ${(r.stderr || r.stdout || "").trim()}`);
+  const d = JSON.parse(r.stdout);
+  const vs = (d.streams ?? []).find((s) => s.codec_type === "video") ?? null;
+  const dur = Number(d.format?.duration ?? vs?.duration ?? 0);
+  return {
+    width: vs?.width ?? 0,
+    height: vs?.height ?? 0,
+    codecName: vs?.codec_name ?? "",
+    pixFmt: vs?.pix_fmt ?? "",
+    rFrameRate: vs?.r_frame_rate ?? "",
+    avgFrameRate: vs?.avg_frame_rate ?? "",
+    durationSec: Number.isFinite(dur) ? dur : 0,
+    sizeBytes: FS.statSync(filePath).size,
+  };
 }
 
 export function scanFilesForLeaks(filePaths) {
-  const findings = [];
+  const out = [];
   for (const filePath of filePaths) {
-    if (!NodeFS.existsSync(filePath)) continue;
-    const text = NodeFS.readFileSync(filePath, "utf8");
-    const lines = text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      for (const rule of FORBIDDEN_LEAK_PATTERNS) {
-        if (rule.regex.test(line)) {
-          findings.push({
-            filePath,
-            line: i + 1,
-            rule: rule.name,
-            snippet: line.trim().slice(0, 120),
-          });
-        }
-      }
-    }
+    if (!FS.existsSync(filePath)) continue;
+    FS.readFileSync(filePath, "utf8")
+      .split(/\r?\n/)
+      .forEach((line, i) => {
+        for (const r of M.FORBIDDEN_LEAK_PATTERNS)
+          if (r.regex.test(line))
+            out.push({ filePath, line: i + 1, rule: r.name, snippet: line.trim().slice(0, 120) });
+      });
   }
-  return findings;
+  return out;
 }
 
 export function validateAssetsDirectory({
   outDir,
-  sections = ALLOWED_SECTIONS,
+  sections = M.ALLOWED_SECTIONS,
   probe = probeMedia,
   sourceScanFiles = [],
 }) {
-  const expected = buildExpectedAssets(sections);
-  const errors = [];
-  const entries = [];
-
+  const expected = M.buildExpectedAssets(sections);
+  const [errors, entries] = [[], []];
   for (const item of expected) {
-    const absPath = NodePath.join(outDir, item.relativePath);
-    if (!NodeFS.existsSync(absPath)) {
+    const abs = Path.join(outDir, item.relativePath);
+    if (!FS.existsSync(abs)) {
       errors.push(`Missing file: ${item.relativePath}`);
       entries.push({ ...item, exists: false, sizeBytes: 0, ok: false });
       continue;
     }
-
-    const stat = NodeFS.statSync(absPath);
-    if (stat.size <= 0) {
+    const sizeBytes = FS.statSync(abs).size;
+    if (sizeBytes <= 0) {
       errors.push(`Empty file: ${item.relativePath}`);
       entries.push({ ...item, exists: true, sizeBytes: 0, ok: false });
       continue;
     }
-
     let info;
     try {
-      info = probe(absPath);
-    } catch (error) {
-      errors.push(`Probe failed for ${item.relativePath}: ${error.message}`);
-      entries.push({ ...item, exists: true, sizeBytes: stat.size, ok: false });
+      info = probe(abs);
+    } catch (e) {
+      errors.push(`Probe failed for ${item.relativePath}: ${e.message}`);
+      entries.push({ ...item, exists: true, sizeBytes, ok: false });
       continue;
     }
-
-    const itemErrors = [];
-    if (info.width !== item.width || info.height !== item.height) {
-      itemErrors.push(
+    const errs = [];
+    if (info.width !== item.width || info.height !== item.height)
+      errs.push(
         `${item.relativePath}: expected ${item.width}x${item.height}, got ${info.width}x${info.height}`,
       );
-    }
-
     if (item.format === "mp4") {
-      if (info.codecName !== "h264") {
-        itemErrors.push(`${item.relativePath}: expected h264 codec, got ${info.codecName}`);
-      }
-      if (info.pixFmt && info.pixFmt !== "yuv420p") {
-        itemErrors.push(`${item.relativePath}: expected yuv420p, got ${info.pixFmt}`);
-      }
-      const fps = parseFpsRatio(info.rFrameRate) || parseFpsRatio(info.avgFrameRate);
-      if (Math.abs(fps - MP4_FPS) > 0.5) {
-        itemErrors.push(`${item.relativePath}: expected ~${MP4_FPS}fps, got ${fps.toFixed(2)}`);
-      }
-      if (info.durationSec < MP4_MIN_DURATION_SEC || info.durationSec > MP4_MAX_DURATION_SEC) {
-        itemErrors.push(
-          `${item.relativePath}: duration ${info.durationSec.toFixed(2)}s outside [${MP4_MIN_DURATION_SEC}, ${MP4_MAX_DURATION_SEC}]s`,
+      if (info.codecName !== "h264")
+        errs.push(`${item.relativePath}: expected h264 codec, got ${info.codecName}`);
+      if (info.pixFmt && info.pixFmt !== "yuv420p")
+        errs.push(`${item.relativePath}: expected yuv420p, got ${info.pixFmt}`);
+      const fps = parseFps(info.rFrameRate) || parseFps(info.avgFrameRate);
+      if (Math.abs(fps - M.MP4_FPS) > 0.5)
+        errs.push(`${item.relativePath}: expected ~${M.MP4_FPS}fps, got ${fps.toFixed(2)}`);
+      if (info.durationSec < M.MP4_MIN_DURATION_SEC || info.durationSec > M.MP4_MAX_DURATION_SEC)
+        errs.push(
+          `${item.relativePath}: duration ${info.durationSec.toFixed(2)}s outside [${M.MP4_MIN_DURATION_SEC}, ${M.MP4_MAX_DURATION_SEC}]s`,
         );
-      }
     }
-
-    if (item.format === "gif" && stat.size > GIF_MAX_BYTES) {
-      itemErrors.push(
-        `${item.relativePath}: GIF size ${stat.size} bytes exceeds limit ${GIF_MAX_BYTES} bytes (3 MB)`,
+    if (item.format === "gif" && sizeBytes > M.GIF_MAX_BYTES)
+      errs.push(
+        `${item.relativePath}: GIF size ${sizeBytes} bytes exceeds limit ${M.GIF_MAX_BYTES} bytes (3 MB)`,
       );
-    }
-
-    errors.push(...itemErrors);
+    errors.push(...errs);
+    const meta = { exists: true, sizeBytes, actualWidth: info.width, actualHeight: info.height };
     entries.push({
       ...item,
-      exists: true,
-      sizeBytes: stat.size,
-      actualWidth: info.width,
-      actualHeight: info.height,
+      ...meta,
       codecName: info.codecName,
       durationSec: info.durationSec,
-      ok: itemErrors.length === 0,
+      ok: !errs.length,
     });
   }
-
   const leakFindings = scanFilesForLeaks(sourceScanFiles);
-  for (const finding of leakFindings) {
-    errors.push(
-      `Sanitization violation (${finding.rule}) in ${finding.filePath}:${finding.line}: ${finding.snippet}`,
-    );
-  }
-
+  leakFindings.forEach((f) =>
+    errors.push(`Sanitization violation (${f.rule}) in ${f.filePath}:${f.line}: ${f.snippet}`),
+  );
+  const totalValid = entries.filter((e) => e.ok).length;
   return {
-    ok: errors.length === 0,
+    ok: !errors.length,
     totalExpected: expected.length,
-    totalValid: entries.filter((entry) => entry.ok).length,
+    totalValid,
     errors,
     leakFindings,
     entries,
   };
 }
 
-export function formatValidationReport(report) {
-  const lines = [];
-  lines.push(
-    `Validation ${report.ok ? "PASSED" : "FAILED"}: ${report.totalValid}/${report.totalExpected} assets valid`,
-  );
-  for (const entry of report.entries) {
-    const kb = (entry.sizeBytes / 1024).toFixed(1);
-    const dims = entry.exists ? `${entry.actualWidth ?? 0}x${entry.actualHeight ?? 0}` : "missing";
-    const extra =
-      entry.format === "mp4" && entry.durationSec
-        ? ` · ${entry.codecName} · ${entry.durationSec.toFixed(1)}s`
-        : "";
-    lines.push(
-      `  [${entry.ok ? "OK" : "FAIL"}] ${entry.relativePath.padEnd(42)} ${dims.padEnd(10)} ${kb.padStart(8)} KB${extra}`,
-    );
-  }
-  if (report.errors.length > 0) {
-    lines.push("Errors:");
-    for (const err of report.errors) {
-      lines.push(`  - ${err}`);
-    }
-  }
+export function formatValidationReport(r) {
+  const lines = [
+    `Validation ${r.ok ? "PASSED" : "FAILED"}: ${r.totalValid}/${r.totalExpected} assets valid`,
+    ...r.entries.map((e) => {
+      const dims = e.exists ? `${e.actualWidth ?? 0}x${e.actualHeight ?? 0}` : "missing";
+      const extra =
+        e.format === "mp4" && e.durationSec
+          ? ` · ${e.codecName} · ${e.durationSec.toFixed(1)}s`
+          : "";
+      const kb = (e.sizeBytes / 1024).toFixed(1).padStart(8);
+      return `  [${e.ok ? "OK" : "FAIL"}] ${e.relativePath.padEnd(42)} ${dims.padEnd(10)} ${kb} KB${extra}`;
+    }),
+    ...(r.errors.length ? ["Errors:", ...r.errors.map((e) => `  - ${e}`)] : []),
+  ];
   return lines.join("\n");
 }
