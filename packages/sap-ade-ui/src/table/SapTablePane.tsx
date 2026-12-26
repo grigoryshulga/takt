@@ -2,6 +2,7 @@ import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapTablePaneProps } from "../core/laneContracts";
 import {
+  cellText,
   csvText,
   definitionFields,
   describeKind,
@@ -19,6 +20,7 @@ import {
   tooLargeHint,
   typedField,
   type SapEnvironment,
+  type TableField,
   type TableViewDocument,
 } from "../core/models";
 import type { SapTableQueryResult } from "../core/sapRpcTypes";
@@ -47,12 +49,19 @@ import { downloadTextFile } from "../core/ui/fileActions";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
-import { ColumnsPopover, ColumnVisibilityPopover, pluralizeRu } from "./ColumnsPopover";
+import {
+  ColumnsPopover,
+  ColumnVisibilityPopover,
+  pluralizeRu,
+  SapKeyGlyph,
+} from "./ColumnsPopover";
 import {
   DEFAULT_STRUCTURE_COLUMNS,
+  SapDataGrid,
+  STRUCT_WIDTHS,
   STRUCTURE_COLUMN_ITEMS,
-  TableGrid,
   TableRowDrawer,
+  type SapDataGridColumn,
   type StructureColumnId,
   type TableSort,
 } from "./TableGrids";
@@ -65,6 +74,14 @@ const HDR_CLS = cn(
 );
 const WHERE_BOX =
   "flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring dark:bg-input/32 @min-[520px]/table-toolbar:w-auto @min-[520px]/table-toolbar:min-w-28 @min-[520px]/table-toolbar:flex-1";
+const STRUCT_TONES: Readonly<Record<Exclude<StructureColumnId, "keyflag">, string>> = {
+  fieldname: "font-medium font-mono text-foreground",
+  rollname: "font-mono text-[var(--sap-obj-tabl)]",
+  domname: "font-mono text-[var(--sap-obj-intf)]",
+  datatype: "font-mono text-muted-foreground",
+  leng: "font-mono text-muted-foreground",
+  description: "text-muted-foreground",
+};
 
 export function initialWhere(doc: TableViewDocument): string {
   const d = (doc as { readonly where?: unknown }).where;
@@ -72,7 +89,6 @@ export function initialWhere(doc: TableViewDocument): string {
   const n = (doc.data as { readonly where?: unknown } | undefined)?.where;
   return typeof n === "string" ? n : "";
 }
-
 export const documentKey = (d: TableViewDocument) =>
   `${d.viewId ?? d.tableName}|${d.kind ?? ""}|${d.mode ?? ""}|${initialWhere(d)}|${d.profileId ?? ""}`;
 
@@ -142,6 +158,7 @@ function TableSession({
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<TableSort | null>(null);
   const [selected, setSelected] = useState<Readonly<Record<string, unknown>> | null>(null);
+  const [selField, setSelField] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [colsOpen, setColsOpen] = useState(false);
   const [structCols, setStructCols] =
@@ -185,23 +202,27 @@ function TableSession({
     ? definitionFields(snapshot)
     : returnedFields(snapshot);
   const effMode: TableMode = structOnly ? "struct" : mode;
+  const keys = useMemo(() => new Set(keyFieldNames(snapshot)), [snapshot]);
   const sortedRows = useMemo(() => {
     const f = filterTableRows(snapshot.data?.rows ?? [], columns, filter);
     return sort ? sortRows(f, sort.column, sort.direction) : f;
   }, [snapshot.data?.rows, columns, filter, sort]);
+  const structRows = useMemo(
+    () => (effMode === "struct" ? structureFields(snapshot, filter) : []),
+    [effMode, snapshot, filter],
+  );
 
   async function runQuery(ov?: {
-    readonly columns?: readonly string[];
-    readonly maxRows?: number;
-    readonly where?: string;
-    readonly profileId?: string | null;
-    readonly targetEnv?: SapEnvironment;
+    columns?: readonly string[];
+    maxRows?: number;
+    where?: string;
+    profileId?: string | null;
+    targetEnv?: SapEnvironment;
   }) {
     ctrlRef.current?.abort();
-    const cur = new AbortController();
-    ctrlRef.current = cur;
-    const reqCols = ov?.columns ?? columns;
-    const reqLimit = ov?.maxRows ?? limit;
+    const cur = (ctrlRef.current = new AbortController());
+    const reqCols = ov?.columns ?? columns,
+      reqLimit = ov?.maxRows ?? limit;
     const effProf = ov && "profileId" in ov ? (ov.profileId ?? null) : readProfId;
     const reqEnv = ov?.targetEnv ?? targetEnv;
     const reqFields = queryFields(reqCols, keyFieldNames(snapshot));
@@ -254,8 +275,8 @@ function TableSession({
   }
 
   const exportAs = (fmt: "csv" | "json") => {
-    const s = effMode === "struct";
-    const sf = s ? structureFields(snapshot, filter) : [];
+    const s = effMode === "struct",
+      sf = s ? structRows : [];
     downloadTextFile(
       fmt === "csv"
         ? {
@@ -281,6 +302,63 @@ function TableSession({
     );
   };
 
+  const dataGridCols = useMemo<readonly SapDataGridColumn<Readonly<Record<string, unknown>>>[]>(
+    () =>
+      columns.map((c) => ({
+        id: c,
+        label: c,
+        width: 128,
+        minWidth: 64,
+        mono: true,
+        isKey: keys.has(c),
+        sortable: true,
+        cellClassName: keys.has(c) ? "font-medium" : undefined,
+        renderCell: (row) => {
+          const t = cellText(row[c]);
+          return t || <span className="text-muted-foreground">-</span>;
+        },
+      })),
+    [columns, keys],
+  );
+
+  const structGridCols = useMemo<readonly SapDataGridColumn<TableField>[]>(
+    () =>
+      STRUCTURE_COLUMN_ITEMS.filter(
+        (i) => i.locked || structCols.includes(i.id as StructureColumnId),
+      ).map((c) => {
+        const id = c.id as StructureColumnId;
+        return {
+          id,
+          label: c.label,
+          width: STRUCT_WIDTHS[id],
+          minWidth: id === "keyflag" ? 44 : 56,
+          align: id === "keyflag" ? "center" : id === "leng" ? "right" : "left",
+          cellClassName: id === "keyflag" ? undefined : STRUCT_TONES[id],
+          dataCellAttrs:
+            id === "keyflag"
+              ? (f) => ({ "data-key-field": f.keyflag === "X" ? "true" : undefined })
+              : undefined,
+          renderCell: (f) =>
+            id === "keyflag" ? (
+              f.keyflag === "X" ? (
+                <SapKeyGlyph className="mx-auto" />
+              ) : null
+            ) : id === "fieldname" ? (
+              f.fieldname
+            ) : id === "leng" ? (
+              f.leng != null && String(f.leng) !== "" ? (
+                String(f.leng)
+              ) : (
+                "-"
+              )
+            ) : (
+              f[id] || "-"
+            ),
+        };
+      }),
+    [structCols],
+  );
+
   const hasRows = (snapshot.data?.rows?.length ?? 0) > 0;
   const showHistory = Boolean(nav.navigateHistoryBack && nav.navigateHistoryForward);
   const title = hideTitle
@@ -303,7 +381,7 @@ function TableSession({
               showHistory ? "basis-40" : "basis-24",
             )}
           >
-            {showHistory ? (
+            {showHistory && (
               <>
                 <SapNavigationHistoryControls
                   backLabel={nav.backHistoryLabel}
@@ -315,12 +393,12 @@ function TableSession({
                 />
                 <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
               </>
-            ) : null}
+            )}
             <SapObjectIcon type={structOnly ? "STRU" : "TABL"} />
             <span className="max-w-52 min-w-0 truncate font-semibold font-mono text-foreground text-xs">
               {title}
             </span>
-            {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
+            {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" && (
               <SapBadge
                 className="hidden @min-[720px]/table-toolbar:inline-flex"
                 size="sm"
@@ -328,7 +406,7 @@ function TableSession({
               >
                 {describeKind(snapshot.kind ?? snapshot.mode)}
               </SapBadge>
-            ) : null}
+            )}
           </div>
           <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
             <SapEnvSwitcher
@@ -360,7 +438,7 @@ function TableSession({
             <SapButton onClick={() => exportAs("json")} size="xs" variant="ghost">
               JSON
             </SapButton>
-            {effMode !== "struct" ? (
+            {effMode !== "struct" && (
               <SapIconButton
                 disabled={pending}
                 icon={RefreshCwIcon}
@@ -368,7 +446,7 @@ function TableSession({
                 onClick={() => void runQuery()}
                 size="icon-xs"
               />
-            ) : null}
+            )}
           </div>
         </div>
 
@@ -448,7 +526,7 @@ function TableSession({
           </div>
         </div>
 
-        {effMode === "data" ? (
+        {effMode === "data" && (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-border/50 border-t px-2.5 py-1">
             <div className={WHERE_BOX}>
               <span
@@ -488,13 +566,10 @@ function TableSession({
               className="hidden @min-[760px]/table-toolbar:inline-flex"
               disabled={pending}
               onClick={() => {
-                const keys = keyFieldNames(snapshot).slice(0, 8);
-                if (!keys.length) {
-                  noteB.set("У таблицы нет ключевых полей.");
-                  return;
-                }
-                setColumns(keys);
-                void runQuery({ columns: keys, maxRows: 50 });
+                const k = keyFieldNames(snapshot).slice(0, 8);
+                if (!k.length) return noteB.set("У таблицы нет ключевых полей.");
+                setColumns(k);
+                void runQuery({ columns: k, maxRows: 50 });
               }}
               size="xs"
               variant="ghost"
@@ -513,10 +588,10 @@ function TableSession({
               Выполнить
             </SapButton>
           </div>
-        ) : null}
+        )}
       </div>
 
-      {targetEnv === "TEST" || targetEnv === "PRD" ? (
+      {(targetEnv === "TEST" || targetEnv === "PRD") && (
         <div
           className={cn(
             "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-border/50 border-b px-3 py-1 text-2xs",
@@ -533,25 +608,23 @@ function TableSession({
             {sortedRows.length} {pluralizeRu(sortedRows.length, "строка", "строки", "строк")}
           </span>
           {targetEnv === "TEST" &&
-          !evaluateSapEnvAvailability({ env: "PRD", environments: envs, capability: "se16Read" })
-            .available ? (
-            <span className="text-muted-foreground">SE16 в PRD отключён</span>
-          ) : null}
+            !evaluateSapEnvAvailability({ env: "PRD", environments: envs, capability: "se16Read" })
+              .available && <span className="text-muted-foreground">SE16 в PRD отключён</span>}
         </div>
-      ) : null}
+      )}
 
-      {tooLargeHint(snapshot) ||
-      noteB.value ||
-      errB.value ||
-      (pending && !hasRows) ||
-      (delayedSkel && hasRows) ? (
+      {(tooLargeHint(snapshot) ||
+        noteB.value ||
+        errB.value ||
+        (pending && !hasRows) ||
+        (delayedSkel && hasRows)) && (
         <div className="flex shrink-0 flex-col gap-2 px-3 pt-2">
-          {tooLargeHint(snapshot) ? (
+          {tooLargeHint(snapshot) && (
             <SapAlert size="compact" title="Выборка ограничена" tone="warning">
               Ответ SAP слишком велик. Ограничьте список столбцов или лимит строк.
             </SapAlert>
-          ) : null}
-          {noteB.value ? (
+          )}
+          {noteB.value && (
             <SapAlert
               autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
               dismissKey={noteB.seq}
@@ -562,8 +635,8 @@ function TableSession({
             >
               {noteB.value}
             </SapAlert>
-          ) : null}
-          {errB.value ? (
+          )}
+          {errB.value && (
             <SapAlert
               action={
                 <SapButton
@@ -582,33 +655,57 @@ function TableSession({
             >
               {errB.value}
             </SapAlert>
-          ) : null}
-          {(pending && !hasRows) || (delayedSkel && hasRows) ? (
+          )}
+          {((pending && !hasRows) || (delayedSkel && hasRows)) && (
             <SapTableGridSkeleton count={hasRows ? 3 : 5} label="Загружаем выборку SAP" />
-          ) : null}
+          )}
         </div>
-      ) : null}
+      )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <TableGrid
-          columns={columns}
-          filter={filter}
-          mode={effMode}
-          onSelect={(r) => setSelected(selected === r ? null : r)}
-          onSort={(c) =>
-            setSort((cur) =>
-              cur?.column === c
-                ? { column: c, direction: -cur.direction }
-                : { column: c, direction: 1 },
-            )
-          }
-          rows={sortedRows}
-          selected={selected}
-          snapshot={snapshot}
-          sort={sort}
-          structureColumns={structCols}
-        />
-        {selected && effMode === "data" ? (
+        {effMode === "struct" ? (
+          <SapDataGrid
+            columns={structGridCols}
+            defaultWidth={120}
+            emptyMessage={
+              !structRows.length
+                ? snapshot.definition
+                  ? "Полей нет."
+                  : "Структура ещё не загружена."
+                : null
+            }
+            isRowSelected={(f) => selField === f.fieldname}
+            onRowClick={(f) => setSelField((c) => (c === f.fieldname ? null : f.fieldname))}
+            rowKey={(f) => f.fieldname}
+            rows={structRows}
+          />
+        ) : (
+          <SapDataGrid
+            columns={dataGridCols}
+            emptyMessage={
+              !sortedRows.length
+                ? snapshot.data
+                  ? "Строк нет."
+                  : "Нет данных. Загрузите выборку."
+                : null
+            }
+            isRowSelected={(r) => selected === r}
+            onRowClick={(r) => setSelected(selected === r ? null : r)}
+            onSort={(c) =>
+              setSort((cur) =>
+                cur?.column === c
+                  ? { column: c, direction: -cur.direction }
+                  : { column: c, direction: 1 },
+              )
+            }
+            rowClassName="font-mono"
+            rowKey={(r) => columns.map((c) => String(r[c] ?? "")).join("|")}
+            rows={sortedRows}
+            showIdleSortIcon
+            sort={sort ? { column: sort.column, dir: sort.direction > 0 ? "asc" : "desc" } : null}
+          />
+        )}
+        {selected && effMode === "data" && (
           <TableRowDrawer
             key={sortedRows.indexOf(selected)}
             onClose={() => setSelected(null)}
@@ -626,7 +723,7 @@ function TableSession({
             row={selected}
             snapshot={snapshot}
           />
-        ) : null}
+        )}
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { ArrowUpRightIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { SapAtcGateAction, SapAtcGateThreshold } from "../core/models";
 import type {
   SapAbapUnitGateMode,
@@ -40,12 +40,13 @@ import { SapMixedIndicator } from "./SapMixedIndicator";
 import type { SapMixedFieldsMap, SapSettingFieldKey } from "./sapSyncModel";
 import { SapSettingsGroup, SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
+type Opt<T> = T | undefined;
 const ABAP_UNIT_ITEMS = [
   { id: "off", label: "Выкл" },
   { id: "warn", label: "Предупреждение" },
   { id: "block", label: "Блок" },
 ] as const;
-const ATC_THRESHOLD_TABS = [
+const ATC_THRESH = [
   { id: "off", label: "Выкл" },
   { id: "p1", label: "P1" },
   { id: "p2", label: "P2" },
@@ -63,36 +64,34 @@ const AUTO_GROUP_OPTS = [
   { value: "cts", label: "CTS" },
   { value: "off", label: "Выкл" },
 ] as const;
-const AUTO_SETTLE_TRIGGER_OPTS = [
+const AUTO_SETTLE_OPTS = [
   { value: "off", label: "Выкл" },
   { value: "after_test", label: "После TEST (RC ≤ 4)" },
   { value: "after_prod", label: "После PRD (RC ≤ 4)" },
 ] as const;
-const AUTO_SETTLE_ACTION_ITEMS = [
+const AUTO_SETTLE_ACT = [
   { id: "settle", label: "Завершить" },
   { id: "settle_archive", label: "В архив" },
 ] as const;
-const CONCURRENT_EDIT_OPTS = [
+const CONCURRENT_OPTS = [
   { value: "pause_warn", label: "Пауза и предупреждение" },
   { value: "warn_only", label: "Только предупреждение" },
   { value: "off", label: "Выкл" },
 ] as const;
-const DIFF_LAYOUT_ITEMS = [
+const DIFF_ITEMS = [
   { id: "unified", label: "Единый" },
   { id: "split", label: "Рядом" },
 ] as const;
-const SE16_LIMIT_OPTS = [
-  { value: "50", label: "SE16: 50 строк" },
-  { value: "100", label: "SE16: 100 строк" },
-  { value: "200", label: "SE16: 200 строк" },
-  { value: "500", label: "SE16: 500 строк" },
-] as const;
+const SE16_OPTS = ([50, 100, 200, 500] as const).map((n) => ({
+  value: String(n),
+  label: `SE16: ${n} строк`,
+}));
 const PR_STYLE_MAX = 4000;
 const PR_STYLE_ITEMS = [
   { id: "inherit", label: "Наследовать общие" },
   { id: "custom", label: "Свои для SAP PR" },
 ] as const;
-const SECRET_PATTERNS: readonly RegExp[] = [
+const SECRET_RE: readonly RegExp[] = [
   /\bauthorization\s*:\s*(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/iu,
   /\bprivate-token\s*:\s*[A-Za-z0-9._~+/=-]{6,}/iu,
   /\bglpat-[A-Za-z0-9_-]{8,}\b/u,
@@ -104,41 +103,37 @@ const SECRET_PATTERNS: readonly RegExp[] = [
 function validateStyle(raw: string): string | null {
   if (raw.includes("\u0000") || raw.includes("\u001b"))
     return "Инструкции не должны содержать управляющие символы (NUL/ESC).";
-  const count = Array.from(raw).length;
-  if (count > PR_STYLE_MAX) return `Превышен лимит длины: ${count} из ${PR_STYLE_MAX} символов.`;
-  if (SECRET_PATTERNS.some((p) => p.test(raw)))
-    return "Инструкции не должны содержать пароли, токены или приватные ключи.";
-  return null;
+  const n = Array.from(raw).length;
+  if (n > PR_STYLE_MAX) return `Превышен лимит длины: ${n} из ${PR_STYLE_MAX} символов.`;
+  return SECRET_RE.some((p) => p.test(raw))
+    ? "Инструкции не должны содержать пароли, токены или приватные ключи."
+    : null;
 }
 
 export interface SapWorkflowSettingsSectionsProps {
-  readonly group?: "all" | "checks" | "automation" | undefined;
-  readonly checksFlat?: boolean | undefined;
+  readonly group?: Opt<"all" | "checks" | "automation">;
+  readonly checksFlat?: Opt<boolean>;
   readonly workflow: SapWorkflowSettings;
   readonly ui: SapUiPreferences;
   readonly atcVariants: readonly SapAtcVariant[];
-  readonly atcDefaultVariant?: string | undefined;
-  readonly profileArchitecturePath?: string | undefined;
+  readonly atcDefaultVariant?: Opt<string>;
+  readonly profileArchitecturePath?: Opt<string>;
   readonly disabled: boolean;
-  readonly mixedFields?: SapMixedFieldsMap | undefined;
-  readonly mixedBusyField?: SapSettingFieldKey | null | undefined;
-  readonly onApplyMixedToAll?:
-    | ((fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void)
-    | undefined;
-  readonly onResetMixed?: ((fieldKey: SapSettingFieldKey) => void) | undefined;
-  readonly onSelectScopeEnvironment?: ((environmentId: string) => void) | undefined;
+  readonly mixedFields?: Opt<SapMixedFieldsMap>;
+  readonly mixedBusyField?: Opt<SapSettingFieldKey | null>;
+  readonly onApplyMixedToAll?: Opt<
+    (fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void
+  >;
+  readonly onResetMixed?: Opt<(fieldKey: SapSettingFieldKey) => void>;
+  readonly onSelectScopeEnvironment?: Opt<(environmentId: string) => void>;
   readonly onWorkflowChange: (patch: Partial<SapWorkflowSettings>) => void;
-  readonly onAtcVariantCommit?: ((variant: string) => void) | undefined;
+  readonly onAtcVariantCommit?: Opt<(variant: string) => void>;
   readonly onUiChange: (patch: Partial<SapUiPreferences>) => void;
-  readonly onArchitecturePathCommit?:
-    | ((path: string) => Promise<boolean> | boolean | void)
-    | undefined;
-  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
-  readonly effectivePrWritingStyle?: SapEffectivePrWritingStyle | undefined;
-  readonly onSavePrWritingStyle?:
-    | ((next: SapPrWritingStyleConfig) => Promise<void> | void)
-    | undefined;
-  readonly onOpenGeneralPrSettings?: (() => void) | undefined;
+  readonly onArchitecturePathCommit?: Opt<(path: string) => Promise<boolean> | boolean | void>;
+  readonly prWritingStyle?: Opt<SapPrWritingStyleConfig>;
+  readonly effectivePrWritingStyle?: Opt<SapEffectivePrWritingStyle>;
+  readonly onSavePrWritingStyle?: Opt<(next: SapPrWritingStyleConfig) => Promise<void> | void>;
+  readonly onOpenGeneralPrSettings?: Opt<() => void>;
 }
 
 export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsProps) {
@@ -152,55 +147,49 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
     onWorkflowChange,
     onUiChange,
   } = props;
-  const [archPathOpen, setArchPathOpen] = useState(false);
-  const [archPathDraft, setArchPathDraft] = useState("");
-  const persistedMode: SapPrWritingStyleMode = props.prWritingStyle?.mode ?? "inherit";
-  const persistedText = props.prWritingStyle?.customInstructions ?? "";
-  const [styleMode, setStyleMode] = useState<SapPrWritingStyleMode>(persistedMode);
-  const [styleText, setStyleText] = useState(persistedText);
+  const [archOpen, setArchOpen] = useState(false);
+  const [archDraft, setArchDraft] = useState("");
+  const pMode: SapPrWritingStyleMode = props.prWritingStyle?.mode ?? "inherit";
+  const pText = props.prWritingStyle?.customInstructions ?? "";
+  const [styleMode, setStyleMode] = useState<SapPrWritingStyleMode>(pMode);
+  const [styleText, setStyleText] = useState(pText);
   const [styleErr, setStyleErr] = useState("");
-  const [syncedKey, setSyncedKey] = useState(`${persistedMode}\0${persistedText}`);
-  const curKey = `${persistedMode}\0${persistedText}`;
-  if (curKey !== syncedKey) {
-    setSyncedKey(curKey);
-    setStyleMode(persistedMode);
-    setStyleText(persistedText);
+  const [syncedKey, setSyncedKey] = useState(`${pMode}\0${pText}`);
+  if (`${pMode}\0${pText}` !== syncedKey) {
+    setSyncedKey(`${pMode}\0${pText}`);
+    setStyleMode(pMode);
+    setStyleText(pText);
     setStyleErr("");
   }
 
   const styleRunes = Array.from(styleText).length;
   const styleValErr = styleMode === "custom" ? validateStyle(styleText) : null;
   const styleDirty =
-    styleMode !== persistedMode ||
-    (styleMode === "custom" && styleText.trim() !== persistedText.trim());
-
-  const saveStyle = useAsyncAction(async (next: SapPrWritingStyleConfig) => {
+    styleMode !== pMode || (styleMode === "custom" && styleText.trim() !== pText.trim());
+  const runStyleOp = (fn: () => Promise<void>, fallback: string) => async () => {
     setStyleErr("");
     try {
-      await props.onSavePrWritingStyle?.(next);
+      await fn();
     } catch (e) {
-      setStyleErr(
-        e instanceof Error && e.message ? e.message : "Не удалось сохранить инструкции для SAP PR.",
-      );
+      setStyleErr(e instanceof Error && e.message ? e.message : fallback);
       throw e;
     }
-  });
-  const resetStyle = useAsyncAction(async () => {
-    setStyleErr("");
-    try {
+  };
+  const saveStyle = useAsyncAction((next: SapPrWritingStyleConfig) =>
+    runStyleOp(async () => {
+      await props.onSavePrWritingStyle?.(next);
+    }, "Не удалось сохранить инструкции для SAP PR.")(),
+  );
+  const resetStyle = useAsyncAction(
+    runStyleOp(async () => {
       await props.onSavePrWritingStyle?.({ mode: "inherit", customInstructions: "" });
       setStyleMode("inherit");
       setStyleText("");
-    } catch (e) {
-      setStyleErr(
-        e instanceof Error && e.message ? e.message : "Не удалось сбросить инструкции для SAP PR.",
-      );
-      throw e;
-    }
-  });
+    }, "Не удалось сбросить инструкции для SAP PR."),
+  );
 
-  const atcPolicy = resolveAtcGatePolicy(workflow);
-  const isAtcOff = atcPolicy.atcGateThreshold === "off";
+  const atcPolicy = resolveAtcGatePolicy(workflow),
+    isAtcOff = atcPolicy.atcGateThreshold === "off";
   const atcActionItems = ATC_ACTION_ITEMS.map((i) => ({
     ...i,
     ...(i.id === "block" ? { tooltip: ATC_BLOCK_ACTION_TOOLTIP } : {}),
@@ -211,21 +200,28 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
     props.profileArchitecturePath,
     workflow.architectureRulesPath,
   );
+  const variantOpts = Array.from(
+    new Map([
+      ...(effVariant ? [[effVariant, { value: effVariant, label: effVariant }] as const] : []),
+      ...atcVariants
+        .map((v) => v.name.trim())
+        .filter(Boolean)
+        .map(
+          (n) =>
+            [
+              n,
+              {
+                value: n,
+                label: atcVariants.find((v) => v.name.trim() === n)?.isDefault
+                  ? `${n} (по умолчанию)`
+                  : n,
+              },
+            ] as const,
+        ),
+    ]).values(),
+  );
 
-  const variantOptions = (() => {
-    const seen = new Set<string>();
-    const opts: Array<{ value: string; label: string }> = [];
-    for (const v of atcVariants) {
-      const n = v.name.trim();
-      if (!n || seen.has(n)) continue;
-      seen.add(n);
-      opts.push({ value: n, label: v.isDefault ? `${n} (по умолчанию)` : n });
-    }
-    if (effVariant && !seen.has(effVariant)) opts.unshift({ value: effVariant, label: effVariant });
-    return opts;
-  })();
-
-  const commitArchPath = async (path: string) => {
+  const commitArch = async (path: string) => {
     const norm = normalizeArchitectureRulesPath(path);
     if (
       norm !== effArchPath ||
@@ -233,15 +229,12 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
     ) {
       if (props.onArchitecturePathCommit) {
         if ((await props.onArchitecturePathCommit(norm)) === false) return;
-      } else {
-        onWorkflowChange({ architectureRulesPath: norm });
-      }
+      } else onWorkflowChange({ architectureRulesPath: norm });
     }
-    setArchPathDraft(norm);
-    setArchPathOpen(false);
+    setArchDraft(norm);
+    setArchOpen(false);
   };
-
-  const renderMixed = (key: SapSettingFieldKey) => (
+  const mx = (key: SapSettingFieldKey) => (
     <SapMixedIndicator
       busy={disabled || props.mixedBusyField === key}
       mixed={props.mixedFields?.[key]}
@@ -250,6 +243,144 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
       onSelectEnvironment={props.onSelectScopeEnvironment}
     />
   );
+  const dis = <T extends { readonly id: string; readonly label: string }>(items: readonly T[]) =>
+    disabled ? items.map((i) => ({ ...i, disabled: true })) : items;
+
+  const autoRows: readonly {
+    key: SapSettingFieldKey;
+    title: string;
+    desc: string;
+    ctrl: ReactNode;
+  }[] = [
+    {
+      key: "autoGroup",
+      title: "Автогруппировка чатов",
+      desc: "Группировать чаты ERP/EWM по ключу задачи и номеру CTS.",
+      ctrl: (
+        <div className="flex items-center gap-2">
+          <SapSelect
+            ariaLabel="Режим автогруппировки чатов"
+            className="w-32"
+            disabled={disabled || !workflow.autoGroupEnabled}
+            onValueChange={(v) => onWorkflowChange({ autoGroupMode: v as SapAutoGroupMode })}
+            options={AUTO_GROUP_OPTS}
+            size="compact"
+            value={workflow.autoGroupMode}
+          />
+          <SapSwitch
+            checked={workflow.autoGroupEnabled}
+            disabled={disabled}
+            onCheckedChange={(c) => onWorkflowChange({ autoGroupEnabled: c })}
+          />
+        </div>
+      ),
+    },
+    {
+      key: "autoSettle",
+      title: "Автозавершение ветки",
+      desc: "Закрывать рабочую копию, когда запрос CTS перенесён в выбранный контур.",
+      ctrl: (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <SapSelect
+            ariaLabel="Триггер автозавершения ветки"
+            className="w-44"
+            disabled={disabled}
+            onValueChange={(v) =>
+              onWorkflowChange({ autoSettleTrigger: v as SapAutoSettleTriggerSetting })
+            }
+            options={AUTO_SETTLE_OPTS}
+            size="compact"
+            value={workflow.autoSettleTrigger}
+          />
+          <SapTabs
+            ariaLabel="Действие автозавершения ветки"
+            items={AUTO_SETTLE_ACT}
+            onValueChange={(id) =>
+              onWorkflowChange({ autoSettleAction: id as SapAutoSettleActionSetting })
+            }
+            selectionMode="toggle"
+            size="sm"
+            value={workflow.autoSettleAction}
+          />
+        </div>
+      ),
+    },
+    {
+      key: "agentSyncEnabled",
+      title: "Синхронизация с агентом",
+      desc: "Передавать итоги публикаций, изменения и дампы DEV/TEST в чат без копирования.",
+      ctrl: (
+        <SapSwitch
+          checked={workflow.agentSyncEnabled}
+          disabled={disabled}
+          onCheckedChange={(c) => onWorkflowChange({ agentSyncEnabled: c })}
+        />
+      ),
+    },
+    {
+      key: "concurrentEditMode",
+      title: "Параллельная правка объекта",
+      desc: "Если другой чат уже меняет тот же ABAP-объект в DEV.",
+      ctrl: (
+        <SapSelect
+          ariaLabel="Политика параллельной правки объекта"
+          className="w-52"
+          disabled={disabled}
+          onValueChange={(v) =>
+            onWorkflowChange({ concurrentEditMode: v as SapConcurrentEditMode })
+          }
+          options={CONCURRENT_OPTS}
+          size="compact"
+          value={workflow.concurrentEditMode}
+        />
+      ),
+    },
+  ];
+  const uiRows: readonly {
+    key: SapSettingFieldKey;
+    title: string;
+    desc: string;
+    ctrl: ReactNode;
+  }[] = [
+    {
+      key: "diffAndSe16",
+      title: "Сравнение кода и SE16",
+      desc: "Режим сравнения по умолчанию и лимит строк таблицы.",
+      ctrl: (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <SapTabs
+            ariaLabel="Режим сравнения кода по умолчанию"
+            items={DIFF_ITEMS}
+            onValueChange={(id) => onUiChange({ diffLayout: id as SapDiffDefaultLayout })}
+            selectionMode="toggle"
+            size="sm"
+            value={ui.diffLayout}
+          />
+          <SapSelect
+            ariaLabel="Лимит строк SE16 по умолчанию"
+            className="w-36"
+            disabled={disabled}
+            onValueChange={(v) => onUiChange({ se16RowLimit: Number(v) as SapSe16DefaultRowLimit })}
+            options={SE16_OPTS}
+            size="compact"
+            value={String(ui.se16RowLimit)}
+          />
+        </div>
+      ),
+    },
+    {
+      key: "collapsePublicationSteps",
+      title: "Сворачивать шаги публикации",
+      desc: "Показывать выполненные шаги публикации компактной строкой.",
+      ctrl: (
+        <SapSwitch
+          checked={ui.collapsePublicationSteps}
+          disabled={disabled}
+          onCheckedChange={(c) => onUiChange({ collapsePublicationSteps: c })}
+        />
+      ),
+    },
+  ];
 
   const checksRows = (
     <>
@@ -257,10 +388,10 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground text-sm">
             <span>ATC после публикации</span>
-            {renderMixed("atcCheck")}
+            {mx("atcCheck")}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {variantOptions.length > 0 ? (
+            {variantOpts.length > 0 ? (
               <div className="min-w-0 max-w-full sm:w-auto sm:min-w-60 sm:max-w-80">
                 <SapSelect
                   ariaLabel="Вариант ATC"
@@ -269,7 +400,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                     onWorkflowChange({ atcCheckVariant: v });
                     props.onAtcVariantCommit?.(v);
                   }}
-                  options={variantOptions}
+                  options={variantOpts}
                   size="compact"
                   triggerClassName="h-8 font-mono text-xs"
                   value={effVariant}
@@ -293,11 +424,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
             <SapTabs
               ariaLabel="Порог проверки ATC"
               className="h-8 border border-border/60"
-              items={
-                disabled
-                  ? ATC_THRESHOLD_TABS.map((i) => ({ ...i, disabled: true }))
-                  : ATC_THRESHOLD_TABS
-              }
+              items={dis(ATC_THRESH)}
               onValueChange={(id) =>
                 onWorkflowChange(applyAtcThresholdChange(atcPolicy, id as SapAtcGateThreshold))
               }
@@ -305,7 +432,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
               size="default"
               value={atcPolicy.atcGateThreshold}
             />
-            {!isAtcOff ? (
+            {!isAtcOff && (
               <SapTabs
                 ariaLabel="Реакция проверки ATC"
                 className="h-8 max-w-full border border-border/60"
@@ -317,7 +444,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                 size="default"
                 value={atcPolicy.atcGateAction}
               />
-            ) : null}
+            )}
           </div>
         </div>
         <div className="flex flex-col gap-0.5 text-pretty text-muted-foreground text-xs leading-normal">
@@ -332,17 +459,15 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
             <SapButton
               data-slot="sap-architecture-path-toggle"
               disabled={disabled}
-              onClick={() => {
-                if (archPathOpen) void commitArchPath(archPathDraft);
-                else {
-                  setArchPathDraft(effArchPath);
-                  setArchPathOpen(true);
-                }
-              }}
+              onClick={() =>
+                archOpen
+                  ? void commitArch(archDraft)
+                  : (setArchDraft(effArchPath), setArchOpen(true))
+              }
               size="xs"
               variant="ghost"
             >
-              {archPathOpen ? "Готово" : "Путь"}
+              {archOpen ? "Готово" : "Путь"}
             </SapButton>
             <SapSwitch
               checked={workflow.architectureRulesEnabled}
@@ -355,44 +480,42 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
           effArchPath ? `Файл правил: ${effArchPath}` : "Файл sap-architecture.json не настроен."
         }
         title="Архитектурные правила"
-        titleAction={renderMixed("architectureRules")}
+        titleAction={mx("architectureRules")}
       >
-        {archPathOpen ? (
+        {archOpen && (
           <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
             <SapInput
               aria-label="Путь к sap-architecture.json"
               className="min-w-0 flex-1 font-mono text-xs sm:min-w-48"
               disabled={disabled}
-              onChange={(e) => setArchPathDraft(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && void commitArchPath(archPathDraft)}
+              onChange={(e) => setArchDraft(e.currentTarget.value)}
+              onKeyDown={(e) => e.key === "Enter" && void commitArch(archDraft)}
               placeholder={DEFAULT_ARCHITECTURE_RULES_FILE}
               size="compact"
-              value={archPathDraft}
+              value={archDraft}
             />
             <SapButton
               disabled={disabled}
-              onClick={() => void commitArchPath(archPathDraft)}
+              onClick={() => void commitArch(archDraft)}
               size="xs"
               variant="outline"
             >
               Сохранить путь
             </SapButton>
           </div>
-        ) : null}
+        )}
       </SapSettingsRow>
 
       <div className="space-y-2 px-3 py-3 sm:px-4" data-slot="sap-settings-row">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground text-sm">
             <span>ABAP Unit</span>
-            {renderMixed("abapUnitGateMode")}
+            {mx("abapUnitGateMode")}
           </div>
           <SapTabs
             ariaLabel="Режим запуска ABAP Unit"
             className="h-8 border border-border/60"
-            items={
-              disabled ? ABAP_UNIT_ITEMS.map((i) => ({ ...i, disabled: true })) : ABAP_UNIT_ITEMS
-            }
+            items={dis(ABAP_UNIT_ITEMS)}
             onValueChange={(id) =>
               onWorkflowChange({ abapUnitGateMode: id as SapAbapUnitGateMode })
             }
@@ -410,145 +533,32 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
 
   return (
     <>
-      {group === "all" || group === "checks" ? (
-        checksFlat ? (
+      {(group === "all" || group === "checks") &&
+        (checksFlat ? (
           <SapSettingsGroup>{checksRows}</SapSettingsGroup>
         ) : (
           <SapSettingsSection title="Проверки SAP PR">{checksRows}</SapSettingsSection>
-        )
-      ) : null}
-      {group === "all" || group === "automation" ? (
+        ))}
+      {(group === "all" || group === "automation") && (
         <>
-          <SapSettingsSection title="Автоматизация и агент">
-            <SapSettingsRow
-              control={
-                <div className="flex items-center gap-2">
-                  <SapSelect
-                    ariaLabel="Режим автогруппировки чатов"
-                    className="w-32"
-                    disabled={disabled || !workflow.autoGroupEnabled}
-                    onValueChange={(v) =>
-                      onWorkflowChange({ autoGroupMode: v as SapAutoGroupMode })
-                    }
-                    options={AUTO_GROUP_OPTS}
-                    size="compact"
-                    value={workflow.autoGroupMode}
-                  />
-                  <SapSwitch
-                    checked={workflow.autoGroupEnabled}
-                    disabled={disabled}
-                    onCheckedChange={(c) => onWorkflowChange({ autoGroupEnabled: c })}
-                  />
-                </div>
-              }
-              description="Группировать чаты ERP/EWM по ключу задачи и номеру CTS."
-              title="Автогруппировка чатов"
-              titleAction={renderMixed("autoGroup")}
-            />
-            <SapSettingsRow
-              control={
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <SapSelect
-                    ariaLabel="Триггер автозавершения ветки"
-                    className="w-44"
-                    disabled={disabled}
-                    onValueChange={(v) =>
-                      onWorkflowChange({ autoSettleTrigger: v as SapAutoSettleTriggerSetting })
-                    }
-                    options={AUTO_SETTLE_TRIGGER_OPTS}
-                    size="compact"
-                    value={workflow.autoSettleTrigger}
-                  />
-                  <SapTabs
-                    ariaLabel="Действие автозавершения ветки"
-                    items={AUTO_SETTLE_ACTION_ITEMS}
-                    onValueChange={(id) =>
-                      onWorkflowChange({ autoSettleAction: id as SapAutoSettleActionSetting })
-                    }
-                    selectionMode="toggle"
-                    size="sm"
-                    value={workflow.autoSettleAction}
-                  />
-                </div>
-              }
-              description="Закрывать рабочую копию, когда запрос CTS перенесён в выбранный контур."
-              title="Автозавершение ветки"
-              titleAction={renderMixed("autoSettle")}
-            />
-            <SapSettingsRow
-              control={
-                <SapSwitch
-                  checked={workflow.agentSyncEnabled}
-                  disabled={disabled}
-                  onCheckedChange={(c) => onWorkflowChange({ agentSyncEnabled: c })}
+          {(
+            [
+              ["Автоматизация и агент", autoRows],
+              ["Интерфейс", uiRows],
+            ] as const
+          ).map(([title, rows]) => (
+            <SapSettingsSection key={title} title={title}>
+              {rows.map((r) => (
+                <SapSettingsRow
+                  control={r.ctrl}
+                  description={r.desc}
+                  key={r.key}
+                  title={r.title}
+                  titleAction={mx(r.key)}
                 />
-              }
-              description="Передавать итоги публикаций, изменения и дампы DEV/TEST в чат без копирования."
-              title="Синхронизация с агентом"
-              titleAction={renderMixed("agentSyncEnabled")}
-            />
-            <SapSettingsRow
-              control={
-                <SapSelect
-                  ariaLabel="Политика параллельной правки объекта"
-                  className="w-52"
-                  disabled={disabled}
-                  onValueChange={(v) =>
-                    onWorkflowChange({ concurrentEditMode: v as SapConcurrentEditMode })
-                  }
-                  options={CONCURRENT_EDIT_OPTS}
-                  size="compact"
-                  value={workflow.concurrentEditMode}
-                />
-              }
-              description="Если другой чат уже меняет тот же ABAP-объект в DEV."
-              title="Параллельная правка объекта"
-              titleAction={renderMixed("concurrentEditMode")}
-            />
-          </SapSettingsSection>
-
-          <SapSettingsSection title="Интерфейс">
-            <SapSettingsRow
-              control={
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <SapTabs
-                    ariaLabel="Режим сравнения кода по умолчанию"
-                    items={DIFF_LAYOUT_ITEMS}
-                    onValueChange={(id) => onUiChange({ diffLayout: id as SapDiffDefaultLayout })}
-                    selectionMode="toggle"
-                    size="sm"
-                    value={ui.diffLayout}
-                  />
-                  <SapSelect
-                    ariaLabel="Лимит строк SE16 по умолчанию"
-                    className="w-36"
-                    disabled={disabled}
-                    onValueChange={(v) =>
-                      onUiChange({ se16RowLimit: Number(v) as SapSe16DefaultRowLimit })
-                    }
-                    options={SE16_LIMIT_OPTS}
-                    size="compact"
-                    value={String(ui.se16RowLimit)}
-                  />
-                </div>
-              }
-              description="Режим сравнения по умолчанию и лимит строк таблицы."
-              title="Сравнение кода и SE16"
-              titleAction={renderMixed("diffAndSe16")}
-            />
-            <SapSettingsRow
-              control={
-                <SapSwitch
-                  checked={ui.collapsePublicationSteps}
-                  disabled={disabled}
-                  onCheckedChange={(c) => onUiChange({ collapsePublicationSteps: c })}
-                />
-              }
-              description="Показывать выполненные шаги публикации компактной строкой."
-              title="Сворачивать шаги публикации"
-              titleAction={renderMixed("collapsePublicationSteps")}
-            />
-          </SapSettingsSection>
+              ))}
+            </SapSettingsSection>
+          ))}
 
           <SapSettingsSection title="Инструкции для текстов SAP PR">
             <SapSettingsRow
@@ -564,13 +574,8 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                     const next = id as SapPrWritingStyleMode;
                     setStyleMode(next);
                     setStyleErr("");
-                    if (
-                      next === "inherit" &&
-                      props.onSavePrWritingStyle &&
-                      persistedMode !== "inherit"
-                    ) {
-                      void saveStyle.run({ mode: "inherit", customInstructions: persistedText });
-                    }
+                    if (next === "inherit" && props.onSavePrWritingStyle && pMode !== "inherit")
+                      void saveStyle.run({ mode: "inherit", customInstructions: pText });
                   }}
                   selectionMode="toggle"
                   size="sm"
@@ -579,7 +584,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
               }
               description="Источник правил оформления заголовка и тела SAP PR."
               title="Стиль заголовков и описаний"
-              titleAction={renderMixed("prWritingStyle")}
+              titleAction={mx("prWritingStyle")}
             >
               <div className="flex flex-col gap-2 pt-2" data-slot="sap-pr-writing-style-editor">
                 {styleMode === "inherit" ? (
@@ -596,7 +601,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                     )}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
                       <span>Синхронизируется через Settings Sync (без секретов)</span>
-                      {props.onOpenGeneralPrSettings ? (
+                      {props.onOpenGeneralPrSettings && (
                         <SapButton
                           onClick={props.onOpenGeneralPrSettings}
                           size="xs"
@@ -605,7 +610,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                           <span>Общие настройки PR</span>
                           <ArrowUpRightIcon aria-hidden className="size-3" />
                         </SapButton>
-                      ) : null}
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -622,11 +627,11 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                       rows={4}
                       value={styleText}
                     />
-                    {styleValErr ? (
+                    {styleValErr && (
                       <SapAlert size="compact" tone="danger">
                         {styleValErr}
                       </SapAlert>
-                    ) : null}
+                    )}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
                         <span>Синхронизируется через Settings Sync (без секретов)</span>
@@ -637,9 +642,7 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                               : "font-mono tabular-nums"
                           }
                           data-slot="sap-pr-writing-style-counter"
-                        >
-                          {`${styleRunes} / ${PR_STYLE_MAX}`}
-                        </span>
+                        >{`${styleRunes} / ${PR_STYLE_MAX}`}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <SapButton
@@ -648,17 +651,14 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                             disabled ||
                             saveStyle.pending ||
                             resetStyle.pending ||
-                            (!styleDirty && persistedMode === "inherit")
+                            (!styleDirty && pMode === "inherit")
                           }
                           errorLabel="Ошибка"
-                          onClick={() => {
-                            if (props.onSavePrWritingStyle) void resetStyle.run();
-                            else {
-                              setStyleMode("inherit");
-                              setStyleText("");
-                              setStyleErr("");
-                            }
-                          }}
+                          onClick={() =>
+                            props.onSavePrWritingStyle
+                              ? void resetStyle.run()
+                              : (setStyleMode("inherit"), setStyleText(""), setStyleErr(""))
+                          }
                           pending={resetStyle.pending}
                           pendingLabel="Сбрасываем…"
                           size="xs"
@@ -697,16 +697,16 @@ export function SapWorkflowSettingsSections(props: SapWorkflowSettingsSectionsPr
                     </div>
                   </>
                 )}
-                {styleErr ? (
+                {styleErr && (
                   <SapAlert onDismiss={() => setStyleErr("")} size="compact" tone="danger">
                     {styleErr}
                   </SapAlert>
-                ) : null}
+                )}
               </div>
             </SapSettingsRow>
           </SapSettingsSection>
         </>
-      ) : null}
+      )}
     </>
   );
 }

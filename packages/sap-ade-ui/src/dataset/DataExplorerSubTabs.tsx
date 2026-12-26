@@ -1,21 +1,12 @@
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  DatabaseIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  Table2Icon,
-  XIcon,
-} from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { DatabaseIcon, PlusIcon, RefreshCwIcon, Table2Icon, XIcon } from "lucide-react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
-import { POPOVER_CLASS, pluralizeRu } from "../table/ColumnsPopover";
+import { pluralizeRu } from "../table/ColumnsPopover";
+import { SapDataGrid, type SapDataGridColumn } from "../table/TableGrids";
 import type {
   SapDataExplorerSort,
   SapDataExplorerSurface,
@@ -38,14 +29,30 @@ import {
   useDatasetRpc,
 } from "./utils";
 
+type Opt<T> = T | undefined;
 const ENV_TONE = {
   dev: "bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)] border-transparent",
   test: "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)] border-transparent",
   prd: "bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)] border-[var(--sap-env-prd)]/65",
   neutral: "bg-muted text-muted-foreground border-border/60",
 } as const;
-const SEL_CLS =
-  "h-6.5 rounded-[var(--control-radius)] border border-input bg-background px-1.5 text-xs text-foreground outline-none";
+const S = {
+  root: "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
+  sel: "h-6.5 rounded-[var(--control-radius)] border border-input bg-background px-1.5 text-xs text-foreground outline-none",
+  chip: "inline-flex h-5.5 items-center gap-1 rounded-sm border border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)] px-1.5 text-2xs font-medium text-[var(--sap-env-dev-fg)]",
+  foot: "flex h-8 shrink-0 items-center justify-between border-t border-border/60 bg-muted/20 px-3 text-2xs text-muted-foreground tabular-nums",
+  node: "flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/60 bg-card p-3",
+  where:
+    "overflow-x-auto rounded-md border border-border/50 bg-muted/40 px-2.5 py-1 font-mono text-2xs text-[var(--sap-env-dev-fg)]",
+  sql: "m-0 overflow-x-auto border-t border-border/60 bg-muted/25 px-3 py-2.5 font-mono text-2xs leading-relaxed text-foreground",
+  bdg: "h-4.5 gap-1 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tracking-tight",
+  roBdg:
+    "border-[var(--sap-env-dev)]/55 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  mandtOff:
+    "cursor-pointer rounded-sm border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground",
+  mandtOn:
+    "cursor-pointer rounded-sm border border-[var(--sap-env-dev)] bg-[var(--sap-env-dev-surface)] px-1.5 py-0.5 font-mono text-3xs text-[var(--sap-env-dev-fg)]",
+};
 const OPS: readonly (readonly [SapDatasetAggregateOp, string])[] = [
   ["count", "COUNT(*)"],
   ["sum", "SUM"],
@@ -54,15 +61,13 @@ const OPS: readonly (readonly [SapDatasetAggregateOp, string])[] = [
   ["max", "MAX"],
   ["count_distinct", "COUNT DISTINCT"],
 ];
-
 interface MetricDraft {
   readonly id: string;
   readonly op: SapDatasetAggregateOp;
-  readonly field?: string | undefined;
-  readonly alias?: string | undefined;
+  readonly field?: Opt<string>;
+  readonly alias?: Opt<string>;
 }
-
-function toWire(d: MetricDraft): SapDatasetAggregateMetric {
+const toWire = (d: MetricDraft): SapDatasetAggregateMetric => {
   const clean = (s: string) =>
     (
       s
@@ -74,23 +79,17 @@ function toWire(d: MetricDraft): SapDatasetAggregateMetric {
   if (d.op === "count") return { op: "count", alias: clean(d.alias || "count_all") };
   const f = d.field?.trim() || "";
   return { op: d.op, ...(f ? { field: f } : {}), alias: clean(d.alias || `${d.op}_${f || "val"}`) };
-}
+};
 
 export function DataExplorerEnvBadge({
   env,
   className,
 }: {
   readonly env: string | null | undefined;
-  readonly className?: string | undefined;
+  readonly className?: Opt<string>;
 }) {
   const info = normalizeCanonicalDatasetEnv(env);
-  const cls = cn(
-    "h-4.5 gap-1 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tracking-tight",
-    info.readOnlyData
-      ? "border-[var(--sap-env-dev)]/55 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]"
-      : ENV_TONE[info.tone],
-    className,
-  );
+  const cls = cn(S.bdg, info.readOnlyData ? S.roBdg : ENV_TONE[info.tone], className);
   return (
     <SapBadge
       className={cls}
@@ -99,37 +98,37 @@ export function DataExplorerEnvBadge({
       data-slot="dataset-env-badge"
       variant="outline"
     >
-      {info.readOnlyData ? <DatabaseIcon aria-hidden className="size-2.5 shrink-0" /> : null}
+      {info.readOnlyData && <DatabaseIcon aria-hidden className="size-2.5 shrink-0" />}
       <span className="sap-cap-trim leading-none">{info.label}</span>
     </SapBadge>
   );
 }
 
-export function DataExplorerGroupByTab({
-  client,
-  datasetId,
-  workspaceId,
-  workspaceRoot,
-  surface,
-  columns,
-  totalRows,
-  filters,
-  globalSearch,
-  onDrillDown,
-}: {
+export function DataExplorerGroupByTab(p: {
   readonly client: SapApiClient;
   readonly datasetId: string;
-  readonly workspaceId?: string | null | undefined;
-  readonly workspaceRoot?: string | undefined;
+  readonly workspaceId?: Opt<string | null>;
+  readonly workspaceRoot?: Opt<string>;
   readonly surface: SapDataExplorerSurface;
   readonly columns: readonly SapDatasetColumnSchema[];
   readonly totalRows: number;
   readonly filters: readonly SapDatasetFilter[];
-  readonly globalSearch?: string | undefined;
   readonly onDrillDown: (gf: readonly SapDatasetFilter[]) => void;
 }) {
+  const {
+    client,
+    datasetId,
+    workspaceId,
+    workspaceRoot,
+    surface,
+    columns,
+    totalRows,
+    filters,
+    onDrillDown,
+  } = p;
   const hasMandt = columns.some((c) => c.name.toUpperCase() === "MANDT");
   const [hideMandt, setHideMandt] = useState(true);
+  const fieldCols = columns.filter((c) => !hideMandt || c.name.toUpperCase() !== "MANDT");
   const [groupBy, setGroupBy] = useState<readonly string[]>(() => {
     const nm = columns.filter((c) => c.name.toUpperCase() !== "MANDT");
     const c =
@@ -152,32 +151,10 @@ export function DataExplorerGroupByTab({
         : []),
     ];
   });
-  const [search, setSearch] = useState("");
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [sort, setSort] = useState<SapDataExplorerSort | null>(null);
   const [nonce, setNonce] = useState(0);
   const nextId = useRef(1);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
   const colMap = useMemo(() => new Map(columns.map((c) => [c.name, c])), [columns]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes searchable group-by column dropdown on outside pointerdown
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (!pickerRef.current?.contains(e.target as Node)) setPickerOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    return () => window.removeEventListener("pointerdown", onDown);
-  }, [pickerOpen]);
-
-  const q = search.trim().toLowerCase();
-  const searchable = columns.filter(
-    (c) =>
-      !(hideMandt && c.name.toUpperCase() === "MANDT" && !q.includes("mandt")) &&
-      !groupBy.includes(c.name) &&
-      (!q || `${resolveColumnLabel(c)} ${c.description ?? ""} ${c.name}`.toLowerCase().includes(q)),
-  );
-  const fieldCols = columns.filter((c) => !hideMandt || c.name.toUpperCase() !== "MANDT");
   const wire = useMemo(() => metrics.map(toWire), [metrics]);
   const effSort =
     sort && (groupBy.includes(sort.column) || wire.some((m) => m.alias === sort.column))
@@ -185,7 +162,7 @@ export function DataExplorerGroupByTab({
       : null;
   const reqKey =
     datasetId && wire.length
-      ? `${datasetId}|${nonce}|${JSON.stringify(groupBy)}|${JSON.stringify(wire)}|${JSON.stringify(filters)}|${globalSearch ?? ""}|${effSort?.column ?? ""}:${effSort?.dir ?? ""}`
+      ? `${datasetId}|${nonce}|${JSON.stringify(groupBy)}|${JSON.stringify(wire)}|${JSON.stringify(filters)}|${effSort?.column ?? ""}:${effSort?.dir ?? ""}`
       : "";
   const agg = useDatasetRpc(
     client,
@@ -197,156 +174,146 @@ export function DataExplorerGroupByTab({
       ...(groupBy.length ? { groupBy } : {}),
       metrics: wire,
       ...(filters.length ? { filters } : {}),
-      ...(globalSearch?.trim() ? { search: globalSearch.trim() } : {}),
       ...(effSort ? { sortBy: effSort.column, sortDir: effSort.dir } : {}),
       limit: 500,
     },
     { enabled: Boolean(reqKey), key: reqKey, fallbackError: "Не удалось рассчитать группировку." },
   );
-
   const res = agg.data;
   const outCols = res?.columns.length
     ? res.columns
     : [...groupBy, ...wire.map((m) => m.alias ?? m.op)];
-  const visCount = hideMandt
-    ? columns.filter((c) => c.name.toUpperCase() !== "MANDT").length
-    : columns.length;
   const gCount = res?.totalGroups ?? res?.groups.length ?? 0;
+  const gridCols = useMemo<readonly SapDataGridColumn<Readonly<Record<string, unknown>>>[]>(
+    () =>
+      outCols.map((k, ci) => {
+        const isKey = groupBy.includes(k);
+        return {
+          id: k,
+          label: isKey && colMap.get(k) ? resolveColumnLabel(colMap.get(k)!) : k,
+          align: isKey ? "left" : "right",
+          mono: true,
+          sortable: true,
+          cellClassName: isKey && ci === 0 ? "font-medium text-[var(--sap-env-dev-fg)]" : undefined,
+          renderCell: (row) => {
+            const v = row[k];
+            return isKey
+              ? formatCellValue(v, colMap.get(k)) || "(пусто)"
+              : typeof v === "number"
+                ? formatGroupedNumber(v)
+                : formatCellValue(v);
+          },
+        };
+      }),
+    [colMap, groupBy, outCols],
+  );
+  const availCols = fieldCols.filter((c) => !groupBy.includes(c.name));
+  const addMetric = () => {
+    const f = fieldCols[0]?.name;
+    setMetrics((prev) => [
+      ...prev,
+      {
+        id: `m-${nextId.current++}`,
+        op: f && isNumericColumn(colMap.get(f)) ? "sum" : "count_distinct",
+        ...(f ? { field: f } : {}),
+      },
+    ]);
+  };
+  const drill = (row: Readonly<Record<string, unknown>>) =>
+    onDrillDown(
+      groupBy.map((f) => {
+        const v = row[f];
+        return isCellValueEmpty(v)
+          ? { field: f, op: "is_empty" }
+          : {
+              field: f,
+              op: "eq",
+              value:
+                typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+                  ? v
+                  : String(v),
+            };
+      }),
+    );
 
   return (
-    <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
-      data-slot="dataset-groupby-tab"
-    >
+    <div className={S.root} data-slot="dataset-groupby-tab">
       <div
         className={cn(
-          "flex shrink-0 flex-col gap-2.5 border-b border-border/60 p-3",
-          surface === "fullscreen" && "grid grid-cols-2 gap-4",
+          "flex shrink-0 flex-col gap-2 border-b border-border/60 p-2.5",
+          surface === "fullscreen" && "grid grid-cols-2 gap-3",
         )}
       >
-        <div className="flex min-w-0 flex-col gap-1.5" ref={pickerRef}>
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-2xs text-foreground">Группировать по</span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 text-2xs">
+            <span className="font-medium">Группировать по</span>
             <div className="flex items-center gap-1.5">
               <span
-                className="rounded-sm border border-border/60 bg-muted/50 px-1.5 py-0.5 text-3xs text-muted-foreground tabular-nums"
+                className="text-3xs text-muted-foreground tabular-nums"
                 data-slot="groupby-columns-count"
               >
-                {visCount} {pluralizeRu(visCount, "колонка", "колонки", "колонок")}
+                {fieldCols.length} {pluralizeRu(fieldCols.length, "колонка", "колонки", "колонок")}
               </span>
-              {hasMandt ? (
+              {hasMandt && (
                 <button
-                  className={cn(
-                    "cursor-pointer rounded-sm border px-1.5 py-0.5 font-mono text-3xs",
-                    hideMandt
-                      ? "border-border/60 bg-muted/40 text-muted-foreground"
-                      : "border-[var(--sap-env-dev)] bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
-                  )}
+                  className={hideMandt ? S.mandtOff : S.mandtOn}
                   data-slot="groupby-mandt-toggle"
                   onClick={() => setHideMandt((v) => !v)}
                   type="button"
                 >
                   {hideMandt ? "MANDT скрыт" : "MANDT включён"}
                 </button>
-              ) : null}
+              )}
             </div>
           </div>
-          <div className="relative">
-            <div
-              className="flex min-h-8 flex-wrap items-center gap-1 rounded-[var(--control-radius)] border border-border/70 bg-background px-2 py-1"
-              data-slot="groupby-column-picker"
-            >
-              {groupBy.map((name) => (
-                <span
-                  className="inline-flex h-5.5 items-center gap-1 rounded-sm border border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)] px-1.5 text-2xs font-medium text-[var(--sap-env-dev-fg)]"
-                  data-groupby-chip={name}
-                  key={name}
-                >
-                  <span className="truncate">
-                    {colMap.get(name) ? resolveColumnLabel(colMap.get(name)!) : name}
-                  </span>
-                  <button
-                    aria-label={`Убрать ${name}`}
-                    className="inline-flex size-3.5 cursor-pointer items-center justify-center"
-                    onClick={() => setGroupBy((p) => p.filter((x) => x !== name))}
-                    type="button"
-                  >
-                    <XIcon className="size-2.5" />
-                  </button>
+          <div className="flex flex-wrap items-center gap-1" data-slot="groupby-column-picker">
+            {groupBy.map((name) => (
+              <span className={S.chip} data-groupby-chip={name} key={name}>
+                <span className="truncate">
+                  {colMap.get(name) ? resolveColumnLabel(colMap.get(name)!) : name}
                 </span>
-              ))}
-              <input
-                aria-label="Поиск колонки для группировки"
-                className="h-5.5 min-w-28 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
-                data-slot="groupby-column-search"
+                <button
+                  aria-label={`Убрать ${name}`}
+                  className="cursor-pointer"
+                  onClick={() => setGroupBy((prev) => prev.filter((x) => x !== name))}
+                  type="button"
+                >
+                  <XIcon className="size-2.5" />
+                </button>
+              </span>
+            ))}
+            {availCols.length > 0 && (
+              <select
+                aria-label="Добавить колонку"
+                className={S.sel}
                 onChange={(e) => {
-                  setSearch(e.currentTarget.value);
-                  setPickerOpen(true);
+                  const v = e.currentTarget.value;
+                  if (v) setGroupBy((prev) => [...prev, v]);
                 }}
-                onFocus={() => setPickerOpen(true)}
-                placeholder="Поиск колонки..."
-                type="text"
-                value={search}
-              />
-            </div>
-            {pickerOpen ? (
-              <div
-                className={cn(
-                  "absolute inset-x-0 top-full z-40 mt-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1 scrollbar-gutter-both",
-                  POPOVER_CLASS,
-                )}
-                data-slot="groupby-column-dropdown"
+                value=""
               >
-                {searchable.map((c) => (
-                  <button
-                    className="flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-left text-xs hover:bg-accent/60"
-                    data-groupby-option={c.name}
-                    key={c.name}
-                    onClick={() => {
-                      setGroupBy((p) => [...p, c.name]);
-                      setSearch("");
-                      setPickerOpen(false);
-                    }}
-                    type="button"
-                  >
-                    <span className="truncate">{resolveColumnLabel(c)}</span>
-                    <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                      {c.name}
-                    </span>
-                  </button>
+                <option value="">+ Колонка…</option>
+                {availCols.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {resolveColumnLabel(c)} ({c.name})
+                  </option>
                 ))}
-                {!searchable.length ? (
-                  <div className="px-2 py-3 text-center text-2xs text-muted-foreground">
-                    Подходящих колонок нет
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+              </select>
+            )}
           </div>
         </div>
-
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-2xs text-foreground">Метрики</span>
+            <span className="font-medium text-2xs">Метрики</span>
             <SapButton
               className="h-6 gap-1 px-2 text-2xs"
               data-slot="groupby-add-metric"
-              onClick={() => {
-                const f = fieldCols[0]?.name;
-                setMetrics((p) => [
-                  ...p,
-                  {
-                    id: `m-${nextId.current++}`,
-                    op: f && isNumericColumn(colMap.get(f)) ? "sum" : "count_distinct",
-                    ...(f ? { field: f } : {}),
-                  },
-                ]);
-              }}
+              onClick={addMetric}
               size="xs"
               variant="outline"
             >
               <PlusIcon aria-hidden className="size-3" />
-              <span>Добавить</span>
+              Добавить
             </SapButton>
           </div>
           <div className="flex flex-col gap-1" data-slot="groupby-metrics-list">
@@ -356,12 +323,12 @@ export function DataExplorerGroupByTab({
                 key={m.id}
               >
                 <select
-                  aria-label="Оператор метрики"
-                  className={cn(SEL_CLS, "w-28 shrink-0 font-mono text-3xs")}
+                  aria-label="Оператор"
+                  className={cn(S.sel, "w-28 shrink-0 font-mono text-3xs")}
                   onChange={(e) => {
                     const op = e.currentTarget.value as SapDatasetAggregateOp;
-                    setMetrics((p) =>
-                      p.map((x) =>
+                    setMetrics((prev) =>
+                      prev.map((x) =>
                         x.id === m.id
                           ? op === "count"
                             ? { id: x.id, op }
@@ -384,13 +351,12 @@ export function DataExplorerGroupByTab({
                   </span>
                 ) : (
                   <select
-                    aria-label="Колонка метрики"
-                    className={cn(SEL_CLS, "min-w-0 flex-1")}
-                    onChange={(e) =>
-                      setMetrics((p) =>
-                        p.map((x) => (x.id === m.id ? { ...x, field: e.currentTarget.value } : x)),
-                      )
-                    }
+                    aria-label="Колонка"
+                    className={cn(S.sel, "min-w-0 flex-1")}
+                    onChange={(e) => {
+                      const field = e.currentTarget.value;
+                      setMetrics((prev) => prev.map((x) => (x.id === m.id ? { ...x, field } : x)));
+                    }}
                     value={m.field ?? ""}
                   >
                     {fieldCols.map((c) => (
@@ -405,7 +371,7 @@ export function DataExplorerGroupByTab({
                   icon={XIcon}
                   label="Удалить метрику"
                   onClick={() =>
-                    metrics.length > 1 && setMetrics((p) => p.filter((x) => x.id !== m.id))
+                    metrics.length > 1 && setMetrics((prev) => prev.filter((x) => x.id !== m.id))
                   }
                   size="icon-xs"
                   variant="ghost"
@@ -415,20 +381,19 @@ export function DataExplorerGroupByTab({
           </div>
         </div>
       </div>
-
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {agg.loading ? (
+        {agg.loading && (
           <div className="sap-progress-track" data-slot="groupby-loading-track">
             <div className="sap-progress-fill w-2/3" />
           </div>
-        ) : null}
+        )}
         {agg.error ? (
           <div className="p-3">
             <SapAlert
               action={
                 <SapButton onClick={() => setNonce((n) => n + 1)} size="xs" variant="outline">
                   <RefreshCwIcon aria-hidden className="size-3" />
-                  <span>Повторить</span>
+                  Повторить
                 </SapButton>
               }
               title="Ошибка агрегации"
@@ -438,126 +403,35 @@ export function DataExplorerGroupByTab({
             </SapAlert>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
-            <table
-              className="w-full caption-bottom border-collapse text-2xs"
-              data-slot="groupby-results-table"
-            >
-              <thead className="sticky top-0 z-10 border-b border-border/60 bg-muted/85 text-left font-medium text-2xs text-muted-foreground">
-                <tr className="h-8">
-                  {outCols.map((k) => {
-                    const isKey = groupBy.includes(k);
-                    return (
-                      <th
-                        className={cn(
-                          "h-8 whitespace-nowrap px-2.5 align-middle font-medium",
-                          !isKey && "text-right",
-                        )}
-                        key={k}
-                      >
-                        <button
-                          className="inline-flex cursor-pointer items-center gap-1 outline-none hover:text-foreground"
-                          onClick={() =>
-                            setSort((p) =>
-                              !p || p.column !== k
-                                ? { column: k, dir: "desc" }
-                                : p.dir === "desc"
-                                  ? { column: k, dir: "asc" }
-                                  : null,
-                            )
-                          }
-                          type="button"
-                        >
-                          <span>
-                            {isKey && colMap.get(k) ? resolveColumnLabel(colMap.get(k)!) : k}
-                          </span>
-                          {effSort?.column === k ? (
-                            effSort.dir === "asc" ? (
-                              <ArrowUpIcon className="size-3" />
-                            ) : (
-                              <ArrowDownIcon className="size-3" />
-                            )
-                          ) : null}
-                        </button>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {(() => {
-                  const seen = new Map<string, number>();
-                  return (res?.groups ?? []).map((row, ri) => {
-                    const base = outCols.map((k) => String(row[k] ?? "")).join("|") || "g";
-                    const occ = (seen.get(base) ?? 0) + 1;
-                    seen.set(base, occ);
-                    return (
-                      <tr
-                        className={cn(
-                          "h-7.5 hover:bg-accent/60",
-                          groupBy.length > 0 && "cursor-pointer",
-                        )}
-                        data-groupby-row={ri}
-                        data-slot="groupby-result-row"
-                        key={`${base}#${occ}`}
-                        onClick={() =>
-                          groupBy.length &&
-                          onDrillDown(
-                            groupBy.map((f) => {
-                              const v = row[f];
-                              return isCellValueEmpty(v)
-                                ? { field: f, op: "is_empty" }
-                                : {
-                                    field: f,
-                                    op: "eq",
-                                    value:
-                                      typeof v === "string" ||
-                                      typeof v === "number" ||
-                                      typeof v === "boolean"
-                                        ? v
-                                        : String(v),
-                                  };
-                            }),
-                          )
-                        }
-                      >
-                        {outCols.map((k, ci) => {
-                          const isKey = groupBy.includes(k);
-                          const v = row[k];
-                          return (
-                            <td
-                              className={cn(
-                                "max-w-48 truncate px-2.5 align-middle font-mono tabular-nums",
-                                !isKey && "text-right",
-                                isKey && ci === 0 && "font-medium text-[var(--sap-env-dev-fg)]",
-                              )}
-                              key={k}
-                            >
-                              {isKey
-                                ? formatCellValue(v, colMap.get(k)) || "(пусто)"
-                                : typeof v === "number"
-                                  ? formatGroupedNumber(v)
-                                  : formatCellValue(v)}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  });
-                })()}
-              </tbody>
-            </table>
-          </div>
+          <SapDataGrid
+            columns={gridCols}
+            onRowClick={groupBy.length ? drill : undefined}
+            onSort={(k) =>
+              setSort((prev) =>
+                !prev || prev.column !== k
+                  ? { column: k, dir: "desc" }
+                  : prev.dir === "desc"
+                    ? { column: k, dir: "asc" }
+                    : null,
+              )
+            }
+            rowClassName="h-7.5"
+            rowKey={(row) => outCols.map((k) => String(row[k] ?? "")).join("|") || "g"}
+            rows={res?.groups ?? []}
+            rowSlot="groupby-result-row"
+            sort={effSort}
+            tableSlot="groupby-results-table"
+          />
         )}
       </div>
-      <div className="flex h-8 shrink-0 items-center justify-between border-t border-border/60 bg-muted/20 px-3 text-2xs text-muted-foreground tabular-nums">
+      <div className={S.foot}>
         <span>
           {formatGroupedInteger(gCount)} {pluralizeRu(gCount, "группа", "группы", "групп")} из{" "}
           {formatGroupedInteger(totalRows)} строк
         </span>
-        {res?.elapsedMs !== undefined ? (
+        {res?.elapsedMs !== undefined && (
           <span className="font-mono text-3xs">{res.elapsedMs} мс</span>
-        ) : null}
+        )}
       </div>
     </div>
   );
@@ -569,12 +443,8 @@ export function DataExplorerPlanTab({
 }: {
   readonly meta: SapDatasetMetadata | null;
   readonly surface: SapDataExplorerSurface;
-  readonly activeFilters: readonly SapDatasetFilter[];
-  readonly activeSort: SapDataExplorerSort | null;
-  readonly pageLimit: number;
 }) {
   const isWide = surface === "fullscreen";
-  const [sqlOpen, setSqlOpen] = useState(isWide);
   const plan = meta?.queryPlan ?? null;
   const nodes = plan?.nodes?.length
     ? plan.nodes
@@ -609,7 +479,7 @@ export function DataExplorerPlanTab({
 
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      className={S.root}
       data-plan-layout={isWide ? "horizontal" : "vertical"}
       data-slot="dataset-plan-tab"
     >
@@ -629,8 +499,8 @@ export function DataExplorerPlanTab({
             ]
               .filter(Boolean)
               .join(" AND ");
-            const j = joins[i];
-            const jKw = j?.type.trim().toUpperCase();
+            const j = joins[i],
+              jKw = j?.type.trim().toUpperCase();
             const jCond = j?.keys?.length
               ? j.keys
                   .map((k) => `${j.leftAlias}.${k.leftColumn} = ${j.rightAlias}.${k.rightColumn}`)
@@ -639,10 +509,7 @@ export function DataExplorerPlanTab({
             return (
               <Fragment key={`${node.table}-${node.alias ?? i}`}>
                 <div
-                  className={cn(
-                    "flex min-w-0 flex-col gap-2 rounded-lg border border-border/60 bg-card p-3",
-                    isWide && "min-w-60 flex-1",
-                  )}
+                  className={cn(S.node, isWide && "min-w-60 flex-1")}
                   data-plan-node={node.table}
                   data-slot="dataset-plan-node"
                 >
@@ -652,24 +519,20 @@ export function DataExplorerPlanTab({
                         aria-hidden
                         className="size-3.5 shrink-0 text-[var(--sap-obj-tabl)]"
                       />
-                      <span className="truncate font-mono font-semibold text-foreground text-xs">
-                        {node.table}
-                      </span>
-                      {node.alias ? (
+                      <span className="truncate font-mono font-semibold text-xs">{node.table}</span>
+                      {node.alias && (
                         <span className="rounded-sm border border-border/60 bg-muted/60 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
                           {node.alias}
                         </span>
-                      ) : null}
+                      )}
                       <DataExplorerEnvBadge env={node.env ?? meta?.env} />
                     </div>
                     <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
                       {formatGroupedInteger(node.rowCount)} строк
                     </span>
                   </div>
-                  <div className="overflow-x-auto rounded-md border border-border/50 bg-muted/40 px-2.5 py-1 font-mono text-2xs text-[var(--sap-env-dev-fg)]">
-                    {pushdown || "Без pushdown WHERE"}
-                  </div>
-                  {badge ? (
+                  <div className={S.where}>{pushdown || "Без pushdown WHERE"}</div>
+                  {badge && (
                     <SapBadge
                       className={cn(
                         "h-5 w-fit rounded-sm px-1.5 font-mono text-3xs",
@@ -680,11 +543,11 @@ export function DataExplorerPlanTab({
                     >
                       {badge.label}
                     </SapBadge>
-                  ) : null}
+                  )}
                 </div>
-                {i < nodes.length - 1 ? (
+                {i < nodes.length - 1 && (
                   <div
-                    className="flex flex-col items-center justify-center py-1"
+                    className="flex items-center justify-center py-1"
                     data-slot="dataset-plan-join"
                   >
                     <div className="flex items-center gap-2 rounded-md border border-border/60 bg-card px-2.5 py-1">
@@ -694,45 +557,31 @@ export function DataExplorerPlanTab({
                       >
                         {jKw ? (jKw.endsWith("JOIN") ? jKw : `${jKw} JOIN`) : "JOIN"}
                       </SapBadge>
-                      {jCond ? <span className="font-mono text-2xs">{jCond}</span> : null}
+                      {jCond && <span className="font-mono text-2xs">{jCond}</span>}
                     </div>
                   </div>
-                ) : null}
+                )}
               </Fragment>
             );
           })}
         </div>
-
-        <div
-          className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border/60 bg-card"
+        <details
+          className="overflow-hidden rounded-lg border border-border/60 bg-card"
           data-slot="dataset-plan-sql-card"
+          open={isWide}
         >
-          <button
-            aria-expanded={sqlOpen}
-            className="flex cursor-pointer items-center gap-1.5 px-3 py-2 text-left font-medium text-xs text-foreground outline-none"
+          <summary
+            className="cursor-pointer px-3 py-2 font-medium text-xs text-foreground"
             data-slot="dataset-plan-sql-toggle"
-            onClick={() => setSqlOpen((v) => !v)}
-            type="button"
           >
-            {sqlOpen ? (
-              <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            ) : (
-              <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            )}
-            <span>Сформированный SQL-запрос</span>
-          </button>
-          {sqlOpen ? (
-            <pre
-              className="m-0 overflow-x-auto border-t border-border/60 bg-muted/25 px-3 py-2.5 font-mono text-2xs leading-relaxed text-foreground"
-              data-slot="dataset-plan-sql-body"
-            >
-              {sql}
-            </pre>
-          ) : null}
-        </div>
+            Сформированный SQL-запрос
+          </summary>
+          <pre className={S.sql} data-slot="dataset-plan-sql-body">
+            {sql}
+          </pre>
+        </details>
       </div>
-
-      <div className="flex h-8 shrink-0 items-center justify-between border-t border-border/60 bg-muted/20 px-3 text-2xs text-muted-foreground tabular-nums">
+      <div className={S.foot}>
         <span>
           {nodes.length}{" "}
           {pluralizeRu(

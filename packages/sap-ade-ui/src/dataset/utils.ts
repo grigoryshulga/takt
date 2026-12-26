@@ -13,19 +13,8 @@ import type {
 } from "./types";
 
 const PREFS_KEY = "sap-ade:dataset-cols:v1:";
-const NUM_SAP = new Set([
-  "INT1",
-  "INT2",
-  "INT4",
-  "INT8",
-  "DEC",
-  "CURR",
-  "QUAN",
-  "FLTP",
-  "DF16_DEC",
-  "DF34_DEC",
-]);
-const CODE_SAP = new Set(["NUMC", "DATS", "TIMS", "CLNT", "LANG", "UNIT", "CUKY"]);
+const NUM_SAP = new Set("INT1 INT2 INT4 INT8 DEC CURR QUAN FLTP DF16_DEC DF34_DEC".split(" "));
+const CODE_SAP = new Set("NUMC DATS TIMS CLNT LANG UNIT CUKY".split(" "));
 const OP_SYM: Readonly<Record<SapDatasetFilterOp, string>> = {
   eq: "=",
   neq: "≠",
@@ -87,8 +76,8 @@ export function useDatasetRpc<M extends DatasetMethod>(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- executes abortable sap.dataset.* RPC when request key changes
   useEffect(() => {
     if (!opts.enabled || !opts.key) return;
-    const ctrl = new AbortController();
-    const seq = (seqRef.current += 1);
+    const ctrl = new AbortController(),
+      seq = (seqRef.current += 1);
     const payload = JSON.parse(paramsJson) as SapRpcMethodMap[M]["input"];
     const run = () => {
       void client.request(method, payload, { signal: ctrl.signal }).then(
@@ -126,16 +115,16 @@ export function useDatasetRpc<M extends DatasetMethod>(
 
 export const resolveColumnLabel = (c: SapDatasetColumnSchema) =>
   c.label?.trim() || c.description?.trim() || c.name;
-export const isDatsColumn = (c: SapDatasetColumnSchema | undefined) =>
+export const isDatsColumn = (c?: SapDatasetColumnSchema) =>
   c?.sapType?.trim().toUpperCase() === "DATS";
-export const isNumericColumn = (c: SapDatasetColumnSchema | undefined) =>
+export const isNumericColumn = (c?: SapDatasetColumnSchema) =>
   Boolean(
     c &&
     (NUM_SAP.has(c.sapType?.trim().toUpperCase() ?? "") ||
       (!/^(CHAR|NUMC|DATS|TIMS)$/i.test(c.sapType?.trim() ?? "") &&
         (c.sqliteType === "INTEGER" || c.sqliteType === "REAL"))),
   );
-export const isMonospaceColumn = (c: SapDatasetColumnSchema | undefined) =>
+export const isMonospaceColumn = (c?: SapDatasetColumnSchema) =>
   Boolean(
     c &&
     (c.key ||
@@ -166,7 +155,7 @@ export const normalizeDatsToInputIso = (raw: string | number | boolean | undefin
   convertDats(raw, "iso");
 export const normalizeDateInputToSapDats = (raw: string) => convertDats(raw, "sap");
 
-export function formatGroupedNumber(v: number, digits?: number | undefined): string {
+export function formatGroupedNumber(v: number, digits?: number): string {
   if (!Number.isFinite(v)) return String(v);
   const fixed =
     digits !== undefined
@@ -174,15 +163,15 @@ export function formatGroupedNumber(v: number, digits?: number | undefined): str
       : Number.isInteger(v)
         ? String(v)
         : Number(v.toFixed(4)).toString();
-  const [ip = "0", dp] = fixed.split(".");
-  const sign = ip.startsWith("-") ? "-" : "";
+  const [ip = "0", dp] = fixed.split("."),
+    sign = ip.startsWith("-") ? "-" : "";
   const g = (sign ? ip.slice(1) : ip).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0");
   return dp !== undefined ? `${sign}${g}.${dp}` : `${sign}${g}`;
 }
 export const formatGroupedInteger = (v: number) =>
   Number.isFinite(v) ? formatGroupedNumber(Math.trunc(v), 0) : String(v);
 
-export function formatCellValue(v: unknown, col?: SapDatasetColumnSchema | undefined): string {
+export function formatCellValue(v: unknown, col?: SapDatasetColumnSchema): string {
   if (v == null) return "";
   if (typeof v === "boolean") return v ? "X" : "";
   if (typeof v === "number")
@@ -195,17 +184,18 @@ export function formatCellValue(v: unknown, col?: SapDatasetColumnSchema | undef
 }
 export const isCellValueEmpty = (v: unknown) =>
   v == null || (typeof v === "string" && (!v.trim() || v.trim() === "00000000"));
-
-export function normalizeCanonicalDatasetEnv(raw: string | null | undefined): {
+export const normalizeCanonicalDatasetEnv = (
+  raw: string | null | undefined,
+): {
   readonly label: string;
   readonly tone: "dev" | "test" | "prd" | "neutral";
   readonly readOnlyData: boolean;
-} {
+} => {
   const u = (raw ?? "").trim().toUpperCase();
   return u in ENV_MAP
     ? ENV_MAP[u as keyof typeof ENV_MAP]
     : { label: u || "SAP", tone: "neutral", readOnlyData: false };
-}
+};
 
 export function readDatasetColumnPrefs(id: string): SapDataExplorerColumnPrefs | null {
   if (!id || typeof globalThis.localStorage === "undefined") return null;
@@ -260,13 +250,13 @@ export function applyColumnPrefs(
   cols: readonly SapDatasetColumnSchema[],
   prefs: SapDataExplorerColumnPrefs | null,
 ) {
-  const rec = reconcileColumnPrefs(cols, prefs);
-  const byName = new Map(cols.map((c) => [c.name, c]));
+  const rec = reconcileColumnPrefs(cols, prefs),
+    byName = new Map(cols.map((c) => [c.name, c]));
   const orderedColumns = rec.orderedCols
     .map((n) => byName.get(n))
     .filter((c): c is SapDatasetColumnSchema => c !== undefined);
-  const hiddenSet = new Set(rec.hiddenCols);
-  const vis = orderedColumns.filter((c) => !hiddenSet.has(c.name));
+  const hiddenSet = new Set(rec.hiddenCols),
+    vis = orderedColumns.filter((c) => !hiddenSet.has(c.name));
   return {
     orderedColumns,
     visibleColumns: vis.length ? vis : orderedColumns.slice(0, 1),
@@ -292,12 +282,9 @@ export const findEmptyColumnNames = (
     ? cols.filter((c) => rows.every((r) => isCellValueEmpty(r[c.name]))).map((c) => c.name)
     : [];
 
-export function formatFilterChipParts(
-  f: SapDatasetFilter,
-  col?: SapDatasetColumnSchema | undefined,
-) {
-  const columnLabel = col ? resolveColumnLabel(col) : f.field;
-  const operatorLabel = OP_SYM[f.op];
+export function formatFilterChipParts(f: SapDatasetFilter, col?: SapDatasetColumnSchema) {
+  const columnLabel = col ? resolveColumnLabel(col) : f.field,
+    operatorLabel = OP_SYM[f.op];
   const fmt = (v: unknown) =>
     isDatsColumn(col) ? formatSapDatsValue(String(v ?? "")) : String(v ?? "");
   if (/^(is_empty|is_null|is_not_empty|not_null)$/.test(f.op))
@@ -326,17 +313,18 @@ export const upsertColumnFilter = (
 
 export function buildPlanTableNames(
   meta: SapDatasetMetadata | null,
-  fb?: string | undefined,
+  fb?: string,
 ): readonly string[] {
   const list = meta?.queryPlan?.nodes?.length
     ? meta.queryPlan.nodes
     : meta?.sources?.length
       ? meta.sources
       : null;
+  const single = (meta?.tableName ?? fb ?? "").trim().toUpperCase();
   return list
     ? list.map((x) => x.table.trim().toUpperCase()).filter(Boolean)
-    : (meta?.tableName ?? fb ?? "").trim()
-      ? [(meta?.tableName ?? fb ?? "").trim().toUpperCase()]
+    : single
+      ? [single]
       : [];
 }
 export function formatIndexBadgeLabel(cov: SapDatasetIndexCoverage | null | undefined) {
@@ -363,8 +351,8 @@ export function buildPlanSql(
         .join(", ")
     : "*";
   if (!nodes.length) return `SELECT ${cols}\nFROM   ${meta?.tableName || "DATASET"};`;
-  const first = nodes[0]!;
-  const byAlias = new Map(nodes.map((n) => [n.alias || n.table, n]));
+  const first = nodes[0]!,
+    byAlias = new Map(nodes.map((n) => [n.alias || n.table, n]));
   const lines = [
     `SELECT ${cols}`,
     `FROM   ${first.table}${first.alias?.trim() ? ` AS ${first.alias.trim()}` : ""}`,

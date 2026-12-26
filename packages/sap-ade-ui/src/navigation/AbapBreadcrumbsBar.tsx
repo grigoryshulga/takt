@@ -13,15 +13,32 @@ import {
 } from "./abapOutline";
 import { isOutlineObjectType, useAbapOutline, type UseAbapOutlineInput } from "./useAbapOutline";
 
+type Opt<T> = T | undefined;
 export interface AbapBreadcrumbsBarProps {
   readonly objectType: string;
   readonly segments: readonly AbapBreadcrumbSegment[];
-  readonly env?: SapEnvironment | undefined;
-  readonly outlineOpen?: boolean | undefined;
+  readonly env?: Opt<SapEnvironment>;
+  readonly outlineOpen?: Opt<boolean>;
   readonly onToggleOutline: () => void;
-  readonly onSelectSegment?: ((segment: AbapBreadcrumbSegment) => void) | undefined;
-  readonly className?: string | undefined;
+  readonly onSelectSegment?: Opt<(segment: AbapBreadcrumbSegment) => void>;
+  readonly className?: Opt<string>;
 }
+export interface AbapOutlineHeaderProps extends Omit<UseAbapOutlineInput, "enabled"> {
+  readonly env?: Opt<SapEnvironment>;
+  readonly activeLine?: Opt<number>;
+  readonly fallbackSymbol?: Opt<string>;
+  readonly containerRef?: Opt<RefObject<HTMLElement | null>>;
+  readonly onJumpToLine?: Opt<(line: number) => void>;
+  readonly className?: Opt<string>;
+}
+
+const BAR_CLS =
+  "flex min-w-0 shrink-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-2 py-1";
+const KBD = (
+  <kbd className="shrink-0 rounded bg-background/80 px-1 py-0.5 font-sans text-3xs text-muted-foreground">
+    ⌘⇧O
+  </kbd>
+);
 
 export function AbapBreadcrumbsBar({
   objectType,
@@ -32,24 +49,19 @@ export function AbapBreadcrumbsBar({
   onSelectSegment,
   className,
 }: AbapBreadcrumbsBarProps) {
-  const normalizedType = objectType.trim().toUpperCase() || "ABAP";
   const hasSymbol = segments.some((s) => s.kind === "symbol");
   const triggerCls = outlineOpen
     ? "border-border bg-accent text-accent-foreground"
     : "border-border/70 bg-muted/40 text-foreground hover:bg-muted/80";
-
   return (
     <div
       aria-label="Навигация по символам ABAP"
-      className={cn(
-        "flex min-w-0 shrink-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-2 py-1",
-        className,
-      )}
+      className={cn(BAR_CLS, className)}
       data-slot="abap-breadcrumbs-bar"
     >
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         <SapBadge className="shrink-0 font-mono uppercase" size="sm" variant="outline">
-          {normalizedType}
+          {objectType.trim().toUpperCase() || "ABAP"}
         </SapBadge>
         {segments.map((seg, i) => (
           <Fragment key={seg.id}>
@@ -70,9 +82,7 @@ export function AbapBreadcrumbsBar({
                 type="button"
               >
                 <span className="max-w-52 truncate font-medium">{seg.label}</span>
-                <kbd className="shrink-0 rounded bg-background/80 px-1 py-0.5 font-sans text-3xs text-muted-foreground">
-                  ⌘⇧O
-                </kbd>
+                {KBD}
               </button>
             ) : seg.kind === "section" ? (
               <span
@@ -107,24 +117,13 @@ export function AbapBreadcrumbsBar({
           >
             <ListTreeIcon aria-hidden className="size-3 shrink-0" />
             <span>Outline</span>
-            <kbd className="rounded bg-background/80 px-1 py-0.5 font-sans text-3xs text-muted-foreground">
-              ⌘⇧O
-            </kbd>
+            {KBD}
           </button>
         )}
       </div>
       {env && <SapContourBadge env={env} size="sm" />}
     </div>
   );
-}
-
-export interface AbapOutlineHeaderProps extends Omit<UseAbapOutlineInput, "enabled"> {
-  readonly env?: SapEnvironment | undefined;
-  readonly activeLine?: number | undefined;
-  readonly fallbackSymbol?: string | undefined;
-  readonly containerRef?: RefObject<HTMLElement | null> | undefined;
-  readonly onJumpToLine?: ((line: number) => void) | undefined;
-  readonly className?: string | undefined;
 }
 
 export function AbapOutlineHeader({
@@ -139,7 +138,7 @@ export function AbapOutlineHeader({
   const { client, objectType, objectName, filename } = req;
   const supported = Boolean(client && isOutlineObjectType(objectType, filename));
   const [open, setOpen] = useState(false);
-  const [jump, setJump] = useState<{ readonly key: string; readonly line: number } | null>(null);
+  const [jump, setJump] = useState<{ key: string; line: number } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const idKey = `${objectType ?? ""}:${objectName ?? ""}:${filename ?? ""}`;
   const currentLine = jump?.key === idKey ? jump.line : activeLine;
@@ -151,16 +150,17 @@ export function AbapOutlineHeader({
       objectType: resolvedType,
       objectName: resolvedName || undefined,
     });
-    if (!fallbackSymbol || base.some((s) => s.kind === "symbol")) return base;
-    return [
-      ...base,
-      {
-        id: `symbol:${fallbackSymbol}`,
-        label: fallbackSymbol.toUpperCase(),
-        kind: "symbol" as const,
-        line: currentLine,
-      },
-    ];
+    return fallbackSymbol && !base.some((s) => s.kind === "symbol")
+      ? [
+          ...base,
+          {
+            id: `symbol:${fallbackSymbol}`,
+            label: fallbackSymbol.toUpperCase(),
+            kind: "symbol" as const,
+            line: currentLine,
+          },
+        ]
+      : base;
   }, [currentLine, fallbackSymbol, outline.nodes, resolvedName, resolvedType]);
   const toggleOpen = useCallback(() => setOpen((p) => !p), []);
 
@@ -169,17 +169,16 @@ export function AbapOutlineHeader({
     if (!supported) return;
     const onKey = (e: KeyboardEvent) => {
       if (!isOutlineShortcutEvent(e) || !rootRef.current?.offsetParent) return;
-      const active = document.activeElement;
-      const scope = containerRef?.current;
+      const active = document.activeElement,
+        scope = containerRef?.current;
       if (
         active &&
         active !== document.body &&
         scope &&
         !scope.contains(active) &&
         !rootRef.current.contains(active)
-      ) {
+      )
         return;
-      }
       e.preventDefault();
       e.stopImmediatePropagation();
       setOpen((p) => !p);
@@ -193,7 +192,6 @@ export function AbapOutlineHeader({
     setJump({ key: idKey, line });
     onJumpToLine?.(line);
   };
-
   return (
     <div
       className={cn("relative min-w-0 shrink-0", className)}
@@ -203,8 +201,8 @@ export function AbapOutlineHeader({
       <AbapBreadcrumbsBar
         env={env}
         objectType={resolvedType}
-        onSelectSegment={(seg) =>
-          seg.line !== undefined && seg.kind !== "object" ? handleJump(seg.line) : toggleOpen()
+        onSelectSegment={(s) =>
+          s.line !== undefined && s.kind !== "object" ? handleJump(s.line) : toggleOpen()
         }
         onToggleOutline={toggleOpen}
         outlineOpen={open}
@@ -217,7 +215,7 @@ export function AbapOutlineHeader({
         loading={outline.loading}
         nodes={outline.nodes}
         onClose={() => setOpen(false)}
-        onSelectSymbol={(entry: AbapOutlineEntry) => handleJump(entry.line)}
+        onSelectSymbol={(e: AbapOutlineEntry) => handleJump(e.line)}
         open={open}
       />
     </div>

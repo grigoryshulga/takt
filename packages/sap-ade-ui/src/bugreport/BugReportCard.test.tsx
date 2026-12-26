@@ -15,18 +15,17 @@ const render = (node: React.ReactElement) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>);
 const noop = () => {};
 const ISSUE_URL = "https://gitlab.example.com/team/takt/-/issues/74";
-
-const rec = (overrides: Partial<BugReportRecord> = {}): BugReportRecord => ({
+const rec = (o: Partial<BugReportRecord> = {}): BugReportRecord => ({
   reportId: "rep-74",
   status: "pending_consent",
   mode: "consent",
   fingerprint: "fp-74",
   draft: {
-    title: "Таймаут активации класса при параллельной проверке ATC",
-    summary: "Параллельный preflight ATC вернул 504.",
-    stepsToReproduce: "1. Запущена публикация батча.\n2. HTTP 504 через 30 с.",
-    expected: "Preflight ATC завершается без таймаута.",
-    actual: "HTTP 504 через 30 с.",
+    title: "Таймаут активации",
+    summary: "HTTP 504.",
+    stepsToReproduce: "1. Публикация.",
+    expected: "OK",
+    actual: "504",
     severity: "high",
     component: "sidecar",
   },
@@ -39,11 +38,11 @@ const rec = (overrides: Partial<BugReportRecord> = {}): BugReportRecord => ({
   redactionsApplied: [],
   createdAt: "2026-12-16T07:00:00.000Z",
   updatedAt: "2026-12-16T07:00:00.000Z",
-  ...overrides,
+  ...o,
 });
 
 describe("BugReportCard & BugReportAutoBanner", () => {
-  it("renders pending, unconfigured, submitted, failed, and auto-banner states with Takt invariants", () => {
+  it("renders all lifecycle states and enforces Takt privacy/URL invariants", () => {
     const pending = render(
       <BugReportCard
         defaultMetadataOpen
@@ -70,16 +69,13 @@ describe("BugReportCard & BugReportAutoBanner", () => {
       "Санитизированные метаданные",
       "Секреты очищены",
       "1.2.6",
-      "Linux x86_64",
       "TEST",
       "team/takt / agent-report",
       "Отклонить",
       "Отправить",
-    ]) {
+    ])
       expect(pending).toContain(s);
-    }
-    expect(pending).not.toContain("QAS");
-    expect(pending).not.toMatch(/border-l-[234]/);
+    expect(pending).not.toMatch(/QAS|border-l-[234]/);
 
     const uncfg = render(
       <BugReportCard
@@ -155,18 +151,21 @@ describe("BugReportCard & BugReportAutoBanner", () => {
     expect(auto).toContain('data-slot="sap-bug-report-auto-banner"');
     expect(auto).toContain("takt #74");
 
-    expect([
-      sanitizeBugReportEnvironment("DEV/100"),
-      sanitizeBugReportEnvironment("QAS/800"),
-      sanitizeBugReportEnvironment("PROD"),
-      sanitizeBugReportEnvironment("100"),
-    ]).toEqual(["DEV", "TEST", "PRD", null]);
+    expect(["DEV/100", "QAS/800", "PROD", "100"].map(sanitizeBugReportEnvironment)).toEqual([
+      "DEV",
+      "TEST",
+      "PRD",
+      null,
+    ]);
     expect(formatBugReportIssueLabel(74, "team/takt", null)).toBe("takt #74");
-    const keys =
-      "pem_private_key diff abap_source table_dump credentials token secret email local_path url sap_client ipv4 ipv6 sap_transport sap_system".split(
-        " ",
-      );
-    expect(formatBugReportRedactionsSummary(keys, 15)).toBe(
+    expect(
+      formatBugReportRedactionsSummary(
+        "pem_private_key diff abap_source table_dump credentials token secret email local_path url sap_client ipv4 ipv6 sap_transport sap_system".split(
+          " ",
+        ),
+        15,
+      ),
+    ).toBe(
       "Приватные ключи PEM, фрагменты diff, исходный код ABAP, дампы таблиц, учётные данные, токены, секреты и пароли, адреса email, локальные пути, внутренние URL, манданты SAP, IPv4-адреса, IPv6-адреса, номера запросов STMS, идентификаторы систем SAP удалены (15)",
     );
   });

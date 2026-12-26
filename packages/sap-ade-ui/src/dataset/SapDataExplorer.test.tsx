@@ -7,22 +7,7 @@ import { TestSapHostProvider } from "../host/testHost.test-util";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
 import { SapDataExplorer } from "./SapDataExplorer";
 import type { SapDatasetColumnSchema, SapDatasetMetadata, SapDatasetPageResult } from "./types";
-import {
-  applyColumnPrefs,
-  buildPlanSql,
-  buildPlanTableNames,
-  findEmptyColumnNames,
-  formatFilterChipParts,
-  formatIndexBadgeLabel,
-  formatSapDatsValue,
-  normalizeCanonicalDatasetEnv,
-  normalizeDateInputToSapDats,
-  normalizeDatsToInputIso,
-  reconcileColumnPrefs,
-  reorderColumnList,
-  resolveColumnLabel,
-  upsertColumnFilter,
-} from "./utils";
+import * as u from "./utils";
 
 const render = (node: React.ReactElement) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>);
@@ -51,18 +36,18 @@ const cols = JSON.parse(
 ) as readonly SapDatasetColumnSchema[];
 const sampleMeta: SapDatasetMetadata = {
   ...(JSON.parse(
-    '{"datasetId":"ds_0123456789abcdef","tableName":"MARA","title":"Материалы и заводы","env":"DEV-D","rowCount":128,"elapsedMs":184,"queryPlan":{"kind":"compose","nodes":[{"alias":"m","table":"MARA","env":"DEV-D","rowCount":1240,"where":"MTART IN (\'FERT\', \'HALB\')","indexCoverage":{"status":"primary_key","matchedIndex":{"name":"0","dbIndex":"MARA~0","primary":true,"unique":true,"fields":["MANDT","MATNR"],"matchedFields":["MATNR"],"missingLeadingFields":[]},"allIndexes":[],"sizeCategory":2,"largeTable":false,"warnings":[],"antiPatterns":[],"recommendations":[]}},{"alias":"c","table":"MARC","env":"DEV-D","rowCount":3810,"where":"WERKS IN (\'1000\', \'2000\')","indexCoverage":{"status":"primary_key","matchedIndex":{"name":"0","dbIndex":"MARC~0","primary":true,"unique":true,"fields":["MANDT","MATNR","WERKS"],"matchedFields":["MATNR","WERKS"],"missingLeadingFields":[]},"allIndexes":[],"sizeCategory":3,"largeTable":false,"warnings":[],"antiPatterns":[],"recommendations":[]}},{"alias":"v","table":"VBAK","env":"TEST","rowCount":420,"where":"VKORG = \'1000\'","indexCoverage":{"status":"primary_key","matchedIndex":{"name":"0","dbIndex":"VBAK~0","primary":true,"unique":true,"fields":["MANDT","VBELN"],"matchedFields":["VBELN"],"missingLeadingFields":[]},"allIndexes":[],"sizeCategory":3,"largeTable":false,"warnings":[],"antiPatterns":[],"recommendations":[]}}],"joins":[{"type":"left","leftAlias":"m","rightAlias":"c","keys":[{"leftColumn":"MATNR","rightColumn":"MATNR"}]},{"type":"inner","leftAlias":"c","rightAlias":"v","keys":[{"leftColumn":"MATNR","rightColumn":"MATNR"}]}],"where":["c.WERKS = \'1000\'"],"orderBy":["m.MATNR ASC"],"generatedSql":"SELECT m.MATNR, m.MTART, c.WERKS, c.LABST, m.ERSDA\\nFROM MARA AS m\\nLEFT JOIN MARC AS c ON m.MATNR = c.MATNR\\nINNER JOIN VBAK AS v ON c.MATNR = v.MATNR\\nWHERE c.WERKS = \'1000\'\\nORDER BY m.MATNR ASC\\nLIMIT 128;"}}',
+    '{"datasetId":"ds_0123456789abcdef","tableName":"MARA","title":"Материалы и заводы","env":"DEV-D","rowCount":128,"elapsedMs":184,"queryPlan":{"kind":"compose","nodes":[{"alias":"m","table":"MARA","env":"DEV-D","rowCount":1240,"where":"MTART IN (\'FERT\', \'HALB\')","indexCoverage":{"status":"primary_key","matchedIndex":{"name":"0","dbIndex":"MARA~0","primary":true,"unique":true,"fields":["MANDT","MATNR"],"matchedFields":["MATNR"],"missingLeadingFields":[]},"allIndexes":[],"sizeCategory":2,"largeTable":false,"warnings":[],"antiPatterns":[],"recommendations":[]}},{"alias":"c","table":"MARC","env":"DEV-D","rowCount":3810,"where":"WERKS IN (\'1000\', \'2000\')","indexCoverage":{"status":"primary_key","matchedIndex":{"name":"0","dbIndex":"MARC~0","primary":true,"unique":true,"fields":["MANDT","MATNR","WERKS"],"matchedFields":["MATNR","WERKS"],"missingLeadingFields":[]},"allIndexes":[],"sizeCategory":3,"largeTable":false,"warnings":[],"antiPatterns":[],"recommendations":[]}},{"alias":"v","table":"VBAK","env":"TEST","rowCount":420,"where":"VKORG = \'1000\'","indexCoverage":{"status":"primary_key","matchedIndex":{"name":"0","dbIndex":"VBAK~0","primary":true,"unique":true,"fields":["MANDT","VBELN"],"matchedFields":["VBELN"],"missingLeadingFields":[]},"allIndexes":[],"sizeCategory":3,"largeTable":false,"warnings":[],"antiPatterns":[],"recommendations":[]}}],"joins":[{"type":"left","leftAlias":"m","rightAlias":"c","keys":[{"leftColumn":"MATNR","rightColumn":"MATNR"}]},{"type":"inner","leftAlias":"c","rightAlias":"v","keys":[{"leftColumn":"MATNR","rightColumn":"MATNR"}]}],"where":["c.WERKS = \'1000\'"],"orderBy":["m.MATNR ASC"],"generatedSql":"SELECT m.MATNR FROM MARA AS m;"}}',
   ) as Omit<SapDatasetMetadata, "schema">),
   schema: cols,
 };
 const samplePage: SapDatasetPageResult = {
-  datasetId: "ds_0123456789abcdef",
+  datasetId: sampleMeta.datasetId,
   table: "MARA",
   title: "Материалы и заводы",
   env: "DEV-D",
   columns: cols,
   rows: JSON.parse(
-    '[{"MANDT":"100","MATNR":"100-4820","WERKS":"1000","MTART":"FERT","ERSDA":"20260212","LABST":1420,"MAKTX":"Корпус редуктора","EMPTY_COL":""},{"MANDT":"100","MATNR":"100-4825","WERKS":"1000","MTART":"HALB","ERSDA":"20260218","LABST":860,"MAKTX":"Вал приводной M16","EMPTY_COL":null}]',
+    '[{"MANDT":"100","MATNR":"100-4820","WERKS":"1000","MTART":"FERT","ERSDA":"20260212","LABST":1420,"MAKTX":"Корпус","EMPTY_COL":""},{"MANDT":"100","MATNR":"100-4825","WERKS":"1000","MTART":"HALB","ERSDA":"20260218","LABST":860,"MAKTX":"Вал","EMPTY_COL":null}]',
   ),
   offset: 0,
   limit: 100,
@@ -71,34 +56,34 @@ const samplePage: SapDatasetPageResult = {
   elapsedMs: 6,
 };
 
-describe("dataset utils & sap-view routing", () => {
-  it("handles labels, DATS, column prefs, filter chips, envs, plan SQL, and view keys", () => {
-    expect(resolveColumnLabel(cols[1]!)).toBe("Материал");
-    expect(resolveColumnLabel(cols[2]!)).toBe("Завод");
-    expect(formatSapDatsValue("20260212")).toBe("12.02.2026");
-    expect(formatSapDatsValue("00000000")).toBe("");
-    expect(normalizeDatsToInputIso("20260212")).toBe("2026-02-12");
-    expect(normalizeDateInputToSapDats("12.02.2026")).toBe("20260212");
-
-    const applied = applyColumnPrefs(cols, null);
+describe("dataset utils, routing & SapDataExplorer", () => {
+  it("handles labels, DATS, column prefs, filters, plan SQL, and view keys", () => {
+    expect([
+      u.resolveColumnLabel(cols[1]!),
+      u.resolveColumnLabel(cols[2]!),
+      u.formatSapDatsValue("20260212"),
+      u.formatSapDatsValue("00000000"),
+      u.normalizeDatsToInputIso("20260212"),
+      u.normalizeDateInputToSapDats("12.02.2026"),
+    ]).toEqual(["Материал", "Завод", "12.02.2026", "", "2026-02-12", "20260212"]);
+    const applied = u.applyColumnPrefs(cols, null);
     expect(
       applied.hiddenSet.has("MANDT") && applied.visibleColumns.some((c) => c.name === "MATNR"),
     ).toBe(true);
     expect(
-      reconcileColumnPrefs(cols, {
+      u.reconcileColumnPrefs(cols, {
         orderedCols: cols.map((c) => c.name),
         hiddenCols: cols.map((c) => c.name),
       }).hiddenCols.length,
     ).toBe(cols.length - 1);
-    expect(reorderColumnList(["MATNR", "WERKS", "MTART"], "MTART", "MATNR", "before")).toEqual([
+    expect(u.reorderColumnList(["MATNR", "WERKS", "MTART"], "MTART", "MATNR", "before")).toEqual([
       "MTART",
       "MATNR",
       "WERKS",
     ]);
-    expect(findEmptyColumnNames(cols, samplePage.rows)).toEqual(["EMPTY_COL"]);
-
+    expect(u.findEmptyColumnNames(cols, samplePage.rows)).toEqual(["EMPTY_COL"]);
     expect(
-      formatFilterChipParts(
+      u.formatFilterChipParts(
         { field: "ERSDA", op: "between", value: "20260201", valueTo: "20260430" },
         cols[4],
       ),
@@ -107,50 +92,43 @@ describe("dataset utils & sap-view routing", () => {
       operatorLabel: "между",
       valueLabel: "01.02.2026 – 30.04.2026",
     });
-    const upd = upsertColumnFilter([], { field: "WERKS", op: "eq", value: "1000" }, "WERKS");
+    const upd = u.upsertColumnFilter([], { field: "WERKS", op: "eq", value: "1000" }, "WERKS");
     expect(upd).toHaveLength(1);
-    expect(upsertColumnFilter(upd, null, "WERKS")).toEqual([]);
-    expect(normalizeCanonicalDatasetEnv("DEV-D").readOnlyData).toBe(true);
-    expect(normalizeCanonicalDatasetEnv("PROD").label).toBe("PRD");
-
-    expect(buildPlanTableNames(sampleMeta)).toEqual(["MARA", "MARC", "VBAK"]);
-    expect(formatIndexBadgeLabel(sampleMeta.queryPlan?.nodes[0]?.indexCoverage)).toEqual({
+    expect(u.upsertColumnFilter(upd, null, "WERKS")).toEqual([]);
+    expect([
+      u.normalizeCanonicalDatasetEnv("DEV-D").readOnlyData,
+      u.normalizeCanonicalDatasetEnv("PROD").label,
+    ]).toEqual([true, "PRD"]);
+    expect(u.buildPlanTableNames(sampleMeta)).toEqual(["MARA", "MARC", "VBAK"]);
+    expect(u.formatIndexBadgeLabel(sampleMeta.queryPlan?.nodes[0]?.indexCoverage)).toEqual({
       label: "MARA~0 PRIMARY",
       tone: "success",
     });
-    const sql = buildPlanSql({ ...sampleMeta.queryPlan!, generatedSql: "" }, sampleMeta);
+    const sql = u.buildPlanSql({ ...sampleMeta.queryPlan!, generatedSql: "" }, sampleMeta);
     expect(
       sql.includes("FROM   MARA AS m") && sql.includes("LEFT JOIN MARC AS c ON m.MATNR = c.MATNR"),
     ).toBe(true);
-
     expect(
-      describeDatasetView({
-        datasetId: "ds_0123456789abcdef",
-        title: "Материалы MARA",
-        profileId: "prof-dev",
-      })?.viewKey,
+      describeDatasetView({ datasetId: sampleMeta.datasetId, title: "MARA", profileId: "prof-dev" })
+        ?.viewKey,
     ).toBe("dataset:ds_0123456789abcdef@prof-dev");
     expect(parseSapViewKey("dataset:ds_0123456789abcdef")).toMatchObject({
-      datasetId: "ds_0123456789abcdef",
+      datasetId: sampleMeta.datasetId,
     });
     expect(parseSapViewSurfaceId("sap-view:dataset:ds_0123456789abcdef@prof-dev")).toMatchObject({
       profileId: "prof-dev",
     });
     expect(parseSapViewKey("dataset:../etc/passwd")).toBeNull();
   });
-});
 
-describe("SapDataExplorer SSR rendering", () => {
   it("renders panel, card, fullscreen, Plan, Group by, and SapViewSurfacePane", () => {
-    const panelHtml = render(
-      <SapDataExplorer
-        client={stubClient()}
-        datasetId={sampleMeta.datasetId}
-        initialMeta={sampleMeta}
-        initialPage={samplePage}
-        surface="panel"
-      />,
-    );
+    const base = {
+      client: stubClient(),
+      datasetId: sampleMeta.datasetId,
+      initialMeta: sampleMeta,
+      initialPage: samplePage,
+    };
+    const panelHtml = render(<SapDataExplorer {...base} surface="panel" />);
     for (const s of [
       "Материал",
       "Завод",
@@ -164,42 +142,15 @@ describe("SapDataExplorer SSR rendering", () => {
     expect(panelHtml).not.toMatch(/border-l-[234]/);
 
     const cardHtml = render(
-      <SapDataExplorer
-        client={stubClient()}
-        datasetId={sampleMeta.datasetId}
-        initialMeta={sampleMeta}
-        initialPage={samplePage}
-        onOpenFullscreen={noop}
-        onOpenInPanel={noop}
-        surface="card"
-      />,
+      <SapDataExplorer {...base} onOpenFullscreen={noop} onOpenInPanel={noop} surface="card" />,
     );
     for (const s of ["DEV-D", "Панель", "На весь экран", "Экспорт"]) expect(cardHtml).toContain(s);
-
-    const fullHtml = render(
-      <SapDataExplorer
-        client={stubClient()}
-        datasetId={sampleMeta.datasetId}
-        initialMeta={sampleMeta}
-        initialPage={samplePage}
-        onClose={noop}
-        surface="fullscreen"
-      />,
-    );
+    const fullHtml = render(<SapDataExplorer {...base} onClose={noop} surface="fullscreen" />);
     expect(fullHtml.includes("Обозреватель данных") && fullHtml.includes("Колонки (7/8)")).toBe(
       true,
     );
 
-    const planHtml = render(
-      <SapDataExplorer
-        client={stubClient()}
-        datasetId={sampleMeta.datasetId}
-        initialMeta={sampleMeta}
-        initialPage={samplePage}
-        initialTab="plan"
-        surface="fullscreen"
-      />,
-    );
+    const planHtml = render(<SapDataExplorer {...base} initialTab="plan" surface="fullscreen" />);
     for (const s of [
       "Сформированный SQL-запрос",
       "MARA~0 PRIMARY",

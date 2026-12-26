@@ -10,17 +10,15 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { TargetProfile } from "../core/models";
-import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
+import { normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import type { SapApiClient } from "../core/sapApiClient";
 import type {
   SapAtcCheckResult,
   SapAtcFinding,
-  SapAtcPriority,
   SapAtcScope,
   SapAtcScopeKind,
   SapAtcVariant,
 } from "../core/sapRpcTypes";
-import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -28,20 +26,7 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { SapSelect } from "../core/ui/SapSelect";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
-import {
-  buildAtcFixActionEvent,
-  extractAtcCheckId,
-  filterAtcFindings,
-  formatAtcErrorMessage,
-  formatAtcFindingLocation,
-  formatAtcTargetLabel,
-  normalizeAtcCheckResult,
-  normalizeAtcVariantsResult,
-  openAtcFindingSource,
-  requestAtcCheck,
-  summarizeAtcFindings,
-  type AtcPriorityFilter,
-} from "./atcModel";
+import * as m from "./atcModel";
 
 export interface AtcChecksPaneProps {
   readonly workspaceId: string;
@@ -62,30 +47,25 @@ export interface AtcChecksPaneProps {
   readonly className?: string | undefined;
 }
 
-const PRIORITY_VARIANT: Record<SapAtcPriority, "error" | "warning" | "secondary"> = {
-  P1: "error",
-  P2: "warning",
-  P3: "secondary",
-};
-
-export function AtcChecksPane({
-  workspaceId,
-  client,
-  nav,
-  scopeKind,
-  objectType,
-  objectName,
-  packageName,
-  trkorr,
-  initialVariant,
-  initialVariants,
-  initialResult = null,
-  initialVisibleCount = 4,
-  autoRun = true,
-  profile,
-  profileId,
-  className,
-}: AtcChecksPaneProps) {
+export function AtcChecksPane(p: AtcChecksPaneProps) {
+  const {
+    workspaceId,
+    client,
+    nav,
+    scopeKind,
+    objectType,
+    objectName,
+    packageName,
+    trkorr,
+    initialVariant,
+    initialVariants,
+    initialResult = null,
+    initialVisibleCount = 4,
+    autoRun = true,
+    profile,
+    profileId,
+    className,
+  } = p;
   const scope: SapAtcScope = {
     kind: scopeKind,
     ...(trkorr?.trim() ? { trkorr: trkorr.trim() } : {}),
@@ -93,7 +73,7 @@ export function AtcChecksPane({
     ...(objectType?.trim() ? { objectType: objectType.trim() } : {}),
     ...(objectName?.trim() ? { objectName: objectName.trim() } : {}),
   };
-  const targetLabel = formatAtcTargetLabel(scope);
+  const targetLabel = m.formatAtcTargetLabel(scope);
   const seedVariant = initialVariant?.trim() || initialResult?.variant?.trim() || "";
   const [variants, setVariants] = useState<readonly SapAtcVariant[]>(() =>
     initialVariants?.length
@@ -112,12 +92,12 @@ export function AtcChecksPane({
   const [loadingVariants, setLoadingVariants] = useState(false);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<SapAtcCheckResult | null>(() =>
-    initialResult ? normalizeAtcCheckResult(initialResult, scope) : null,
+    initialResult ? m.normalizeAtcCheckResult(initialResult, scope) : null,
   );
-  const [errorState, setErrorState] = useState<ReturnType<typeof formatAtcErrorMessage> | null>(
+  const [errorState, setErrorState] = useState<ReturnType<typeof m.formatAtcErrorMessage> | null>(
     null,
   );
-  const [priorityFilter, setPriorityFilter] = useState<AtcPriorityFilter>("all");
+  const [priorityFilter, setPriorityFilter] = useState<m.AtcPriorityFilter>("all");
   const [showAll, setShowAll] = useState(false);
   const [fixingKey, setFixingKey] = useState("");
   const [openingKey, setOpeningKey] = useState("");
@@ -136,12 +116,11 @@ export function AtcChecksPane({
       if (locksRef.current.running) return;
       locksRef.current.running = true;
       abortsRef.current.c?.abort();
-      const ctrl = new AbortController();
-      abortsRef.current.c = ctrl;
+      const ctrl = (abortsRef.current.c = new AbortController());
       setRunning(true);
       setErrorState(null);
       try {
-        const res = await requestAtcCheck(
+        const res = await m.requestAtcCheck(
           client,
           {
             workspaceId,
@@ -159,7 +138,7 @@ export function AtcChecksPane({
         setResult(res);
         if (res.variant && !selectedVariant) setSelectedVariant(res.variant);
       } catch (cause) {
-        if (!ctrl.signal.aborted) setErrorState(formatAtcErrorMessage(cause));
+        if (!ctrl.signal.aborted) setErrorState(m.formatAtcErrorMessage(cause));
       } finally {
         locksRef.current.running = false;
         if (!ctrl.signal.aborted) setRunning(false);
@@ -182,8 +161,7 @@ export function AtcChecksPane({
   useEffect(() => {
     if (initialResult && initialVariants?.length) return;
     abortsRef.current.v?.abort();
-    const ctrl = new AbortController();
-    abortsRef.current.v = ctrl;
+    const ctrl = (abortsRef.current.v = new AbortController());
     void (async () => {
       let def = seedVariant;
       if (!initialVariants?.length) {
@@ -199,7 +177,7 @@ export function AtcChecksPane({
             },
           );
           if (ctrl.signal.aborted) return;
-          const norm = normalizeAtcVariantsResult(raw);
+          const norm = m.normalizeAtcVariantsResult(raw);
           setVariants(norm.variants);
           if (!def && norm.defaultVariant) def = norm.defaultVariant;
           if (def) setSelectedVariant(def);
@@ -244,11 +222,10 @@ export function AtcChecksPane({
     if (locksRef.current.opening || !finding.objectName.trim()) return;
     locksRef.current.opening = true;
     abortsRef.current.o?.abort();
-    const ctrl = new AbortController();
-    abortsRef.current.o = ctrl;
+    const ctrl = (abortsRef.current.o = new AbortController());
     setOpeningKey(rowKey);
     try {
-      await openAtcFindingSource({
+      await m.openAtcFindingSource({
         client,
         nav,
         workspaceId,
@@ -268,24 +245,12 @@ export function AtcChecksPane({
     setFixingKey(key);
     try {
       const environment = normalizeSapLandscapeEnv(result?.env, profile);
-      const event = buildAtcFixActionEvent({
+      await m.dispatchAtcFixToAgent(nav, {
         scope: result?.scope ?? scope,
         findings: items,
         variant: result?.variant || selectedVariant || undefined,
         ...(environment ? { environment } : {}),
       });
-      const out = await dispatchSapAgentActionViaNav(
-        nav,
-        event,
-        useSapStore.getState().agentDeliveryMode,
-      );
-      if (locksRef.current.mounted && out.status === "sent") {
-        nav.notify?.({
-          title: "Замечания ATC переданы агенту",
-          body: `Отправлено замечаний: ${items.length}`,
-          tone: "success",
-        });
-      }
     } finally {
       locksRef.current.fixing = false;
       if (locksRef.current.mounted) setFixingKey("");
@@ -293,27 +258,17 @@ export function AtcChecksPane({
   };
 
   const findings = result?.findings ?? [];
-  const summary = summarizeAtcFindings(findings, result?.summary);
-  const filtered = filterAtcFindings(findings, priorityFilter);
+  const summary = m.summarizeAtcFindings(findings, result?.summary);
+  const filtered = m.filterAtcFindings(findings, priorityFilter);
   const limit = Math.max(1, initialVisibleCount);
   const visible = showAll ? filtered : filtered.slice(0, limit);
   const p1 = findings.filter((f) => f.priority === "P1");
   const bulkFix = p1.length ? p1 : filtered;
-  const chips: readonly { id: AtcPriorityFilter; label: string; count: number; tone: string }[] = [
-    { id: "all", label: "Все", count: summary.total, tone: "text-foreground" },
-    {
-      id: "P1",
-      label: "P1",
-      count: summary.p1,
-      tone: summary.p1 > 0 ? "text-error-foreground" : "text-muted-foreground",
-    },
-    {
-      id: "P2",
-      label: "P2",
-      count: summary.p2,
-      tone: summary.p2 > 0 ? "text-warning-foreground" : "text-muted-foreground",
-    },
-    { id: "P3", label: "P3", count: summary.p3, tone: "text-muted-foreground" },
+  const chips: readonly [m.AtcPriorityFilter, string, number, string][] = [
+    ["all", "Все", summary.total, "text-foreground"],
+    ["P1", "P1", summary.p1, summary.p1 > 0 ? "text-error-foreground" : "text-muted-foreground"],
+    ["P2", "P2", summary.p2, summary.p2 > 0 ? "text-warning-foreground" : "text-muted-foreground"],
+    ["P3", "P3", summary.p3, "text-muted-foreground"],
   ];
 
   return (
@@ -369,8 +324,8 @@ export function AtcChecksPane({
           className="flex flex-wrap items-center gap-1"
           role="tablist"
         >
-          {chips.map((c) => {
-            const active = priorityFilter === c.id;
+          {chips.map(([id, label, count, tone]) => {
+            const active = priorityFilter === id;
             return (
               <button
                 aria-selected={active}
@@ -380,18 +335,18 @@ export function AtcChecksPane({
                     ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
                     : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground",
                 )}
-                data-atc-filter={c.id}
-                key={c.id}
+                data-atc-filter={id}
+                key={id}
                 onClick={() => {
-                  setPriorityFilter(c.id);
+                  setPriorityFilter(id);
                   setShowAll(false);
                 }}
                 role="tab"
                 type="button"
               >
-                <span>{c.label}</span>
-                <span className={cn("font-mono text-2xs", active ? c.tone : "opacity-80")}>
-                  {c.count}
+                <span>{label}</span>
+                <span className={cn("font-mono text-2xs", active ? tone : "opacity-80")}>
+                  {count}
                 </span>
               </button>
             );
@@ -511,7 +466,7 @@ export function AtcChecksPane({
             >
               {visible.map((f, i) => {
                 const key = `${f.priority}:${f.objectName}:${f.line}:${i}`;
-                const cid = extractAtcCheckId(f);
+                const cid = m.extractAtcCheckId(f);
                 const headline =
                   cid && !f.message.includes(cid) ? `${f.message} (${cid})` : f.message;
                 return (
@@ -526,7 +481,7 @@ export function AtcChecksPane({
                         <SapBadge
                           className="shrink-0 font-mono"
                           size="sm"
-                          variant={PRIORITY_VARIANT[f.priority]}
+                          variant={m.ATC_PRIORITY_VARIANT[f.priority]}
                         >
                           {f.priority}
                         </SapBadge>
@@ -538,7 +493,7 @@ export function AtcChecksPane({
                           onClick={() => void openFinding(f, key)}
                           type="button"
                         >
-                          <span className="truncate">{formatAtcFindingLocation(f)}</span>
+                          <span className="truncate">{m.formatAtcFindingLocation(f)}</span>
                           {openingKey === key ? (
                             <LoaderCircleIcon
                               aria-hidden

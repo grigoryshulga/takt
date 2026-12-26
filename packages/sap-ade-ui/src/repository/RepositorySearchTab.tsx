@@ -1,40 +1,25 @@
-import { Popover } from "@base-ui/react/popover";
 import {
   ArrowLeftIcon,
-  BoxesIcon,
-  CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
-  Code2Icon,
+  CodeIcon,
   CopyIcon,
-  CopyPlusIcon,
   DownloadIcon,
-  FileCode2Icon,
-  FileTextIcon,
-  FlaskConicalIcon,
+  FileDiffIcon,
   FolderOpenIcon,
-  GitCompareArrowsIcon,
   HistoryIcon,
+  MessageSquarePlusIcon,
   RefreshCwIcon,
-  SearchCodeIcon,
+  SearchIcon,
   ShieldCheckIcon,
-  TableIcon,
+  Table2Icon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { isAtcCheckableObjectType, openAtcView } from "../atc/atcModel";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
-  chipQuery,
-  normalizeInspectorDocument,
-  normalizeSapWarnings,
   normalizeTableDocument,
-  normalizeUnitObjectType,
   objectTypeCode,
   parseRepositoryQuery,
-  repositoryTypeChips,
-  type Checkout,
   type InspectorViewDocument,
-  type RepositoryTypeGroup,
   type TargetProfile,
 } from "../core/models";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
@@ -50,16 +35,14 @@ import {
   type SapObjectActionItem,
 } from "../core/ui/SapObjectActionMenu";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
-import { SapPagination } from "../core/ui/SapPagination";
-import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
-import { SapTooltip } from "../core/ui/SapTooltip";
+import { SapSelect } from "../core/ui/SapSelect";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
-import { useScopedBanner, useScopedRecord } from "../core/ui/useScopedBanner";
-import { ChangePackageDialog, type ChangePackageTarget } from "../worktree/ChangePackageDialog";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
+import { isAtcCheckableObjectType, openAtcView } from "../atc/atcModel";
 import { shouldRetryTableAsStructure } from "./ObjectDefinitionView";
-import { repositoryReference } from "./RepositoryReferenceBox";
 import {
   emptyPackageBrowserState,
   loadPackageChildren,
@@ -68,181 +51,24 @@ import {
   popPackageCrumb,
   pushPackageCrumb,
   type PackageBrowserState,
-  type PackageChildrenResult,
-  type PackageCrumb,
 } from "./packageBrowserModel";
+import { repositoryReference } from "./RepositoryReferenceBox";
 import {
   canViewDefinition,
   entryFromObject,
   isClassObject,
-  isCustomerFunction,
-  isDdicDefinitionObject,
-  isDirectory,
   isPackageObject,
   isSourceObject,
   isStructureObject,
   isTableObject,
-  isUnitObject,
-  pageOffset,
   repositoryPageSize,
   repositoryTypeOptions,
-  resolveRepositoryRowAction,
   type RepoEntry,
 } from "./repositoryModel";
 
-const quickChipValues = new Set(repositoryTypeChips.map((chip) => chip.value));
-
-function RepositoryTypeMenu({
-  type,
-  typeGroup,
-  onSelectType,
-}: {
-  readonly type: string;
-  readonly typeGroup: "" | RepositoryTypeGroup;
-  readonly onSelectType: (value: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const isExtra = typeGroup === "" && type !== "all" && !quickChipValues.has(type);
-  const label = isExtra
-    ? `Тип объекта: ${repositoryTypeOptions.find((o) => o.value === type)?.label ?? type}`
-    : "Другие типы объектов";
-  return (
-    <Popover.Root onOpenChange={setOpen} open={open}>
-      <SapTooltip label={label}>
-        <Popover.Trigger
-          aria-label={label}
-          className={cn(
-            "inline-flex h-6 shrink-0 cursor-pointer select-none items-center justify-center rounded-md border border-transparent text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            isExtra
-              ? "gap-1 bg-secondary px-2 font-medium text-secondary-foreground hover:bg-secondary/90 active:bg-secondary/80 data-popup-open:bg-secondary/90"
-              : "w-6 text-muted-foreground hover:bg-accent hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground",
-          )}
-          data-slot="sap-repository-type-trigger"
-          title={label}
-          type="button"
-        >
-          {isExtra ? <span className="font-mono">{type}</span> : null}
-          <ChevronDownIcon aria-hidden className={isExtra ? "size-3 shrink-0" : "size-3.5"} />
-        </Popover.Trigger>
-      </SapTooltip>
-      <Popover.Portal>
-        <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
-          <Popover.Popup
-            aria-label="Типы объектов репозитория"
-            className="dropdown-glass max-h-72 w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg p-1 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
-            data-slot="sap-repository-type-menu"
-            role="menu"
-          >
-            <div className="flex flex-col gap-0.5">
-              {repositoryTypeOptions.map((opt) => {
-                const selected = typeGroup === "" && type === opt.value;
-                return (
-                  <button
-                    aria-checked={selected}
-                    className={cn(
-                      "flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      selected
-                        ? "bg-accent font-medium text-accent-foreground"
-                        : "text-popover-foreground hover:bg-accent hover:text-accent-foreground",
-                    )}
-                    key={opt.value}
-                    onClick={() => {
-                      setOpen(false);
-                      onSelectType(opt.value);
-                    }}
-                    role="menuitemradio"
-                    type="button"
-                  >
-                    <CheckIcon
-                      aria-hidden
-                      className={cn("size-3.5 shrink-0", selected ? "opacity-100" : "opacity-0")}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{opt.label}</span>
-                    {opt.value !== "all" ? (
-                      <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                        {opt.value}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
-interface SearchState {
-  readonly query: string;
-  readonly type: string;
-  readonly typeGroup: "" | RepositoryTypeGroup;
-  readonly entries: readonly RepoEntry[];
-  readonly limitReached: boolean;
-  readonly pending: boolean;
-  readonly error: string | null;
-}
-
-const emptySearch: SearchState = {
-  query: "",
-  type: "all",
-  typeGroup: "",
-  entries: [],
-  limitReached: false,
-  pending: false,
-  error: null,
-};
-
-export interface RepositorySearchTabProps {
-  readonly workspaceId: string;
-  readonly client: SapApiClient;
-  readonly nav: SapLaneNavigation;
-  readonly profile?: TargetProfile | undefined;
-  readonly readProfileId?: string | null | undefined;
-  readonly initialQuery: string;
-  readonly selectedKey: string;
-  readonly onSelect: (entry: RepoEntry) => void;
-  readonly onOpen: (entry: RepoEntry) => void;
-}
-
-const errorText = (cause: unknown, fallback = "Поиск объектов SAP не выполнен.") =>
-  cause instanceof Error && cause.message ? cause.message : fallback;
-
-async function searchObjects(
-  client: SapApiClient,
-  workspaceId: string,
-  query: string,
-  type: string,
-  typeGroup: "" | RepositoryTypeGroup,
-  signal: AbortSignal,
-  profileId?: string | null,
-) {
-  const data = await client.request(
-    "sap.repository.search",
-    {
-      workspaceId,
-      query,
-      ...(type !== "all" ? { type } : {}),
-      ...(typeGroup ? { typeGroup } : {}),
-      ...(profileId ? { profileId } : {}),
-    },
-    {
-      signal,
-      timeoutMs: 60_000,
-      caller: { surface: "panel", contributionId: "repository", workspaceId },
-    },
-  );
-  const raw = Array.isArray(data.entries)
-    ? data.entries
-    : Array.isArray(data.items)
-      ? data.items
-      : [];
-  return {
-    entries: raw.map(entryFromObject).filter((e) => e.name),
-    limitReached: data.limitReached === true,
-  };
-}
+type Opt<T> = T | undefined;
+const errorText = (cause: unknown, fb = "Поиск объектов SAP не выполнен.") =>
+  cause instanceof Error && cause.message ? cause.message : fb;
 
 export async function openRepositoryObjectSource(
   client: SapApiClient,
@@ -250,11 +76,11 @@ export async function openRepositoryObjectSource(
   entry: { readonly type: string; readonly name: string },
   nav: Pick<SapLaneNavigation, "openLocalFile">,
   signal?: AbortSignal,
-  opts?: { readonly line?: number | undefined; readonly profileId?: string | null | undefined },
+  opts?: { readonly line?: Opt<number>; readonly profileId?: Opt<string | null> },
 ): Promise<void> {
-  const objectType = objectTypeCode(entry.type);
-  const line = opts?.line;
-  const profileId = opts?.profileId ?? undefined;
+  const objectType = objectTypeCode(entry.type),
+    line = opts?.line,
+    profileId = opts?.profileId ?? undefined;
   if (line !== undefined && !profileId) {
     try {
       const local = await client.request(
@@ -275,7 +101,7 @@ export async function openRepositoryObjectSource(
       if (signal?.aborted) return;
     }
   }
-  const result = (await client.request(
+  const res = (await client.request(
     "sap.repository.openSource",
     {
       workspaceId,
@@ -287,13 +113,13 @@ export async function openRepositoryObjectSource(
       timeoutMs: 75_000,
       caller: { surface: "panel", contributionId: "repository", workspaceId },
     },
-  )) as { readonly path?: string | undefined; readonly opened?: boolean | undefined } | null;
+  )) as { readonly path?: Opt<string>; readonly opened?: Opt<boolean> } | null;
   if (signal?.aborted) return;
-  if (result?.path) {
-    nav.openLocalFile(result.path, line);
+  if (res?.path) {
+    nav.openLocalFile(res.path, line);
     return;
   }
-  if (result?.opened === false)
+  if (res?.opened === false)
     throw new Error("Не удалось открыть исходный код объекта в редакторе.");
 }
 
@@ -336,8 +162,8 @@ export async function openRepositoryTableOrStructure(input: {
   readonly entry: RepoEntry;
   readonly nav: Pick<SapLaneNavigation, "openTable">;
   readonly onOpenDefinition: (entry: RepoEntry) => void;
-  readonly readProfileId?: string | null | undefined;
-  readonly signal?: AbortSignal | undefined;
+  readonly readProfileId?: Opt<string | null>;
+  readonly signal?: Opt<AbortSignal>;
 }): Promise<void> {
   const { client, workspaceId, entry, nav, onOpenDefinition, readProfileId, signal } = input;
   if (isStructureObject(entry)) {
@@ -345,7 +171,7 @@ export async function openRepositoryTableOrStructure(input: {
     return;
   }
   try {
-    const result = await client.request(
+    const res = await client.request(
       "sap.view.openTable",
       {
         workspaceId,
@@ -362,10 +188,10 @@ export async function openRepositoryTableOrStructure(input: {
     );
     if (signal?.aborted) return;
     nav.openTable(
-      result.document
+      res.document
         ? normalizeTableDocument(
-            { ...result.document, ...(readProfileId ? { profileId: readProfileId } : {}) },
-            result.viewId,
+            { ...res.document, ...(readProfileId ? { profileId: readProfileId } : {}) },
+            res.viewId,
           )
         : { tableName: entry.name, ...(readProfileId ? { profileId: readProfileId } : {}) },
     );
@@ -390,173 +216,142 @@ export function resolveRepositoryDoubleClickAction(
 }
 
 export interface MenuActionHandlers {
-  readonly openPackage?: ((entry: RepoEntry) => void) | undefined;
+  readonly openPackage?: Opt<(entry: RepoEntry) => void>;
   readonly openSource: (entry: RepoEntry) => void;
   readonly openDiff: (entry: RepoEntry) => void;
   readonly openHistory: (target: { readonly type: string; readonly name: string }) => void;
   readonly checkoutObject: (entry: RepoEntry) => void;
   readonly openInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly openTable: (entry: RepoEntry) => void;
-  readonly openAtc?: ((entry: RepoEntry) => void) | undefined;
-  readonly onChangePackage?: ((entry: RepoEntry) => void) | undefined;
+  readonly openAtc?: Opt<(entry: RepoEntry) => void>;
+  readonly onChangePackage?: Opt<(entry: RepoEntry) => void>;
   readonly onOpen: (entry: RepoEntry) => void;
 }
 
 export function buildRepositoryMenuGroups(
   entry: RepoEntry,
   pendingAction: string,
-  handlers: MenuActionHandlers,
-  opts?: { readonly readOnlyOverride?: boolean | undefined },
+  h: MenuActionHandlers,
+  opts?: { readonly readOnlyOverride?: Opt<boolean> },
 ): readonly SapObjectActionGroup[] {
-  const objectType = objectTypeCode(entry.type);
-  const pkg = isPackageObject(entry);
-  const source = isSourceObject(entry);
-  const structure = isStructureObject(entry);
-  const disabled = Boolean(pendingAction);
-  const readOnly = opts?.readOnlyOverride === true;
-
-  const packageItems: SapObjectActionItem[] =
-    pkg && handlers.openPackage
+  const code = objectTypeCode(entry.type),
+    disabled = Boolean(pendingAction),
+    ro = opts?.readOnlyOverride === true;
+  const openItems: SapObjectActionItem[] = [
+    ...(isPackageObject(entry) && h.openPackage
       ? [
           {
-            id: "package-contents",
-            label: "Содержимое пакета",
+            id: "open-package",
+            label: "Открыть пакет",
             icon: FolderOpenIcon,
             disabled,
-            onSelect: () => handlers.openPackage?.(entry),
+            onSelect: () => h.openPackage?.(entry),
           },
         ]
-      : [];
-
-  const codeItems: SapObjectActionItem[] = source
-    ? [
-        {
-          id: "open-source",
-          label: "Открыть код",
-          icon: Code2Icon,
-          disabled,
-          onSelect: () => handlers.openSource(entry),
-        },
-        ...(readOnly
-          ? []
-          : [
-              {
-                id: "open-diff",
-                label: "Diff SAP",
-                icon: GitCompareArrowsIcon,
-                disabled,
-                onSelect: () => handlers.openDiff(entry),
-              },
-              {
-                id: "open-history",
-                label: "История версий",
-                icon: HistoryIcon,
-                disabled,
-                onSelect: () => handlers.openHistory({ type: objectType, name: entry.name }),
-              },
-              {
-                id: "checkout",
-                label:
-                  pendingAction === `checkout:${objectType}:${entry.name}`
-                    ? "Добавляем…"
-                    : "В worktree",
-                icon: DownloadIcon,
-                disabled,
-                onSelect: () => handlers.checkoutObject(entry),
-              },
-            ]),
-      ]
-    : [];
-
-  const inspectorItems: SapObjectActionItem[] = [];
-  if (isClassObject(entry))
-    inspectorItems.push({
-      id: "class-overview",
-      label: "Обзор класса",
-      icon: BoxesIcon,
-      disabled,
-      onSelect: () => handlers.openInspector(entry, "class"),
-    });
-  if (!isDirectory(entry))
-    inspectorItems.push({
-      id: "where-used",
-      label: "Где используется",
-      icon: SearchCodeIcon,
-      disabled,
-      onSelect: () => handlers.openInspector(entry, "whereUsed"),
-    });
-  if (isUnitObject(entry))
-    inspectorItems.push({
-      id: "abap-unit",
-      label: "ABAP Unit",
-      icon: FlaskConicalIcon,
-      disabled,
-      onSelect: () => handlers.openInspector(entry, "unit"),
-    });
-  if (handlers.openAtc && isAtcCheckableObjectType(objectType))
-    inspectorItems.push({
-      id: "atc-check",
-      label: "Проверить ATC",
-      icon: ShieldCheckIcon,
-      disabled,
-      onSelect: () => handlers.openAtc?.(entry),
-    });
-  if (isCustomerFunction(entry))
-    inspectorItems.push({
-      id: "fm-draft",
-      label: "Черновик SE37",
-      icon: FileCode2Icon,
-      disabled,
-      onSelect: () => handlers.openInspector(entry, "fm"),
-    });
-  if (structure) {
-    inspectorItems.push({
-      id: "open-structure",
-      label: "Открыть структуру",
-      icon: FileTextIcon,
-      disabled,
-      onSelect: () => handlers.onOpen(structureDefinitionEntry(entry)),
-    });
-  } else {
-    if (isTableObject(entry))
-      inspectorItems.push({
-        id: "open-table",
-        label: "Данные таблицы",
-        icon: TableIcon,
-        disabled,
-        onSelect: () => handlers.openTable(entry),
-      });
-    if (isDdicDefinitionObject(entry)) {
-      inspectorItems.push({
-        id: "definition",
-        label: "Определение",
-        icon: FileTextIcon,
-        disabled,
-        onSelect: () => handlers.onOpen(entry),
-      });
-    } else if (!pkg && !source) {
-      inspectorItems.push({
-        id: "definition-unsupported",
-        label: "Определение недоступно",
-        description: "Просмотр определения недоступен для этого типа объекта",
-        icon: FileTextIcon,
-        disabled: true,
-        onSelect: () => {},
-      });
-    }
-  }
+      : []),
+    ...(isSourceObject(entry)
+      ? [
+          {
+            id: "open-source",
+            label: "Открыть код",
+            icon: CodeIcon,
+            disabled,
+            onSelect: () => h.openSource(entry),
+          },
+        ]
+      : []),
+    ...(isTableObject(entry)
+      ? [
+          {
+            id: "open-table",
+            label: "Данные (SE16)",
+            icon: Table2Icon,
+            disabled,
+            onSelect: () => h.openTable(entry),
+          },
+        ]
+      : []),
+    ...(canViewDefinition(entry)
+      ? [
+          {
+            id: "open-definition",
+            label: "Открыть описание",
+            icon: SearchIcon,
+            disabled,
+            onSelect: () => h.onOpen(entry),
+          },
+        ]
+      : []),
+    ...(isClassObject(entry)
+      ? [
+          {
+            id: "open-class",
+            label: "Обзор класса",
+            icon: CodeIcon,
+            disabled,
+            onSelect: () => h.openInspector(entry, "class"),
+          },
+        ]
+      : []),
+  ];
+  const toolItems: SapObjectActionItem[] = [
+    ...(isSourceObject(entry)
+      ? [
+          {
+            id: "open-diff",
+            label: "Diff с SAP",
+            icon: FileDiffIcon,
+            disabled,
+            onSelect: () => h.openDiff(entry),
+          },
+          {
+            id: "open-history",
+            label: "История версий",
+            icon: HistoryIcon,
+            disabled,
+            onSelect: () => h.openHistory({ type: code, name: entry.name }),
+          },
+        ]
+      : []),
+    ...(isAtcCheckableObjectType(code) && h.openAtc
+      ? [
+          {
+            id: "open-atc",
+            label: "Проверить ATC",
+            icon: ShieldCheckIcon,
+            disabled,
+            onSelect: () => h.openAtc?.(entry),
+          },
+        ]
+      : []),
+    ...(!ro
+      ? [
+          {
+            id: "checkout",
+            label: "Выгрузить в worktree",
+            icon: DownloadIcon,
+            disabled,
+            onSelect: () => h.checkoutObject(entry),
+          },
+        ]
+      : []),
+  ];
   return [
-    { id: "package", label: "Пакет", items: packageItems },
-    { id: "code", label: "Код и worktree", items: codeItems },
-    { id: "inspector", label: "Инспектор и DDIC", items: inspectorItems },
+    ...(openItems.length ? [{ id: "open", label: "Открыть", items: openItems }] : []),
+    ...(toolItems.length ? [{ id: "tools", label: "Инструменты", items: toolItems }] : []),
   ];
 }
 
 interface RowCallbacks {
+  readonly selectedKey: string;
+  readonly openMenuKey: string | null;
+  readonly pendingAction: string;
+  readonly copiedReference: string;
+  readonly profile?: Opt<TargetProfile>;
+  readonly readOnlyOverride?: Opt<boolean>;
   readonly onSelect: (entry: RepoEntry) => void;
   readonly onDoubleClick: (entry: RepoEntry) => void;
-  readonly onCopyReference: (reference: string) => void;
-  readonly onInsertReference: (reference: string) => void;
+  readonly onMenuOpenChange: (key: string | null) => void;
   readonly onOpenPackage: (entry: RepoEntry) => void;
   readonly onOpenSource: (entry: RepoEntry) => void;
   readonly onOpenDiff: (entry: RepoEntry) => void;
@@ -564,39 +359,19 @@ interface RowCallbacks {
   readonly onCheckout: (entry: RepoEntry) => void;
   readonly onOpenInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly onOpenTable: (entry: RepoEntry) => void;
-  readonly onOpenAtc?: ((entry: RepoEntry) => void) | undefined;
-  readonly onChangePackage?: ((entry: RepoEntry) => void) | undefined;
+  readonly onOpenAtc?: Opt<(entry: RepoEntry) => void>;
   readonly onOpenDefinition: (entry: RepoEntry) => void;
+  readonly onCopyReference: (ref: string) => void;
+  readonly onInsertReference: (ref: string) => void;
 }
 
-function SearchResultRow({
-  entry,
-  selected,
-  menuOpen,
-  pendingAction,
-  profile,
-  readOnlyOverride = false,
-  copiedReference,
-  onMenuOpenChange,
-  cb,
-}: {
-  readonly entry: RepoEntry;
-  readonly selected: boolean;
-  readonly menuOpen: boolean;
-  readonly pendingAction: string;
-  readonly profile?: TargetProfile | undefined;
-  readonly readOnlyOverride?: boolean | undefined;
-  readonly copiedReference: string;
-  readonly onMenuOpenChange: (open: boolean) => void;
-  readonly cb: RowCallbacks;
-}) {
-  const objectType = objectTypeCode(entry.type);
-  const pkg = isPackageObject(entry);
-  const rowAction = resolveRepositoryRowAction(entry);
-  const reference = profile ? repositoryReference(entry, profile) : null;
+function RepoRow({ entry, cb }: { entry: RepoEntry; cb: RowCallbacks }) {
+  const key = `${entry.type}:${entry.name}`;
+  const selected = cb.selectedKey === key;
+  const ref = cb.profile ? repositoryReference(entry, cb.profile) : null;
   const groups = buildRepositoryMenuGroups(
     entry,
-    pendingAction,
+    cb.pendingAction,
     {
       openPackage: cb.onOpenPackage,
       openSource: cb.onOpenSource,
@@ -608,158 +383,63 @@ function SearchResultRow({
       openAtc: cb.onOpenAtc,
       onOpen: cb.onOpenDefinition,
     },
-    { readOnlyOverride },
+    { readOnlyOverride: cb.readOnlyOverride },
   );
+  const allGroups: readonly SapObjectActionGroup[] = ref
+    ? [
+        ...groups,
+        {
+          id: "ref",
+          label: "Ссылка",
+          items: [
+            {
+              id: "copy-ref",
+              label: cb.copiedReference === ref ? "Скопировано" : "Копировать ссылку",
+              icon: CopyIcon,
+              onSelect: () => cb.onCopyReference(ref),
+            },
+            {
+              id: "chat-ref",
+              label: "Вставить в чат",
+              icon: MessageSquarePlusIcon,
+              onSelect: () => cb.onInsertReference(ref),
+            },
+          ],
+        },
+      ]
+    : groups;
 
   return (
     <div
       className={cn(
-        "group flex min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors",
-        selected || menuOpen ? "bg-accent text-accent-foreground" : "hover:bg-accent/55",
+        "group flex min-w-0 items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
+        selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/45",
       )}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        cb.onSelect(entry);
-        onMenuOpenChange(true);
-      }}
+      data-slot="sap-repo-row"
+      onClick={() => cb.onSelect(entry)}
       onDoubleClick={() => cb.onDoubleClick(entry)}
     >
-      <button
-        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        onClick={() => {
-          cb.onSelect(entry);
-          if (pkg) cb.onOpenPackage(entry);
-        }}
-        type="button"
-      >
-        <SapObjectIcon className="mt-0.5 size-4" type={entry.type} />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs leading-snug">
-              {entry.name}
-            </span>
-            {pkg ? (
-              <ChevronRightIcon
-                aria-hidden
-                className="size-3 shrink-0 text-muted-foreground/70 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-              />
-            ) : null}
-          </span>
-          {entry.description ? (
-            <span className="min-w-0 truncate text-muted-foreground text-xs leading-snug">
-              {entry.description}
-            </span>
-          ) : null}
-        </span>
-      </button>
-      <div className="flex shrink-0 items-center gap-1">
-        {rowAction === "package" ? (
-          <SapIconButton
-            disabled={Boolean(pendingAction)}
-            icon={FolderOpenIcon}
-            label="Содержимое пакета"
-            onClick={(e) => {
-              e.stopPropagation();
-              cb.onOpenPackage(entry);
-            }}
-            onDoubleClick={(e) => e.stopPropagation()}
-            pending={pendingAction === `package:${entry.name}`}
-            size="icon-sm"
-          />
-        ) : rowAction === "code" ? (
-          <SapButton
-            aria-label="Открыть код"
-            className="shrink-0"
-            data-slot="sap-repo-row-action-code"
-            disabled={Boolean(pendingAction)}
-            onClick={(e) => {
-              e.stopPropagation();
-              cb.onOpenSource(entry);
-            }}
-            onDoubleClick={(e) => e.stopPropagation()}
-            pending={pendingAction === `source:${objectType}:${entry.name}`}
-            size="xs"
-            variant="outline"
-          >
-            Код
-          </SapButton>
-        ) : rowAction === "definition" ? (
-          <SapButton
-            aria-label="Открыть определение"
-            className="shrink-0"
-            data-slot="sap-repo-row-action-definition"
-            disabled={Boolean(pendingAction)}
-            onClick={(e) => {
-              e.stopPropagation();
-              cb.onOpenDefinition(
-                isStructureObject(entry) ? structureDefinitionEntry(entry) : entry,
-              );
-            }}
-            onDoubleClick={(e) => e.stopPropagation()}
-            size="xs"
-            variant="outline"
-          >
-            Определение
-          </SapButton>
-        ) : null}
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <SapObjectIcon type={isStructureObject(entry) ? "STRU" : entry.type} />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-mono font-medium">{entry.name}</span>
+            {entry.packageName && (
+              <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                {entry.packageName}
+              </span>
+            )}
+          </div>
+          {entry.description && (
+            <p className="truncate text-2xs text-muted-foreground">{entry.description}</p>
+          )}
+        </div>
+      </div>
+      <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
         <SapObjectActionMenu
-          footerSlot={
-            reference ? (
-              <div className="flex flex-col gap-1.5">
-                <div className="flex min-w-0 items-center justify-between gap-2">
-                  <span className="shrink-0 font-medium text-muted-foreground text-xs">
-                    Ссылка для чата
-                  </span>
-                  <span className="min-w-0 truncate font-mono text-3xs text-muted-foreground">
-                    {reference}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <SapButton
-                    className="flex-1"
-                    onClick={() => cb.onCopyReference(reference)}
-                    size="xs"
-                    variant="ghost"
-                  >
-                    {copiedReference === reference ? (
-                      <CheckIcon aria-hidden />
-                    ) : (
-                      <CopyIcon aria-hidden />
-                    )}
-                    {copiedReference === reference ? "Скопировано" : "Копировать ссылку"}
-                  </SapButton>
-                  <SapButton
-                    className="flex-1"
-                    onClick={() => {
-                      cb.onInsertReference(reference);
-                      onMenuOpenChange(false);
-                    }}
-                    size="xs"
-                    variant="outline"
-                  >
-                    <CopyPlusIcon aria-hidden />
-                    Вставить в чат
-                  </SapButton>
-                </div>
-              </div>
-            ) : undefined
-          }
-          groups={groups}
-          metadata={[
-            { label: "Пакет", value: entry.packageName, mono: true },
-            { label: "Тип", value: objectType, mono: true },
-            { label: "Описание", value: entry.description },
-          ]}
-          objectType={objectType}
-          onChangePackage={
-            !readOnlyOverride && cb.onChangePackage ? () => cb.onChangePackage?.(entry) : undefined
-          }
-          onOpenChange={(next) => {
-            if (next) cb.onSelect(entry);
-            onMenuOpenChange(next);
-          }}
-          open={menuOpen}
-          subtitle={entry.description || undefined}
+          groups={allGroups}
+          onOpenChange={(o) => cb.onMenuOpenChange(o ? key : null)}
+          open={cb.openMenuKey === key}
           title={entry.name}
         />
       </div>
@@ -771,863 +451,450 @@ export interface PackageContentsViewProps extends RowCallbacks {
   readonly state: PackageBrowserState;
   readonly filter: string;
   readonly offset: number;
-  readonly selectedKey: string;
-  readonly openMenuKey: string | null;
-  readonly pendingAction: string;
-  readonly profile?: TargetProfile | undefined;
-  readonly readOnlyOverride?: boolean | undefined;
-  readonly copiedReference: string;
-  readonly onFilterChange: (value: string) => void;
-  readonly onOffsetChange: (nextOffset: number) => void;
+  readonly onFilterChange: (next: string) => void;
+  readonly onOffsetChange: (next: number) => void;
   readonly onBack: () => void;
   readonly onExitToSearch: () => void;
   readonly onNavigateBreadcrumb: (index: number) => void;
   readonly onRefresh: () => void;
-  readonly onMenuOpenChange: (key: string | null) => void;
 }
 
-export function PackageContentsView(props: PackageContentsViewProps) {
-  const {
-    state,
-    filter,
-    offset,
-    selectedKey,
-    openMenuKey,
-    pendingAction,
-    profile,
-    readOnlyOverride = false,
-    copiedReference,
-  } = props;
-  const currentCrumb = state.path.at(-1);
-  const partitioned = partitionPackageEntries(state.entries, filter);
-  const safeOffset = offset < partitioned.all.length ? offset : 0;
-  const page = partitioned.all.slice(safeOffset, safeOffset + repositoryPageSize);
-  const showSections = partitioned.subpackages.length > 0 && partitioned.objects.length > 0;
-
+export function PackageContentsView(p: PackageContentsViewProps) {
+  const part = useMemo(
+    () => partitionPackageEntries(p.state.entries, p.filter),
+    [p.filter, p.state.entries],
+  );
+  const page = part.all.slice(p.offset, p.offset + repositoryPageSize);
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2" data-slot="sap-package-browser">
-      <div
-        className="flex shrink-0 flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-muted/25 px-2 py-1.5"
-        data-slot="sap-package-breadcrumbs"
-      >
-        <SapIconButton
-          icon={ArrowLeftIcon}
-          label={state.path.length > 1 ? "На уровень выше" : "К результатам поиска"}
-          onClick={props.onBack}
-          size="icon-sm"
-        />
-        <nav
-          aria-label="Путь пакета"
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-2xs"
-        >
-          <SapTooltip label="Вернуться к результатам поиска">
-            <button
-              className="cursor-pointer rounded px-1.5 py-0.5 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              onClick={props.onExitToSearch}
-              type="button"
-            >
-              Результаты поиска
-            </button>
-          </SapTooltip>
-          {state.path.map((crumb, index) => (
-            <span className="flex min-w-0 items-center gap-1" key={crumb.name}>
-              <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
-              {index === state.path.length - 1 ? (
-                <span className="inline-flex min-w-0 items-center gap-1 font-medium font-mono text-foreground">
-                  <SapObjectIcon className="size-3.5" type="DEVC" />
-                  <span className="max-w-44 truncate">{crumb.name}</span>
-                </span>
-              ) : (
-                <SapTooltip label={crumb.description || crumb.name}>
-                  <button
-                    className="max-w-36 cursor-pointer truncate rounded px-1 py-0.5 font-mono text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => props.onNavigateBreadcrumb(index)}
-                    type="button"
-                  >
-                    {crumb.name}
-                  </button>
-                </SapTooltip>
-              )}
-            </span>
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden"
+      data-slot="sap-package-browser"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
+          <SapButton onClick={p.onBack} size="xs" variant="ghost">
+            <ArrowLeftIcon aria-hidden className="size-3.5" />
+            Назад
+          </SapButton>
+          {p.state.path.map((c, i) => (
+            <Fragment key={c.name}>
+              {i > 0 && <ChevronRightIcon aria-hidden className="size-3 text-muted-foreground" />}
+              <button
+                className="cursor-pointer rounded px-1 font-mono font-medium hover:bg-accent/60"
+                onClick={() => p.onNavigateBreadcrumb(i)}
+                type="button"
+              >
+                {c.name}
+              </button>
+            </Fragment>
           ))}
-        </nav>
-        <div className="flex shrink-0 items-center gap-1">
-          {!state.pending && !state.error ? (
-            <SapBadge className="tabular-nums" size="sm" variant="outline">
-              {state.entries.length}
-            </SapBadge>
-          ) : null}
+        </div>
+        <div className="flex items-center gap-1">
           <SapIconButton
-            disabled={state.pending}
+            disabled={p.state.pending}
             icon={RefreshCwIcon}
-            label="Обновить содержимое пакета"
-            onClick={props.onRefresh}
-            pending={state.pending}
-            size="icon-sm"
+            label="Обновить пакет"
+            onClick={p.onRefresh}
+            size="icon-xs"
           />
+          <SapButton onClick={p.onExitToSearch} size="xs" variant="ghost">
+            К поиску
+          </SapButton>
         </div>
       </div>
-      {currentCrumb?.description ? (
-        <p className="shrink-0 truncate px-1 text-2xs text-muted-foreground">
-          {currentCrumb.description}
-        </p>
-      ) : null}
-      {!state.pending && !state.error && state.entries.length > 0 ? (
-        <div className="flex shrink-0 items-center gap-2">
-          <SapSearchInput
-            aria-label="Фильтр объектов пакета"
-            className="h-7 min-w-0 flex-1 rounded-md text-xs"
-            onChange={(e) => {
-              props.onFilterChange(e.currentTarget.value);
-              props.onOffsetChange(0);
-            }}
-            placeholder="Фильтр в пакете…"
-            size="compact"
-            value={filter}
-          />
-          <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-            {partitioned.subpackages.length > 0 ? `DEVC ${partitioned.subpackages.length} · ` : ""}
-            {partitioned.objects.length}
+      <SapSearchInput
+        aria-label="Фильтр пакета"
+        className="h-7 text-xs"
+        onChange={(e) => {
+          p.onFilterChange(e.currentTarget.value);
+          p.onOffsetChange(0);
+        }}
+        placeholder="Фильтр объектов в пакете…"
+        size="compact"
+        value={p.filter}
+      />
+      {p.state.error && (
+        <SapAlert size="compact" title="Ошибка загрузки пакета" tone="danger">
+          {p.state.error}
+        </SapAlert>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border/40">
+        {p.state.pending && !p.state.entries.length ? (
+          <SapInspectorTabSkeleton count={5} />
+        ) : !page.length ? (
+          <SapEmptyState compact title="В пакете нет объектов" />
+        ) : (
+          page.map((entry) => <RepoRow cb={p} entry={entry} key={`${entry.type}:${entry.name}`} />)
+        )}
+      </div>
+      {part.all.length > repositoryPageSize && (
+        <div className="flex items-center justify-between text-2xs text-muted-foreground">
+          <span>
+            {p.offset + 1}–{Math.min(p.offset + repositoryPageSize, part.all.length)} из{" "}
+            {part.all.length}
           </span>
-        </div>
-      ) : null}
-      {state.error ? (
-        <SapAlert
-          action={
+          <div className="flex gap-1">
             <SapButton
-              disabled={state.pending}
-              onClick={props.onRefresh}
-              pending={state.pending}
-              pendingLabel="Повторяем…"
+              disabled={p.offset === 0}
+              onClick={() => p.onOffsetChange(Math.max(0, p.offset - repositoryPageSize))}
               size="xs"
               variant="outline"
             >
-              Повторить
+              Назад
             </SapButton>
-          }
-          size="compact"
-          title="Не удалось загрузить пакет"
-          tone="danger"
-        >
-          {state.error}
-        </SapAlert>
-      ) : null}
-      {state.pending ? <SapTreeListSkeleton label="Загружаем содержимое пакета" /> : null}
-      {!state.pending && !state.error && state.entries.length === 0 ? (
-        <SapEmptyState compact title="Пакет пуст" />
-      ) : null}
-      {!state.pending &&
-      !state.error &&
-      state.entries.length > 0 &&
-      partitioned.all.length === 0 ? (
-        <SapEmptyState compact title="Нет совпадений в пакете" />
-      ) : null}
-      {!state.pending && !state.error && page.length > 0 ? (
-        <div
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5"
-          data-slot="sap-package-contents-list"
-        >
-          <div className="flex min-w-0 flex-col divide-y divide-border/35">
-            {page.map((entry, idx) => {
-              const key = `${entry.type}:${entry.name}`;
-              const isPkg = isPackageObject(entry);
-              const prevIsPkg = idx > 0 ? isPackageObject(page[idx - 1]) : null;
-              const sectionLabel = showSections
-                ? isPkg && prevIsPkg !== true
-                  ? `Подпакеты (${partitioned.subpackages.length})`
-                  : !isPkg && prevIsPkg !== false
-                    ? `Объекты (${partitioned.objects.length})`
-                    : null
-                : null;
-              return (
-                <div className="py-0.5 first:pt-0 last:pb-0" key={key}>
-                  {sectionLabel ? (
-                    <div className="flex items-center gap-2 px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs first:pt-0.5">
-                      <span className="shrink-0">{sectionLabel}</span>
-                      <span aria-hidden className="h-px flex-1 bg-border/50" />
-                    </div>
-                  ) : null}
-                  <SearchResultRow
-                    cb={props}
-                    copiedReference={copiedReference}
-                    entry={entry}
-                    menuOpen={openMenuKey === key}
-                    onMenuOpenChange={(next) => props.onMenuOpenChange(next ? key : null)}
-                    pendingAction={pendingAction}
-                    {...(profile ? { profile } : {})}
-                    readOnlyOverride={readOnlyOverride}
-                    selected={selectedKey === key}
-                  />
-                </div>
-              );
-            })}
+            <SapButton
+              disabled={p.offset + repositoryPageSize >= part.all.length}
+              onClick={() => p.onOffsetChange(p.offset + repositoryPageSize)}
+              size="xs"
+              variant="outline"
+            >
+              Далее
+            </SapButton>
           </div>
-          {partitioned.all.length > repositoryPageSize ? (
-            <SapPagination
-              className="mt-2"
-              onPageChange={(next) => props.onOffsetChange(pageOffset(next, repositoryPageSize))}
-              page={Math.floor(safeOffset / repositoryPageSize)}
-              pageCount={Math.ceil(partitioned.all.length / repositoryPageSize)}
-              pageSize={repositoryPageSize}
-              total={partitioned.all.length}
-            />
-          ) : null}
-          {state.limitReached ? (
-            <p className="mt-2 text-muted-foreground text-xs">Достигнут лимит выдачи пакета.</p>
-          ) : null}
         </div>
-      ) : null}
+      )}
     </div>
   );
+}
+
+export interface RepositorySearchTabProps {
+  readonly workspaceId: string;
+  readonly client: SapApiClient;
+  readonly nav: SapLaneNavigation;
+  readonly initialQuery?: Opt<string>;
+  readonly selectedKey?: Opt<string>;
+  readonly profile?: Opt<TargetProfile>;
+  readonly readProfileId?: Opt<string | null>;
+  readonly onSelect?: Opt<(entry: RepoEntry) => void>;
+  readonly onOpen: (entry: RepoEntry) => void;
 }
 
 export function RepositorySearchTab({
   workspaceId,
   client,
   nav,
+  initialQuery = "",
+  selectedKey = "",
   profile,
   readProfileId,
-  initialQuery,
-  selectedKey,
   onSelect,
   onOpen,
 }: RepositorySearchTabProps) {
-  const isReadOnlyOverride = Boolean(readProfileId);
-  const cached = readSapWorkspaceSlice(workspaceId)?.repositoryState.search;
-  const useCache =
-    Boolean(cached) && (!initialQuery.trim() || initialQuery.trim() === cached?.query);
-  const [mask, setMask] = useState(() => (useCache ? (cached?.mask ?? "") : initialQuery));
-  const [type, setType] = useState(() => (useCache ? (cached?.type ?? "all") : "all"));
-  const [typeGroup, setTypeGroup] = useState<"" | RepositoryTypeGroup>(() =>
-    useCache ? (cached?.typeGroup ?? "") : "",
-  );
-  const [search, setSearch] = useState<SearchState>(() =>
-    useCache && cached
-      ? {
-          query: cached.query,
-          type: cached.type,
-          typeGroup: cached.typeGroup,
-          entries: cached.entries.map(entryFromObject),
-          limitReached: cached.limitReached,
-          pending: false,
-          error: null,
-        }
-      : { ...emptySearch, pending: initialQuery.trim() !== "" },
-  );
-  const [offset, setOffset] = useState(() => (useCache ? (cached?.offset ?? 0) : 0));
-  const showDelayedSearchSkeleton = useDelayedLoading(search.pending);
+  const cached = readSapWorkspaceSlice(workspaceId)?.repositoryState?.search;
+  const [query, setQuery] = useState(() => initialQuery || cached?.query || "");
+  const [typeFilter, setTypeFilter] = useState(() => cached?.typeGroup || "all");
+  const [page, setPage] = useState(0);
+  const [searchState, setSearchState] = useState<{
+    entries: readonly RepoEntry[];
+    total: number;
+    pending: boolean;
+    error: string;
+  }>({
+    entries: (cached?.entries ?? []).map(entryFromObject),
+    total: cached?.entries?.length ?? 0,
+    pending: false,
+    error: "",
+  });
+  const [pkgState, setPkgState] = useState<PackageBrowserState>(emptyPackageBrowserState);
+  const [pkgFilter, setPkgFilter] = useState("");
+  const [pkgOffset, setPkgOffset] = useState(0);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState("");
-  const actionErrorBanner = useScopedBanner(workspaceId);
-  const checkoutBanner = useScopedRecord<{
-    readonly objectName: string;
-    readonly outcome: Checkout;
-  }>(workspaceId);
-  const [copiedReference, setCopiedReference] = useState("");
-  const [packageView, setPackageView] = useState<PackageBrowserState>(emptyPackageBrowserState);
-  const [packageFilter, setPackageFilter] = useState("");
-  const [packageOffset, setPackageOffset] = useState(0);
-  const [changePackageTarget, setChangePackageTarget] = useState<ChangePackageTarget | null>(null);
-  const packageCacheRef = useRef(new Map<string, PackageChildrenResult>());
-  const controllers = useRef(new Map<string, AbortController>());
+  const [copiedRef, setCopiedRef] = useState("");
+  const banner = useScopedBanner(workspaceId);
+  const delayed = useDelayedLoading(searchState.pending);
+  const ctrlRef = useRef<AbortController | null>(null);
 
-  const persistSearch = (
-    patch: Parameters<ReturnType<typeof useSapStore.getState>["patchRepositoryState"]>[1]["search"],
-  ) => {
-    if (patch) useSapStore.getState().patchRepositoryState(workspaceId, { search: patch });
-  };
-  const track = (key: string) => {
-    const c = new AbortController();
-    controllers.current.get(key)?.abort();
-    controllers.current.set(key, c);
-    return c;
-  };
-  const release = (key: string, c: AbortController) => {
-    if (controllers.current.get(key) === c) controllers.current.delete(key);
-  };
-
-  async function runAction(key: string, task: (signal: AbortSignal) => Promise<void>) {
-    if (pendingAction || controllers.current.has("action")) return;
-    const c = track("action");
-    setPendingAction(key);
-    actionErrorBanner.set("");
-    try {
-      await task(c.signal);
-    } catch (cause) {
-      if (!c.signal.aborted) {
-        const message = errorText(cause, "Не удалось выполнить действие с объектом SAP.");
-        if (nav.notify)
-          nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
-        else actionErrorBanner.set(message);
-      }
-    } finally {
-      release("action", c);
-      if (!c.signal.aborted) setPendingAction("");
-    }
-  }
-
-  const openSource = (entry: RepoEntry) =>
-    void runAction(`source:${objectTypeCode(entry.type)}:${entry.name}`, (signal) =>
-      openRepositoryObjectSource(client, workspaceId, entry, nav, signal, {
-        profileId: readProfileId,
-      }),
-    );
-  const checkoutObject = (entry: RepoEntry) =>
-    void runAction(`checkout:${objectTypeCode(entry.type)}:${entry.name}`, async (signal) => {
-      checkoutBanner.set(null);
-      const outcome = await client.request(
-        "sap.repository.checkout",
-        { workspaceId, object: { type: objectTypeCode(entry.type), name: entry.name } },
-        {
-          signal,
-          timeoutMs: 120_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      );
-      if (!signal.aborted) checkoutBanner.set({ objectName: entry.name, outcome });
-    });
-  const openDiff = (entry: RepoEntry) =>
-    void runAction(`diff:${objectTypeCode(entry.type)}:${entry.name}`, (signal) =>
-      openRepositoryObjectDiff(client, workspaceId, entry, nav, signal),
-    );
-  const openTable = (entry: RepoEntry) => {
-    if (isStructureObject(entry)) {
-      onOpen(structureDefinitionEntry(entry));
-      return;
-    }
-    void runAction(`table:${objectTypeCode(entry.type)}:${entry.name}`, (signal) =>
-      openRepositoryTableOrStructure({
-        client,
-        workspaceId,
-        entry,
-        nav,
-        onOpenDefinition: onOpen,
-        readProfileId,
-        signal,
-      }),
-    );
-  };
-  const openInspector = (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => {
-    const objectType = objectTypeCode(entry.type);
-    const resolvedType = viewKind === "unit" ? normalizeUnitObjectType(objectType) : objectType;
-    void runAction(`inspector:${viewKind}:${objectType}:${entry.name}`, async (signal) => {
-      const result = await client.request(
-        "sap.view.openInspector",
-        { workspaceId, kind: viewKind, name: entry.name, objectType: resolvedType },
-        {
-          signal,
-          timeoutMs: 120_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      );
-      if (signal.aborted) return;
-      nav.openInspector(
-        result.document
-          ? normalizeInspectorDocument(result.document, result.viewId)
-          : {
-              viewKind,
-              objectType: resolvedType,
-              objectName: entry.name,
-              ...(viewKind === "fm" ? { functionName: entry.name } : {}),
-            },
-      );
-    });
-  };
-  const openAtc = (entry: RepoEntry) => {
-    const objectType = objectTypeCode(entry.type);
-    if (!isAtcCheckableObjectType(objectType)) return;
-    openAtcView(
-      workspaceId,
-      nav,
-      objectType === "DEVC"
-        ? {
-            scopeKind: "package",
-            packageName: entry.name,
-            ...(readProfileId ? { profileId: readProfileId } : {}),
-          }
-        : {
-            scopeKind: "object",
-            objectType,
-            objectName: entry.name,
-            ...(readProfileId ? { profileId: readProfileId } : {}),
-          },
-    );
-  };
-
-  const loadPackagePath = async (
-    nextPath: readonly PackageCrumb[],
-    opts?: { readonly force?: boolean },
-  ) => {
-    setPackageFilter("");
-    setPackageOffset(0);
-    setOpenMenuKey(null);
-    if (nextPath.length === 0) {
-      controllers.current.get("package")?.abort();
-      controllers.current.delete("package");
-      setPackageView(emptyPackageBrowserState);
-      return;
-    }
-    const target = nextPath.at(-1)!;
-    const cacheKey = target.name.toUpperCase();
-    const cachedPkg = !opts?.force ? packageCacheRef.current.get(cacheKey) : undefined;
-    if (cachedPkg) {
-      controllers.current.get("package")?.abort();
-      controllers.current.delete("package");
-      setPackageView({
-        path: nextPath,
-        entries: cachedPkg.entries,
-        limitReached: cachedPkg.limitReached,
-        pending: false,
-        error: null,
-      });
-      return;
-    }
-    const c = track("package");
-    setPackageView({
-      path: nextPath,
-      entries: [],
-      limitReached: false,
-      pending: true,
-      error: null,
-    });
-    try {
-      const data = await loadPackageChildren(client, workspaceId, target.name, c.signal);
-      if (c.signal.aborted) return;
-      packageCacheRef.current.set(cacheKey, data);
-      setPackageView({
-        path: nextPath,
-        entries: data.entries,
-        limitReached: data.limitReached,
-        pending: false,
-        error: null,
-      });
-    } catch (cause) {
-      if (!c.signal.aborted)
-        setPackageView({
-          path: nextPath,
-          entries: [],
-          limitReached: false,
-          pending: false,
-          error: errorText(cause, "Не удалось загрузить содержимое пакета."),
-        });
-    } finally {
-      release("package", c);
-    }
-  };
-
-  const openPackage = (entry: RepoEntry) => {
-    if (!isPackageObject(entry)) return;
-    const nextPath = pushPackageCrumb(packageView.path, entry);
-    if (nextPath !== packageView.path || packageView.error) void loadPackagePath(nextPath);
-  };
-
-  const handleRowDoubleClick = (entry: RepoEntry) => {
-    onSelect(entry);
-    const action = resolveRepositoryDoubleClickAction(entry);
-    if (action === "package") openPackage(entry);
-    else if (action === "source") openSource(entry);
-    else if (action === "table") openTable(entry);
-    else if (action === "definition")
-      onOpen(isStructureObject(entry) ? structureDefinitionEntry(entry) : entry);
-  };
-
-  async function run(
-    raw: string,
-    nextType = type,
-    nextGroup: "" | RepositoryTypeGroup = typeGroup,
-    usePrefix = true,
-  ) {
-    const parsed = parseRepositoryQuery(raw);
-    const effectiveQuery = (usePrefix ? parsed.query : parsed.query || raw.trim()).trim();
-    if (!effectiveQuery) return;
-    const effectiveType = parsed.prefix && usePrefix ? parsed.type : nextType;
-    const effectiveGroup: "" | RepositoryTypeGroup =
-      parsed.prefix && usePrefix ? (parsed.typeGroup ?? "") : nextGroup;
-    if (parsed.prefix && usePrefix) {
-      setType(effectiveType);
-      setTypeGroup(effectiveGroup);
-    }
-    const c = track("search");
-    controllers.current.get("package")?.abort();
-    controllers.current.delete("package");
-    setPackageView(emptyPackageBrowserState);
-    setPackageFilter("");
-    setPackageOffset(0);
-    setSearch({
-      query: effectiveQuery,
-      type: effectiveType,
-      typeGroup: effectiveGroup,
-      entries: [],
-      limitReached: false,
-      pending: true,
-      error: null,
-    });
-    setOffset(0);
-    setOpenMenuKey(null);
-    persistSearch({
-      mask: raw,
-      type: effectiveType,
-      typeGroup: effectiveGroup,
-      query: effectiveQuery,
-      offset: 0,
-    });
-    try {
-      const data = await searchObjects(
-        client,
-        workspaceId,
-        effectiveQuery,
-        effectiveType,
-        effectiveGroup,
-        c.signal,
-        readProfileId,
-      );
-      if (c.signal.aborted) return;
-      setSearch({
-        query: effectiveQuery,
-        type: effectiveType,
-        typeGroup: effectiveGroup,
-        entries: data.entries,
-        limitReached: data.limitReached,
-        pending: false,
-        error: null,
-      });
-      persistSearch({
-        mask: raw,
-        type: effectiveType,
-        typeGroup: effectiveGroup,
-        query: effectiveQuery,
-        entries: data.entries,
-        limitReached: data.limitReached,
-        offset: 0,
-      });
-    } catch (cause) {
-      if (!c.signal.aborted)
-        setSearch({
-          query: effectiveQuery,
-          type: effectiveType,
-          typeGroup: effectiveGroup,
-          entries: [],
-          limitReached: false,
-          pending: false,
-          error: errorText(cause),
-        });
-    } finally {
-      release("search", c);
-    }
-  }
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs initial repository search requested by navigation
-  useEffect(() => {
-    if (!initialQuery.trim()) return;
-    const parsed = parseRepositoryQuery(initialQuery);
-    const q = parsed.query.trim();
-    if (!q) return;
-    const existing = useSapStore.getState().byWorkspaceId[workspaceId]?.repositoryState.search;
-    if (
-      existing &&
-      existing.query === q &&
-      existing.type === parsed.type &&
-      existing.typeGroup === (parsed.typeGroup ?? "") &&
-      existing.entries.length > 0
-    )
-      return;
-    const effectiveGroup: "" | RepositoryTypeGroup = parsed.typeGroup ?? "";
-    const c = new AbortController();
-    controllers.current.get("search")?.abort();
-    controllers.current.set("search", c);
-    void searchObjects(client, workspaceId, q, parsed.type, effectiveGroup, c.signal, readProfileId)
-      .then((data) => {
-        if (c.signal.aborted) return;
-        setType(parsed.type);
-        setTypeGroup(effectiveGroup);
-        setMask(q);
-        setSearch({
-          query: q,
-          type: parsed.type,
-          typeGroup: effectiveGroup,
-          entries: data.entries,
-          limitReached: data.limitReached,
-          pending: false,
-          error: null,
-        });
-        useSapStore.getState().patchRepositoryState(workspaceId, {
-          search: {
-            mask: q,
-            type: parsed.type,
-            typeGroup: effectiveGroup,
-            query: q,
-            entries: data.entries,
-            limitReached: data.limitReached,
-            offset: 0,
-          },
-        });
-      })
-      .catch((cause: unknown) => {
-        if (!c.signal.aborted)
-          setSearch({
-            query: q,
-            type: parsed.type,
-            typeGroup: effectiveGroup,
-            entries: [],
-            limitReached: false,
-            pending: false,
-            error: errorText(cause),
-          });
-      })
-      .finally(() => {
-        if (controllers.current.get("search") === c) controllers.current.delete("search");
-      });
-    return () => {
-      c.abort();
-      if (controllers.current.get("search") === c) controllers.current.delete("search");
-    };
-  }, [client, workspaceId, initialQuery, readProfileId]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight repository requests on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight search/package requests on unmount
   useEffect(
     () => () => {
-      for (const c of controllers.current.values()) c.abort();
-      controllers.current.clear();
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
     },
     [],
   );
 
-  const rowCallbacks: RowCallbacks = {
-    onSelect,
-    onDoubleClick: handleRowDoubleClick,
-    onCopyReference: (ref) =>
-      void copyToClipboard(ref).then((ok) => setCopiedReference(ok ? ref : "")),
-    onInsertReference: (ref) => nav.insertChatReference(ref),
-    onOpenPackage: openPackage,
-    onOpenSource: openSource,
-    onOpenDiff: openDiff,
-    onOpenHistory: (t) => nav.openHistory(t),
-    onCheckout: checkoutObject,
-    onOpenInspector: openInspector,
-    onOpenTable: openTable,
-    onOpenAtc: openAtc,
-    onOpenDefinition: onOpen,
-    onChangePackage: (e) =>
-      setChangePackageTarget({
-        objectType: objectTypeCode(e.type),
-        objectName: e.name,
-        currentPackage: e.packageName,
-      }),
+  async function runSearch(nextQuery = query, nextType = typeFilter, nextPage = 0) {
+    const parsed = parseRepositoryQuery(nextQuery);
+    const q = parsed.query.trim();
+    if (!q) return;
+    ctrlRef.current?.abort();
+    const ctrl = (ctrlRef.current = new AbortController());
+    const effType = parsed.type || (nextType === "all" ? "" : nextType);
+    setSearchState((s) => ({ ...s, pending: true, error: "" }));
+    setPage(nextPage);
+    try {
+      const res = await client.request(
+        "sap.repository.search",
+        {
+          workspaceId,
+          query: q,
+          ...(effType ? { type: effType } : {}),
+          ...(readProfileId ? { profileId: readProfileId } : {}),
+        },
+        {
+          signal: ctrl.signal,
+          timeoutMs: 45_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
+      );
+      if (ctrl.signal.aborted) return;
+      const raw = res?.entries ?? res?.items ?? [];
+      const entries = (Array.isArray(raw) ? raw : []).map(entryFromObject).filter((e) => e.name);
+      setSearchState({ entries, total: entries.length, pending: false, error: "" });
+      useSapStore.getState().patchRepositoryState(workspaceId, {
+        search: {
+          query: nextQuery,
+          typeGroup: nextType === "DDIC" ? "DDIC" : "",
+          entries,
+          limitReached: Boolean(res?.limitReached),
+        },
+      });
+    } catch (cause) {
+      if (!ctrl.signal.aborted)
+        setSearchState((s) => ({ ...s, pending: false, error: errorText(cause) }));
+    }
+  }
+
+  async function openPkg(
+    name: string,
+    desc = "",
+    nextPath?: readonly { name: string; description: string }[],
+  ) {
+    ctrlRef.current?.abort();
+    const ctrl = (ctrlRef.current = new AbortController());
+    const path = nextPath ?? pushPackageCrumb(pkgState.path, { name, description: desc });
+    setPkgState((s) => ({ ...s, path, pending: true, error: null }));
+    setPkgFilter("");
+    setPkgOffset(0);
+    try {
+      const res = await loadPackageChildren(client, workspaceId, name, ctrl.signal);
+      if (!ctrl.signal.aborted)
+        setPkgState({
+          path,
+          entries: res.entries,
+          limitReached: res.limitReached,
+          pending: false,
+          error: null,
+        });
+    } catch (cause) {
+      if (!ctrl.signal.aborted)
+        setPkgState((s) => ({
+          ...s,
+          pending: false,
+          error: errorText(cause, "Не удалось загрузить пакет."),
+        }));
+    }
+  }
+
+  const runAction = async (label: string, fn: () => Promise<void>) => {
+    if (pendingAction) return;
+    setPendingAction(label);
+    banner.set("");
+    try {
+      await fn();
+    } catch (cause) {
+      banner.set(errorText(cause, "Действие не выполнено."));
+    } finally {
+      setPendingAction("");
+    }
   };
 
-  const page = search.entries.slice(offset, offset + repositoryPageSize);
-  const checkout = checkoutBanner.value;
-  const warnings = checkout ? normalizeSapWarnings(checkout.outcome.warnings) : [];
+  const cb: RowCallbacks = {
+    selectedKey,
+    openMenuKey,
+    pendingAction,
+    copiedReference: copiedRef,
+    profile,
+    readOnlyOverride: Boolean(readProfileId),
+    onSelect: (e) => onSelect?.(e),
+    onMenuOpenChange: setOpenMenuKey,
+    onOpenPackage: (e) => void openPkg(e.name, e.description),
+    onOpenSource: (e) =>
+      void runAction(e.name, () =>
+        openRepositoryObjectSource(
+          client,
+          workspaceId,
+          e,
+          nav,
+          undefined,
+          readProfileId ? { profileId: readProfileId } : undefined,
+        ),
+      ),
+    onOpenDiff: (e) =>
+      void runAction(e.name, () => openRepositoryObjectDiff(client, workspaceId, e, nav)),
+    onOpenHistory: (t) => nav.openHistory(t),
+    onCheckout: (e) =>
+      void runAction(e.name, async () => {
+        await client.request("sap.repository.checkout", {
+          workspaceId,
+          object: { type: objectTypeCode(e.type), name: e.name },
+        });
+        nav.notify?.({ title: "Выгружено", body: `${e.type} ${e.name}`, tone: "success" });
+      }),
+    onOpenInspector: (e, viewKind) =>
+      nav.openInspector({
+        viewKind,
+        objectType: objectTypeCode(e.type),
+        objectName: e.name,
+        ...(readProfileId ? { profileId: readProfileId } : {}),
+      }),
+    onOpenTable: (e) =>
+      void runAction(e.name, () =>
+        openRepositoryTableOrStructure({
+          client,
+          workspaceId,
+          entry: e,
+          nav,
+          onOpenDefinition: onOpen,
+          readProfileId,
+        }),
+      ),
+    onOpenAtc: (e) =>
+      openAtcView(workspaceId, nav, {
+        scopeKind: objectTypeCode(e.type) === "DEVC" ? "package" : "object",
+        ...(objectTypeCode(e.type) === "DEVC"
+          ? { packageName: e.name }
+          : { objectType: objectTypeCode(e.type), objectName: e.name }),
+      }),
+    onOpenDefinition: onOpen,
+    onDoubleClick: (e) => {
+      const act = resolveRepositoryDoubleClickAction(e);
+      if (act === "package") cb.onOpenPackage(e);
+      else if (act === "source") cb.onOpenSource(e);
+      else if (act === "table") cb.onOpenTable(e);
+      else if (act === "definition") onOpen(e);
+    },
+    onCopyReference: (r) => {
+      void copyToClipboard(r);
+      setCopiedRef(r);
+    },
+    onInsertReference: (r) => nav.insertChatReference(r),
+  };
+
+  if (pkgState.path.length > 0) {
+    const curPkg = pkgState.path.at(-1)!;
+    return (
+      <PackageContentsView
+        {...cb}
+        filter={pkgFilter}
+        offset={pkgOffset}
+        onBack={() => {
+          const next = popPackageCrumb(pkgState.path);
+          if (next.length) void openPkg(next.at(-1)!.name, next.at(-1)!.description, next);
+          else setPkgState(emptyPackageBrowserState);
+        }}
+        onExitToSearch={() => setPkgState(emptyPackageBrowserState)}
+        onFilterChange={setPkgFilter}
+        onNavigateBreadcrumb={(idx) => {
+          const next = navigatePackageBreadcrumb(pkgState.path, idx);
+          if (next.length) void openPkg(next.at(-1)!.name, next.at(-1)!.description, next);
+        }}
+        onOffsetChange={setPkgOffset}
+        onRefresh={() => void openPkg(curPkg.name, curPkg.description, pkgState.path)}
+        state={pkgState}
+      />
+    );
+  }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
-      <form
-        className="flex min-w-0 items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run(mask);
-        }}
-      >
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden"
+      data-slot="sap-repository-search-tab"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <SapSearchInput
-          aria-label="Имя или маска"
-          className="h-8 min-w-0 flex-1 rounded-md text-xs sm:h-8"
-          maxLength={60}
-          onChange={(e) => {
-            setMask(e.currentTarget.value);
-            persistSearch({ mask: e.currentTarget.value });
+          aria-label="Поиск объектов SAP"
+          className="h-7 text-xs"
+          onChange={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void runSearch(query, typeFilter, 0);
+            }
           }}
-          placeholder="Имя или маска, например cl:zcl_order"
-          value={mask}
+          placeholder="Имя объекта (cl:, tb:, dt:)…"
+          size="compact"
+          value={query}
+          wrapperClassName="min-w-40 flex-1"
+        />
+        <SapSelect
+          ariaLabel="Тип объекта"
+          className="w-36"
+          onValueChange={(v) => {
+            setTypeFilter(v);
+            if (query.trim()) void runSearch(query, v, 0);
+          }}
+          options={repositoryTypeOptions}
+          size="compact"
+          value={typeFilter}
         />
         <SapButton
-          disabled={!mask.trim() || search.pending}
-          pending={search.pending}
-          pendingLabel="Ищем…"
-          size="default"
-          type="submit"
+          disabled={searchState.pending || !query.trim()}
+          onClick={() => void runSearch(query, typeFilter, 0)}
+          pending={searchState.pending}
+          size="compact"
           variant="default"
         >
           Найти
         </SapButton>
-      </form>
-      <div className="flex min-w-0 flex-wrap items-center gap-1">
-        {repositoryTypeChips.map((chip) => {
-          const active =
-            chip.value === "DDIC"
-              ? typeGroup === "DDIC"
-              : chip.value === "all"
-                ? type === "all" && typeGroup === ""
-                : type === chip.value && typeGroup === "";
-          return (
-            <SapButton
-              key={chip.value}
-              onClick={() => {
-                const next = chipQuery(chip.value, mask);
-                setType(next.type);
-                setTypeGroup(next.typeGroup ?? "");
-                setOffset(0);
-                persistSearch({ type: next.type, typeGroup: next.typeGroup ?? "", offset: 0 });
-                if (mask.trim()) void run(mask, next.type, next.typeGroup ?? "", false);
-              }}
-              size="xs"
-              variant={active ? "secondary" : "ghost"}
-            >
-              {chip.label}
-            </SapButton>
-          );
-        })}
-        <RepositoryTypeMenu
-          onSelectType={(val) => {
-            setType(val);
-            setTypeGroup("");
-            setOffset(0);
-            persistSearch({ type: val, typeGroup: "", offset: 0 });
-            if (mask.trim()) void run(mask, val, "", false);
-          }}
-          type={type}
-          typeGroup={typeGroup}
-        />
       </div>
-      {actionErrorBanner.value ? (
+      {banner.value && (
         <SapAlert
-          dismissLabel="Скрыть уведомление"
-          onDismiss={actionErrorBanner.clear}
+          autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+          dismissKey={banner.seq}
+          onDismiss={banner.clear}
           size="compact"
-          title="Действие не выполнено"
+          title="Ошибка"
           tone="danger"
         >
-          {actionErrorBanner.value}
+          {banner.value}
         </SapAlert>
-      ) : null}
-      {checkout ? (
-        <SapAlert
-          autoDismissMs={
-            checkout.outcome.status === "ready" ? DEFAULT_SAP_STATUS_AUTO_DISMISS_MS : undefined
-          }
-          dismissKey={checkoutBanner.seq}
-          dismissLabel="Скрыть уведомление"
-          onDismiss={() => checkoutBanner.set(null)}
-          size="compact"
-          title={`${checkout.outcome.status === "ready" ? "Выгрузка в worktree" : "Выгрузка недоступна"} · ${checkout.objectName}`}
-          tone={checkout.outcome.status === "ready" ? "success" : "warning"}
-        >
-          {checkout.outcome.status === "ready"
-            ? checkout.outcome.created
-              ? "Объект добавлен в worktree."
-              : "Объект уже есть в worktree."
-            : checkout.outcome.message}
-          {warnings.length > 0 ? <span className="mt-1 block">{warnings.join(" · ")}</span> : null}
-        </SapAlert>
-      ) : null}
-      {packageView.path.length > 0 ? (
-        <PackageContentsView
-          {...rowCallbacks}
-          copiedReference={copiedReference}
-          filter={packageFilter}
-          offset={packageOffset}
-          onBack={() => void loadPackagePath(popPackageCrumb(packageView.path))}
-          onExitToSearch={() => void loadPackagePath([])}
-          onFilterChange={setPackageFilter}
-          onMenuOpenChange={setOpenMenuKey}
-          onNavigateBreadcrumb={(i) =>
-            void loadPackagePath(navigatePackageBreadcrumb(packageView.path, i))
-          }
-          onOffsetChange={setPackageOffset}
-          onRefresh={() => void loadPackagePath(packageView.path, { force: true })}
-          openMenuKey={openMenuKey}
-          pendingAction={pendingAction}
-          {...(profile ? { profile } : {})}
-          readOnlyOverride={isReadOnlyOverride}
-          selectedKey={selectedKey}
-          state={packageView}
-        />
-      ) : (
-        <>
-          {search.error ? (
-            <SapAlert
-              action={
-                <SapButton
-                  disabled={search.pending}
-                  onClick={() => void run(search.query)}
-                  pending={search.pending}
-                  pendingLabel="Повторяем…"
-                  size="xs"
-                  variant="outline"
-                >
-                  Повторить
-                </SapButton>
-              }
-              size="compact"
-              title="Поиск не выполнен"
-              tone="danger"
-            >
-              {search.error}
-            </SapAlert>
-          ) : null}
-          {(search.pending && page.length === 0) ||
-          (showDelayedSearchSkeleton && page.length > 0) ? (
-            <SapTreeListSkeleton count={page.length > 0 ? 4 : 6} label="Ищем объекты SAP" />
-          ) : null}
-          {!search.pending && search.entries.length === 0 && search.query && !search.error ? (
-            <SapEmptyState compact title="Нет совпадений" />
-          ) : null}
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
-            <div className="flex min-w-0 flex-col divide-y divide-border/35">
-              {page.map((entry) => {
-                const key = `${entry.type}:${entry.name}`;
-                return (
-                  <div className="py-0.5 first:pt-0 last:pb-0" key={key}>
-                    <SearchResultRow
-                      cb={rowCallbacks}
-                      copiedReference={copiedReference}
-                      entry={entry}
-                      menuOpen={openMenuKey === key}
-                      onMenuOpenChange={(next) => setOpenMenuKey(next ? key : null)}
-                      pendingAction={pendingAction}
-                      {...(profile ? { profile } : {})}
-                      readOnlyOverride={isReadOnlyOverride}
-                      selected={selectedKey === key}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-            {search.entries.length > repositoryPageSize ? (
-              <SapPagination
-                className="mt-2"
-                onPageChange={(next) => {
-                  const nextOffset = pageOffset(next, repositoryPageSize);
-                  setOffset(nextOffset);
-                  persistSearch({ offset: nextOffset });
-                }}
-                page={Math.floor(offset / repositoryPageSize)}
-                pageCount={Math.ceil(search.entries.length / repositoryPageSize)}
-                pageSize={repositoryPageSize}
-                total={search.entries.length}
-              />
-            ) : null}
-            {search.limitReached ? (
-              <p className="mt-2 text-muted-foreground text-xs">
-                Достигнут лимит выдачи. Уточните маску или тип объекта.
-              </p>
-            ) : null}
-          </div>
-        </>
       )}
-      <ChangePackageDialog
-        client={client}
-        onChanged={() => {
-          if (packageView.path.length > 0) void loadPackagePath(packageView.path, { force: true });
-          else if (search.query) void run(search.query);
-        }}
-        onOpenChange={(open) => {
-          if (!open) setChangePackageTarget(null);
-        }}
-        open={changePackageTarget !== null}
-        profileId={readProfileId ?? undefined}
-        target={changePackageTarget}
-        workspaceId={workspaceId}
-      />
+      {searchState.error && (
+        <SapAlert size="compact" title="Поиск не выполнен" tone="danger">
+          {searchState.error}
+        </SapAlert>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border/40">
+        {delayed && !searchState.entries.length ? (
+          <SapInspectorTabSkeleton count={5} />
+        ) : !searchState.entries.length ? (
+          <SapEmptyState
+            compact
+            description="Введите имя объекта или префикс (cl:, tb:, dt:, fm:)."
+            icon={SearchIcon}
+            title="Поиск по репозиторию SAP"
+          />
+        ) : (
+          searchState.entries.map((e) => <RepoRow cb={cb} entry={e} key={`${e.type}:${e.name}`} />)
+        )}
+      </div>
+      {searchState.total > repositoryPageSize && (
+        <div className="flex items-center justify-between text-2xs text-muted-foreground">
+          <SapBadge size="sm" variant="secondary">
+            {searchState.total} объектов
+          </SapBadge>
+          <div className="flex gap-1">
+            <SapButton
+              disabled={page === 0 || searchState.pending}
+              onClick={() => void runSearch(query, typeFilter, page - 1)}
+              size="xs"
+              variant="outline"
+            >
+              Назад
+            </SapButton>
+            <SapButton
+              disabled={(page + 1) * repositoryPageSize >= searchState.total || searchState.pending}
+              onClick={() => void runSearch(query, typeFilter, page + 1)}
+              size="xs"
+              variant="outline"
+            >
+              Далее
+            </SapButton>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

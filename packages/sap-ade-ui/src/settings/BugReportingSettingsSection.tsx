@@ -20,30 +20,35 @@ import {
 } from "./bugReportingSettingsModel";
 import { SapSettingsSection } from "./SettingsLayout";
 
+type Opt<T> = T | undefined;
 export interface BugReportingSettingsSectionProps {
-  readonly config?: BugReportingConfig | undefined;
-  readonly initialCheckResult?: SapBugReportCheckGlabResult | null | undefined;
-  readonly disabled?: boolean | undefined;
-  readonly saving?: boolean | undefined;
+  readonly config?: Opt<BugReportingConfig>;
+  readonly initialCheckResult?: Opt<SapBugReportCheckGlabResult | null>;
+  readonly disabled?: Opt<boolean>;
+  readonly saving?: Opt<boolean>;
   readonly onSave: (next: BugReportingConfig) => Promise<void> | void;
   readonly onCheckGlab: (params: {
-    readonly gitlabHost?: string | undefined;
-    readonly gitlabProject?: string | undefined;
+    readonly gitlabHost?: Opt<string>;
+    readonly gitlabProject?: Opt<string>;
   }) => Promise<SapBugReportCheckGlabResult>;
 }
 
-const BOX_CLS = {
+const BOX = {
   warning: "border-warning/35 bg-warning-surface",
   error: "border-error/35 bg-error-surface",
   ok: "border-border/70 bg-background/60",
   idle: "border-border/70 bg-background/60",
 } as const;
-const DOT_CLS = {
+const DOT = {
   ok: "bg-success",
   warning: "bg-warning",
   error: "bg-error",
   idle: "bg-muted-foreground/50",
 } as const;
+const TABS_CLS =
+  "flex-wrap overflow-visible max-sm:[&>button]:grow max-sm:[&>button]:justify-center max-sm:[&>button]:px-2 max-sm:[&>button]:text-2xs sm:flex-nowrap sm:overflow-x-auto";
+const CODE =
+  "rounded border border-border/70 bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground";
 
 export function BugReportingSettingsSection({
   config = DEFAULT_BUG_REPORTING_CONFIG,
@@ -54,28 +59,25 @@ export function BugReportingSettingsSection({
   onCheckGlab,
 }: BugReportingSettingsSectionProps) {
   const mode = normalizeBugReportingMode(config.mode);
-  const propHost = config.gitlabHost ?? "";
-  const propProject = config.gitlabProject ?? "";
+  const propHost = config.gitlabHost ?? "",
+    propProject = config.gitlabProject ?? "";
   const [hostDraft, setHostDraft] = useState<string | null>(null);
   const [projectDraft, setProjectDraft] = useState<string | null>(null);
   const [checkResult, setCheckResult] = useState<SapBugReportCheckGlabResult | null>(
     initialCheckResult,
   );
-
-  const host = hostDraft ?? propHost;
-  const project = projectDraft ?? propProject;
-  const controlsDisabled = disabled || saving;
+  const host = hostDraft ?? propHost,
+    project = projectDraft ?? propProject,
+    controlsDisabled = disabled || saving;
 
   const commit = async (nextMode: BugReportingMode, rawHost: string, rawProject: string) => {
-    const cleanHost = sanitizeGitlabHostInput(rawHost);
-    const cleanProject = sanitizeGitlabProjectInput(rawProject);
-    if (nextMode !== mode || cleanHost !== propHost || cleanProject !== propProject) {
+    const cleanHost = sanitizeGitlabHostInput(rawHost),
+      cleanProject = sanitizeGitlabProjectInput(rawProject);
+    if (nextMode !== mode || cleanHost !== propHost || cleanProject !== propProject)
       await onSave({ mode: nextMode, gitlabHost: cleanHost, gitlabProject: cleanProject });
-    }
     setHostDraft(null);
     setProjectDraft(null);
   };
-
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -84,8 +86,8 @@ export function BugReportingSettingsSection({
   };
 
   const checkAction = useAsyncAction(async () => {
-    const cleanHost = sanitizeGitlabHostInput(host);
-    const cleanProject = sanitizeGitlabProjectInput(project);
+    const cleanHost = sanitizeGitlabHostInput(host),
+      cleanProject = sanitizeGitlabProjectInput(project);
     let res: SapBugReportCheckGlabResult;
     try {
       res = await onCheckGlab({
@@ -106,7 +108,6 @@ export function BugReportingSettingsSection({
     if (!res.ok) throw new Error(res.message ?? "Нет входа в glab");
     return res;
   });
-
   const view = describeGlabCheckResult(checkResult, host);
 
   return (
@@ -121,7 +122,7 @@ export function BugReportingSettingsSection({
             <div className="font-medium text-foreground text-sm">Режим отправки</div>
             <SapTabs
               ariaLabel="Режим отправки отчётов об ошибках"
-              className="flex-wrap overflow-visible max-sm:[&>button]:grow max-sm:[&>button]:justify-center max-sm:[&>button]:px-2 max-sm:[&>button]:text-2xs sm:flex-nowrap sm:overflow-x-auto"
+              className={TABS_CLS}
               dataSlot="bug-reporting-mode-tabs"
               items={BUG_REPORTING_MODE_ITEMS.map((i) => ({ ...i, disabled: controlsDisabled }))}
               onValueChange={(id) => void commit(normalizeBugReportingMode(id), host, project)}
@@ -133,7 +134,6 @@ export function BugReportingSettingsSection({
             {bugReportingModeDescription(mode)}
           </p>
         </div>
-
         <div className="space-y-3 px-3 py-3.5 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-medium text-foreground text-sm">
@@ -144,32 +144,26 @@ export function BugReportingSettingsSection({
             </span>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="block text-muted-foreground text-xs">Хост GitLab</span>
-              <SapInput
-                aria-label="Хост GitLab"
-                className="font-mono text-xs"
-                disabled={controlsDisabled}
-                onBlur={() => void commit(mode, host, project)}
-                onChange={(e) => setHostDraft(e.target.value)}
-                onKeyDown={onKeyDown}
-                placeholder="gitlab.example.com"
-                value={host}
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="block text-muted-foreground text-xs">Проект GitLab</span>
-              <SapInput
-                aria-label="Проект GitLab"
-                className="font-mono text-xs"
-                disabled={controlsDisabled}
-                onBlur={() => void commit(mode, host, project)}
-                onChange={(e) => setProjectDraft(e.target.value)}
-                onKeyDown={onKeyDown}
-                placeholder="team/takt"
-                value={project}
-              />
-            </label>
+            {(
+              [
+                ["Хост GitLab", "gitlab.example.com", host, setHostDraft],
+                ["Проект GitLab", "team/takt", project, setProjectDraft],
+              ] as const
+            ).map(([lbl, ph, val, set]) => (
+              <label className="space-y-1" key={lbl}>
+                <span className="block text-muted-foreground text-xs">{lbl}</span>
+                <SapInput
+                  aria-label={lbl}
+                  className="font-mono text-xs"
+                  disabled={controlsDisabled}
+                  onBlur={() => void commit(mode, host, project)}
+                  onChange={(e) => set(e.target.value)}
+                  onKeyDown={onKeyDown}
+                  placeholder={ph}
+                  value={val}
+                />
+              </label>
+            ))}
           </div>
           <p className="text-muted-foreground text-xs">
             Без токенов и секретов. Синхронизируется между связанными окружениями через Settings
@@ -178,16 +172,13 @@ export function BugReportingSettingsSection({
           <div
             className={cn(
               "flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-xs",
-              BOX_CLS[view.tone],
+              BOX[view.tone],
             )}
             data-slot="bug-reporting-glab-status"
             data-status={view.status}
           >
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-              <span
-                aria-hidden
-                className={cn("size-2 shrink-0 rounded-full", DOT_CLS[view.tone])}
-              />
+              <span aria-hidden className={cn("size-2 shrink-0 rounded-full", DOT[view.tone])} />
               <span
                 className={cn(
                   "font-medium",
@@ -200,18 +191,12 @@ export function BugReportingSettingsSection({
               >
                 {view.title}
               </span>
-              {view.username ? (
-                <code className="rounded border border-border/70 bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {view.username}
-                </code>
-              ) : null}
-              {view.host && view.tone === "ok" ? (
+              {view.username && <code className={CODE}>{view.username}</code>}
+              {view.host && view.tone === "ok" && (
                 <span className="font-mono text-[11px] text-muted-foreground">{view.host}</span>
-              ) : null}
+              )}
               {view.command ? (
-                <code className="rounded border border-border/70 bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {view.command}
-                </code>
+                <code className={CODE}>{view.command}</code>
               ) : view.hint ? (
                 <span className="text-muted-foreground">{view.hint}</span>
               ) : null}

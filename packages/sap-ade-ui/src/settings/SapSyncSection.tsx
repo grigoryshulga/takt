@@ -22,56 +22,55 @@ import {
   settingsErrorMessage as messageOf,
 } from "./SettingsLayout";
 
+type Opt<T> = T | undefined;
 export interface SapSyncPeerEnvironment {
   readonly name: string;
-  readonly online?: boolean | undefined;
+  readonly online?: Opt<boolean>;
 }
-
 export interface SapSyncSectionProps {
   readonly client: SapApiClient;
   readonly profiles: readonly SettingsProfile[];
   readonly revision: number;
-  readonly protection?: SapSecretProtection | undefined;
-  readonly keyringAvailable?: boolean | undefined;
-  readonly localEnvironmentName?: string | undefined;
-  readonly peerEnvironment?: SapSyncPeerEnvironment | null | undefined;
-  readonly disabled?: boolean | undefined;
-  readonly defaultOpen?: boolean | undefined;
-  readonly flat?: boolean | undefined;
-  readonly initialSyncSnapshot?: SapSyncSnapshot | null | undefined;
-  readonly initialPreview?: SapSyncImportResult | null | undefined;
-  readonly initialLastSyncedLabel?: string | undefined;
-  readonly initialError?: string | undefined;
-  readonly onSynced?: (() => void) | undefined;
-  readonly onFeedback?: ((message: string) => void) | undefined;
+  readonly protection?: Opt<SapSecretProtection>;
+  readonly keyringAvailable?: Opt<boolean>;
+  readonly localEnvironmentName?: Opt<string>;
+  readonly peerEnvironment?: Opt<SapSyncPeerEnvironment | null>;
+  readonly disabled?: Opt<boolean>;
+  readonly defaultOpen?: Opt<boolean>;
+  readonly flat?: Opt<boolean>;
+  readonly initialSyncSnapshot?: Opt<SapSyncSnapshot | null>;
+  readonly initialPreview?: Opt<SapSyncImportResult | null>;
+  readonly initialLastSyncedLabel?: Opt<string>;
+  readonly initialError?: Opt<string>;
+  readonly onSynced?: Opt<() => void>;
+  readonly onFeedback?: Opt<(message: string) => void>;
 }
 
 export { formatSyncDigest, sanitizeSyncSnapshotForExport } from "./sapSyncModel";
-
-export function prepareSyncImportSnapshot(
+export const prepareSyncImportSnapshot = (
   snapshot: SapSyncSnapshot,
   includeProfiles: boolean,
-): SapSyncSnapshot {
+): SapSyncSnapshot => {
   const clean = sanitizeSyncSnapshotForExport(snapshot);
   return includeProfiles ? clean : { ...clean, profiles: [] };
-}
+};
 
-const STRATEGY_ITEMS = [
+const STRATEGIES = [
   { id: "merge", label: "Объединить" },
   { id: "prefer-incoming", label: "Входящие" },
   { id: "prefer-local", label: "Локальные" },
 ] as const;
-const SCOPE_LABELS: Readonly<Record<string, string>> = {
+const SCOPES: Readonly<Record<string, string>> = {
   settings: "Настройки",
   profile: "Профиль",
   environment: "Контур",
   projectSetting: "Проект",
   policy: "Политика",
 };
-const RESOLUTION_LABELS: Readonly<Record<"kept_local" | "applied_incoming", string>> = {
+const RES_LBL = {
   kept_local: "оставлено локальное",
   applied_incoming: "применено входящее",
-};
+} as const;
 
 export function SapSyncSection({
   client,
@@ -113,19 +112,16 @@ export function SapSyncSection({
     : `JSON без секретов · rev. ${Math.max(revision, curRev)}`;
 
   const parseDraft = (): SapSyncSnapshot | null => {
-    const trimmed = draft.trim();
-    if (!trimmed) {
-      if (exported) return exported;
-      setSyncError("Вставьте JSON снимка или сначала выполните экспорт.");
-      return null;
-    }
+    const t = draft.trim();
+    if (!t)
+      return (
+        exported ?? (setSyncError("Вставьте JSON снимка или сначала выполните экспорт."), null)
+      );
     try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        setSyncError("Некорректный формат JSON снимка.");
-        return null;
-      }
-      return parsed as SapSyncSnapshot;
+      const p: unknown = JSON.parse(t);
+      if (typeof p !== "object" || p === null || Array.isArray(p))
+        return (setSyncError("Некорректный формат JSON снимка."), null);
+      return p as SapSyncSnapshot;
     } catch {
       setSyncError("Не удалось разобрать JSON снимка.");
       return null;
@@ -156,13 +152,13 @@ export function SapSyncSection({
 
   const handleImport = (dryRun: boolean) => {
     if (isDisabled) return;
-    const candidate = parseDraft();
-    if (!candidate) return;
+    const cand = parseDraft();
+    if (!cand) return;
     setBusy(dryRun ? "preview" : "apply");
     setSyncError("");
     void client
       .request("sap.sync.importSnapshot", {
-        snapshot: prepareSyncImportSnapshot(candidate, syncProfiles),
+        snapshot: prepareSyncImportSnapshot(cand, syncProfiles),
         strategy,
         dryRun,
       })
@@ -196,11 +192,11 @@ export function SapSyncSection({
 
   const body = (
     <div className="space-y-3" data-slot="sap-sync-panel">
-      {syncError ? (
+      {syncError && (
         <SapAlert onDismiss={() => setSyncError("")} title="Ошибка синхронизации" tone="danger">
           {syncError}
         </SapAlert>
-      ) : null}
+      )}
       <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-background/60">
         <SapSettingsRow
           className="py-2.5"
@@ -240,11 +236,10 @@ export function SapSyncSection({
           />
         </div>
       </div>
-
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SapTabs
           ariaLabel="Стратегия разрешения конфликтов"
-          items={STRATEGY_ITEMS}
+          items={STRATEGIES}
           onValueChange={(id) => setStrategy(id as SapSyncMergeStrategy)}
           selectionMode="toggle"
           size="sm"
@@ -286,7 +281,6 @@ export function SapSyncSection({
           </SapButton>
         </div>
       </div>
-
       <SapTextarea
         aria-label="JSON снимка синхронизации SAP"
         className="h-28 resize-y font-mono text-2xs"
@@ -299,14 +293,13 @@ export function SapSyncSection({
         placeholder="Нажмите «Экспортировать» или вставьте JSON снимка с другой машины (без секретов)..."
         value={draft}
       />
-
-      {importRes ? (
+      {importRes && (
         <div
           className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs"
           data-slot="sap-sync-import-summary"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-foreground">
+            <span className="font-medium">
               {importRes.dryRun ? "Предпросмотр (dry-run)" : "Результат импорта"}
             </span>
             <div className="flex flex-wrap items-center gap-2 font-mono text-2xs text-muted-foreground tabular-nums">
@@ -318,12 +311,10 @@ export function SapSyncSection({
                     ? "font-medium text-warning-foreground"
                     : undefined
                 }
-              >
-                {`Конфликты: ${importRes.summary.conflictCount}`}
-              </span>
+              >{`Конфликты: ${importRes.summary.conflictCount}`}</span>
             </div>
           </div>
-          {importRes.conflicts.length > 0 ? (
+          {importRes.conflicts.length > 0 && (
             <ul
               className="divide-y divide-border/50 rounded-md border border-border/60 bg-background/60"
               data-slot="sap-sync-conflicts-list"
@@ -334,26 +325,24 @@ export function SapSyncSection({
                   key={`${c.scope}:${c.id}:${c.field ?? ""}:${c.resolution}:${c.reason ?? ""}`}
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">
-                      {SCOPE_LABELS[c.scope] ?? c.scope}
+                    <span className="rounded bg-muted px-1 py-0.5 font-medium">
+                      {SCOPES[c.scope] ?? c.scope}
                     </span>
-                    <span className="font-mono text-foreground">{c.id}</span>
-                    {c.field ? (
+                    <span className="font-mono">{c.id}</span>
+                    {c.field && (
                       <span className="font-mono text-muted-foreground">{`.${c.field}`}</span>
-                    ) : null}
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 text-muted-foreground">
-                    <span className="font-medium text-foreground">
-                      {RESOLUTION_LABELS[c.resolution]}
-                    </span>
-                    {c.reason ? <span className="font-mono">{`(${c.reason})`}</span> : null}
+                    <span className="font-medium text-foreground">{RES_LBL[c.resolution]}</span>
+                    {c.reason && <span className="font-mono">{`(${c.reason})`}</span>}
                   </div>
                 </li>
               ))}
             </ul>
-          ) : null}
+          )}
         </div>
-      ) : null}
+      )}
     </div>
   );
 

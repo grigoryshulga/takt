@@ -9,16 +9,16 @@ import {
   sanitizeGitlabHostInput,
 } from "../settings/bugReportingSettingsModel";
 
-const dict = (s: string): Record<string, string> =>
+const d = (s: string): Record<string, string> =>
   Object.fromEntries(s.split("|").map((p) => p.split(":")));
-const COMP = dict(
+const COMP = d(
   "sidecar:Локальный шлюз|ui:Интерфейс|mcp:MCP|publish:Публикация|ddic:Словарь DDIC|other:Другое",
 );
-const SEV = dict("low:Низкая|medium:Средняя|high:Высокая|critical:Критическая");
-const REDACT = dict(
+const SEV = d("low:Низкая|medium:Средняя|high:Высокая|critical:Критическая");
+const REDACT = d(
   "pem_private_key:приватные ключи PEM|diff:фрагменты diff|abap_source:исходный код ABAP|table_dump:дампы таблиц|credentials:учётные данные|token:токены|secret:секреты и пароли|email:адреса email|local_path:локальные пути|url:внутренние URL|sap_client:манданты SAP|ipv4:IPv4-адреса|ipv6:IPv6-адреса|sap_transport:номера запросов STMS|sap_system:идентификаторы систем SAP",
 );
-const FAIL = dict(
+const FAIL = d(
   "glab_not_installed:GitLab CLI (glab) не установлен. Установите glab и повторите отправку.|project_inaccessible:Проект GitLab недоступен. Проверьте путь проекта и права доступа в glab.|network_error:Не удалось связаться с GitLab. Проверьте подключение к VPN и повторите отправку.|timeout:Не удалось связаться с GitLab. Проверьте подключение к VPN и повторите отправку.|rate_limited:Превышен лимит отправки отчётов. Повторите попытку чуть позже.",
 );
 const CFG_ERRS = new Set([
@@ -54,13 +54,9 @@ export function sanitizeBugReportEnvironment(raw?: string | null): SapEnvironmen
           .toUpperCase()
           .split(/[\s/:_-]+/)[0]
       : "";
-  return h === "DEV"
-    ? "DEV"
-    : h === "TEST" || h === "QAS" || h === "TST" || h === "QA"
-      ? "TEST"
-      : h === "PRD" || h === "PROD"
-        ? "PRD"
-        : null;
+  if (h === "DEV") return "DEV";
+  if (h === "TEST" || h === "QAS" || h === "TST" || h === "QA") return "TEST";
+  return h === "PRD" || h === "PROD" ? "PRD" : null;
 }
 
 export function validateSafeIssueUrl(url?: string | null): string | null {
@@ -79,7 +75,7 @@ export function formatBugReportIssueLabel(
   url?: string | null,
 ): string {
   const safe = validateSafeIssueUrl(url);
-  const last = (s?: string | null) =>
+  const tail = (s?: string | null) =>
     s
       ?.trim()
       .replace(/^\/+|\/+$/g, "")
@@ -87,7 +83,7 @@ export function formatBugReportIssueLabel(
       .filter(Boolean)
       .at(-1);
   const repo =
-    last(project) || last(safe ? new URL(safe).pathname.split("/-/issues/")[0] : "") || "takt";
+    tail(project) || tail(safe ? new URL(safe).pathname.split("/-/issues/")[0] : "") || "takt";
   return typeof iid === "number" && Number.isFinite(iid) && iid > 0 ? `${repo} #${iid}` : repo;
 }
 

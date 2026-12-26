@@ -15,20 +15,21 @@ import { SapContourBadge } from "../core/ui/SapContourBadge";
 import { cn } from "../core/ui/cn";
 import * as m from "./bugReportModel";
 
+type Opt<T> = T | undefined;
 export interface BugReportAutoBannerProps {
   readonly record: BugReportRecord;
-  readonly gitlabProject?: string | undefined;
-  readonly onOpenSettings?: (() => void) | undefined;
-  readonly className?: string | undefined;
+  readonly gitlabProject?: Opt<string>;
+  readonly onOpenSettings?: Opt<() => void>;
+  readonly className?: Opt<string>;
 }
 export interface BugReportCardProps extends BugReportAutoBannerProps {
-  readonly gitlabHost?: string | undefined;
-  readonly transportConfigured?: boolean | undefined;
-  readonly transportHint?: string | undefined;
-  readonly busy?: boolean | undefined;
-  readonly defaultMetadataOpen?: boolean | undefined;
-  readonly onConfirm?: ((reportId: string) => void | Promise<void>) | undefined;
-  readonly onReject?: ((reportId: string) => void | Promise<void>) | undefined;
+  readonly gitlabHost?: Opt<string>;
+  readonly transportConfigured?: Opt<boolean>;
+  readonly transportHint?: Opt<string>;
+  readonly busy?: Opt<boolean>;
+  readonly defaultMetadataOpen?: Opt<boolean>;
+  readonly onConfirm?: Opt<(reportId: string) => void | Promise<void>>;
+  readonly onReject?: Opt<(reportId: string) => void | Promise<void>>;
 }
 
 const SEV_VAR: Record<BugReportSeverity, "error" | "warning" | "secondary"> = {
@@ -37,32 +38,75 @@ const SEV_VAR: Record<BugReportSeverity, "error" | "warning" | "secondary"> = {
   medium: "secondary",
   low: "secondary",
 };
-const LINK_CLS =
-  "inline-flex shrink-0 items-center gap-1 rounded-md border border-success/32 bg-success/8 px-2 py-1 font-mono text-xs font-medium text-success-foreground hover:bg-success/16";
-const ROW_CLS =
-  "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/60 px-3.5 py-2";
-const UNCFG_TITLE =
+const C = {
+  link: "inline-flex shrink-0 items-center gap-1 rounded-md border border-success/32 bg-success/8 px-2 py-1 font-mono text-xs font-medium text-success-foreground hover:bg-success/16",
+  row: "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/60 px-3.5 py-2",
+  fail: "rounded-xl border border-destructive/40 bg-destructive/6 px-3.5 py-3 dark:bg-destructive/10",
+  card: "overflow-hidden rounded-xl border border-border/70 bg-card/70 shadow-xs/5",
+  head: "flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5",
+  foot: "flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-3.5 py-2.5",
+  meta: "rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs",
+  warn: "flex flex-col items-start gap-2 rounded-lg border border-warning/35 bg-warning-surface px-3 py-2 text-xs",
+  code: "rounded border border-border/70 bg-background/80 px-1.5 py-0.5 font-mono text-[11px]",
+};
+const UNCFG =
   "Сначала укажите хост и проект GitLab в разделе «Настройки → SAP ADE → Отчётность об ошибках»";
 
-function IssueLink({ record, project }: { record: BugReportRecord; project?: string | undefined }) {
+function IssueLink({ record, project }: { record: BugReportRecord; project?: Opt<string> }) {
   const href = m.validateSafeIssueUrl(record.issueUrl);
   return href ? (
-    <a className={LINK_CLS} href={href} rel="noopener noreferrer" target="_blank">
+    <a className={C.link} href={href} rel="noopener noreferrer" target="_blank">
       {m.formatBugReportIssueLabel(record.issueIid, project, href)}
       <ArrowUpRightIcon aria-hidden className="size-3.5" />
     </a>
   ) : null;
 }
 
-export function BugReportAutoBanner({
-  record,
-  gitlabProject,
-  onOpenSettings,
-  className,
-}: BugReportAutoBannerProps) {
+function Actions(p: {
+  id: string;
+  busy: boolean;
+  confirmLabel: string;
+  confirmDisabled?: boolean;
+  confirmVariant?: "default" | "destructive-outline";
+  confirmTitle?: string;
+  onSettings?: Opt<() => void>;
+  onReject?: Opt<(id: string) => void | Promise<void>>;
+  onConfirm?: Opt<(id: string) => void | Promise<void>>;
+}) {
+  const { id, busy, onSettings, onReject, onConfirm } = p;
+  return (
+    <>
+      {onSettings && (
+        <SapButton disabled={busy} onClick={onSettings} size="sm" variant="outline">
+          Открыть настройки
+        </SapButton>
+      )}
+      {onReject && (
+        <SapButton disabled={busy} onClick={() => void onReject(id)} size="sm" variant="outline">
+          Отклонить
+        </SapButton>
+      )}
+      {onConfirm && (
+        <SapButton
+          disabled={busy || p.confirmDisabled}
+          onClick={() => void onConfirm(id)}
+          size="sm"
+          variant={p.confirmVariant ?? "default"}
+          {...(p.confirmTitle ? { title: p.confirmTitle } : {})}
+        >
+          {busy && <Loader2Icon aria-hidden className="size-3.5 animate-spin" />}
+          {p.confirmLabel}
+        </SapButton>
+      )}
+    </>
+  );
+}
+
+export function BugReportAutoBanner(p: BugReportAutoBannerProps) {
+  const { record, gitlabProject, onOpenSettings, className } = p;
   return (
     <div
-      className={cn(ROW_CLS, className)}
+      className={cn(C.row, className)}
       data-report-id={record.reportId}
       data-slot="sap-bug-report-auto-banner"
     >
@@ -97,7 +141,7 @@ export function BugReportCard(p: BugReportCardProps) {
   if (record.status === "submitted" || record.status === "deduplicated") {
     return (
       <div
-        className={cn(ROW_CLS, "py-2.5", p.className)}
+        className={cn(C.row, "py-2.5", p.className)}
         data-report-id={record.reportId}
         data-slot="sap-bug-report-card"
         data-state="submitted"
@@ -123,10 +167,7 @@ export function BugReportCard(p: BugReportCardProps) {
     const f = m.describeBugReportFailure(record, p.gitlabHost);
     return (
       <div
-        className={cn(
-          "rounded-xl border border-destructive/40 bg-destructive/6 px-3.5 py-3 dark:bg-destructive/10",
-          p.className,
-        )}
+        className={cn(C.fail, p.className)}
         data-report-id={record.reportId}
         data-slot="sap-bug-report-card"
         data-state="failed"
@@ -137,41 +178,23 @@ export function BugReportCard(p: BugReportCardProps) {
             <div className="font-semibold text-destructive text-sm">Не удалось отправить отчёт</div>
             <div className="flex flex-wrap items-center gap-1.5">
               <span>{f.prefix}</span>
-              {f.command && (
-                <code className="rounded border border-border/70 bg-background/80 px-1.5 py-0.5 font-mono text-[11px]">
-                  {f.command}
-                </code>
-              )}
+              {f.command && <code className={C.code}>{f.command}</code>}
               {f.suffix && <span>{f.suffix}</span>}
             </div>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap justify-end gap-2">
-          {onOpenSettings && m.isBugReportSettingsErrorCode(record.errorCode) && (
-            <SapButton disabled={busy} onClick={onOpenSettings} size="sm" variant="outline">
-              Открыть настройки
-            </SapButton>
-          )}
-          {onReject && (
-            <SapButton
-              disabled={busy}
-              onClick={() => void onReject(record.reportId)}
-              size="sm"
-              variant="outline"
-            >
-              Отклонить
-            </SapButton>
-          )}
-          {onConfirm && (
-            <SapButton
-              disabled={busy}
-              onClick={() => void onConfirm(record.reportId)}
-              size="sm"
-              variant="destructive-outline"
-            >
-              {busy && <Loader2Icon aria-hidden className="size-3.5 animate-spin" />}Повторить
-            </SapButton>
-          )}
+          <Actions
+            busy={busy}
+            confirmLabel="Повторить"
+            confirmVariant="destructive-outline"
+            id={record.reportId}
+            onConfirm={onConfirm}
+            onReject={onReject}
+            onSettings={
+              m.isBugReportSettingsErrorCode(record.errorCode) ? onOpenSettings : undefined
+            }
+          />
         </div>
       </div>
     );
@@ -186,18 +209,16 @@ export function BugReportCard(p: BugReportCardProps) {
     sidecarVersion && sidecarVersion !== taktVersion && ["Sidecar", sidecarVersion],
     os && ["ОС", os],
   ].filter(Boolean) as [string, string][];
+  const proj = p.gitlabProject?.trim();
 
   return (
     <div
-      className={cn(
-        "overflow-hidden rounded-xl border border-border/70 bg-card/70 shadow-xs/5",
-        p.className,
-      )}
+      className={cn(C.card, p.className)}
       data-report-id={record.reportId}
       data-slot="sap-bug-report-card"
       data-state="pending"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
+      <div className={C.head}>
         <div className="flex items-center gap-2 font-semibold text-sm">
           <BugIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
           Отправить отчёт об ошибке?
@@ -219,7 +240,7 @@ export function BugReportCard(p: BugReportCardProps) {
           <div className="font-semibold text-sm">{record.draft.title}</div>
           {body && <p className="whitespace-pre-line text-muted-foreground text-xs">{body}</p>}
         </div>
-        <div className="rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs">
+        <div className={C.meta}>
           <button
             aria-expanded={metaOpen}
             className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 text-left font-medium"
@@ -259,11 +280,7 @@ export function BugReportCard(p: BugReportCardProps) {
           )}
         </div>
         {uncfg && (
-          <div
-            className="flex flex-col items-start gap-2 rounded-lg border border-warning/35 bg-warning-surface px-3 py-2 text-xs"
-            data-slot="bug-report-transport-warning"
-            role="alert"
-          >
+          <div className={C.warn} data-slot="bug-report-transport-warning" role="alert">
             <div className="flex items-start gap-2">
               <AlertCircleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
               <p className="text-foreground/90">
@@ -278,31 +295,20 @@ export function BugReportCard(p: BugReportCardProps) {
           </div>
         )}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-3.5 py-2.5">
+      <div className={C.foot}>
         <span className="font-mono text-muted-foreground text-xs">
-          {p.gitlabProject?.trim() ? `${p.gitlabProject.trim()} / agent-report` : "agent-report"}
+          {proj ? `${proj} / agent-report` : "agent-report"}
         </span>
         <div className="flex items-center gap-2">
-          {onReject && (
-            <SapButton
-              disabled={busy}
-              onClick={() => void onReject(record.reportId)}
-              size="sm"
-              variant="outline"
-            >
-              Отклонить
-            </SapButton>
-          )}
-          {onConfirm && (
-            <SapButton
-              disabled={busy || uncfg}
-              onClick={() => void onConfirm(record.reportId)}
-              size="sm"
-              {...(uncfg ? { title: UNCFG_TITLE } : {})}
-            >
-              {busy && <Loader2Icon aria-hidden className="size-3.5 animate-spin" />}Отправить
-            </SapButton>
-          )}
+          <Actions
+            busy={busy}
+            confirmDisabled={uncfg}
+            confirmLabel="Отправить"
+            {...(uncfg ? { confirmTitle: UNCFG } : {})}
+            id={record.reportId}
+            onConfirm={onConfirm}
+            onReject={onReject}
+          />
         </div>
       </div>
     </div>
