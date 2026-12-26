@@ -41,7 +41,6 @@ export interface TransportDetailPaneProps {
   readonly nav: SapLaneNavigation;
   readonly onClose?: (() => void) | undefined;
 }
-
 export interface TransportDetailFetchResult {
   readonly inspect: SapTransportsInspectResult | null;
   readonly importHistory: SapTransportImportHistoryResult | null;
@@ -53,9 +52,7 @@ export function formatObjectsCountRu(count: number): string {
   const m100 = abs % 100;
   const m10 = abs % 10;
   if (m100 >= 11 && m100 <= 14) return `${abs} объектов`;
-  if (m10 === 1) return `${abs} объект`;
-  if (m10 >= 2 && m10 <= 4) return `${abs} объекта`;
-  return `${abs} объектов`;
+  return m10 === 1 ? `${abs} объект` : m10 >= 2 && m10 <= 4 ? `${abs} объекта` : `${abs} объектов`;
 }
 
 export function buildObjectSapUri(obj: {
@@ -69,17 +66,17 @@ export function buildObjectSapUri(obj: {
     obj.objectType || "CLAS",
     obj.objectName.trim().toUpperCase(),
   );
-  if (t.type === "TABL") return `sap://table/${t.name}`;
-  if (t.type === "FUNC") return `sap://fm/${t.name}`;
-  return `sap://object/${t.type}/${t.name}`;
+  return t.type === "TABL"
+    ? `sap://table/${t.name}`
+    : t.type === "FUNC"
+      ? `sap://fm/${t.name}`
+      : `sap://object/${t.type}/${t.name}`;
 }
 
-export function toggleTaskExpanded(
+export const toggleTaskExpanded = (
   current: Readonly<Record<string, boolean>>,
   taskTrkorr: string,
-): Record<string, boolean> {
-  return { ...current, [taskTrkorr]: !current[taskTrkorr] };
-}
+): Record<string, boolean> => ({ ...current, [taskTrkorr]: !current[taskTrkorr] });
 
 export async function fetchTransportDetailData(input: {
   readonly client: SapApiClient;
@@ -88,27 +85,25 @@ export async function fetchTransportDetailData(input: {
   readonly profileId?: string | undefined;
 }): Promise<TransportDetailFetchResult> {
   const trkorr = input.trkorr.trim().toUpperCase();
+  const base = {
+    workspaceId: input.workspaceId,
+    ...(input.profileId ? { profileId: input.profileId } : {}),
+  };
   const [inspectRes, historyRes] = await Promise.allSettled([
-    input.client.request("sap.transports.inspect", {
-      workspaceId: input.workspaceId,
-      trkorr,
-      ...(input.profileId ? { profileId: input.profileId } : {}),
-    }),
-    input.client.request("sap.transport.importHistory", {
-      workspaceId: input.workspaceId,
-      transport: trkorr,
-      ...(input.profileId ? { profileId: input.profileId } : {}),
-    }),
+    input.client.request("sap.transports.inspect", { ...base, trkorr }),
+    input.client.request("sap.transport.importHistory", { ...base, transport: trkorr }),
   ]);
-  const inspect = inspectRes.status === "fulfilled" ? inspectRes.value : null;
-  const importHistory = historyRes.status === "fulfilled" ? historyRes.value : null;
   const error =
     inspectRes.status === "rejected" &&
     !(inspectRes.reason instanceof SapRpcError && inspectRes.reason.httpStatus === 404) &&
     !isStmsUnsupportedError(inspectRes.reason)
       ? errorText(inspectRes.reason, "Не удалось загрузить данные транспорта.")
       : undefined;
-  return { inspect, importHistory, ...(error ? { error } : {}) };
+  return {
+    inspect: inspectRes.status === "fulfilled" ? inspectRes.value : null,
+    importHistory: historyRes.status === "fulfilled" ? historyRes.value : null,
+    ...(error ? { error } : {}),
+  };
 }
 
 export async function runTransportAtcAction(input: {
@@ -117,10 +112,7 @@ export async function runTransportAtcAction(input: {
   readonly trkorr: string;
   readonly nav: SapLaneNavigation;
 }): Promise<void> {
-  input.nav.openAtc?.({
-    scopeKind: "transport",
-    trkorr: input.trkorr.trim().toUpperCase(),
-  });
+  input.nav.openAtc?.({ scopeKind: "transport", trkorr: input.trkorr.trim().toUpperCase() });
 }
 
 export async function bindTransportToWorktreeAction(input: {
@@ -143,19 +135,41 @@ export async function openTransportDetailObject(input: {
 }): Promise<void> {
   const type = objectTypeCode(input.obj.objectType || "CLAS");
   const name = input.obj.objectName.trim().toUpperCase();
-  if (isTableObject(type)) {
-    input.nav.openTable({
-      tableName: name,
-      mode: "data",
-      ...(input.profileId ? { profileId: input.profileId } : {}),
-    });
-    return;
-  }
-  input.nav.openObjectDefinition({
-    type,
-    name,
-    ...(input.profileId ? { profileId: input.profileId } : {}),
-  });
+  const extra = input.profileId ? { profileId: input.profileId } : {};
+  if (isTableObject(type)) input.nav.openTable({ tableName: name, mode: "data", ...extra });
+  else input.nav.openObjectDefinition({ type, name, ...extra });
+}
+
+function TransportObjectRows({
+  objects,
+  nav,
+  profileId,
+  className,
+  rowClassName,
+}: {
+  readonly objects: readonly SapTransportsInspectObject[];
+  readonly nav: SapLaneNavigation;
+  readonly profileId?: string | undefined;
+  readonly className: string;
+  readonly rowClassName: string;
+}) {
+  return (
+    <div className={className}>
+      {objects.map((o) => (
+        <button
+          className={rowClassName}
+          key={`${o.objectType}:${o.objectName}`}
+          onClick={() => void openTransportDetailObject({ obj: o, nav, profileId })}
+          type="button"
+        >
+          <span className="min-w-0 truncate">{`${o.objectType} ${o.objectName}`}</span>
+          {o.description ? (
+            <span className="truncate font-sans text-muted-foreground">{o.description}</span>
+          ) : null}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export function TransportDetailPane({
@@ -215,31 +229,23 @@ export function TransportDetailPane({
     };
   }, [initialInspect, load]);
 
-  const bindAction = useAsyncAction(async () => {
-    await bindTransportToWorktreeAction({ client, workspaceId, trkorr: normalizedTrkorr, nav });
-  });
-  const atcAction = useAsyncAction(async () => {
-    await runTransportAtcAction({ client, workspaceId, trkorr: normalizedTrkorr, nav });
-  });
-
-  const showSkeleton = useDelayedLoading(loading && !inspect);
-  const tasks = inspect?.tasks ?? [];
-  const directObjects = useMemo(
-    () => (inspect?.objects ?? []).filter((o) => !o.taskTrkorr?.trim()),
-    [inspect?.objects],
+  const bindAction = useAsyncAction(() =>
+    bindTransportToWorktreeAction({ client, workspaceId, trkorr: normalizedTrkorr, nav }),
   );
-  const objectsByTask = useMemo(() => {
-    const map = new Map<string, SapTransportsInspectObject[]>();
+  const atcAction = useAsyncAction(() =>
+    runTransportAtcAction({ client, workspaceId, trkorr: normalizedTrkorr, nav }),
+  );
+  const showSkeleton = useDelayedLoading(loading && !inspect);
+  const { directObjects, objectsByTask } = useMemo(() => {
+    const direct: SapTransportsInspectObject[] = [];
+    const byTask = new Map<string, SapTransportsInspectObject[]>();
     for (const o of inspect?.objects ?? []) {
       const k = (o.taskTrkorr ?? "").trim().toUpperCase();
-      if (!k) continue;
-      const list = map.get(k);
-      if (list) list.push(o);
-      else map.set(k, [o]);
+      if (!k) direct.push(o);
+      else (byTask.get(k) ?? byTask.set(k, []).get(k)!).push(o);
     }
-    return map;
+    return { directObjects: direct, objectsByTask: byTask };
   }, [inspect?.objects]);
-
   const released = (inspect?.statusCode ?? inspect?.status ?? "").trim().toUpperCase() === "R";
 
   return (
@@ -336,8 +342,7 @@ export function TransportDetailPane({
                 </div>
               ) : null}
             </div>
-
-            {tasks.map((task) => {
+            {(inspect.tasks ?? []).map((task) => {
               const taskKey = task.trkorr.trim().toUpperCase();
               const expanded = Boolean(expandedTasks[taskKey]);
               const taskObjs = objectsByTask.get(taskKey) ?? [];
@@ -362,48 +367,26 @@ export function TransportDetailPane({
                     </span>
                   </button>
                   {expanded && taskObjs.length > 0 ? (
-                    <div className="border-t border-border/50 divide-y divide-border/40">
-                      {taskObjs.map((o) => (
-                        <button
-                          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1 text-left font-mono text-2xs hover:bg-accent/50"
-                          key={`${o.objectType}:${o.objectName}`}
-                          onClick={() => void openTransportDetailObject({ obj: o, nav, profileId })}
-                          type="button"
-                        >
-                          <span className="min-w-0 truncate">{`${o.objectType} ${o.objectName}`}</span>
-                          {o.description ? (
-                            <span className="truncate font-sans text-muted-foreground">
-                              {o.description}
-                            </span>
-                          ) : null}
-                        </button>
-                      ))}
-                    </div>
+                    <TransportObjectRows
+                      className="divide-y divide-border/40 border-t border-border/50"
+                      nav={nav}
+                      objects={taskObjs}
+                      profileId={profileId}
+                      rowClassName="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1 text-left font-mono text-2xs hover:bg-accent/50"
+                    />
                   ) : null}
                 </div>
               );
             })}
-
             {directObjects.length > 0 ? (
-              <div className="rounded-md border border-border/60 divide-y divide-border/40">
-                {directObjects.map((o) => (
-                  <button
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left font-mono text-2xs hover:bg-accent/50"
-                    key={`${o.objectType}:${o.objectName}`}
-                    onClick={() => void openTransportDetailObject({ obj: o, nav, profileId })}
-                    type="button"
-                  >
-                    <span className="min-w-0 truncate">{`${o.objectType} ${o.objectName}`}</span>
-                    {o.description ? (
-                      <span className="truncate font-sans text-muted-foreground">
-                        {o.description}
-                      </span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
+              <TransportObjectRows
+                className="divide-y divide-border/40 rounded-md border border-border/60"
+                nav={nav}
+                objects={directObjects}
+                profileId={profileId}
+                rowClassName="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left font-mono text-2xs hover:bg-accent/50"
+              />
             ) : null}
-
             {history?.available && history.systems?.length ? (
               <div className="rounded-md border border-border/60 p-2.5">
                 <div className="mb-1.5 font-medium text-2xs text-muted-foreground">

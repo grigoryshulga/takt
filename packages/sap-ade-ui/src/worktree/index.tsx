@@ -31,9 +31,7 @@ function SapWorktreeContent({
     workspace,
     workspaceId,
   });
-  const refreshAction = useAsyncAction(async () => {
-    await nav.refreshShellMetrics();
-  });
+  const refreshAction = useAsyncAction(() => nav.refreshShellMetrics());
 
   if (!workspace) {
     return (
@@ -56,25 +54,22 @@ function SapWorktreeContent({
     );
   }
 
+  const env = normalizeSapLandscapeEnv(workspace.profile);
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
       <CollisionRadarBanner
         collisions={data.collisions}
-        environment={normalizeSapLandscapeEnv(workspace.profile)}
+        environment={env}
         onOpenThread={nav.openThread}
-        onWarnAgent={async (collisions) => {
-          const out = await dispatchSapAgentActionViaNav(
-            nav,
-            {
-              kind: "worktree_collision",
-              collisions,
-              environment: normalizeSapLandscapeEnv(workspace.profile),
-              explicit: true,
-            },
-            useSapStore.getState().agentDeliveryMode,
-          );
-          return out.status !== "empty";
-        }}
+        onWarnAgent={async (collisions) =>
+          (
+            await dispatchSapAgentActionViaNav(
+              nav,
+              { kind: "worktree_collision", collisions, environment: env, explicit: true },
+              useSapStore.getState().agentDeliveryMode,
+            )
+          ).status !== "empty"
+        }
         resolveCollisionThread={nav.resolveCollisionThread}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

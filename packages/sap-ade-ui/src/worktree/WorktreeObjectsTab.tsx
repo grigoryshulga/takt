@@ -74,8 +74,8 @@ export function WorktreeObjectsTab({
         client,
         nav,
         workspaceId,
-        onError: (msg) => setStatusMessage({ tone: "danger", text: msg }),
-        onInfo: (msg) => setStatusMessage({ tone: "info", text: msg }),
+        onError: (text) => setStatusMessage({ tone: "danger", text }),
+        onInfo: (text) => setStatusMessage({ tone: "info", text }),
       }),
     [client, nav, workspaceId],
   );
@@ -90,85 +90,69 @@ export function WorktreeObjectsTab({
       }),
     [data.objectChanges, data.packageTransport, data.packages, workspace.baselines],
   );
-
   const filterOpts = useMemo(() => ({ query: filter, onlyChanged }), [filter, onlyChanged]);
   const filtered = useMemo(() => filterUnifiedObjectTree(tree, filterOpts), [filterOpts, tree]);
   const counts = useMemo(() => countUnifiedObjects(filtered), [filtered]);
 
-  const buildMenuGroups = (obj: UnifiedObjectItem): readonly SapObjectActionGroup[] => {
+  const menuFor = (obj: UnifiedObjectItem): readonly SapObjectActionGroup[] => {
     const type = objectTypeCode(obj.type);
-    const target = { type, name: obj.name };
-    const atcEligible = isAtcCheckableObjectType(type);
-    const isPublishedInDev = obj.syncStatus === "in_dev" || obj.syncStatus === "dev_and_local";
-    const items: SapObjectActionGroup["items"][number][] = [
+    const t = { type, name: obj.name };
+    const inDev = obj.syncStatus === "in_dev" || obj.syncStatus === "dev_and_local";
+    const defs = [
+      ["open-source", "Открыть исходник", Code2Icon, () => void launchers.openSource(t), true],
+      ["open-diff", "Открыть Diff", FileDiffIcon, () => void launchers.openDiff(t), true],
+      [
+        "open-class",
+        "Обзор класса",
+        LayersIcon,
+        () => void launchers.openClassOverview(t),
+        isClassObject(type),
+      ],
+      [
+        "open-table",
+        "Открыть таблицу",
+        TableIcon,
+        () => launchers.openTable(t),
+        isTableObject(type),
+      ],
+      [
+        "open-ddic",
+        "Определение DDIC",
+        LayersIcon,
+        () => launchers.openDefinition(t),
+        isDefinitionObject(type),
+      ],
+      [
+        "where-used",
+        "Где используется",
+        WaypointsIcon,
+        () => void launchers.openWhereUsed(t),
+        true,
+      ],
+      ["history", "История версий", HistoryIcon, () => launchers.openHistory(t), true],
+      [
+        "run-unit",
+        "Запустить ABAP Unit",
+        PlayIcon,
+        () => void launchers.runUnit(t),
+        isUnitObject(type),
+      ],
+      [
+        "run-atc",
+        "Проверить ATC",
+        ShieldCheckIcon,
+        () => void launchers.runAtc(t),
+        isAtcCheckableObjectType(type) && inDev,
+      ],
+    ] as const;
+    return [
       {
-        id: "open-source",
-        label: "Открыть исходник",
-        icon: Code2Icon,
-        onSelect: () => void launchers.openSource(target),
-      },
-      {
-        id: "open-diff",
-        label: "Открыть Diff",
-        icon: FileDiffIcon,
-        onSelect: () => void launchers.openDiff(target),
+        id: "actions",
+        items: defs
+          .filter((d) => d[4])
+          .map(([id, label, icon, onSelect]) => ({ id, label, icon, onSelect })),
       },
     ];
-    if (isClassObject(type)) {
-      items.push({
-        id: "open-class",
-        label: "Обзор класса",
-        icon: LayersIcon,
-        onSelect: () => void launchers.openClassOverview(target),
-      });
-    }
-    if (isTableObject(type)) {
-      items.push({
-        id: "open-table",
-        label: "Открыть таблицу",
-        icon: TableIcon,
-        onSelect: () => launchers.openTable(target),
-      });
-    }
-    if (isDefinitionObject(type)) {
-      items.push({
-        id: "open-ddic",
-        label: "Определение DDIC",
-        icon: LayersIcon,
-        onSelect: () => launchers.openDefinition(target),
-      });
-    }
-    items.push(
-      {
-        id: "where-used",
-        label: "Где используется",
-        icon: WaypointsIcon,
-        onSelect: () => void launchers.openWhereUsed(target),
-      },
-      {
-        id: "history",
-        label: "История версий",
-        icon: HistoryIcon,
-        onSelect: () => launchers.openHistory(target),
-      },
-    );
-    if (isUnitObject(type)) {
-      items.push({
-        id: "run-unit",
-        label: "Запустить ABAP Unit",
-        icon: PlayIcon,
-        onSelect: () => void launchers.runUnit(target),
-      });
-    }
-    if (atcEligible && isPublishedInDev) {
-      items.push({
-        id: "run-atc",
-        label: "Проверить ATC",
-        icon: ShieldCheckIcon,
-        onSelect: () => void launchers.runAtc(target),
-      });
-    }
-    return [{ id: "actions", items }];
   };
 
   return (
@@ -216,13 +200,13 @@ export function WorktreeObjectsTab({
         </SapAlert>
       ) : null}
 
-      {filtered.length === 0 ? (
+      {!filtered.length ? (
         <SapEmptyState
           compact
           title={
             onlyChanged
               ? "Нет изменённых объектов"
-              : (data.packages?.length ?? 0) > 0
+              : data.packages?.length
                 ? "Объекты не найдены"
                 : "Пакеты не привязаны"
           }
@@ -236,7 +220,7 @@ export function WorktreeObjectsTab({
                 <button
                   className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-muted/40"
                   onClick={() =>
-                    setExpansion((prev) => togglePackageGroupExpansion(prev, group, filterOpts))
+                    setExpansion((p) => togglePackageGroupExpansion(p, group, filterOpts))
                   }
                   type="button"
                 >
@@ -258,13 +242,8 @@ export function WorktreeObjectsTab({
                     {group.objects.map((obj) => {
                       const type = objectTypeCode(obj.type);
                       const glyph = obj.changeKind ? changeKindMeta(obj.changeKind) : null;
-                      const atcEligible = isAtcCheckableObjectType(type);
-                      const isPublishedInDev =
+                      const inDev =
                         obj.syncStatus === "in_dev" || obj.syncStatus === "dev_and_local";
-                      const hint =
-                        atcEligible && !isPublishedInDev
-                          ? "ATC доступна после публикации в DEV"
-                          : undefined;
                       return (
                         <div
                           className="flex min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-accent/40"
@@ -290,8 +269,12 @@ export function WorktreeObjectsTab({
                             ) : null}
                           </button>
                           <SapObjectActionMenu
-                            groups={buildMenuGroups(obj)}
-                            hint={hint}
+                            groups={menuFor(obj)}
+                            hint={
+                              isAtcCheckableObjectType(type) && !inDev
+                                ? "ATC доступна после публикации в DEV"
+                                : undefined
+                            }
                             objectType={type}
                             title={obj.name}
                           />

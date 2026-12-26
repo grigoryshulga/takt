@@ -1,7 +1,6 @@
 export type ReconciliationStatus = "match" | "mismatch" | "error";
 export type ReconciliationFieldStatus = "match" | "mismatch" | "info";
 export type ReconciliationItemKind = "object" | "transport" | "source" | "system";
-
 export interface ReconciliationField {
   readonly key: string;
   readonly label: string;
@@ -12,7 +11,6 @@ export interface ReconciliationField {
   readonly rawExpected?: string | undefined;
   readonly rawActual?: string | undefined;
 }
-
 export interface ReconciliationErrorDetail {
   readonly code?: string | undefined;
   readonly message: string;
@@ -20,7 +18,6 @@ export interface ReconciliationErrorDetail {
   readonly httpStatus?: number | undefined;
   readonly evidence?: readonly { readonly label: string; readonly value: string }[] | undefined;
 }
-
 export interface ReconciliationItem {
   readonly id: string;
   readonly kind: ReconciliationItemKind;
@@ -34,7 +31,6 @@ export interface ReconciliationItem {
   readonly notes?: readonly string[] | undefined;
   readonly error?: ReconciliationErrorDetail | undefined;
 }
-
 export interface ReconciliationSummary {
   readonly status: ReconciliationStatus;
   readonly complete: boolean;

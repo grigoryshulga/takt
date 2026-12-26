@@ -11,7 +11,6 @@ import {
 } from "../core/models";
 import type { SapBridgeStatusResult } from "../core/sapRpcTypes";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
-import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard, SapCardHeader } from "../core/ui/SapCard";
@@ -20,6 +19,7 @@ import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapSelect } from "../core/ui/SapSelect";
 import { cn } from "../core/ui/cn";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
 export interface BridgeStatusViewProps {
@@ -28,6 +28,27 @@ export interface BridgeStatusViewProps {
   readonly adapterExecutable?: string | undefined;
   readonly children?: ReactNode | undefined;
 }
+
+const BridgeRow = ({
+  label,
+  statusText,
+  warn,
+}: {
+  label: string;
+  statusText: string;
+  warn?: boolean;
+}) => (
+  <div className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50">
+    <span className="min-w-0 flex-1 truncate text-xs">{label}</span>
+    {warn ? (
+      <SapBadge size="sm" variant="warning">
+        {statusText}
+      </SapBadge>
+    ) : (
+      <span className="shrink-0 text-2xs text-muted-foreground">{statusText}</span>
+    )}
+  </div>
+);
 
 export function BridgeStatusView({
   view,
@@ -54,16 +75,8 @@ export function BridgeStatusView({
       {view.missing.length > 0 ? (
         <div className="flex min-w-0 flex-col gap-0.5 border-border/50 border-t pt-2">
           <span className="px-1.5 font-medium text-2xs text-muted-foreground">Не хватает</span>
-          {view.missing.map((row) => (
-            <div
-              className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
-              key={row.key}
-            >
-              <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
-              <SapBadge size="sm" variant="warning">
-                {row.status}
-              </SapBadge>
-            </div>
+          {view.missing.map((r) => (
+            <BridgeRow key={r.key} label={r.label} statusText={r.status} warn />
           ))}
         </div>
       ) : null}
@@ -72,55 +85,34 @@ export function BridgeStatusView({
           <span className="px-1.5 font-medium text-2xs text-muted-foreground">
             Установлено вручную
           </span>
-          {view.manual.map((row) => (
-            <div
-              className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
-              key={row.key}
-            >
-              <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
-              <span className="shrink-0 text-2xs text-muted-foreground">{row.status}</span>
-            </div>
+          {view.manual.map((r) => (
+            <BridgeRow key={r.key} label={r.label} statusText={r.status} />
           ))}
         </div>
       ) : null}
       {status ? (
         <SapCollapsible title={`Возможности (${bridgeCapabilities.length})`}>
           <div className="flex flex-col gap-0.5">
-            {bridgeCapabilities.map((capability) => {
-              const available = status.capabilities?.[capability.key] === true;
+            {bridgeCapabilities.map((c) => {
+              const ok = status.capabilities?.[c.key] === true;
               return (
-                <div
-                  className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
-                  key={capability.key}
-                >
-                  <span className="min-w-0 flex-1 truncate text-xs">{capability.label}</span>
-                  {available ? (
-                    <span className="shrink-0 text-2xs text-muted-foreground">Доступно</span>
-                  ) : (
-                    <SapBadge size="sm" variant="warning">
-                      Нет
-                    </SapBadge>
-                  )}
-                </div>
+                <BridgeRow
+                  key={c.key}
+                  label={c.label}
+                  statusText={ok ? "Доступно" : "Нет"}
+                  warn={!ok}
+                />
               );
             })}
-            {manualBridgeModules.map((module) => {
-              const installed =
-                Array.isArray(status.installed) && status.installed.includes(module.name);
+            {manualBridgeModules.map((m) => {
+              const ok = Array.isArray(status.installed) && status.installed.includes(m.name);
               return (
-                <div
-                  className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
-                  key={module.name}
-                >
-                  <span className="min-w-0 flex-1 truncate text-xs">{module.label}</span>
-                  {installed ? (
-                    <span className="shrink-0 text-2xs text-muted-foreground">Вручную</span>
-                  ) : (
-                    <SapBadge size="sm" variant="warning">
-                      Нет
-                    </SapBadge>
-                  )}
-                </div>
+                <BridgeRow
+                  key={m.name}
+                  label={m.label}
+                  statusText={ok ? "Вручную" : "Нет"}
+                  warn={!ok}
+                />
               );
             })}
           </div>
@@ -138,12 +130,12 @@ export interface BridgeStatusCardProps {
   readonly className?: string | undefined;
 }
 
-function transportsOf(status: SapBridgeStatusResult): readonly string[] {
-  const value = (status as { transports?: unknown }).transports;
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string" && item.length > 0)
+const transportsOf = (status: SapBridgeStatusResult): readonly string[] => {
+  const v = (status as { transports?: unknown }).transports;
+  return Array.isArray(v)
+    ? v.filter((i): i is string => typeof i === "string" && i.length > 0)
     : [];
-}
+};
 
 export function BridgeStatusCard({
   client,
@@ -154,11 +146,9 @@ export function BridgeStatusCard({
   const [status, setStatus] = useState<SapBridgeStatusResult | null>(null);
   const [loading, setLoading] = useState(true);
   const errorBanner = useScopedBanner(workspaceId);
-  const error = errorBanner.value;
-  const setError = errorBanner.set;
+  const { set: setError } = errorBanner;
   const messageBanner = useScopedBanner(workspaceId);
-  const message = messageBanner.value;
-  const setMessage = messageBanner.set;
+  const { set: setMessage } = messageBanner;
   const [installOpen, setInstallOpen] = useState(false);
   const [transport, setTransport] = useState("");
   const [manualTransport, setManualTransport] = useState(false);
@@ -168,16 +158,15 @@ export function BridgeStatusCard({
   const fetchStatus = useCallback(
     async (signal: AbortSignal, autoTransport: boolean) => {
       try {
-        const result = await client.request("sap.bridge.status", { workspaceId }, { signal });
+        const res = await client.request("sap.bridge.status", { workspaceId }, { signal });
         if (!mountedRef.current || signal.aborted) return;
-        setStatus(result);
-        const first = transportsOf(result)[0];
+        setStatus(res);
+        const first = transportsOf(res)[0];
         if (autoTransport && first) setTransport(first);
         setError("");
       } catch (failure) {
-        if (mountedRef.current && !signal.aborted) {
+        if (mountedRef.current && !signal.aborted)
           setError(errorMessage(failure, "Не удалось получить статус SAP Bridge."));
-        }
       } finally {
         if (mountedRef.current && !signal.aborted) setLoading(false);
       }
@@ -187,44 +176,28 @@ export function BridgeStatusCard({
 
   const load = useCallback(() => {
     actionAbort.current?.abort();
-    const controller = new AbortController();
-    actionAbort.current = controller;
+    const ctrl = new AbortController();
+    actionAbort.current = ctrl;
     setLoading(true);
     setError("");
-    void fetchStatus(controller.signal, !manualTransport && !transport.trim()).finally(() => {
-      if (actionAbort.current === controller) actionAbort.current = null;
+    void fetchStatus(ctrl.signal, !manualTransport && !transport.trim()).finally(() => {
+      if (actionAbort.current === ctrl) actionAbort.current = null;
     });
   }, [fetchStatus, manualTransport, setError, transport]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the ZMCP_BRIDGE status from the SAP RPC service when the card mounts and aborts it on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads ZMCP_BRIDGE status on mount and aborts on unmount
   useEffect(() => {
     mountedRef.current = true;
-    const controller = new AbortController();
-    void client
-      .request("sap.bridge.status", { workspaceId }, { signal: controller.signal })
-      .then(
-        (result) => {
-          if (!mountedRef.current || controller.signal.aborted) return;
-          setStatus(result);
-          const first = transportsOf(result)[0];
-          if (first) setTransport(first);
-          setError("");
-        },
-        (failure: unknown) => {
-          if (mountedRef.current && !controller.signal.aborted) {
-            setError(errorMessage(failure, "Не удалось получить статус SAP Bridge."));
-          }
-        },
-      )
-      .finally(() => {
-        if (mountedRef.current && !controller.signal.aborted) setLoading(false);
-      });
+    const ctrl = new AbortController();
+    void Promise.resolve().then(() => {
+      if (mountedRef.current && !ctrl.signal.aborted) void fetchStatus(ctrl.signal, true);
+    });
     return () => {
       mountedRef.current = false;
-      controller.abort();
+      ctrl.abort();
       actionAbort.current?.abort();
     };
-  }, [client, setError, workspaceId]);
+  }, [fetchStatus]);
 
   const view = status ? bridgeStatusView(status) : null;
   const transports = status ? transportsOf(status) : [];
@@ -232,8 +205,8 @@ export function BridgeStatusCard({
   const prepareInstall = () => {
     if (loading) return;
     actionAbort.current?.abort();
-    const controller = new AbortController();
-    actionAbort.current = controller;
+    const ctrl = new AbortController();
+    actionAbort.current = ctrl;
     setLoading(true);
     setError("");
     setMessage("");
@@ -241,34 +214,26 @@ export function BridgeStatusCard({
       try {
         const prepared = await client.request(
           "sap.bridge.prepareInstall",
-          {
-            workspaceId,
-            transport: transport.trim().toUpperCase(),
-          },
-          { signal: controller.signal, timeoutMs: 120_000 },
+          { workspaceId, transport: transport.trim().toUpperCase() },
+          { signal: ctrl.signal, timeoutMs: 120_000 },
         );
-        if (!mountedRef.current || controller.signal.aborted) return;
-        if (onOpenDiff && prepared.review) {
-          const payload = await loadDiffSnapshotPayload(client, workspaceId, prepared.review, {
-            signal: controller.signal,
-          }).catch(() => null);
-          if (!mountedRef.current || controller.signal.aborted) return;
-          if (payload) {
-            onOpenDiff(payload);
-          } else {
-            setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
-          }
-        } else {
-          setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
-        }
+        if (!mountedRef.current || ctrl.signal.aborted) return;
+        const payload =
+          onOpenDiff && prepared.review
+            ? await loadDiffSnapshotPayload(client, workspaceId, prepared.review, {
+                signal: ctrl.signal,
+              }).catch(() => null)
+            : null;
+        if (!mountedRef.current || ctrl.signal.aborted) return;
+        if (payload && onOpenDiff) onOpenDiff(payload);
+        else setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
         setInstallOpen(false);
       } catch (failure) {
-        if (mountedRef.current && !controller.signal.aborted) {
+        if (mountedRef.current && !ctrl.signal.aborted)
           setError(errorMessage(failure, "Не удалось подготовить установку моста."));
-        }
       } finally {
-        if (actionAbort.current === controller) actionAbort.current = null;
-        if (mountedRef.current && !controller.signal.aborted) setLoading(false);
+        if (actionAbort.current === ctrl) actionAbort.current = null;
+        if (mountedRef.current && !ctrl.signal.aborted) setLoading(false);
       }
     })();
   };
@@ -291,17 +256,17 @@ export function BridgeStatusCard({
         title="Мост ZMCP_BRIDGE"
       />
       <div className="mt-2.5 space-y-2 border-border/50 border-t pt-2.5">
-        {error ? (
+        {errorBanner.value ? (
           <SapAlert
             onDismiss={errorBanner.clear}
             size="compact"
             title="Мост SAP недоступен"
             tone="danger"
           >
-            {error}
+            {errorBanner.value}
           </SapAlert>
         ) : null}
-        {message ? (
+        {messageBanner.value ? (
           <SapAlert
             autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
             dismissKey={messageBanner.seq}
@@ -309,7 +274,7 @@ export function BridgeStatusCard({
             size="compact"
             tone="success"
           >
-            {message}
+            {messageBanner.value}
           </SapAlert>
         ) : null}
         {!view ? (
@@ -335,16 +300,13 @@ export function BridgeStatusCard({
                       <SapSelect
                         ariaLabel="Запрос для установки моста"
                         className="[&_select]:h-7 [&_select]:rounded-md [&_select]:font-mono [&_select]:text-xs"
-                        onValueChange={(value) => {
-                          if (value === "__manual__") {
-                            setManualTransport(true);
-                            setTransport("");
-                          } else {
-                            setTransport(value);
-                          }
-                        }}
+                        onValueChange={(v) =>
+                          v === "__manual__"
+                            ? (setManualTransport(true), setTransport(""))
+                            : setTransport(v)
+                        }
                         options={[
-                          ...transports.map((number) => ({ label: number, value: number })),
+                          ...transports.map((n) => ({ label: n, value: n })),
                           { label: "Другой запрос…", value: "__manual__" },
                         ]}
                         value={transport}
@@ -353,7 +315,7 @@ export function BridgeStatusCard({
                       <SapInput
                         aria-label="Номер запроса для установки моста"
                         className="h-7 rounded-md font-mono text-xs sm:h-7"
-                        onChange={(event) => setTransport(event.currentTarget.value.toUpperCase())}
+                        onChange={(e) => setTransport(e.currentTarget.value.toUpperCase())}
                         placeholder="Номер запроса или задачи Workbench"
                         value={transport}
                       />

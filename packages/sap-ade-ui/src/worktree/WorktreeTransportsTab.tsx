@@ -5,11 +5,11 @@ import {
   SearchIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
-import type { SapTransportsSearchItem, SapTransportTask } from "../core/sapRpcTypes";
+import type { SapTransportsSearchResult, SapTransportTask } from "../core/sapRpcTypes";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -39,55 +39,12 @@ export interface WorktreeTransportsTabProps {
   readonly data: WorktreeData;
   readonly filter?: string | undefined;
 }
-
 export type TransportOwnerFilter = "own" | "all";
-
-export interface OwnTaskEvaluation {
-  readonly hasOwnOpenTask: boolean;
-  readonly ownTaskNumber?: string | undefined;
-}
-
-export const ctsTaskTypeLabel = (type: string): string =>
-  type.toUpperCase() === "S"
-    ? "Разработка/коррекция"
-    : type.toUpperCase() === "Q"
-      ? "Настройка"
-      : "Задача";
-
-export const ctsTaskStatusLabel = (status: string): string =>
-  status.toUpperCase() === "R" ? "Освобождена" : "Изменяемая";
-
-export function parseE070TransportTasks(raw: unknown): readonly SapTransportTask[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((row) => {
-    if (!row || typeof row !== "object") return [];
-    const r = row as Record<string, unknown>;
-    const number = String(r.TRKORR ?? r.number ?? "")
-      .trim()
-      .toUpperCase();
-    if (!number) return [];
-    return [
-      {
-        number,
-        owner: String(r.AS4USER ?? r.owner ?? "")
-          .trim()
-          .toUpperCase(),
-        status: String(r.TRSTATUS ?? r.status ?? "D")
-          .trim()
-          .toUpperCase(),
-        type: String(r.TRFUNCTION ?? r.type ?? "S")
-          .trim()
-          .toUpperCase(),
-        text: String(r.AS4TEXT ?? r.text ?? "").trim(),
-      },
-    ];
-  });
-}
 
 export function evaluateOwnOpenTaskState(input: {
   readonly tasks: readonly SapTransportTask[];
   readonly viewer: string;
-}): OwnTaskEvaluation {
+}) {
   const viewer = input.viewer.trim().toUpperCase();
   const match = input.tasks.find(
     (t) => t.owner.trim().toUpperCase() === viewer && t.status.trim().toUpperCase() !== "R",
@@ -95,9 +52,8 @@ export function evaluateOwnOpenTaskState(input: {
   return { hasOwnOpenTask: Boolean(match), ...(match ? { ownTaskNumber: match.number } : {}) };
 }
 
-export function isTransportNumberQuery(value: string): boolean {
-  return /^[A-Z0-9]{3}K[0-9]{5,}$/i.test(value.trim());
-}
+export const isTransportNumberQuery = (value: string): boolean =>
+  /^[A-Z0-9]{3}K[0-9]{5,}$/i.test(value.trim());
 
 export function WorktreeTransportsTab({
   workspaceId,
@@ -110,9 +66,9 @@ export function WorktreeTransportsTab({
   const [query, setQuery] = useState(filter);
   const [ownerFilter, setOwnerFilter] = useState<TransportOwnerFilter>("own");
   const [showAdd, setShowAdd] = useState(false);
-  const [searchResults, setSearchResults] = useState<readonly SapTransportsSearchItem[] | null>(
-    null,
-  );
+  const [searchResults, setSearchResults] = useState<
+    readonly SapTransportsSearchResult["items"][number][] | null
+  >(null);
   const [searchError, setSearchError] = useState("");
 
   const slice = useSapStore((s) => selectWorkspaceSlice(s, workspaceId));
@@ -123,10 +79,7 @@ export function WorktreeTransportsTab({
 
   const searchAction = useAsyncAction(async () => {
     const q = query.trim();
-    if (!q) {
-      setSearchResults(null);
-      return;
-    }
+    if (!q) return setSearchResults(null);
     setSearchError("");
     try {
       const res = await client.request("sap.transports.search", {
@@ -143,35 +96,76 @@ export function WorktreeTransportsTab({
   const filteredBound = useMemo(() => {
     const list = data.transports ?? [];
     const q = query.trim().toUpperCase();
-    if (!q) return list;
-    return list.filter(
-      (t) => t.number.toUpperCase().includes(q) || (t.text ?? "").toUpperCase().includes(q),
-    );
+    return q
+      ? list.filter(
+          (t) => t.number.toUpperCase().includes(q) || (t.text ?? "").toUpperCase().includes(q),
+        )
+      : list;
   }, [data.transports, query]);
 
-  const openDetail = (trkorr: string) => {
+  const openDetail = (trkorr: string) =>
     nav.openTransport?.({ trkorr: trkorr.trim().toUpperCase() });
-  };
 
   if (showAdd) {
+    const done = () => {
+      setShowAdd(false);
+      void data.refreshTransports();
+    };
     return (
       <TransportAddView
         client={client}
-        onBound={() => {
-          setShowAdd(false);
-          void data.refreshTransports();
-        }}
+        onBound={done}
         onCancel={() => setShowAdd(false)}
-        onCreated={() => {
-          setShowAdd(false);
-          void data.refreshTransports();
-        }}
+        onCreated={done}
         onRefresh={() => void data.refreshTransports()}
         workspace={workspace}
         workspaceId={workspaceId}
       />
     );
   }
+
+  const renderCard = (row: {
+    code: string;
+    badge: string;
+    badgeTone?: "success" | "outline";
+    stmsStatus?: string;
+    subtitle: string;
+    count?: number;
+    actions: ReactNode;
+  }) => (
+    <div
+      className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-card/40 p-2.5"
+      key={row.code}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            className="cursor-pointer font-mono font-medium text-xs hover:underline"
+            onClick={() => openDetail(row.code)}
+            type="button"
+          >
+            {row.code}
+          </button>
+          <SapBadge size="sm" variant={row.badgeTone ?? "outline"}>
+            {row.badge}
+          </SapBadge>
+          <TransportStmsBadge
+            client={client}
+            status={row.stmsStatus}
+            trkorr={row.code}
+            workspaceId={workspaceId}
+          />
+        </div>
+        <div className="flex shrink-0 items-center gap-1">{row.actions}</div>
+      </div>
+      <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+        <span className="truncate">{row.subtitle}</span>
+        {row.count !== undefined ? (
+          <span className="shrink-0 font-mono tabular-nums">{formatObjectsCountRu(row.count)}</span>
+        ) : null}
+      </div>
+    </div>
+  );
 
   return (
     <div
@@ -188,12 +182,11 @@ export function WorktreeTransportsTab({
             aria-label="Поиск транспорта CTS"
             className="h-7 pl-7 text-xs"
             onChange={(e) => {
-              setQuery(e.currentTarget.value);
-              if (!e.currentTarget.value.trim()) setSearchResults(null);
+              const v = e.currentTarget.value;
+              setQuery(v);
+              if (!v.trim()) setSearchResults(null);
             }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void searchAction.run();
-            }}
+            onKeyDown={(e) => e.key === "Enter" && void searchAction.run()}
             placeholder="Номер запроса или текст…"
             value={query}
           />
@@ -240,50 +233,30 @@ export function WorktreeTransportsTab({
       {searchResults ? (
         <div className="flex flex-col gap-1.5" data-slot="sap-transports-search-results">
           <div className="text-2xs text-muted-foreground">{`Найдено в SAP: ${searchResults.length}`}</div>
-          {searchResults.map((item) => (
-            <div
-              className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-card/40 px-2.5 py-2"
-              key={item.trkorr}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    className="cursor-pointer font-mono font-medium text-xs hover:underline"
-                    onClick={() => openDetail(item.trkorr)}
-                    type="button"
-                  >
-                    {item.trkorr}
-                  </button>
-                  <SapBadge size="sm" variant="outline">
-                    {item.status}
-                  </SapBadge>
-                  <TransportStmsBadge
-                    client={client}
-                    status={item.statusCode}
-                    trkorr={item.trkorr}
-                    workspaceId={workspaceId}
-                  />
-                </div>
-                <div className="truncate text-2xs text-muted-foreground">
-                  {item.description || item.owner}
-                </div>
-              </div>
-              <SapButton
-                onClick={() =>
-                  void bindTransportToWorktreeAction({
-                    client,
-                    workspaceId,
-                    trkorr: item.trkorr,
-                    nav,
-                  }).then(() => data.refreshTransports())
-                }
-                size="xs"
-                variant="outline"
-              >
-                Привязать
-              </SapButton>
-            </div>
-          ))}
+          {searchResults.map((item) =>
+            renderCard({
+              code: item.trkorr,
+              badge: item.status,
+              stmsStatus: item.statusCode,
+              subtitle: item.description || item.owner,
+              actions: (
+                <SapButton
+                  onClick={() =>
+                    void bindTransportToWorktreeAction({
+                      client,
+                      workspaceId,
+                      trkorr: item.trkorr,
+                      nav,
+                    }).then(() => data.refreshTransports())
+                  }
+                  size="xs"
+                  variant="outline"
+                >
+                  Привязать
+                </SapButton>
+              ),
+            }),
+          )}
         </div>
       ) : null}
 
@@ -293,62 +266,38 @@ export function WorktreeTransportsTab({
         <div className="flex flex-col gap-1.5">
           {filteredBound.map((tr) => {
             const code = tr.number.trim().toUpperCase();
-            const isPending = pendingTransports.has(code);
-            return (
-              <div
-                className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-card/40 p-2.5"
-                key={code}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <button
-                      className="cursor-pointer font-mono font-medium text-xs hover:underline"
-                      onClick={() => openDetail(code)}
-                      type="button"
-                    >
-                      {code}
-                    </button>
-                    <SapBadge size="sm" variant={tr.status === "R" ? "success" : "outline"}>
-                      {transportStatusLabel(tr.status)}
-                    </SapBadge>
-                    <TransportStmsBadge
-                      client={client}
-                      status={tr.status}
-                      trkorr={code}
-                      workspaceId={workspaceId}
-                    />
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {!isPending ? (
-                      <SapButton
-                        data-slot="sap-cts-check-atc"
-                        onClick={() =>
-                          void runTransportAtcAction({ client, workspaceId, trkorr: code, nav })
-                        }
-                        size="xs"
-                        variant="ghost"
-                      >
-                        <ShieldCheckIcon aria-hidden className="size-3" />
-                      </SapButton>
-                    ) : null}
+            return renderCard({
+              code,
+              badge: transportStatusLabel(tr.status),
+              badgeTone: tr.status === "R" ? "success" : "outline",
+              stmsStatus: tr.status,
+              subtitle: tr.text || "Без описания",
+              count: tr.total ?? tr.objects.length,
+              actions: (
+                <>
+                  {!pendingTransports.has(code) ? (
                     <SapButton
-                      aria-label="Открыть транспорт"
-                      onClick={() => openDetail(code)}
+                      data-slot="sap-cts-check-atc"
+                      onClick={() =>
+                        void runTransportAtcAction({ client, workspaceId, trkorr: code, nav })
+                      }
                       size="xs"
                       variant="ghost"
                     >
-                      <ExternalLinkIcon aria-hidden className="size-3" />
+                      <ShieldCheckIcon aria-hidden className="size-3" />
                     </SapButton>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span className="truncate">{tr.text || "Без описания"}</span>
-                  <span className="shrink-0 font-mono tabular-nums">
-                    {formatObjectsCountRu(tr.total ?? tr.objects.length)}
-                  </span>
-                </div>
-              </div>
-            );
+                  ) : null}
+                  <SapButton
+                    aria-label="Открыть транспорт"
+                    onClick={() => openDetail(code)}
+                    size="xs"
+                    variant="ghost"
+                  >
+                    <ExternalLinkIcon aria-hidden className="size-3" />
+                  </SapButton>
+                </>
+              ),
+            });
           })}
         </div>
       )}

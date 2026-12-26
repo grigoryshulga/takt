@@ -33,16 +33,12 @@ export function CollisionRadarBanner({
   onOpenThread,
   onWarnAgent,
 }: CollisionRadarBannerProps) {
-  const [errorOpen, setErrorOpen] = useState(true);
-  const [dismissedErr, setDismissedErr] = useState(false);
-  const [dismissedWarn, setDismissedWarn] = useState(false);
-  const [warned, setWarned] = useState(false);
-
-  const errors = dismissedErr ? [] : collisions.filter((c) => c.severity === "error");
-  const warnings = dismissedWarn ? [] : collisions.filter((c) => c.severity !== "error");
+  const [st, setSt] = useState({ errOpen: true, hideErr: false, hideWarn: false, warned: false });
+  const errors = st.hideErr ? [] : collisions.filter((c) => c.severity === "error");
+  const warnings = st.hideWarn ? [] : collisions.filter((c) => c.severity !== "error");
   if (!errors.length && !warnings.length) return null;
 
-  const resolveThread = (c: Collision): SapCollisionThreadTarget | null =>
+  const threadOf = (c: Collision) =>
     c.ownerThreadId
       ? { threadId: c.ownerThreadId, title: c.ownerName || c.siblingName }
       : (resolveCollisionThread?.(c) ?? null);
@@ -61,14 +57,14 @@ export function CollisionRadarBanner({
           <div className="flex items-center justify-between gap-2">
             <button
               aria-controls="sap-collision-radar-error-body"
-              aria-expanded={errorOpen}
-              aria-label={errorOpen ? "Свернуть" : "Развернуть"}
+              aria-expanded={st.errOpen}
+              aria-label={st.errOpen ? "Свернуть" : "Развернуть"}
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left font-medium"
               data-slot="sap-collision-toggle"
-              onClick={() => setErrorOpen((v) => !v)}
+              onClick={() => setSt((s) => ({ ...s, errOpen: !s.errOpen }))}
               type="button"
             >
-              {errorOpen ? (
+              {st.errOpen ? (
                 <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
               ) : (
                 <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
@@ -87,20 +83,20 @@ export function CollisionRadarBanner({
                 aria-label="Закрыть уведомление"
                 className="inline-flex size-5 cursor-pointer items-center justify-center rounded hover:bg-destructive/15"
                 data-slot="sap-collision-dismiss"
-                onClick={() => setDismissedErr(true)}
+                onClick={() => setSt((s) => ({ ...s, hideErr: true }))}
                 type="button"
               >
                 <XIcon aria-hidden className="size-3" />
               </button>
             </div>
           </div>
-          {errorOpen ? (
+          {st.errOpen ? (
             <div className="flex flex-col gap-1 pl-5 text-2xs" id="sap-collision-radar-error-body">
               {errors.map((c) => {
-                const target = resolveThread(c);
+                const target = threadOf(c);
                 const code = objectTypeCode(c.objectType);
                 const owner = c.ownerName || c.siblingName || c.ownerBranch || "";
-                const batchInfo = environment
+                const batch = environment
                   ? `активный батч в ${formatEnvLabel(environment)}`
                   : c.ownerBatchId
                     ? `активный батч ${c.ownerBatchId}`
@@ -113,7 +109,7 @@ export function CollisionRadarBanner({
                     <span className="min-w-0 flex-1">
                       <span className="font-mono font-medium">{`${code} ${c.objectName}${c.methods?.length ? ` (${c.methods.join(", ")})` : ""}`}</span>
                       {owner ? `: закреплён за тредом «${owner}»` : ""}
-                      {batchInfo ? ` (${batchInfo})` : ""}
+                      {batch ? ` (${batch})` : ""}
                     </span>
                     {target && onOpenThread ? (
                       <SapButton
@@ -133,7 +129,6 @@ export function CollisionRadarBanner({
           ) : null}
         </div>
       ) : null}
-
       {warnings.length > 0 ? (
         <div
           className="flex flex-col gap-1.5 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-warning-foreground"
@@ -150,24 +145,24 @@ export function CollisionRadarBanner({
                   data-slot="sap-collision-warn-agent"
                   onClick={() =>
                     void Promise.resolve(onWarnAgent(warnings)).then(
-                      (ok) => ok !== false && setWarned(true),
+                      (ok) => ok !== false && setSt((s) => ({ ...s, warned: true })),
                     )
                   }
                   size="xs"
                   variant="outline"
                 >
-                  {warned ? (
+                  {st.warned ? (
                     <CheckIcon aria-hidden className="size-3" />
                   ) : (
                     <SendIcon aria-hidden className="size-3" />
                   )}
-                  {warned ? "Отправлено" : "Предупредить агента"}
+                  {st.warned ? "Отправлено" : "Предупредить агента"}
                 </SapButton>
               ) : null}
               <button
                 aria-label="Закрыть уведомление"
                 className="inline-flex size-5 cursor-pointer items-center justify-center rounded"
-                onClick={() => setDismissedWarn(true)}
+                onClick={() => setSt((s) => ({ ...s, hideWarn: true }))}
                 type="button"
               >
                 <XIcon aria-hidden className="size-3" />

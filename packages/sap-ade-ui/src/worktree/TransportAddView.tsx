@@ -1,13 +1,13 @@
 import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TransportAddMode, TransportStatus, Workspace } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
-import type { TransportAddMode, TransportDraft, TransportStatus, Workspace } from "../core/models";
+import type { SapTransportOptionsResult } from "../core/sapRpcTypes";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapField, SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapTabs } from "../core/ui/SapTabs";
-import type { SapTransportOptionsResult } from "../core/sapRpcTypes";
 import type { SapAdeThreadIssueSummary } from "../core/wave1Contracts";
 import { useWorktreeAction } from "./useWorktreeAction";
 
@@ -55,31 +55,33 @@ export function TransportAddView({
       .issues?.[0] ??
     null;
   const prefill = formatJiraTransportDescription(issue);
-  const [mode, setMode] = useState<TransportAddMode>(initialMode);
-  const [status, setStatus] = useState<TransportStatus>("D");
+  const [st, setSt] = useState(() => ({
+    mode: initialMode,
+    status: "D" as TransportStatus,
+    choice: "",
+    query: "",
+    number: "",
+    text: prefill,
+    packageName: "",
+  }));
   const [opts, setOpts] = useState<{
     data: SapTransportOptionsResult | null;
     pending: boolean;
     error: string;
   }>({ data: null, pending: false, error: "" });
-  const [choice, setChoice] = useState("");
-  const [query, setQuery] = useState("");
-  const [number, setNumber] = useState("");
-  const [draft, setDraft] = useState<TransportDraft>(() => ({ text: prefill, packageName: "" }));
   const editedRef = useRef(false);
-  const action = useWorktreeAction(workspaceId);
   const abortRef = useRef<AbortController | null>(null);
+  const action = useWorktreeAction(workspaceId);
+  const patch = (p: Partial<typeof st>) => setSt((s) => ({ ...s, ...p }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pre-fills transport description once when a linked issue arrives
   useEffect(() => {
-    if (prefill && !editedRef.current)
-      setDraft((c) => (c.text === "" ? { ...c, text: prefill } : c));
+    if (prefill && !editedRef.current) setSt((s) => (s.text === "" ? { ...s, text: prefill } : s));
   }, [prefill]);
 
   const loadOptions = useCallback(
-    async (nextStatus: TransportStatus) => {
-      setStatus(nextStatus);
-      setChoice("");
+    async (status: TransportStatus) => {
+      setSt((s) => ({ ...s, status, choice: "" }));
       setOpts({ data: null, pending: true, error: "" });
       abortRef.current?.abort();
       const ctrl = new AbortController();
@@ -87,7 +89,7 @@ export function TransportAddView({
       try {
         const data = await client.request(
           "sap.transportOptions",
-          { workspaceId, status: nextStatus },
+          { workspaceId, status },
           { signal: ctrl.signal },
         );
         if (!ctrl.signal.aborted) setOpts({ data, pending: false, error: "" });
@@ -106,10 +108,7 @@ export function TransportAddView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads SAP transport catalog on mount
   useEffect(() => {
     let active = true;
-    if (initialMode === "list")
-      void Promise.resolve().then(() => {
-        if (active) void loadOptions("D");
-      });
+    if (initialMode === "list") void Promise.resolve().then(() => active && void loadOptions("D"));
     return () => {
       active = false;
       abortRef.current?.abort();
@@ -118,9 +117,8 @@ export function TransportAddView({
 
   const submit = () =>
     action.run(async ({ isCurrent, signal }) => {
-      if (mode === "create") {
-        const text = draft.text.trim();
-        const packageName = draft.packageName.trim();
+      if (st.mode === "create") {
+        const [text, packageName] = [st.text.trim(), st.packageName.trim()];
         if (!text) return "Укажите описание запроса.";
         if (text.length > 60) return "Описание запроса длиннее 60 символов.";
         if (packageName.length > 30) return "Имя пакета длиннее 30 символов.";
@@ -139,7 +137,7 @@ export function TransportAddView({
           onRefresh();
         }
       }
-      const tr = (mode === "manual" ? number : choice).trim();
+      const tr = (st.mode === "manual" ? st.number : st.choice).trim();
       if (!tr) return "Укажите номер запроса.";
       const res = await client.request(
         "sap.bindTransport",
@@ -151,7 +149,7 @@ export function TransportAddView({
       return `Запрос ${res.number || tr} привязан.`;
     });
 
-  const term = query.trim().toLocaleLowerCase();
+  const term = st.query.trim().toLocaleLowerCase();
   const available = (opts.data?.transports ?? [])
     .filter(
       (t) =>
@@ -161,11 +159,11 @@ export function TransportAddView({
     .slice(0, 500);
   const unresolved = Boolean(workspace.transportCreation);
   const canSubmit =
-    mode === "create"
-      ? Boolean(draft.text.trim()) && !unresolved
-      : mode === "manual"
-        ? Boolean(number.trim())
-        : Boolean(choice);
+    st.mode === "create"
+      ? Boolean(st.text.trim()) && !unresolved
+      : st.mode === "manual"
+        ? Boolean(st.number.trim())
+        : Boolean(st.choice);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
@@ -183,12 +181,12 @@ export function TransportAddView({
         }))}
         onValueChange={(next) => {
           if (next !== "list" && next !== "manual" && next !== "create") return;
-          setMode(next);
+          patch({ mode: next });
           action.clear();
-          if (next === "list" && !opts.data && !opts.pending) void loadOptions(status);
+          if (next === "list" && !opts.data && !opts.pending) void loadOptions(st.status);
         }}
         size="sm"
-        value={mode}
+        value={st.mode}
       />
       {action.error ? (
         <SapAlert onDismiss={action.clearError} title="Не удалось добавить запрос" tone="danger">
@@ -210,8 +208,7 @@ export function TransportAddView({
           {action.notice}
         </SapAlert>
       ) : null}
-
-      {mode === "create" ? (
+      {st.mode === "create" ? (
         <div className="flex flex-col gap-2">
           <SapField label="Описание запроса">
             <SapInput
@@ -219,31 +216,31 @@ export function TransportAddView({
               maxLength={60}
               onChange={(e) => {
                 editedRef.current = true;
-                setDraft({ ...draft, text: e.currentTarget.value });
+                patch({ text: e.currentTarget.value });
               }}
-              value={draft.text}
+              value={st.text}
             />
           </SapField>
           <SapField label="Пакет SAP">
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={30}
-              onChange={(e) => setDraft({ ...draft, packageName: e.currentTarget.value })}
-              value={draft.packageName}
+              onChange={(e) => patch({ packageName: e.currentTarget.value })}
+              value={st.packageName}
             />
           </SapField>
           {unresolved ? (
             <SapAlert tone="warning">Сначала завершите предыдущее создание запроса.</SapAlert>
           ) : null}
         </div>
-      ) : mode === "manual" ? (
+      ) : st.mode === "manual" ? (
         <SapField label="Номер запроса">
           <SapInput
             className="h-7 rounded-md font-mono text-xs sm:h-7"
             disabled={action.busy}
-            onChange={(e) => setNumber(e.currentTarget.value)}
+            onChange={(e) => patch({ number: e.currentTarget.value })}
             placeholder="DEVK900123"
-            value={number}
+            value={st.number}
           />
         </SapField>
       ) : (
@@ -258,13 +255,13 @@ export function TransportAddView({
                 { value: "D", label: "Изменяемые" },
                 { value: "R", label: "Выпущенные" },
               ]}
-              value={status}
+              value={st.status}
             />
             <SapIconButton
               disabled={action.busy || opts.pending}
               icon={RefreshCwIcon}
               label="Обновить список запросов SAP"
-              onClick={() => void loadOptions(status)}
+              onClick={() => void loadOptions(st.status)}
               size="icon-sm"
             />
           </div>
@@ -272,17 +269,14 @@ export function TransportAddView({
             aria-label="Поиск запроса"
             className="h-7 rounded-md text-xs sm:h-7"
             disabled={action.busy}
-            onChange={(e) => {
-              setQuery(e.currentTarget.value);
-              setChoice("");
-            }}
+            onChange={(e) => patch({ query: e.currentTarget.value, choice: "" })}
             placeholder="Номер или описание"
-            value={query}
+            value={st.query}
           />
           <SapSelect
             ariaLabel="Запрос SAP"
-            disabled={action.busy || opts.pending || available.length === 0}
-            onValueChange={setChoice}
+            disabled={action.busy || opts.pending || !available.length}
+            onValueChange={(choice) => patch({ choice })}
             options={available.map((t) => ({
               value: t.number,
               label: t.text ? `${t.number} ${t.text}` : t.number,
@@ -296,7 +290,7 @@ export function TransportAddView({
                     ? "Выбрать запрос"
                     : "Нет доступных запросов"
             }
-            value={choice}
+            value={st.choice}
           />
           {opts.data?.limitReached ? (
             <p className="text-2xs text-muted-foreground">Показаны первые 500 запросов SAP.</p>
@@ -308,7 +302,6 @@ export function TransportAddView({
           ) : null}
         </div>
       )}
-
       <div className="flex justify-end">
         <SapButton
           disabled={action.busy || !canSubmit}
@@ -316,7 +309,7 @@ export function TransportAddView({
           onClick={() => void submit()}
           size="sm"
         >
-          {mode === "create" ? "Создать" : "Привязать"}
+          {st.mode === "create" ? "Создать" : "Привязать"}
         </SapButton>
       </div>
     </div>
