@@ -1,7 +1,7 @@
 import type { SapAgentActionEvent, SapAgentDispatchResult } from "./sapAgentBridge";
 import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
 import type { SapPullRequest } from "./sapRpcTypes";
-import type { OperationsTab, SapDiffFallback } from "./sapStore";
+import type { SapDiffFallback } from "./sapStore";
 import type { SapAtcOpenTarget, SapTransportOpenTarget } from "./sapViews";
 import type { SapNavigationEntryInput } from "../navigation/navigationHistory";
 import type {
@@ -80,7 +80,7 @@ export interface SapLaneNavigation {
     opts?: { readonly onlyChanged?: boolean | undefined },
   ): void;
   openPullRequests?(filter?: string | undefined): void;
-  openOperations(tab?: OperationsTab | undefined): void;
+  openOperations(tab?: "catalog" | "plans" | "history" | "recovery" | "bridge" | undefined): void;
   openRepository(initialQuery?: string | undefined): void;
   openLocalFile(relativePath: string, line?: number | undefined): void;
   openSettings(opts?: {

@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- browser renderer timers outside Effect.
 import type {
   DiffSnapshotPayload,
   InspectorViewDocument,
@@ -19,46 +19,34 @@ import type {
 } from "./sapRpcTypes";
 
 export type { SapCallerSurface, SapContributionId } from "./sapRpcTypes";
+export type SapRpcErrorCode = SapAdeRpcErrorCode;
 
 export interface SapConnectionConfig {
   readonly environmentId: string;
-  /** Empty string for same-origin web/dev proxy, or an explicit "https://host:port". */
   readonly httpBaseUrl: string;
-  /** Bearer or DPoP headers for remote environments; omit for cookie authentication. */
   readonly getAuthHeaders?:
-    | ((request: {
+    | ((req: {
         readonly method: "GET" | "POST";
         readonly url: string;
         readonly rejectedAccessToken?: string | undefined;
       }) => Promise<Record<string, string>>)
     | undefined;
-  /**
-   * Returns the complete authenticated WebSocket URL for T3 remote and relay
-   * connections (for example `/api/sap-ade/ws?wsTicket=...`). When omitted the
-   * client connects to `<httpBaseUrl>/ws/sap-ade`.
-   */
   readonly getWsUrl?:
-    | ((request: {
+    | ((req: {
         readonly environmentId: string;
         readonly httpBaseUrl: string;
       }) => string | Promise<string>)
     | undefined;
-  /** Ticket query parameters appended to every HTTP and WebSocket URL. */
   readonly query?: Readonly<Record<string, string>> | undefined;
-  /** Overrides the cookie/omit credentials choice for DeviceHub ticket auth. */
   readonly credentials?: RequestCredentials | undefined;
-  /** Active GUI-focused workspace id used for ADR-0003 focus revalidation. */
   readonly getFocusedWorkspaceId?: (() => string | null) | undefined;
-  /** Active GUI-focused thread id used for server-side thread context resolution. */
   readonly getFocusedThreadId?: (() => string | null) | undefined;
 }
-
 export interface SapRequestOptions {
   readonly timeoutMs?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly caller?: SapCallerContext | undefined;
 }
-
 export interface SapWebSocketLike {
   close(): void;
   onopen: ((event: Event) => void) | null;
@@ -66,7 +54,6 @@ export interface SapWebSocketLike {
   onclose: ((event: CloseEvent) => void) | null;
   onerror: ((event: Event) => void) | null;
 }
-
 export interface SapApiClientDeps {
   readonly fetch?: typeof fetch | undefined;
   readonly createWebSocket?: ((url: string) => SapWebSocketLike) | undefined;
@@ -74,7 +61,39 @@ export interface SapApiClientDeps {
   readonly reconnectDelays?: readonly number[] | undefined;
 }
 
-export interface SapApiClient {
+const ALIASES = {
+  bugReportsConfirm: "sap.bugReports.confirm",
+  bugReportsReject: "sap.bugReports.reject",
+  prActivity: "sap.pr.activity",
+  prDiff: "sap.pr.diff",
+  prDiffFileContents: "sap.pr.diffFileContents",
+  prRecheck: "sap.pr.recheck",
+  prUpdate: "sap.pr.update",
+  prComment: "sap.pr.comment",
+  prSubmitReview: "sap.pr.submitReview",
+  prReplyThread: "sap.pr.replyThread",
+  prResolveThread: "sap.pr.resolveThread",
+  prClose: "sap.pr.close",
+  prMerge: "sap.pr.merge",
+  prReconcile: "sap.pr.reconcile",
+  prResumeMerge: "sap.pr.resumeMerge",
+  prAcceptSapState: "sap.pr.acceptSapState",
+  prSyncBaseline: "sap.pr.syncBaseline",
+} as const satisfies Record<string, keyof SapRpcMethodMap>;
+
+type RpcFn<M extends keyof SapRpcMethodMap, O = SapRequestOptions> = (
+  params: SapRpcMethodMap[M]["input"],
+  options?: O,
+) => Promise<SapRpcMethodMap[M]["output"]>;
+type ClientAliases = {
+  readonly [K in keyof typeof ALIASES]?: RpcFn<
+    (typeof ALIASES)[K],
+    K extends "prMerge" | "prResumeMerge" ? Omit<SapRequestOptions, "signal"> : SapRequestOptions
+  >;
+};
+type ReadyCb = (info: { readonly reconnected: boolean; readonly canOperate: boolean }) => void;
+
+export interface SapApiClient extends ClientAliases {
   readonly environmentId: string;
   request<M extends keyof SapRpcMethodMap>(
     method: M,
@@ -84,130 +103,11 @@ export interface SapApiClient {
   getHealth(options?: SapRequestOptions): Promise<SapAdeHealthResponse>;
   subscribeEvents(
     listener: (event: SapServerEvent) => void,
-    options?: {
-      readonly onReady?: (info: {
-        readonly reconnected: boolean;
-        readonly canOperate: boolean;
-      }) => void;
-    },
+    options?: { readonly onReady?: ReadyCb },
   ): () => void;
-  settingsSetBugReporting?: (
-    params: SapRpcMethodMap["sap.settingsSetBugReporting"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.settingsSetBugReporting"]["output"]>;
-  bugReportsList?: (
-    params?: SapRpcMethodMap["sap.bugReports.list"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.bugReports.list"]["output"]>;
-  bugReportsGet?: (
-    params: SapRpcMethodMap["sap.bugReports.get"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.bugReports.get"]["output"]>;
-  bugReportsConfirm?: (
-    params: SapRpcMethodMap["sap.bugReports.confirm"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.bugReports.confirm"]["output"]>;
-  bugReportsReject?: (
-    params: SapRpcMethodMap["sap.bugReports.reject"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.bugReports.reject"]["output"]>;
-  bugReportsCheckGlab?: (
-    params?: SapRpcMethodMap["sap.bugReports.checkGlab"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.bugReports.checkGlab"]["output"]>;
-  jobsList?: (
-    params?: SapRpcMethodMap["sap.jobs.list"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.jobs.list"]["output"]>;
-  prList?: (
-    params?: SapRpcMethodMap["sap.pr.list"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.list"]["output"]>;
-  prGet?: (
-    params: SapRpcMethodMap["sap.pr.get"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.get"]["output"]>;
-  prActivity?: (
-    params: SapRpcMethodMap["sap.pr.activity"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.activity"]["output"]>;
-  prDiff?: (
-    params: SapRpcMethodMap["sap.pr.diff"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.diff"]["output"]>;
-  prDiffFileContents?: (
-    params: SapRpcMethodMap["sap.pr.diffFileContents"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.diffFileContents"]["output"]>;
-  prRecheck?: (
-    params: SapRpcMethodMap["sap.pr.recheck"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.recheck"]["output"]>;
-  prUpdate?: (
-    params: SapRpcMethodMap["sap.pr.update"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.update"]["output"]>;
-  prComment?: (
-    params: SapRpcMethodMap["sap.pr.comment"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.comment"]["output"]>;
-  prSubmitReview?: (
-    params: SapRpcMethodMap["sap.pr.submitReview"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.submitReview"]["output"]>;
-  prReplyThread?: (
-    params: SapRpcMethodMap["sap.pr.replyThread"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.replyThread"]["output"]>;
-  prResolveThread?: (
-    params: SapRpcMethodMap["sap.pr.resolveThread"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.resolveThread"]["output"]>;
-  prClose?: (
-    params: SapRpcMethodMap["sap.pr.close"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.close"]["output"]>;
-  /** Unmount-safe: ignores any caller AbortSignal so background merge survives tab unmount. */
-  prMerge?: (
-    params: SapRpcMethodMap["sap.pr.merge"]["input"],
-    options?: Omit<SapRequestOptions, "signal">,
-  ) => Promise<SapRpcMethodMap["sap.pr.merge"]["output"]>;
-  prReconcile?: (
-    params: SapRpcMethodMap["sap.pr.reconcile"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.reconcile"]["output"]>;
-  /** Unmount-safe: ignores any caller AbortSignal so background resume survives tab unmount. */
-  prResumeMerge?: (
-    params: SapRpcMethodMap["sap.pr.resumeMerge"]["input"],
-    options?: Omit<SapRequestOptions, "signal">,
-  ) => Promise<SapRpcMethodMap["sap.pr.resumeMerge"]["output"]>;
-  prAcceptSapState?: (
-    params: SapRpcMethodMap["sap.pr.acceptSapState"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.acceptSapState"]["output"]>;
-  prSyncBaseline?: (
-    params: SapRpcMethodMap["sap.pr.syncBaseline"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.pr.syncBaseline"]["output"]>;
-  settingsSetPrWritingStyle?: (
-    params: SapRpcMethodMap["sap.settingsSetPrWritingStyle"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.settingsSetPrWritingStyle"]["output"]>;
-  bindingGet?: (
-    params: SapRpcMethodMap["sap.binding.get"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.binding.get"]["output"]>;
-  bindingSet?: (
-    params: SapRpcMethodMap["sap.binding.set"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.binding.set"]["output"]>;
-  bindingAssignOwner?: (
-    params: SapRpcMethodMap["sap.binding.assignOwner"]["input"],
-    options?: SapRequestOptions,
-  ) => Promise<SapRpcMethodMap["sap.binding.assignOwner"]["output"]>;
 }
 
-// oxlint-disable-next-line effecttsgo/extends-native-error -- the UI client is plain TypeScript without an Effect failure channel.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain TypeScript UI client outside Effect.
 export class SapRpcError extends Error {
   readonly code: string;
   readonly httpStatus: number;
@@ -215,14 +115,8 @@ export class SapRpcError extends Error {
   readonly reviewState: "stale" | "unknown" | undefined;
   readonly failure: CoreFailure | undefined;
   readonly details: JsonObject | undefined;
-  /**
-   * True only when the server deterministically rejected the call before
-   * dispatching a SAP write. A lost socket or 5xx response must stay false so
-   * the UI can enter the uncertain/reconcile state instead of retrying.
-   */
   readonly deterministicRejection: boolean;
-
-  constructor(input: {
+  constructor(i: {
     readonly message: string;
     readonly code?: string | undefined;
     readonly httpStatus: number;
@@ -232,688 +126,382 @@ export class SapRpcError extends Error {
     readonly details?: JsonObject | undefined;
     readonly deterministicRejection: boolean;
   }) {
-    super(input.message);
+    super(i.message);
     this.name = "SapRpcError";
-    this.code = input.code ?? "worker_error";
-    this.httpStatus = input.httpStatus;
-    this.requiredScope = input.requiredScope;
-    this.reviewState = input.reviewState;
-    this.failure = input.failure;
-    this.details = input.details;
-    this.deterministicRejection = input.deterministicRejection;
+    this.code = i.code ?? "worker_error";
+    this.httpStatus = i.httpStatus;
+    this.requiredScope = i.requiredScope;
+    this.reviewState = i.reviewState;
+    this.failure = i.failure;
+    this.details = i.details;
+    this.deterministicRejection = i.deterministicRejection;
   }
 }
 
-const DEFAULT_TIMEOUT_MS = 45_000;
 export const SAP_SETTINGS_CACHE_TTL_MS = 3_000;
-const CONFIRM_TIMEOUT_MIN_MS = 180_000;
-const CONFIRM_TIMEOUT_PER_STEP_MS = 90_000;
-const CONFIRM_TIMEOUT_MAX_MS = 600_000;
+const DEFAULT_TIMEOUT_MS = 45_000;
 const DEFAULT_RECONNECT_DELAYS = [500, 1_000, 2_000, 5_000, 15_000] as const;
 
-export function confirmOperationTimeoutMs(stepCount?: number | undefined): number {
-  const normalizedSteps =
-    typeof stepCount === "number" && Number.isFinite(stepCount) && stepCount > 0
-      ? Math.ceil(stepCount)
-      : 1;
-  return Math.min(
-    CONFIRM_TIMEOUT_MAX_MS,
-    Math.max(CONFIRM_TIMEOUT_MIN_MS, normalizedSteps * CONFIRM_TIMEOUT_PER_STEP_MS),
+export const confirmOperationTimeoutMs = (n?: number): number =>
+  Math.min(
+    600_000,
+    Math.max(
+      180_000,
+      (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.ceil(n) : 1) * 90_000,
+    ),
   );
+
+const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+const num = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined;
+const inList = (v: unknown, w: string): boolean =>
+  typeof v === "string" && w.split(" ").includes(v);
+const rpcErr = (message: string, code: string, httpStatus = 0) =>
+  new SapRpcError({ message, code, httpStatus, deterministicRejection: false });
+const compact = (o: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+const pickStr = (r: Readonly<Record<string, unknown>>, keys: string) =>
+  Object.fromEntries(keys.split(" ").flatMap((k) => (str(r[k]) ? [[k, str(r[k])!]] : [])));
+
+const SINGLEFLIGHT_READS = new Set(
+  "sap.context sap.binding.get sap.settings sap.settingsBranches sap.creationOptions sap.attachmentOptions sap.atc.variants sap.operations.read sap.operations.list sap.operations.recovery.inspect sap.package.info sap.bridge.status sap.bugReports.list sap.repository.children sap.repository.search sap.repository.source sap.objectDetails sap.whereUsed sap.sourceSearch sap.classOverview sap.table.data sap.history.list sap.local.list sap.local.objectChanges sap.locks.status sap.collisions sap.transport sap.transport.importHistory sap.transports.inspect sap.transports.search sap.dumps.list sap.dumps.read sap.workspacePackages sap.transportOptions sap.bindings.summary sap.projectSettings.get sap.jobs.list sap.pr.list sap.pr.get sap.pr.activity sap.pr.diff sap.pr.diffFileContents".split(
+    " ",
+  ),
+);
+const SETTINGS_MUTATIONS = new Set(
+  "sap.settings.save sap.settingsDetach sap.settingsSetAgentMcp sap.settingsSaveProfile sap.settingsSaveEnvironment sap.settingsDeleteEnvironment sap.settingsDuplicateProfile sap.settingsDeleteProfile sap.settingsImport sap.settingsSetDefault sap.settingsSetAdapter sap.settingsSetBugReporting sap.settingsSetPrWritingStyle".split(
+    " ",
+  ),
+);
+
+type PrListLike<T = unknown> =
+  | {
+      readonly prs?: readonly T[] | undefined;
+      readonly items?: readonly T[] | undefined;
+      readonly pullRequests?: readonly T[] | undefined;
+    }
+  | null
+  | undefined;
+export const hasSapPrListPayload = (r: PrListLike): boolean =>
+  Boolean(r && (Array.isArray(r.prs) || Array.isArray(r.items) || Array.isArray(r.pullRequests)));
+export const extractSapPrList = <T>(r: PrListLike<T>): readonly T[] =>
+  Array.isArray(r?.prs)
+    ? r.prs
+    : Array.isArray(r?.items)
+      ? r.items
+      : Array.isArray(r?.pullRequests)
+        ? r.pullRequests
+        : [];
+export const extractSapPr = <T>(
+  r: { readonly pr?: T | undefined; readonly pullRequest?: T | undefined } | null | undefined,
+): T | null => (r ? (r.pr ?? r.pullRequest ?? null) : null);
+
+export function stableStringify(v: unknown): string {
+  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
+  const toJson = (v as { readonly toJSON?: unknown }).toJSON;
+  if (typeof toJson === "function") return stableStringify(toJson.call(v));
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`;
+  const r = v as Record<string, unknown>;
+  return `{${Object.keys(r)
+    .sort()
+    .flatMap((k) => (r[k] !== undefined ? [`${JSON.stringify(k)}:${stableStringify(r[k])}`] : []))
+    .join(",")}}`;
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-const UNCERTAIN_RPC_CODES = new Set([
-  "invalid_json",
-  "network_error",
-  "timeout",
-  "http_error",
-  "auth_unavailable",
-]);
-
-/** Read-only RPC methods eligible for in-flight singleflight deduplication (never mutations). */
-const SINGLEFLIGHT_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
-  "sap.context",
-  "sap.binding.get",
-  "sap.settings",
-  "sap.settingsBranches",
-  "sap.creationOptions",
-  "sap.attachmentOptions",
-  "sap.audit.list",
-  "sap.atc.variants",
-  "sap.operations.catalog",
-  "sap.operations.read",
-  "sap.operations.list",
-  "sap.operations.recovery.list",
-  "sap.operations.recovery.inspect",
-  "sap.package.info",
-  "sap.policy.status",
-  "sap.bridge.status",
-  "sap.bugReports.list",
-  "sap.bugReports.get",
-  "sap.repository.children",
-  "sap.repository.search",
-  "sap.repository.source",
-  "sap.objectDetails",
-  "sap.whereUsed",
-  "sap.sourceSearch",
-  "sap.classOverview",
-  "sap.table.data",
-  "sap.history.list",
-  "sap.publications.history",
-  "sap.local.list",
-  "sap.local.uncommitted",
-  "sap.local.objectChanges",
-  "sap.locks.status",
-  "sap.collisions",
-  "sap.transport",
-  "sap.transport.importHistory",
-  "sap.transportPackages",
-  "sap.transports.inspect",
-  "sap.transports.search",
-  "sap.transports.trackerScopes",
-  "sap.transports.trackerList",
-  "sap.transports.trackerGet",
-  "sap.dumps.list",
-  "sap.dumps.read",
-  "sap.workspacePackages",
-  "sap.transportOptions",
-  "sap.bindings.summary",
-  "sap.projectSettings.get",
-  "sap.uiContext.get",
-  "sap.jobs.list",
-  "sap.pr.list",
-  "sap.pr.get",
-  "sap.pr.activity",
-  "sap.pr.diff",
-  "sap.pr.diffFileContents",
-]);
-
-/** Background merge launch RPCs that return `{ jobId }` quickly and must never be aborted on unmount. */
-const UNMOUNT_SAFE_RPC_METHODS: ReadonlySet<string> = new Set([
-  "sap.pr.merge",
-  "sap.pr.resumeMerge",
-]);
-
-/** Settings mutation RPCs that invalidate the client-side `sap.settings` TTL cache on completion. */
-const SETTINGS_MUTATION_RPC_METHODS: ReadonlySet<string> = new Set([
-  "sap.settings.save",
-  "sap.settingsDetach",
-  "sap.settingsSetAgentMcp",
-  "sap.settingsSaveProfile",
-  "sap.settingsArchitectureSave",
-  "sap.settingsSaveEnvironment",
-  "sap.settingsDeleteEnvironment",
-  "sap.settingsDuplicateProfile",
-  "sap.settingsDeleteProfile",
-  "sap.settingsImport",
-  "sap.settingsSetDefault",
-  "sap.settingsSetAdapter",
-  "sap.settingsSetBugReporting",
-  "sap.settingsSetPrWritingStyle",
-]);
-
-export function hasSapPrListPayload(
-  result:
-    | {
-        readonly prs?: unknown;
-        readonly items?: unknown;
-        readonly pullRequests?: unknown;
-      }
-    | null
-    | undefined,
-): boolean {
-  if (!result) return false;
-  return (
-    Array.isArray(result.prs) || Array.isArray(result.items) || Array.isArray(result.pullRequests)
-  );
-}
-
-export function extractSapPrList<T>(
-  result:
-    | {
-        readonly prs?: readonly T[] | undefined;
-        readonly items?: readonly T[] | undefined;
-        readonly pullRequests?: readonly T[] | undefined;
-      }
-    | null
-    | undefined,
-): readonly T[] {
-  if (!result) return [];
-  if (Array.isArray(result.prs)) return result.prs;
-  if (Array.isArray(result.items)) return result.items;
-  if (Array.isArray(result.pullRequests)) return result.pullRequests;
-  return [];
-}
-
-export function extractSapPr<T>(
-  result:
-    | {
-        readonly pr?: T | undefined;
-        readonly pullRequest?: T | undefined;
-      }
-    | null
-    | undefined,
-): T | null {
-  if (!result) return null;
-  return result.pr ?? result.pullRequest ?? null;
-}
-
-export function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "undefined";
-  }
-  if (typeof (value as { readonly toJSON?: unknown }).toJSON === "function") {
-    return stableStringify((value as { toJSON(): unknown }).toJSON());
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  const parts: string[] = [];
-  for (const key of keys) {
-    const entry = record[key];
-    if (entry === undefined) continue;
-    parts.push(`${JSON.stringify(key)}:${stableStringify(entry)}`);
-  }
-  return `{${parts.join(",")}}`;
-}
-
-interface InFlightSingleflightEntry {
-  readonly controller: AbortController;
-  waiters: number;
-  readonly promise: Promise<unknown>;
-}
-
-function parseCoreFailure(value: unknown): CoreFailure | undefined {
-  if (!isRecord(value)) return undefined;
-  const code = asString(value.code);
-  const effect = value.effect;
-  const retry = value.retry;
+function parseCoreFailure(v: unknown): CoreFailure | undefined {
   if (
-    !code ||
-    (effect !== "none" && effect !== "unknown" && effect !== "partial" && effect !== "confirmed") ||
-    (retry !== "none" &&
-      retry !== "safe" &&
-      retry !== "after_reconcile" &&
-      retry !== "after_user_action")
-  ) {
+    !isRec(v) ||
+    !str(v.code) ||
+    !inList(v.effect, "none unknown partial confirmed") ||
+    !inList(v.retry, "none safe after_reconcile after_user_action")
+  )
     return undefined;
-  }
-  const phase = asString(value.phase);
-  const message = asString(value.message);
-  const details = isRecord(value.details) ? (value.details as JsonObject) : undefined;
   return {
-    code,
-    effect,
-    retry,
-    ...(phase ? { phase } : {}),
-    ...(message ? { message } : {}),
-    ...(details ? { details } : {}),
+    code: str(v.code)!,
+    effect: v.effect as CoreFailure["effect"],
+    retry: v.retry as CoreFailure["retry"],
+    ...pickStr(v, "phase message"),
+    ...compact({ details: isRec(v.details) ? (v.details as JsonObject) : undefined }),
   };
 }
 
-function deterministicRejection(
+const isDetReject = (
   code: string,
-  httpStatus: number,
-  reviewState: "stale" | "unknown" | undefined,
-  uncertain: boolean | undefined,
-  failure?: CoreFailure | undefined,
-): boolean {
-  if (failure !== undefined && (failure.effect !== "none" || failure.retry === "after_reconcile")) {
-    return false;
-  }
-  if (reviewState === "unknown" || uncertain === true) return false;
-  if (UNCERTAIN_RPC_CODES.has(code)) return false;
-  if (
-    code === "auth_invalid" ||
-    code === "insufficient_scope" ||
-    code === "not_found" ||
-    code === "invalid_params" ||
-    code === "not_permitted"
-  ) {
-    return true;
-  }
-  if (httpStatus === 0 || httpStatus === 408 || httpStatus >= 500) return false;
-  return httpStatus >= 200 && httpStatus < 500;
+  status: number,
+  rs: "stale" | "unknown" | undefined,
+  unc: boolean | undefined,
+  f?: CoreFailure,
+): boolean =>
+  !(f && (f.effect !== "none" || f.retry === "after_reconcile")) &&
+  rs !== "unknown" &&
+  unc !== true &&
+  !inList(code, "invalid_json network_error timeout http_error auth_unavailable") &&
+  (inList(code, "auth_invalid insufficient_scope not_found invalid_params not_permitted") ||
+    (status >= 200 && status < 500 && status !== 408));
+
+function withQuery(url: string, q?: Readonly<Record<string, string>>): string {
+  const e = q ? Object.entries(q).filter(([, v]) => v !== "") : [];
+  return e.length
+    ? `${url}${url.includes("?") ? "&" : "?"}${new URLSearchParams(e).toString()}`
+    : url;
 }
 
-function withQuery(url: string, query: Readonly<Record<string, string>> | undefined): string {
-  if (!query) return url;
-  const entries = Object.entries(query).filter(([, value]) => value !== "");
-  if (entries.length === 0) return url;
-  const suffix = new URLSearchParams(entries).toString();
-  return `${url}${url.includes("?") ? "&" : "?"}${suffix}`;
-}
-
-function normalizeErrorCode(value: unknown): string {
-  return typeof value === "string" && value ? value : "rpc_error";
-}
-
-function extractDpopAccessToken(headers: Readonly<Record<string, string>>): string | undefined {
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() !== "authorization") continue;
-    const match = /^DPoP\s+(\S+)$/i.exec(value.trim());
-    if (match?.[1]) return match[1];
+const extractDpop = (h: Readonly<Record<string, string>>): string | undefined => {
+  for (const [k, v] of Object.entries(h)) {
+    if (k.toLowerCase() === "authorization") return /^DPoP\s+(\S+)$/i.exec(v.trim())?.[1];
   }
   return undefined;
-}
+};
 
-function ssrWebSocketFactory(url: string): SapWebSocketLike {
-  return new WebSocket(url) as unknown as SapWebSocketLike;
-}
-
-function httpToWebSocket(base: string): string {
-  return base.replace(/^http/i, "ws");
-}
-
-function browserOrigin(): string | undefined {
-  if (typeof globalThis.location === "object" && globalThis.location !== null) {
-    return globalThis.location.origin;
-  }
-  return undefined;
-}
-
-async function resolveWsUrl(config: SapConnectionConfig): Promise<string> {
-  const custom = await config.getWsUrl?.({
-    environmentId: config.environmentId,
-    httpBaseUrl: config.httpBaseUrl,
+async function resolveWsUrl(cfg: SapConnectionConfig): Promise<string> {
+  const custom = await cfg.getWsUrl?.({
+    environmentId: cfg.environmentId,
+    httpBaseUrl: cfg.httpBaseUrl,
   });
-  const base = config.httpBaseUrl.replace(/\/+$/, "");
-  if (custom) {
-    if (custom.startsWith("/")) {
-      const origin = base || browserOrigin() || "ws://localhost";
-      return withQuery(`${httpToWebSocket(origin)}${custom}`, config.query);
-    }
-    return withQuery(custom, config.query);
-  }
-  if (base) return withQuery(`${httpToWebSocket(base)}/ws/sap-ade`, config.query);
-  const origin = browserOrigin();
-  return origin
-    ? withQuery(`${httpToWebSocket(origin)}/ws/sap-ade`, config.query)
-    : withQuery("ws://localhost/ws/sap-ade", config.query);
+  const origin =
+    cfg.httpBaseUrl.replace(/\/+$/, "") ||
+    (typeof globalThis.location === "object" && globalThis.location !== null
+      ? globalThis.location.origin
+      : "http://localhost");
+  const ws = origin.replace(/^http/i, "ws");
+  return withQuery(
+    custom ? (custom.startsWith("/") ? `${ws}${custom}` : custom) : `${ws}/ws/sap-ade`,
+    cfg.query,
+  );
 }
+
+type EventParser = (p: Readonly<Record<string, unknown>>, topic: string) => SapServerEvent | null;
+const EVENT_PARSERS: Readonly<Record<string, EventParser>> = {
+  "sap.settings.changed": () => ({ topic: "sap.settings.changed" }),
+  "sap.operations.changed": (p) => ({
+    topic: "sap.operations.changed",
+    ...pickStr(p, "workspaceId"),
+    ...(p.removed === true ? { removed: true } : {}),
+  }),
+  "sap.agent.changed": (p) =>
+    str(p.workspaceId) ? { topic: "sap.agent.changed", workspaceId: str(p.workspaceId)! } : null,
+  "sap.binding.changed": (p) =>
+    ({
+      topic: "sap.binding.changed",
+      ...pickStr(p, "workspaceId threadId"),
+      ...compact({
+        profileId: typeof p.profileId === "string" ? p.profileId : undefined,
+        source: inList(p.source, "auto manual") ? p.source : undefined,
+      }),
+    }) as SapServerEvent,
+  "sap.navigation": (p) => {
+    const panel = p.panel === "worktree" ? "sap" : p.panel;
+    return inList(panel, "sap repository operations")
+      ? ({
+          topic: "sap.navigation",
+          panel,
+          ...compact({
+            screen: inList(p.screen, "approvals refresh settings") ? p.screen : undefined,
+          }),
+          ...pickStr(p, "workspaceId"),
+        } as SapServerEvent)
+      : null;
+  },
+  "sap.openLocalFile": (p) => {
+    const r = pickStr(p, "workspaceId relativePath");
+    return Object.keys(r).length === 2
+      ? ({ topic: "sap.openLocalFile", ...r, ...compact({ line: num(p.line) }) } as SapServerEvent)
+      : null;
+  },
+  "sap.view.opened": (p) =>
+    str(p.workspaceId) && inList(p.viewKind, "diff inspector table history")
+      ? ({
+          topic: "sap.view.opened",
+          workspaceId: str(p.workspaceId)!,
+          viewKind: p.viewKind,
+          viewId: str(p.viewId) ?? "",
+          ...pickStr(p, "token snapshotPath contentDigest"),
+          ...compact({ contentBytes: num(p.contentBytes) }),
+          document: isRec(p.document)
+            ? (p.document as unknown as
+                | DiffSnapshotPayload
+                | InspectorViewDocument
+                | TableViewDocument
+                | Readonly<Record<string, unknown>>)
+            : null,
+        } as SapServerEvent)
+      : null,
+  "sap.status.changed": (p) => {
+    const it = isRec(p.item) ? p.item : undefined;
+    const canOp = p.canOperate ?? it?.canOperate;
+    return {
+      topic: "sap.status.changed",
+      ...compact({
+        id: str(p.id),
+        workspaceId: str(p.workspaceId) ?? str(it?.workspaceId),
+        pendingApprovals:
+          num(p.pendingApprovals) ?? num(it?.pendingApprovals) ?? num(it?.count) ?? num(it?.value),
+        activeAgentRequests: num(p.activeAgentRequests) ?? num(it?.activeAgentRequests),
+        unresolvedTransportCreation:
+          num(p.unresolvedTransportCreation) ?? num(it?.unresolvedTransportCreation),
+        canOperate: typeof canOp === "boolean" ? canOp : undefined,
+      }),
+    };
+  },
+  "sap.operations.progress": (p) => {
+    const [ws, planId, stepIndex, totalSteps, pct] = [
+      str(p.workspaceId),
+      str(p.planId),
+      num(p.stepIndex),
+      num(p.totalSteps),
+      num(p.pct),
+    ];
+    if (
+      !ws ||
+      !planId ||
+      stepIndex === undefined ||
+      totalSteps === undefined ||
+      pct === undefined ||
+      !inList(p.kind, "operation batch method source") ||
+      !inList(p.phase, "starting step_running step_done step_failed step_unknown settled") ||
+      !inList(p.state, "submitting confirmed partial_stopped failed_preflight unknown error")
+    )
+      return null;
+    const stepStates = Array.isArray(p.stepStates)
+      ? p.stepStates.filter((s) =>
+          inList(s, "pending running confirmed failed_preflight unknown unattempted"),
+        )
+      : undefined;
+    return {
+      topic: "sap.operations.progress",
+      workspaceId: ws,
+      planId,
+      kind: p.kind as SapOperationProgressEvent["kind"],
+      phase: p.phase as SapOperationProgressEvent["phase"],
+      state: p.state as SapOperationProgressEvent["state"],
+      stepIndex,
+      totalSteps,
+      pct,
+      ...pickStr(p, "objectName objectType errorMessage"),
+      ...compact({
+        stepStates,
+        task: p.task === null ? null : typeof p.task === "string" ? p.task : undefined,
+      }),
+    };
+  },
+  "sap.collision.ownershipChanged": (p) => {
+    const req = pickStr(p, "workspaceId objectKey objectType objectName agentSignal");
+    if (
+      Object.keys(req).length < 5 ||
+      !inList(p.transition, "claimed released") ||
+      !inList(p.severity, "error warning none") ||
+      !inList(p.reason, "batch_prepared published cancelled")
+    )
+      return null;
+    const methods = Array.isArray(p.methods)
+      ? p.methods.filter((i): i is string => typeof i === "string" && i.trim().length > 0)
+      : undefined;
+    return {
+      topic: "sap.collision.ownershipChanged",
+      transition: p.transition,
+      severity: p.severity,
+      reason: p.reason,
+      ...req,
+      ...pickStr(
+        p,
+        "targetThreadId ownerWorkspaceId ownerThreadId ownerWorktreePath ownerBatchId ownerDisplayRef ownerBranch ownerName",
+      ),
+      ...compact({ methods: methods?.length ? methods : undefined }),
+    } as SapServerEvent;
+  },
+  "sap.job.changed": (p) => {
+    if (!isRec(p.job) || !str(p.job.id)) return null;
+    const job = p.job as unknown as SapRpcMethodMap["sap.jobs.list"]["output"]["jobs"][number];
+    return {
+      topic: "sap.job.changed",
+      job,
+      ...compact({
+        workspaceId: str(p.workspaceId) ?? str(job.workspaceId),
+        prId: str(p.prId) ?? str(job.prId),
+        prNumber: num(p.prNumber) ?? num(job.prNumber),
+      }),
+    };
+  },
+  "sap.pr.changed": (p) => {
+    const pr = isRec(p.pr)
+      ? (p.pr as unknown as SapRpcMethodMap["sap.pr.get"]["output"]["pr"])
+      : undefined;
+    const prId = str(p.prId) ?? str(pr?.id);
+    return prId
+      ? ({
+          topic: "sap.pr.changed",
+          prId,
+          ...compact({
+            pr,
+            prNumber: num(p.prNumber) ?? num(pr?.number),
+            workspaceId: str(p.workspaceId) ?? str(pr?.workspaceId),
+            state: str(p.state) ?? str(pr?.state),
+            reason: str(p.reason),
+          }),
+        } as SapServerEvent)
+      : null;
+  },
+  "sap.pr.mergeProgress": (p) => {
+    const [jobId, prId, state] = [str(p.jobId), str(p.prId), str(p.state)];
+    const prog = isRec(p.progress) ? p.progress : null;
+    if (!jobId || !prId || !state || !prog) return null;
+    const stepStates = Array.isArray(prog.stepStates)
+      ? prog.stepStates.filter((i): i is string => typeof i === "string")
+      : undefined;
+    return {
+      topic: "sap.pr.mergeProgress",
+      jobId,
+      prId,
+      state: state as SapRpcMethodMap["sap.jobs.list"]["output"]["jobs"][number]["state"],
+      progress: {
+        phase: str(prog.phase) ?? "executing",
+        completedSteps: num(prog.completedSteps) ?? 0,
+        totalSteps: num(prog.totalSteps) ?? 0,
+        label: str(prog.label) ?? "",
+        pct: num(prog.pct) ?? 0,
+        ...compact({ stepStates }),
+      },
+      ...compact({ prNumber: num(p.prNumber), workspaceId: str(p.workspaceId) }),
+    };
+  },
+  "sap.pr.reviewSubmitted": (p) => {
+    const prId = str(p.prId);
+    if (!prId || !isRec(p.review) || !str(p.review.verdict)) return null;
+    return {
+      topic: "sap.pr.reviewSubmitted",
+      prId,
+      review: p.review as unknown as SapRpcMethodMap["sap.pr.submitReview"]["output"]["review"],
+      ...compact({ prNumber: num(p.prNumber), workspaceId: str(p.workspaceId) }),
+    };
+  },
+  "sap.notification": (p) => {
+    const message = str(p.message) ?? str(p.body);
+    return message
+      ? ({
+          topic: "sap.notification",
+          message,
+          ...pickStr(p, "workspaceId title"),
+          ...compact({ tone: inList(p.tone, "info success warning error") ? p.tone : undefined }),
+        } as SapServerEvent)
+      : null;
+  },
+};
 
 function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
   if (frame.type !== "event") return null;
-  const payload = frame.payload;
-  switch (frame.topic) {
-    case "sap.operations.changed": {
-      const workspaceId = asString(payload.workspaceId);
-      return {
-        topic: frame.topic,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(payload.removed === true ? { removed: true } : {}),
-      };
-    }
-    case "sap.operations.progress": {
-      const workspaceId = asString(payload.workspaceId);
-      const planId = asString(payload.planId);
-      const kind = payload.kind;
-      const phase = payload.phase;
-      const state = payload.state;
-      const stepIndex = asNumber(payload.stepIndex);
-      const totalSteps = asNumber(payload.totalSteps);
-      const pct = asNumber(payload.pct);
-      if (
-        !workspaceId ||
-        !planId ||
-        (kind !== "operation" && kind !== "batch" && kind !== "method" && kind !== "source") ||
-        (phase !== "starting" &&
-          phase !== "step_running" &&
-          phase !== "step_done" &&
-          phase !== "step_failed" &&
-          phase !== "step_unknown" &&
-          phase !== "settled") ||
-        (state !== "submitting" &&
-          state !== "confirmed" &&
-          state !== "partial_stopped" &&
-          state !== "failed_preflight" &&
-          state !== "unknown" &&
-          state !== "error") ||
-        stepIndex === undefined ||
-        totalSteps === undefined ||
-        pct === undefined
-      ) {
-        return null;
-      }
-      const objectName = asString(payload.objectName);
-      const objectType = asString(payload.objectType);
-      const stepStates = Array.isArray(payload.stepStates)
-        ? payload.stepStates.filter(
-            (item): item is NonNullable<SapOperationProgressEvent["stepStates"]>[number] =>
-              item === "pending" ||
-              item === "running" ||
-              item === "confirmed" ||
-              item === "failed_preflight" ||
-              item === "unknown" ||
-              item === "unattempted",
-          )
-        : undefined;
-      const task =
-        payload.task === null ? null : typeof payload.task === "string" ? payload.task : undefined;
-      const errorMessage = asString(payload.errorMessage);
-      return {
-        topic: frame.topic,
-        workspaceId,
-        planId,
-        kind,
-        phase,
-        state,
-        stepIndex,
-        totalSteps,
-        pct,
-        ...(objectName ? { objectName } : {}),
-        ...(objectType ? { objectType } : {}),
-        ...(stepStates ? { stepStates } : {}),
-        ...(task !== undefined ? { task } : {}),
-        ...(errorMessage ? { errorMessage } : {}),
-      };
-    }
-    case "sap.binding.changed": {
-      const workspaceId = asString(payload.workspaceId);
-      const threadId = asString(payload.threadId);
-      const profileId = typeof payload.profileId === "string" ? payload.profileId : undefined;
-      const source =
-        payload.source === "auto" || payload.source === "manual" ? payload.source : undefined;
-      return {
-        topic: frame.topic,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(threadId ? { threadId } : {}),
-        ...(profileId !== undefined ? { profileId } : {}),
-        ...(source ? { source } : {}),
-      };
-    }
-    case "sap.settings.changed":
-      return { topic: frame.topic };
-    case "sap.collision.ownershipChanged": {
-      const transition = payload.transition;
-      const severity = payload.severity;
-      const reason = payload.reason;
-      const workspaceId = asString(payload.workspaceId);
-      const objectKey = asString(payload.objectKey);
-      const objectType = asString(payload.objectType);
-      const objectName = asString(payload.objectName);
-      const agentSignal = asString(payload.agentSignal);
-      if (
-        (transition !== "claimed" && transition !== "released") ||
-        (severity !== "error" && severity !== "warning" && severity !== "none") ||
-        (reason !== "batch_prepared" && reason !== "published" && reason !== "cancelled") ||
-        !workspaceId ||
-        !objectKey ||
-        !objectType ||
-        !objectName ||
-        !agentSignal
-      ) {
-        return null;
-      }
-      const targetThreadId = asString(payload.targetThreadId);
-      const methods = Array.isArray(payload.methods)
-        ? payload.methods.filter(
-            (item): item is string => typeof item === "string" && item.trim().length > 0,
-          )
-        : undefined;
-      const ownerWorkspaceId = asString(payload.ownerWorkspaceId);
-      const ownerThreadId = asString(payload.ownerThreadId);
-      const ownerWorktreePath = asString(payload.ownerWorktreePath);
-      const ownerBatchId = asString(payload.ownerBatchId);
-      const ownerDisplayRef = asString(payload.ownerDisplayRef);
-      const ownerBranch = asString(payload.ownerBranch);
-      const ownerName = asString(payload.ownerName);
-      return {
-        topic: frame.topic,
-        transition,
-        severity,
-        reason,
-        workspaceId,
-        objectKey,
-        objectType,
-        objectName,
-        agentSignal,
-        ...(targetThreadId ? { targetThreadId } : {}),
-        ...(methods && methods.length > 0 ? { methods } : {}),
-        ...(ownerWorkspaceId ? { ownerWorkspaceId } : {}),
-        ...(ownerThreadId ? { ownerThreadId } : {}),
-        ...(ownerWorktreePath ? { ownerWorktreePath } : {}),
-        ...(ownerBatchId ? { ownerBatchId } : {}),
-        ...(ownerDisplayRef ? { ownerDisplayRef } : {}),
-        ...(ownerBranch ? { ownerBranch } : {}),
-        ...(ownerName ? { ownerName } : {}),
-      };
-    }
-    case "sap.agent.changed": {
-      const workspaceId = asString(payload.workspaceId);
-      return workspaceId ? { topic: frame.topic, workspaceId } : null;
-    }
-    case "sap.audit.changed": {
-      const workspaceId = asString(payload.workspaceId);
-      const id = asString(payload.id);
-      const kind = asString(payload.kind);
-      const outcome = asString(payload.outcome);
-      return {
-        topic: frame.topic,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(id ? { id } : {}),
-        ...(kind ? { kind } : {}),
-        ...(outcome ? { outcome } : {}),
-      };
-    }
-    case "sap.policy.changed": {
-      const workspaceId = asString(payload.workspaceId);
-      return { topic: frame.topic, ...(workspaceId ? { workspaceId } : {}) };
-    }
-    case "sap.navigation":
-    case "sap.panel.open": {
-      const rawPanel = payload.panel;
-      const panel = rawPanel === "worktree" ? "sap" : rawPanel;
-      if (panel !== "sap" && panel !== "repository" && panel !== "operations") return null;
-      const screen = payload.screen;
-      const validScreen = screen === "approvals" || screen === "refresh" || screen === "settings";
-      const workspaceId = asString(payload.workspaceId);
-      return {
-        topic: "sap.navigation",
-        panel,
-        ...(validScreen ? { screen } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-      };
-    }
-    case "sap.view.opened": {
-      const workspaceId = asString(payload.workspaceId);
-      const viewKind = payload.viewKind;
-      if (
-        !workspaceId ||
-        (viewKind !== "diff" &&
-          viewKind !== "inspector" &&
-          viewKind !== "table" &&
-          viewKind !== "history")
-      ) {
-        return null;
-      }
-      const viewId = asString(payload.viewId) ?? "";
-      const snapshotPath = asString(payload.snapshotPath);
-      const token = asString(payload.token);
-      const contentBytes = asNumber(payload.contentBytes);
-      const contentDigest = asString(payload.contentDigest);
-      const document = payload.document;
-      return {
-        topic: frame.topic,
-        workspaceId,
-        viewKind,
-        viewId,
-        ...(token ? { token } : {}),
-        ...(snapshotPath ? { snapshotPath } : {}),
-        ...(contentBytes !== undefined ? { contentBytes } : {}),
-        ...(contentDigest ? { contentDigest } : {}),
-        document: isRecord(document)
-          ? (document as unknown as
-              | DiffSnapshotPayload
-              | InspectorViewDocument
-              | TableViewDocument
-              | Readonly<Record<string, unknown>>)
-          : null,
-      };
-    }
-    case "sap.openLocalFile": {
-      const workspaceId = asString(payload.workspaceId);
-      const relativePath = asString(payload.relativePath);
-      if (!workspaceId || !relativePath) return null;
-      const line = asNumber(payload.line);
-      return {
-        topic: frame.topic,
-        workspaceId,
-        relativePath,
-        ...(line !== undefined ? { line } : {}),
-      };
-    }
-    case "sap.status.changed": {
-      const item = isRecord(payload.item) ? payload.item : undefined;
-      const workspaceId = asString(payload.workspaceId) ?? asString(item?.workspaceId);
-      const id = asString(payload.id);
-      const pendingApprovals =
-        asNumber(payload.pendingApprovals) ??
-        asNumber(item?.pendingApprovals) ??
-        asNumber(item?.count) ??
-        asNumber(item?.value);
-      const activeAgentRequests =
-        asNumber(payload.activeAgentRequests) ?? asNumber(item?.activeAgentRequests);
-      const unresolvedTransportCreation =
-        asNumber(payload.unresolvedTransportCreation) ??
-        asNumber(item?.unresolvedTransportCreation);
-      const canOperate = payload.canOperate ?? item?.canOperate;
-      return {
-        topic: frame.topic,
-        ...(id ? { id } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(pendingApprovals !== undefined ? { pendingApprovals } : {}),
-        ...(activeAgentRequests !== undefined ? { activeAgentRequests } : {}),
-        ...(unresolvedTransportCreation !== undefined ? { unresolvedTransportCreation } : {}),
-        ...(typeof canOperate === "boolean" ? { canOperate } : {}),
-      };
-    }
-    case "sap.bugReport.pending":
-    case "sap.bugReport.updated":
-    case "sap.bugReport.submitted": {
-      const parsed = parseSapBugReportEvent(frame.topic, payload);
-      return parsed ? { topic: frame.topic, ...parsed } : null;
-    }
-    case "sap.job.changed": {
-      if (!isRecord(payload.job)) return null;
-      const job =
-        payload.job as unknown as SapRpcMethodMap["sap.jobs.list"]["output"]["jobs"][number];
-      if (!asString(job.id)) return null;
-      const workspaceId = asString(payload.workspaceId) ?? asString(job.workspaceId);
-      const prId = asString(payload.prId) ?? asString(job.prId);
-      const prNumber = asNumber(payload.prNumber) ?? asNumber(job.prNumber);
-      return {
-        topic: frame.topic,
-        job,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(prId ? { prId } : {}),
-        ...(prNumber !== undefined ? { prNumber } : {}),
-      };
-    }
-    case "sap.pr.changed": {
-      const pr = isRecord(payload.pr)
-        ? (payload.pr as unknown as SapRpcMethodMap["sap.pr.get"]["output"]["pr"])
-        : undefined;
-      const prId = asString(payload.prId) ?? asString(pr?.id);
-      if (!prId) return null;
-      const prNumber = asNumber(payload.prNumber) ?? asNumber(pr?.number);
-      const workspaceId = asString(payload.workspaceId) ?? asString(pr?.workspaceId);
-      const state = asString(payload.state) ?? asString(pr?.state);
-      const reason = asString(payload.reason);
-      return {
-        topic: frame.topic,
-        prId,
-        ...(pr ? { pr } : {}),
-        ...(prNumber !== undefined ? { prNumber } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(state
-          ? { state: state as SapRpcMethodMap["sap.pr.get"]["output"]["pr"]["state"] }
-          : {}),
-        ...(reason ? { reason } : {}),
-      };
-    }
-    case "sap.pr.mergeProgress": {
-      const jobId = asString(payload.jobId);
-      const prId = asString(payload.prId);
-      const state = asString(payload.state);
-      const progress = isRecord(payload.progress) ? payload.progress : null;
-      if (!jobId || !prId || !state || !progress) return null;
-      const phase = asString(progress.phase) ?? "executing";
-      const completedSteps = asNumber(progress.completedSteps) ?? 0;
-      const totalSteps = asNumber(progress.totalSteps) ?? 0;
-      const label = asString(progress.label) ?? "";
-      const pct = asNumber(progress.pct) ?? 0;
-      const prNumber = asNumber(payload.prNumber);
-      const workspaceId = asString(payload.workspaceId);
-      const stepStates = Array.isArray(progress.stepStates)
-        ? progress.stepStates.filter((item): item is string => typeof item === "string")
-        : undefined;
-      return {
-        topic: frame.topic,
-        jobId,
-        prId,
-        state: state as SapRpcMethodMap["sap.jobs.list"]["output"]["jobs"][number]["state"],
-        progress: {
-          phase,
-          completedSteps,
-          totalSteps,
-          label,
-          pct,
-          ...(stepStates ? { stepStates } : {}),
-        },
-        ...(prNumber !== undefined ? { prNumber } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-      };
-    }
-    case "sap.pr.reviewSubmitted": {
-      const prId = asString(payload.prId);
-      if (!prId || !isRecord(payload.review)) return null;
-      const review =
-        payload.review as unknown as SapRpcMethodMap["sap.pr.submitReview"]["output"]["review"];
-      if (!asString(review.verdict)) return null;
-      const prNumber = asNumber(payload.prNumber);
-      const workspaceId = asString(payload.workspaceId);
-      return {
-        topic: frame.topic,
-        prId,
-        review,
-        ...(prNumber !== undefined ? { prNumber } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-      };
-    }
-    case "sap.notification": {
-      const message = asString(payload.message) ?? asString(payload.body);
-      if (!message) return null;
-      const workspaceId = asString(payload.workspaceId);
-      const title = asString(payload.title);
-      const tone = payload.tone;
-      const validTone =
-        tone === "info" || tone === "success" || tone === "warning" || tone === "error";
-      return {
-        topic: frame.topic,
-        message,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(title ? { title } : {}),
-        ...(validTone ? { tone } : {}),
-      };
-    }
-    default:
-      return null;
+  const { topic, payload } = frame;
+  if (
+    topic === "sap.bugReport.pending" ||
+    topic === "sap.bugReport.updated" ||
+    topic === "sap.bugReport.submitted"
+  ) {
+    const parsed = parseSapBugReportEvent(topic, payload);
+    return parsed ? { topic, ...parsed } : null;
   }
+  const parser = EVENT_PARSERS[topic === "sap.panel.open" ? "sap.navigation" : topic];
+  return parser ? parser(payload, topic) : null;
 }
 
 export function createSapApiClient(
@@ -922,468 +510,290 @@ export function createSapApiClient(
 ): SapApiClient {
   const base = config.httpBaseUrl.replace(/\/+$/, "");
   const fetchImpl = deps.fetch ?? globalThis.fetch.bind(globalThis);
-  const createWebSocket = deps.createWebSocket ?? ssrWebSocketFactory;
-  const reconnectDelays = deps.reconnectDelays ?? DEFAULT_RECONNECT_DELAYS;
-  const scheduleReconnect =
+  const createWs =
+    deps.createWebSocket ?? ((u: string) => new WebSocket(u) as unknown as SapWebSocketLike);
+  const delays = deps.reconnectDelays ?? DEFAULT_RECONNECT_DELAYS;
+  const sched =
     deps.scheduleReconnect ??
-    ((task: () => void, delayMs: number) => {
-      const timer = setTimeout(task, delayMs);
-      return () => clearTimeout(timer);
+    ((task: () => void, ms: number) => {
+      const t = setTimeout(task, ms);
+      return () => clearTimeout(t);
     });
 
-  async function authHeaders(
-    method: "GET" | "POST",
-    url: string,
-    rejectedAccessToken?: string,
-  ): Promise<Readonly<Record<string, string>>> {
+  const authHeaders = async (method: "GET" | "POST", url: string, rejectedAccessToken?: string) => {
     try {
       return (
-        (await config.getAuthHeaders?.({
-          method,
-          url,
-          ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
-        })) ?? {}
+        (await config.getAuthHeaders?.({ method, url, ...compact({ rejectedAccessToken }) })) ?? {}
       );
     } catch {
-      throw new SapRpcError({
-        message: "Не удалось получить авторизацию для SAP ADE.",
-        code: "auth_unavailable",
-        httpStatus: 0,
-        deterministicRejection: false,
-      });
+      throw rpcErr("Не удалось получить авторизацию для SAP ADE.", "auth_unavailable");
     }
-  }
+  };
 
-  async function fetchWithAuthRetry(input: {
-    readonly method: "GET" | "POST";
-    readonly url: string;
-    readonly signal: AbortSignal;
-    readonly baseHeaders: Readonly<Record<string, string>>;
-    readonly body?: string;
-    readonly options?: SapRequestOptions;
-  }): Promise<Response> {
-    let headers = await authHeaders(input.method, input.url);
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const hasExplicitAuth = Object.keys(headers).length > 0;
-      let response: Response;
+  async function fetchRetry(
+    method: "GET" | "POST",
+    url: string,
+    signal: AbortSignal,
+    baseH: Readonly<Record<string, string>>,
+    body?: string,
+    callerSig?: AbortSignal,
+  ): Promise<Response> {
+    let h = await authHeaders(method, url);
+    for (let i = 0; i < 2; i += 1) {
+      let res: Response;
       try {
-        response = await fetchImpl(input.url, {
-          method: input.method,
-          credentials: config.credentials ?? (hasExplicitAuth ? "omit" : "include"),
-          headers: {
-            ...input.baseHeaders,
-            ...headers,
-          },
-          ...(input.body === undefined ? {} : { body: input.body }),
-          signal: input.signal,
+        res = await fetchImpl(url, {
+          method,
+          credentials: config.credentials ?? (Object.keys(h).length ? "omit" : "include"),
+          headers: { ...baseH, ...h },
+          ...(body === undefined ? {} : { body }),
+          signal,
         });
-      } catch (cause) {
-        if (input.options?.signal?.aborted) throw input.options.signal.reason;
-        const timedOut = cause instanceof DOMException && cause.name === "TimeoutError";
-        throw new SapRpcError({
-          message: "Соединение с сервером SAP ADE прервано.",
-          code: timedOut ? "timeout" : "network_error",
-          httpStatus: 0,
-          deterministicRejection: false,
-        });
+      } catch (e) {
+        if (callerSig?.aborted) throw callerSig.reason;
+        throw rpcErr(
+          "Соединение с сервером SAP ADE прервано.",
+          e instanceof DOMException && e.name === "TimeoutError" ? "timeout" : "network_error",
+        );
       }
-      if (response.status === 401 && attempt === 0) {
-        const rejectedAccessToken = extractDpopAccessToken(headers);
-        if (rejectedAccessToken !== undefined) {
-          const refreshed = await authHeaders(input.method, input.url, rejectedAccessToken);
-          const refreshedToken = extractDpopAccessToken(refreshed);
-          if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
-            headers = refreshed;
+      if (res.status === 401 && i === 0) {
+        const rej = extractDpop(h);
+        if (rej) {
+          const next = await authHeaders(method, url, rej);
+          const tok = extractDpop(next);
+          if (tok && tok !== rej) {
+            h = next;
             continue;
           }
         }
       }
-      return response;
+      return res;
     }
-    throw new SapRpcError({
-      message: "Соединение с сервером SAP ADE прервано.",
-      code: "network_error",
-      httpStatus: 0,
-      deterministicRejection: false,
-    });
+    throw rpcErr("Соединение с сервером SAP ADE прервано.", "network_error");
   }
 
-  async function getHealth(options?: SapRequestOptions): Promise<SapAdeHealthResponse> {
-    const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const url = withQuery(`${base}/api/sap-ade/health`, config.query);
-    const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signal = options?.signal
-      ? AbortSignal.any([options.signal, timeoutSignal])
-      : timeoutSignal;
-    const response = await fetchWithAuthRetry({
-      method: "GET",
-      url,
-      signal,
-      baseHeaders: { accept: "application/json" },
-      ...(options === undefined ? {} : { options }),
-    });
-    if (!response.ok) {
-      throw new SapRpcError({
-        message: `Сервер SAP ADE недоступен (HTTP ${response.status}).`,
-        code: "http_error",
-        httpStatus: response.status,
-        deterministicRejection: false,
-      });
-    }
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch {
-      throw new SapRpcError({
-        message: "Сервер вернул некорректный ответ проверки состояния.",
-        code: "invalid_json",
-        httpStatus: response.status,
-        deterministicRejection: false,
-      });
-    }
-    if (!isRecord(payload) || payload.ok !== true) {
-      throw new SapRpcError({
-        message: "Сервер вернул некорректный ответ проверки состояния.",
-        code: "invalid_json",
-        httpStatus: response.status,
-        deterministicRejection: false,
-      });
-    }
-    return payload as unknown as SapAdeHealthResponse;
+  const readJson = (r: Response) => r.json().catch(() => null);
+  const combineSig = (ms: number, s?: AbortSignal) =>
+    s ? AbortSignal.any([s, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+
+  async function getHealth(opts?: SapRequestOptions): Promise<SapAdeHealthResponse> {
+    const res = await fetchRetry(
+      "GET",
+      withQuery(`${base}/api/sap-ade/health`, config.query),
+      combineSig(opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts?.signal),
+      { accept: "application/json" },
+      undefined,
+      opts?.signal,
+    );
+    if (!res.ok)
+      throw rpcErr(`Сервер SAP ADE недоступен (HTTP ${res.status}).`, "http_error", res.status);
+    const p = await readJson(res);
+    if (!isRec(p) || p.ok !== true)
+      throw rpcErr(
+        "Сервер вернул некорректный ответ проверки состояния.",
+        "invalid_json",
+        res.status,
+      );
+    return p as unknown as SapAdeHealthResponse;
   }
 
-  const inFlightReadRequests = new Map<string, InFlightSingleflightEntry>();
+  const inFlight = new Map<
+    string,
+    { readonly controller: AbortController; waiters: number; readonly promise: Promise<unknown> }
+  >();
   const settingsCache = new Map<string, { readonly value: unknown; readonly expiresAt: number }>();
-  let settingsCacheEpoch = 0;
-  const invalidateSettingsCache = (): void => {
-    settingsCacheEpoch += 1;
+  let settingsEpoch = 0;
+  const clearCache = () => {
+    settingsEpoch += 1;
     settingsCache.clear();
-    for (const key of inFlightReadRequests.keys()) {
-      if (key.startsWith("sap.settings\0")) {
-        inFlightReadRequests.delete(key);
-      }
-    }
+    for (const k of inFlight.keys()) if (k.startsWith("sap.settings\0")) inFlight.delete(k);
   };
 
-  async function executeRequest<M extends keyof SapRpcMethodMap>(
+  async function execRpc<M extends keyof SapRpcMethodMap>(
     method: M,
     params: SapRpcMethodMap[M]["input"],
-    effectiveSignal: AbortSignal | undefined,
+    sig: AbortSignal | undefined,
     timeoutMs: number,
     caller: SapCallerContext,
-    callerWorkspaceId: string | undefined,
-    callerThreadId: string | undefined,
+    wsId: string | undefined,
+    threadId: string | undefined,
   ): Promise<SapRpcMethodMap[M]["output"]> {
-    const url = withQuery(
-      `${base}/api/sap-ade/rpc/${encodeURIComponent(String(method))}`,
-      config.query,
-    );
-    const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signal = effectiveSignal
-      ? AbortSignal.any([effectiveSignal, timeoutSignal])
-      : timeoutSignal;
-
-    const response = await fetchWithAuthRetry({
-      method: "POST",
-      url,
-      signal,
-      baseHeaders: {
-        "content-type": "application/json",
-        accept: "application/json",
-      },
-      body: JSON.stringify({
+    const res = await fetchRetry(
+      "POST",
+      withQuery(`${base}/api/sap-ade/rpc/${encodeURIComponent(String(method))}`, config.query),
+      combineSig(timeoutMs, sig),
+      { "content-type": "application/json", accept: "application/json" },
+      JSON.stringify({
         params: params ?? {},
         caller: {
           surface: caller.surface,
           contributionId: caller.contributionId,
-          ...(callerWorkspaceId ? { workspaceId: callerWorkspaceId } : {}),
-          ...(callerThreadId ? { threadId: callerThreadId } : {}),
+          ...compact({ workspaceId: wsId, threadId }),
         },
       }),
-      ...(effectiveSignal ? { options: { signal: effectiveSignal } } : {}),
-    });
-
-    let payload: unknown = null;
-    try {
-      payload = await response.json();
-    } catch {
+      sig,
+    );
+    const p = await readJson(res);
+    if (!isRec(p))
+      throw rpcErr(
+        `Сервер вернул некорректный ответ (HTTP ${res.status}).`,
+        "invalid_json",
+        res.status,
+      );
+    const env = p as unknown as SapAdeRpcResponse<SapRpcMethodMap[M]["output"]>;
+    if (("ok" in env && env.ok === false) || (!("ok" in p) && typeof p.error === "string")) {
+      const code = str(p.code) ?? "rpc_error";
+      const reviewState = inList(p.reviewState, "stale unknown")
+        ? (p.reviewState as "stale" | "unknown")
+        : undefined;
+      const failure = parseCoreFailure(p.failure);
       throw new SapRpcError({
-        message: `Сервер вернул некорректный ответ (HTTP ${response.status}).`,
-        code: "invalid_json",
-        httpStatus: response.status,
-        deterministicRejection: false,
-      });
-    }
-
-    if (!isRecord(payload)) {
-      throw new SapRpcError({
-        message: `Сервер вернул некорректный ответ (HTTP ${response.status}).`,
-        code: "invalid_json",
-        httpStatus: response.status,
-        deterministicRejection: false,
-      });
-    }
-
-    const envelope = payload as unknown as SapAdeRpcResponse<SapRpcMethodMap[M]["output"]>;
-    if ("ok" in envelope && envelope.ok === false) {
-      const code = normalizeErrorCode(envelope.code);
-      const reviewState = envelope.reviewState;
-      const uncertain = envelope.uncertain;
-      const failure = parseCoreFailure(envelope.failure);
-      const details = isRecord(envelope.details) ? (envelope.details as JsonObject) : undefined;
-      throw new SapRpcError({
-        message: envelope.error || `Операция не выполнена (HTTP ${response.status}).`,
+        message: str(p.error) ?? `Операция не выполнена (HTTP ${res.status}).`,
         code,
-        httpStatus: response.status,
-        ...(envelope.requiredScope ? { requiredScope: envelope.requiredScope } : {}),
-        ...(reviewState ? { reviewState } : {}),
-        ...(failure ? { failure } : {}),
-        ...(details ? { details } : {}),
-        deterministicRejection: deterministicRejection(
+        httpStatus: res.status,
+        requiredScope: str(p.requiredScope),
+        reviewState,
+        failure,
+        details: isRec(p.details) ? (p.details as JsonObject) : undefined,
+        deterministicRejection: isDetReject(
           code,
-          response.status,
+          res.status,
           reviewState,
-          uncertain,
+          typeof p.uncertain === "boolean" ? p.uncertain : undefined,
           failure,
         ),
       });
     }
-
-    if ("ok" in envelope && envelope.ok === true) {
-      if (!response.ok) {
-        throw new SapRpcError({
-          message: `Операция не выполнена (HTTP ${response.status}).`,
-          code: "http_error",
-          httpStatus: response.status,
-          deterministicRejection: false,
-        });
-      }
-      return envelope.data;
+    if (("ok" in env && env.ok === true) || "data" in p) {
+      if (!res.ok)
+        throw rpcErr(`Операция не выполнена (HTTP ${res.status}).`, "http_error", res.status);
+      return p.data as SapRpcMethodMap[M]["output"];
     }
-
-    if ("error" in payload && typeof payload.error === "string") {
-      const code = normalizeErrorCode(payload.code);
-      const rawReviewState = payload.reviewState;
-      const reviewState =
-        rawReviewState === "stale" || rawReviewState === "unknown" ? rawReviewState : undefined;
-      const uncertain = payload.uncertain;
-      const failure = parseCoreFailure(payload.failure);
-      const details = isRecord(payload.details) ? (payload.details as JsonObject) : undefined;
-      throw new SapRpcError({
-        message: payload.error,
-        code,
-        httpStatus: response.status,
-        ...(reviewState ? { reviewState } : {}),
-        ...(failure ? { failure } : {}),
-        ...(details ? { details } : {}),
-        deterministicRejection: deterministicRejection(
-          code,
-          response.status,
-          reviewState,
-          typeof uncertain === "boolean" ? uncertain : undefined,
-          failure,
-        ),
-      });
-    }
-
-    if ("data" in payload) {
-      if (!response.ok) {
-        throw new SapRpcError({
-          message: `Операция не выполнена (HTTP ${response.status}).`,
-          code: "http_error",
-          httpStatus: response.status,
-          deterministicRejection: false,
-        });
-      }
-      return payload.data as SapRpcMethodMap[M]["output"];
-    }
-
-    throw new SapRpcError({
-      message: `Операция не выполнена (HTTP ${response.status}).`,
-      code: "invalid_response",
-      httpStatus: response.status,
-      deterministicRejection: false,
-    });
+    throw rpcErr(`Операция не выполнена (HTTP ${res.status}).`, "invalid_response", res.status);
   }
 
   async function request<M extends keyof SapRpcMethodMap>(
     method: M,
     params: SapRpcMethodMap[M]["input"],
-    options?: SapRequestOptions,
+    opts?: SapRequestOptions,
   ): Promise<SapRpcMethodMap[M]["output"]> {
-    const methodName = String(method);
-    const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const caller: SapCallerContext = options?.caller ?? {
-      surface: "panel",
-      contributionId: "sap",
-    };
-    const isThreadBindingRpc = methodName.startsWith("sap.binding.");
-    const focusedWorkspaceId = isThreadBindingRpc ? "" : (config.getFocusedWorkspaceId?.() ?? "");
-    const callerWorkspaceId = caller.workspaceId ?? (focusedWorkspaceId || undefined);
-    const callerThreadId = isThreadBindingRpc
+    const name = String(method);
+    const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const caller: SapCallerContext = opts?.caller ?? { surface: "panel", contributionId: "sap" };
+    const isBind = name.startsWith("sap.binding.");
+    const wsId = caller.workspaceId ?? ((!isBind && config.getFocusedWorkspaceId?.()) || undefined);
+    const thId = isBind
       ? caller.threadId
       : (caller.threadId ?? (config.getFocusedThreadId?.() || undefined));
+    const sig = name === "sap.pr.merge" || name === "sap.pr.resumeMerge" ? undefined : opts?.signal;
 
-    // Background merge/resume launch RPCs must survive tab unmount.
-    const callerSignal = UNMOUNT_SAFE_RPC_METHODS.has(methodName) ? undefined : options?.signal;
-
-    if (!SINGLEFLIGHT_READ_ONLY_RPC_METHODS.has(methodName)) {
+    if (!SINGLEFLIGHT_READS.has(name)) {
       try {
-        return await executeRequest(
-          method,
-          params,
-          callerSignal,
-          timeoutMs,
-          caller,
-          callerWorkspaceId,
-          callerThreadId,
-        );
+        return await execRpc(method, params, sig, timeoutMs, caller, wsId, thId);
       } finally {
-        if (SETTINGS_MUTATION_RPC_METHODS.has(methodName)) {
-          invalidateSettingsCache();
-        }
+        if (SETTINGS_MUTATIONS.has(name)) clearCache();
       }
     }
+    if (sig?.aborted) throw sig.reason;
 
-    if (callerSignal?.aborted) {
-      throw callerSignal.reason;
+    const key = `${name}\0${stableStringify(params ?? {})}\0${wsId ?? ""}\0${thId ?? ""}`;
+    if (name === "sap.settings") {
+      const c = settingsCache.get(key);
+      // oxlint-disable-next-line effecttsgo/global-date -- browser TTL check
+      if (c && Date.now() < c.expiresAt) return c.value as SapRpcMethodMap[M]["output"];
+      if (c) settingsCache.delete(key);
     }
 
-    const key = `${methodName}\0${stableStringify(params ?? {})}\0${callerWorkspaceId ?? ""}\0${callerThreadId ?? ""}`;
-    if (methodName === "sap.settings") {
-      const cached = settingsCache.get(key);
-      if (cached) {
-        // oxlint-disable-next-line effecttsgo/global-date -- browser-side short TTL check for sap.settings client cache
-        if (Date.now() < cached.expiresAt) {
-          return cached.value as SapRpcMethodMap[M]["output"];
-        }
-        settingsCache.delete(key);
-      }
-    }
-    let entry = inFlightReadRequests.get(key);
+    let entry = inFlight.get(key);
     if (!entry) {
       const controller = new AbortController();
-      const requestEpoch = settingsCacheEpoch;
-      const promise = executeRequest(
-        method,
-        params,
-        controller.signal,
-        timeoutMs,
-        caller,
-        callerWorkspaceId,
-        callerThreadId,
-      )
+      const epoch = settingsEpoch;
+      const promise = execRpc(method, params, controller.signal, timeoutMs, caller, wsId, thId)
         .then((value) => {
-          if (methodName === "sap.settings" && requestEpoch === settingsCacheEpoch) {
-            // oxlint-disable-next-line effecttsgo/global-date -- browser-side short TTL expiry for sap.settings client cache
+          if (name === "sap.settings" && epoch === settingsEpoch) {
+            // oxlint-disable-next-line effecttsgo/global-date -- browser TTL expiry
             settingsCache.set(key, { value, expiresAt: Date.now() + SAP_SETTINGS_CACHE_TTL_MS });
           }
           return value;
         })
         .finally(() => {
-          if (inFlightReadRequests.get(key) === entry) {
-            inFlightReadRequests.delete(key);
-          }
+          if (inFlight.get(key) === entry) inFlight.delete(key);
         });
       entry = { controller, waiters: 0, promise };
-      inFlightReadRequests.set(key, entry);
+      inFlight.set(key, entry);
     }
 
-    const activeEntry = entry;
-    activeEntry.waiters += 1;
-
-    if (!callerSignal) {
-      return (activeEntry.promise as Promise<SapRpcMethodMap[M]["output"]>).finally(() => {
-        activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+    const active = entry;
+    active.waiters += 1;
+    const typed = active.promise as Promise<SapRpcMethodMap[M]["output"]>;
+    if (!sig)
+      return typed.finally(() => {
+        active.waiters = Math.max(0, active.waiters - 1);
       });
-    }
 
-    return new Promise<SapRpcMethodMap[M]["output"]>((resolve, reject) => {
-      let settled = false;
-      const cleanupWaiter = () => {
-        callerSignal.removeEventListener("abort", onAbort);
-        activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const settle = (fn: () => void) => {
+        if (done) return;
+        done = true;
+        sig.removeEventListener("abort", onAbort);
+        active.waiters = Math.max(0, active.waiters - 1);
+        fn();
       };
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        cleanupWaiter();
-        if (activeEntry.waiters === 0) {
-          if (inFlightReadRequests.get(key) === activeEntry) {
-            inFlightReadRequests.delete(key);
+      const onAbort = () =>
+        settle(() => {
+          if (active.waiters === 0) {
+            if (inFlight.get(key) === active) inFlight.delete(key);
+            active.controller.abort(sig.reason);
           }
-          activeEntry.controller.abort(callerSignal.reason);
-        }
-        reject(callerSignal.reason);
-      };
-      callerSignal.addEventListener("abort", onAbort, { once: true });
-      (activeEntry.promise as Promise<SapRpcMethodMap[M]["output"]>).then(
-        (value) => {
-          if (settled) return;
-          settled = true;
-          cleanupWaiter();
-          resolve(value);
-        },
-        (error) => {
-          if (settled) return;
-          settled = true;
-          cleanupWaiter();
-          reject(error);
-        },
+          reject(sig.reason);
+        });
+      sig.addEventListener("abort", onAbort, { once: true });
+      typed.then(
+        (v) => settle(() => resolve(v)),
+        (e) => settle(() => reject(e)),
       );
     });
   }
 
-  const eventListeners = new Set<(event: SapServerEvent) => void>();
-  const readyListeners = new Set<
-    (info: { readonly reconnected: boolean; readonly canOperate: boolean }) => void
-  >();
-  let eventLifecycle: AbortController | null = null;
-  let eventSocket: SapWebSocketLike | null = null;
-  let cancelEventReconnect: (() => void) | null = null;
-  let eventAttempt = 0;
-  let eventConnected = false;
+  const listeners = new Set<(e: SapServerEvent) => void>();
+  const readyListeners = new Set<ReadyCb>();
+  let lifecycle: AbortController | null = null;
+  let socket: SapWebSocketLike | null = null;
+  let cancelReconnect: (() => void) | null = null;
+  let attempt = 0;
+  let connected = false;
 
-  const emitEvent = (event: SapServerEvent): void => {
-    if (event.topic === "sap.settings.changed") {
-      invalidateSettingsCache();
-    }
-    for (const listener of eventListeners) listener(event);
+  const emit = (ev: SapServerEvent) => {
+    if (ev.topic === "sap.settings.changed") clearCache();
+    for (const l of listeners) l(ev);
   };
-
-  const stopEventStream = (): void => {
-    eventLifecycle?.abort();
-    eventLifecycle = null;
-    cancelEventReconnect?.();
-    cancelEventReconnect = null;
-    const current = eventSocket;
-    eventSocket = null;
-    if (current) {
-      current.onopen = null;
-      current.onmessage = null;
-      current.onclose = null;
-      current.onerror = null;
-      current.close();
+  const stopStream = () => {
+    lifecycle?.abort();
+    lifecycle = null;
+    cancelReconnect?.();
+    cancelReconnect = null;
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+      socket.close();
+      socket = null;
     }
-    eventAttempt = 0;
-    eventConnected = false;
-    invalidateSettingsCache();
+    attempt = 0;
+    connected = false;
+    clearCache();
   };
-
-  const scheduleNext = (): void => {
-    const lifecycle = eventLifecycle;
+  const scheduleNext = () => {
     if (!lifecycle || lifecycle.signal.aborted) return;
-    cancelEventReconnect?.();
-    cancelEventReconnect = null;
-    const delay = reconnectDelays[Math.min(eventAttempt, reconnectDelays.length - 1)] ?? 15_000;
-    eventAttempt += 1;
-    cancelEventReconnect = scheduleReconnect(() => {
-      cancelEventReconnect = null;
-      void connectEventStream();
-    }, delay);
+    cancelReconnect?.();
+    cancelReconnect = sched(
+      () => {
+        cancelReconnect = null;
+        void connect();
+      },
+      delays[Math.min(attempt++, delays.length - 1)] ?? 15_000,
+    );
   };
-
-  const handleFrame = (data: unknown): void => {
+  const handleFrame = (data: unknown) => {
     if (typeof data !== "string") return;
     let frame: SapAdeWsServerFrame;
     try {
@@ -1391,127 +801,75 @@ export function createSapApiClient(
     } catch {
       return;
     }
-    if (!isRecord(frame)) return;
-    if (frame.type === "ping") return;
+    if (!isRec(frame) || frame.type === "ping") return;
     if (frame.type === "ready") {
-      eventAttempt = 0;
-      const reconnected = eventConnected;
+      attempt = 0;
+      const reconnected = connected;
       if (reconnected) {
-        invalidateSettingsCache();
-        emitEvent({ topic: "sap.binding.changed" });
-        emitEvent({ topic: "sap.operations.changed" });
+        clearCache();
+        emit({ topic: "sap.binding.changed" });
+        emit({ topic: "sap.operations.changed" });
       }
-      eventConnected = true;
-      for (const onReady of readyListeners) {
-        onReady({ reconnected, canOperate: frame.canOperate === true });
-      }
+      connected = true;
+      for (const fn of readyListeners) fn({ reconnected, canOperate: frame.canOperate === true });
       return;
     }
-    if (frame.type !== "event") return;
-    const event = parseServerEvent(frame);
-    if (event) emitEvent(event);
+    const ev = parseServerEvent(frame);
+    if (ev) emit(ev);
   };
-
-  const connectEventStream = async (): Promise<void> => {
-    const lifecycle = eventLifecycle;
-    if (!lifecycle || lifecycle.signal.aborted) return;
-    let url: string;
-    try {
-      url = await resolveWsUrl(config);
-    } catch {
-      scheduleNext();
-      return;
-    }
-    if (lifecycle !== eventLifecycle || lifecycle.signal.aborted) return;
+  const connect = async () => {
+    const lc = lifecycle;
+    if (!lc || lc.signal.aborted) return;
     let next: SapWebSocketLike;
     try {
-      next = createWebSocket(url);
+      const url = await resolveWsUrl(config);
+      if (lc !== lifecycle || lc.signal.aborted) return;
+      next = createWs(url);
     } catch {
       scheduleNext();
       return;
     }
-    if (lifecycle !== eventLifecycle || lifecycle.signal.aborted) {
+    if (lc !== lifecycle || lc.signal.aborted) {
       next.close();
       return;
     }
-    eventSocket = next;
-    next.onmessage = (event) => handleFrame(event.data);
+    socket = next;
+    next.onmessage = (e) => handleFrame(e.data);
     next.onopen = null;
     next.onerror = () => next.close();
     next.onclose = () => {
-      if (eventSocket === next) eventSocket = null;
-      if (lifecycle !== eventLifecycle || lifecycle.signal.aborted) return;
-      scheduleNext();
+      if (socket === next) socket = null;
+      if (lc === lifecycle && !lc.signal.aborted) scheduleNext();
     };
   };
-
-  const startEventStream = (): void => {
-    if (eventLifecycle) return;
-    eventLifecycle = new AbortController();
-    eventAttempt = 0;
-    eventConnected = false;
-    void connectEventStream();
-  };
-
-  function subscribeEvents(
-    listener: (event: SapServerEvent) => void,
-    options?: {
-      readonly onReady?: (info: {
-        readonly reconnected: boolean;
-        readonly canOperate: boolean;
-      }) => void;
-    },
-  ): () => void {
-    eventListeners.add(listener);
-    if (options?.onReady) readyListeners.add(options.onReady);
-    startEventStream();
-    return () => {
-      eventListeners.delete(listener);
-      if (options?.onReady) readyListeners.delete(options.onReady);
-      if (eventListeners.size === 0) stopEventStream();
-    };
-  }
 
   return {
     environmentId: config.environmentId,
     request,
     getHealth,
-    subscribeEvents,
-    settingsSetBugReporting: (params, options) =>
-      request("sap.settingsSetBugReporting", params, options),
-    bugReportsList: (params = {}, options) => request("sap.bugReports.list", params, options),
-    bugReportsGet: (params, options) => request("sap.bugReports.get", params, options),
-    bugReportsConfirm: (params, options) => request("sap.bugReports.confirm", params, options),
-    bugReportsReject: (params, options) => request("sap.bugReports.reject", params, options),
-    bugReportsCheckGlab: (params = {}, options) =>
-      request("sap.bugReports.checkGlab", params, options),
-    jobsList: (params = {}, options) => request("sap.jobs.list", params, options),
-    prList: (params = {}, options) => request("sap.pr.list", params, options),
-    prGet: (params, options) => request("sap.pr.get", params, options),
-    prActivity: (params, options) => request("sap.pr.activity", params, options),
-    prDiff: (params, options) => request("sap.pr.diff", params, options),
-    prDiffFileContents: (params, options) => request("sap.pr.diffFileContents", params, options),
-    prRecheck: (params, options) => request("sap.pr.recheck", params, options),
-    prUpdate: (params, options) => request("sap.pr.update", params, options),
-    prComment: (params, options) => request("sap.pr.comment", params, options),
-    prSubmitReview: (params, options) => request("sap.pr.submitReview", params, options),
-    prReplyThread: (params, options) => request("sap.pr.replyThread", params, options),
-    prResolveThread: (params, options) => request("sap.pr.resolveThread", params, options),
-    prClose: (params, options) => request("sap.pr.close", params, options),
-    prMerge: (params, options) => request("sap.pr.merge", params, options),
-    prReconcile: (params, options) => request("sap.pr.reconcile", params, options),
-    prResumeMerge: (params, options) => request("sap.pr.resumeMerge", params, options),
-    prAcceptSapState: (params, options) => request("sap.pr.acceptSapState", params, options),
-    prSyncBaseline: (params, options) => request("sap.pr.syncBaseline", params, options),
-    settingsSetPrWritingStyle: (params, options) =>
-      request("sap.settingsSetPrWritingStyle", params, options),
-    bindingGet: (params, options) => request("sap.binding.get", params, options),
-    bindingSet: (params, options) => request("sap.binding.set", params, options),
-    bindingAssignOwner: (params, options) => request("sap.binding.assignOwner", params, options),
+    subscribeEvents(listener, opts) {
+      listeners.add(listener);
+      if (opts?.onReady) readyListeners.add(opts.onReady);
+      if (!lifecycle) {
+        lifecycle = new AbortController();
+        attempt = 0;
+        connected = false;
+        void connect();
+      }
+      return () => {
+        listeners.delete(listener);
+        if (opts?.onReady) readyListeners.delete(opts.onReady);
+        if (listeners.size === 0) stopStream();
+      };
+    },
+    ...(Object.fromEntries(
+      Object.entries(ALIASES).map(([k, m]) => [
+        k,
+        (p: never, o?: SapRequestOptions) => request(m, p, o),
+      ]),
+    ) as ClientAliases),
   };
 }
-
-export type SapRpcErrorCode = SapAdeRpcErrorCode;
 
 export async function loadDiffSnapshotPayload(
   client: SapApiClient,
@@ -1522,39 +880,33 @@ export async function loadDiffSnapshotPayload(
     readonly reviewDigest?: string | undefined;
     readonly viewId?: string | undefined;
   },
-  options?: SapRequestOptions,
+  opts?: SapRequestOptions,
 ): Promise<DiffSnapshotPayload | null> {
   const token = ref.token ?? ref.path;
   if (!token && !ref.viewId) return null;
-  const snapshot = await client.request(
+  const snap = await client.request(
     "sap.diff.readSnapshot",
+    { workspaceId, ...compact({ token, viewId: ref.viewId }) },
     {
-      workspaceId,
-      ...(token ? { token } : {}),
-      ...(ref.viewId ? { viewId: ref.viewId } : {}),
-    },
-    {
-      ...options,
-      caller: options?.caller ?? {
-        surface: "editor",
-        contributionId: "sap-diff",
-        workspaceId,
-      },
+      ...opts,
+      caller: opts?.caller ?? { surface: "editor", contributionId: "sap-diff", workspaceId },
     },
   );
-  const doc = isRecord(snapshot.document)
-    ? (snapshot.document as unknown as Partial<DiffSnapshotPayload>)
+  const doc = isRec(snap.document)
+    ? (snap.document as unknown as Partial<DiffSnapshotPayload>)
     : undefined;
   return {
     version: 1,
     files: Array.isArray(doc?.files) ? doc.files : [],
     warnings: Array.isArray(doc?.warnings) ? doc.warnings : [],
     ...doc,
-    rawText: snapshot.rawText,
-    ...(snapshot.contentBytes !== undefined ? { contentBytes: snapshot.contentBytes } : {}),
-    ...(snapshot.contentDigest ? { contentDigest: snapshot.contentDigest } : {}),
-    ...(ref.token ? { token: ref.token } : {}),
-    ...(ref.reviewDigest ? { reviewDigest: ref.reviewDigest } : {}),
-    ...(ref.path && !doc?.path ? { path: ref.path } : {}),
+    rawText: snap.rawText,
+    ...compact({
+      contentBytes: snap.contentBytes,
+      contentDigest: snap.contentDigest,
+      token: ref.token,
+      reviewDigest: ref.reviewDigest,
+      path: ref.path && !doc?.path ? ref.path : undefined,
+    }),
   };
 }

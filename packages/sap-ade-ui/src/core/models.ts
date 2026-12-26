@@ -1,5 +1,20 @@
-// oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
+// oxlint-disable effecttsgo/global-date -- SAP ADE UI computes relative timestamps in the browser renderer, outside Effect.
+import type * as CorePorts from "@sap-ade/core/ports";
 import type {
+  BranchOverlapSeverity,
+  RecoveryDiffItem,
+  RecoveryStepVerdict,
+  RecoveryVerdict,
+  SapEnvCapabilities,
+  SapEnvironment,
+  SapLandscapeAccessMode,
+  SapResolvedEnvironment,
+} from "@sap-ade/core/ports";
+import type {
+  BugReportingConfig,
+  SapAtcGateAction,
+  SapAtcGateMode,
+  SapAtcGateThreshold,
   SapDdicComponent,
   SapDdicDataElementInfo,
   SapDdicDefinition,
@@ -15,224 +30,68 @@ import type {
   SapPostAtcBlocker,
 } from "./sapRpcTypes";
 
-export type BugReportingMode = "off" | "consent" | "auto";
-
-export interface BugReportingConfig {
-  readonly mode: BugReportingMode;
-  readonly gitlabHost?: string | undefined;
-  readonly gitlabProject?: string | undefined;
-  /** @deprecated Legacy HTTP proxy URL; prefer gitlabHost + gitlabProject via local glab CLI. */
-  readonly endpointUrl?: string | undefined;
-}
-
-export type BugReportErrorCode =
-  | "not_configured"
-  | "glab_not_installed"
-  | "glab_not_authenticated"
-  | "project_inaccessible"
-  | "network_error"
-  | "timeout"
-  | "rate_limited";
-
-export type BugReportCheckGlabStatus = "ok" | BugReportErrorCode;
-
-export interface SapBugReportCheckGlabParams {
-  readonly gitlabHost?: string | undefined;
-  readonly gitlabProject?: string | undefined;
-}
-
-export interface SapBugReportCheckGlabResult {
-  readonly ok: boolean;
-  readonly status: BugReportCheckGlabStatus;
-  readonly username?: string | undefined;
-  readonly gitlabHost?: string | undefined;
-  readonly gitlabProject?: string | undefined;
-  readonly message?: string | undefined;
-  readonly hint?: string | undefined;
-}
-
-export type BugReportSeverity = "low" | "medium" | "high" | "critical";
-
-export type BugReportComponent = "ui" | "sidecar" | "mcp" | "publish" | "ddic" | "other";
-
-export type BugReportStatus =
-  | "disabled"
-  | "pending_consent"
+export type {
+  BranchOverlapReason,
+  BranchOverlapSeverity,
+  BranchOverlapTransition,
+  RecoveryDiffItem,
+  RecoveryStepVerdict,
+  RecoveryVerdict,
+  SapEnvCapabilities,
+  SapEnvironment,
+  SapLandscapeAccessMode,
+  SapLandscapeCapabilityKey,
+  SapLandscapeErrorCode,
+  SapResolvedEnvironment,
+} from "@sap-ade/core/ports";
+export type BranchOverlapOwnerMetadata = {
+  readonly [K in keyof CorePorts.BranchOverlapOwnerMetadata]?:
+    | CorePorts.BranchOverlapOwnerMetadata[K]
+    | undefined;
+};
+export type PublicLandscapeEnvironment = Omit<
+  CorePorts.PublicLandscapeEnvironment,
+  "userFile" | "passwordFile" | "verification"
+> & {
+  readonly user?: string | undefined;
+  readonly hasStoredPassword?: boolean | undefined;
+  readonly userFile?: string | undefined;
+  readonly passwordFile?: string | undefined;
+  readonly verification?: "legacy" | "verified" | "unverified" | string | undefined;
+};
+export type PlanState =
+  | "pending"
   | "submitted"
-  | "rejected"
-  | "deduplicated"
-  | "rate_limited"
-  | "failed";
-
-export interface BugReportMetadata {
-  readonly taktVersion: string;
-  readonly sidecarVersion: string;
-  readonly os: string;
-  readonly environment?: SapEnvironment | "" | undefined;
-}
-
-export interface BugReportDraft {
-  readonly title: string;
-  readonly summary: string;
-  readonly stepsToReproduce: string;
-  readonly expected: string;
-  readonly actual: string;
-  readonly severity: BugReportSeverity;
-  readonly component: BugReportComponent;
-  readonly errorDetails?: string | undefined;
-}
-
-export interface BugReportRecord {
-  readonly reportId: string;
-  readonly status: BugReportStatus;
-  readonly mode: BugReportingMode;
-  readonly fingerprint: string;
-  readonly draft: BugReportDraft;
-  readonly metadata: BugReportMetadata;
-  readonly redactionsApplied: readonly string[];
-  readonly redactionCount?: number | undefined;
-  readonly issueId?: number | undefined;
-  readonly issueIid?: number | undefined;
-  readonly issueUrl?: string | undefined;
-  readonly deduplicated?: boolean | undefined;
-  readonly error?: string | undefined;
-  readonly errorCode?: BugReportErrorCode | undefined;
-  readonly hint?: string | undefined;
-  readonly rejectionReason?: string | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly threadId?: string | undefined;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly submittedAt?: string | undefined;
-}
-
-export interface SapBugReportInput {
-  readonly title: string;
-  readonly summary: string;
-  readonly stepsToReproduce: string;
-  readonly expected: string;
-  readonly actual: string;
-  readonly severity: BugReportSeverity;
-  readonly component: BugReportComponent;
-  readonly errorDetails?: string | undefined;
-}
-
-export interface SapBugReportResult {
-  readonly ok: boolean;
-  readonly status: BugReportStatus;
-  readonly mode: BugReportingMode;
-  readonly reportId?: string | undefined;
-  readonly fingerprint?: string | undefined;
-  readonly draft?: BugReportDraft | undefined;
-  readonly metadata?: BugReportMetadata | undefined;
-  readonly redactionsApplied?: readonly string[] | undefined;
-  readonly redactionCount?: number | undefined;
-  readonly issueId?: number | undefined;
-  readonly issueIid?: number | undefined;
-  readonly issueUrl?: string | undefined;
-  readonly deduplicated?: boolean | undefined;
-  readonly retryAfterSeconds?: number | undefined;
-  readonly error?: string | undefined;
-  readonly errorCode?: BugReportErrorCode | undefined;
-  readonly hint?: string | undefined;
-  readonly message?: string | undefined;
-}
-
-export interface SapBugReportConfirmParams {
-  readonly reportId: string;
-  readonly title?: string | undefined;
-  readonly summary?: string | undefined;
-  readonly stepsToReproduce?: string | undefined;
-  readonly expected?: string | undefined;
-  readonly actual?: string | undefined;
-  readonly errorDetails?: string | undefined;
-}
-
-export interface SapBugReportConfirmResult {
-  readonly ok: boolean;
-  readonly status: BugReportStatus;
-  readonly reportId: string;
-  readonly issueId?: number | undefined;
-  readonly issueIid?: number | undefined;
-  readonly issueUrl?: string | undefined;
-  readonly deduplicated?: boolean | undefined;
-  readonly retryAfterSeconds?: number | undefined;
-  readonly error?: string | undefined;
-  readonly errorCode?: BugReportErrorCode | undefined;
-  readonly hint?: string | undefined;
-  readonly message?: string | undefined;
-  readonly reason?: string | undefined;
-  readonly agentSignal?: string | undefined;
-  readonly record?: BugReportRecord | undefined;
-}
-
-export interface SapBugReportRejectParams {
-  readonly reportId: string;
-  readonly reason?: string | undefined;
-}
-
-export interface SapBugReportRejectResult {
-  readonly ok: boolean;
-  readonly status: BugReportStatus;
-  readonly reportId: string;
-  readonly issueId?: number | undefined;
-  readonly issueIid?: number | undefined;
-  readonly issueUrl?: string | undefined;
-  readonly deduplicated?: boolean | undefined;
-  readonly retryAfterSeconds?: number | undefined;
-  readonly error?: string | undefined;
-  readonly errorCode?: BugReportErrorCode | undefined;
-  readonly hint?: string | undefined;
-  readonly message?: string | undefined;
-  readonly reason?: string | undefined;
-  readonly agentSignal?: string | undefined;
-  readonly record?: BugReportRecord | undefined;
-}
-
-export interface SapBugReportListResult {
-  readonly reports: readonly BugReportRecord[];
-  readonly pendingCount: number;
-  readonly config: BugReportingConfig;
-  readonly transportConfigured?: boolean | undefined;
-  readonly transportKind?: string | undefined;
-  readonly transportErrorCode?: BugReportErrorCode | undefined;
-  readonly transportHint?: string | undefined;
-  readonly effectiveGitlabHost?: string | undefined;
-  readonly effectiveGitlabProject?: string | undefined;
-}
-
-export interface SapBugReportEvent {
-  readonly reportId: string;
-  readonly status: BugReportStatus;
-  readonly mode: BugReportingMode;
-  readonly fingerprint?: string | undefined;
-  readonly title?: string | undefined;
-  readonly component?: BugReportComponent | undefined;
-  readonly severity?: BugReportSeverity | undefined;
-  readonly draft?: BugReportDraft | undefined;
-  readonly metadata: BugReportMetadata;
-  readonly redactionsApplied?: readonly string[] | undefined;
-  readonly redactionCount?: number | undefined;
-  readonly issueId?: number | undefined;
-  readonly issueIid?: number | undefined;
-  readonly issueUrl?: string | undefined;
-  readonly deduplicated?: boolean | undefined;
-  readonly error?: string | undefined;
-  readonly errorCode?: BugReportErrorCode | undefined;
-  readonly hint?: string | undefined;
-  readonly reason?: string | undefined;
-  readonly agentSignal?: string | undefined;
-  readonly transportConfigured?: boolean | undefined;
-  readonly transportKind?: string | undefined;
-  readonly transportErrorCode?: BugReportErrorCode | undefined;
-  readonly transportHint?: string | undefined;
-  readonly effectiveGitlabHost?: string | undefined;
-  readonly effectiveGitlabProject?: string | undefined;
-  readonly createdAt?: string | undefined;
-  readonly updatedAt?: string | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly threadId?: string | undefined;
-}
+  | "confirmed"
+  | "unknown"
+  | "dismissed"
+  | "partial_stopped"
+  | "failed_preflight";
+export type {
+  BugReportCheckGlabStatus,
+  BugReportComponent,
+  BugReportDraft,
+  BugReportErrorCode,
+  BugReportMetadata,
+  BugReportRecord,
+  BugReportSeverity,
+  BugReportStatus,
+  BugReportingConfig,
+  BugReportingMode,
+  SapAtcGateAction,
+  SapAtcGateMode,
+  SapAtcGateThreshold,
+  SapBugReportCheckGlabParams,
+  SapBugReportCheckGlabResult,
+  SapBugReportConfirmParams,
+  SapBugReportConfirmResult,
+  SapBugReportEvent,
+  SapBugReportInput,
+  SapBugReportListResult,
+  SapBugReportRejectParams,
+  SapBugReportRejectResult,
+  SapBugReportResult,
+} from "./sapRpcTypes";
 
 export type JsonValue =
   | string
@@ -241,9 +100,7 @@ export type JsonValue =
   | null
   | JsonValue[]
   | { [key: string]: JsonValue };
-
 export type JsonObject = { [key: string]: JsonValue };
-
 export interface Profile {
   readonly id: string;
   readonly label: string;
@@ -256,28 +113,12 @@ export interface Profile {
     | Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>
     | undefined;
 }
-
 export interface Baseline {
   readonly sha: string;
   readonly paths: readonly string[];
   readonly transport: string | null;
   readonly recordedAt?: number | undefined;
 }
-
-export interface TransportCreation {
-  readonly text: string;
-  readonly number?: string | undefined;
-  readonly requestId?: string | undefined;
-}
-
-export interface AgentTransport {
-  readonly id: string;
-  readonly kind: "transport";
-  readonly state: "pending";
-  readonly text: string;
-  readonly packageName: string;
-}
-
 export interface AgentReview {
   readonly id: string;
   readonly kind: "review";
@@ -290,27 +131,39 @@ export interface AgentReview {
   readonly target?: { readonly type: string; readonly name: string } | null | undefined;
   readonly canApprove?: boolean | undefined;
 }
-
 export interface Workspace {
   readonly workspaceId: string;
   readonly profile: Profile;
   readonly transports: readonly string[];
   readonly baselines?: Readonly<Record<string, Baseline>> | undefined;
-  readonly transportCreation?: TransportCreation | undefined;
-  readonly agentRequests?: readonly (AgentTransport | AgentReview)[] | undefined;
+  readonly transportCreation?:
+    | {
+        readonly text: string;
+        readonly number?: string | undefined;
+        readonly requestId?: string | undefined;
+      }
+    | undefined;
+  readonly agentRequests?:
+    | readonly (
+        | {
+            readonly id: string;
+            readonly kind: "transport";
+            readonly state: "pending";
+            readonly text: string;
+            readonly packageName: string;
+          }
+        | AgentReview
+      )[]
+    | undefined;
 }
-
 export interface AttachableWorktree {
   readonly workspaceId: string;
   readonly name: string;
   readonly branch: string;
 }
-
 export interface AvailableProfile extends Profile {
-  readonly baseUrl?: string | undefined;
   readonly verification?: string | undefined;
 }
-
 export type TransportStatus = "D" | "R";
 export type TransportAddMode = "list" | "manual" | "create";
 export interface TransportOptions {
@@ -323,83 +176,43 @@ export interface TransportDraft {
 }
 export type SapPanelTab = "objects" | "transports";
 export type MainTab = SapPanelTab | "local" | "approvals";
-
-export function normalizeWorktreeTab(tab: MainTab | string | null | undefined): SapPanelTab {
-  switch (tab) {
-    case "transports":
-      return "transports";
-    case "objects":
-    case "local":
-    case "pending":
-    case "confirmed":
-    case "summary":
-    case "approvals":
-    case "publications":
-    default:
-      return "objects";
-  }
-}
+export const normalizeWorktreeTab = (tab: MainTab | string | null | undefined): SapPanelTab =>
+  tab === "transports" ? "transports" : "objects";
 export interface ExportPlan {
   readonly id: string;
   readonly total: number;
   readonly unsupported: number;
 }
-export interface SapCheckoutWarningObject {
-  readonly code?: string | undefined;
-  readonly message?: string | undefined;
-  readonly lock?:
-    | {
-        readonly trkorr?: string | undefined;
-        readonly owner?: string | undefined;
-        readonly description?: string | undefined;
-        readonly [key: string]: unknown;
-      }
-    | undefined;
-  readonly [key: string]: unknown;
+export type SapCheckoutWarning =
+  | string
+  | {
+      readonly code?: string | undefined;
+      readonly message?: string | undefined;
+      readonly lock?:
+        | {
+            readonly trkorr?: string | undefined;
+            readonly owner?: string | undefined;
+            readonly description?: string | undefined;
+            readonly [key: string]: unknown;
+          }
+        | undefined;
+      readonly [key: string]: unknown;
+    };
+const trimS = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+export function formatSapWarning(w: unknown): string {
+  if (typeof w === "string") return w.trim();
+  if (!isRec(w)) return "";
+  const [msg, code] = [trimS(w.message), trimS(w.code)];
+  const lock = isRec(w.lock) ? w.lock : undefined;
+  const [tr, owner] = [trimS(lock?.trkorr), trimS(lock?.owner)];
+  const detail = [tr, owner].filter(Boolean).join(", ");
+  if (msg) return tr && !msg.toUpperCase().includes(tr.toUpperCase()) ? `${msg} (${detail})` : msg;
+  return code && detail ? `${code} (${detail})` : code || detail;
 }
-export type SapCheckoutWarning = string | SapCheckoutWarningObject;
-
-function trimmedString(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-export function formatSapWarning(warning: unknown): string {
-  if (typeof warning === "string") return warning.trim();
-  if (!warning || typeof warning !== "object" || Array.isArray(warning)) return "";
-  const record = warning as Record<string, unknown>;
-  const message = trimmedString(record.message);
-  const code = trimmedString(record.code);
-  const lockRecord =
-    record.lock && typeof record.lock === "object" && !Array.isArray(record.lock)
-      ? (record.lock as Record<string, unknown>)
-      : undefined;
-  const trkorr = trimmedString(lockRecord?.trkorr);
-  const owner = trimmedString(lockRecord?.owner);
-  const lockDetail = [trkorr, owner].filter(Boolean).join(", ");
-
-  if (message) {
-    if (trkorr && !message.toUpperCase().includes(trkorr.toUpperCase())) {
-      return `${message} (${lockDetail})`;
-    }
-    return message;
-  }
-
-  if (code && lockDetail) return `${code} (${lockDetail})`;
-  if (code) return code;
-  if (lockDetail) return lockDetail;
-  return "";
-}
-
-export function normalizeSapWarnings(warnings: unknown): string[] {
-  if (!Array.isArray(warnings)) return [];
-  const normalized: string[] = [];
-  for (const warning of warnings) {
-    const text = formatSapWarning(warning);
-    if (text) normalized.push(text);
-  }
-  return normalized;
-}
-
+export const normalizeSapWarnings = (warnings: unknown): string[] =>
+  Array.isArray(warnings) ? warnings.map(formatSapWarning).filter(Boolean) : [];
 export interface ExportStep {
   readonly type: string;
   readonly name: string;
@@ -419,20 +232,19 @@ export interface ExportReport {
   readonly warnings: number;
   readonly notes: readonly string[];
 }
-export interface CheckoutReady {
-  readonly status: "ready";
-  readonly created: boolean;
-  readonly baseline: Baseline;
-  readonly warnings: readonly SapCheckoutWarning[];
-}
-export interface CheckoutBlocked {
-  readonly status: "blocked";
-  readonly message: string;
-  readonly diffOpenError?: string | undefined;
-  readonly warnings: readonly SapCheckoutWarning[];
-}
-export type Checkout = CheckoutReady | CheckoutBlocked;
-export type StatusArea = "attachment" | "transports" | "object";
+export type Checkout =
+  | {
+      readonly status: "ready";
+      readonly created: boolean;
+      readonly baseline: Baseline;
+      readonly warnings: readonly SapCheckoutWarning[];
+    }
+  | {
+      readonly status: "blocked";
+      readonly message: string;
+      readonly diffOpenError?: string | undefined;
+      readonly warnings: readonly SapCheckoutWarning[];
+    };
 export type Pending =
   | { readonly kind: "attachmentCatalog" }
   | { readonly kind: "createTransport" }
@@ -444,36 +256,11 @@ export type Pending =
     }
   | { readonly kind: "changes"; readonly label?: string | undefined }
   | { readonly kind: "diff"; readonly key: string }
-  | { readonly kind: "status"; readonly area: StatusArea; readonly label: string };
-
-export type RunPanelAction = (
-  pending: Pending,
-  action: (isCurrent: () => boolean) => Promise<void>,
-  workspaceBound?: boolean,
-) => Promise<void>;
-
-export interface DiffReviewProof {
-  readonly token: string;
-  readonly reviewDigest: string;
-  readonly canApprove: boolean;
-}
-
-export type BranchOverlapSeverity = "warning" | "error";
-
-export type BranchOverlapTransition = "claimed" | "released";
-
-export type BranchOverlapReason = "batch_prepared" | "published" | "cancelled";
-
-export interface BranchOverlapOwnerMetadata {
-  readonly ownerThreadId?: string | undefined;
-  readonly ownerWorkspaceId?: string | undefined;
-  readonly ownerWorktreePath?: string | undefined;
-  readonly ownerBatchId?: string | undefined;
-  readonly ownerDisplayRef?: string | undefined;
-  readonly ownerBranch?: string | undefined;
-  readonly ownerName?: string | undefined;
-}
-
+  | {
+      readonly kind: "status";
+      readonly area: "attachment" | "transports" | "object";
+      readonly label: string;
+    };
 export interface Collision extends BranchOverlapOwnerMetadata {
   readonly objectType: string;
   readonly objectName: string;
@@ -485,35 +272,26 @@ export interface Collision extends BranchOverlapOwnerMetadata {
   readonly severity?: BranchOverlapSeverity | undefined;
   readonly objectKey?: string | undefined;
 }
-
 export interface CollisionReport {
   readonly collisions: readonly Collision[];
   readonly scannedWorktrees: number;
 }
-
 export type TargetTone = "danger" | "warning" | "success" | "neutral";
-
 export interface TargetProfile {
   readonly system: string;
   readonly client: string;
   readonly label?: string | null | undefined;
   readonly env?: SapEnvironment | undefined;
 }
-
-const prdPattern = /(^|[-_\s])(prd|prod|production)([-_\s]|$)/i;
-const testPattern = /(^|[-_\s])(qas|qa|test|preprod|stg)([-_\s]|$)/i;
-const devDataPattern = /(^|[-_\s/])(dev[-_\s]?data|dev[-_\s]d)([-_\s/]|$)/i;
-const devPattern = /(^|[-_\s])(dev|sandbox|sbx)([-_\s]|$)/i;
-
+const PRD_RE = /(^|[-_\s])(prd|prod|production)([-_\s]|$)/i;
+const TEST_RE = /(^|[-_\s])(qas|qa|test|preprod|stg)([-_\s]|$)/i;
+const DEV_DATA_RE = /(^|[-_\s/])(dev[-_\s]?data|dev[-_\s]d)([-_\s/]|$)/i;
+const DEV_RE = /(^|[-_\s])(dev|sandbox|sbx)([-_\s]|$)/i;
 export const DEV_DATA_TOOLTIP = "DEV Данные (только чтение)";
-
-export function isDevDataTarget(profile: TargetProfile): boolean {
-  if (profile.env === "DEV_DATA") return true;
-  return devDataPattern.test(`${profile.system} ${profile.label ?? ""}`);
-}
-
-function stripLandscapeClient(raw: string): string {
-  return raw
+export const isDevDataTarget = (p: TargetProfile): boolean =>
+  p.env === "DEV_DATA" || DEV_DATA_RE.test(`${p.system} ${p.label ?? ""}`);
+const stripClient = (raw: string): string =>
+  raw
     .trim()
     .replace(/\s*\/\s*\d{3}\b/g, "")
     .replace(/\s*\(\s*\d{3}\s*\)/g, "")
@@ -521,84 +299,41 @@ function stripLandscapeClient(raw: string): string {
     .replace(/\s*\(\s*\)/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
+function normSystem(system: string): string {
+  const c = stripClient(system);
+  if (!c) return "";
+  if (DEV_DATA_RE.test(c)) return "DEV-D";
+  if (PRD_RE.test(c)) return "PRD";
+  if (TEST_RE.test(c)) return "TEST";
+  return DEV_RE.test(c) ? "DEV" : c;
 }
-
-function normalizeLandscapeSystem(system: string): string {
-  const cleaned = stripLandscapeClient(system);
-  if (!cleaned) return "";
-  if (devDataPattern.test(cleaned)) return "DEV-D";
-  if (prdPattern.test(cleaned)) return "PRD";
-  if (testPattern.test(cleaned)) return "TEST";
-  if (devPattern.test(cleaned)) return "DEV";
-  return cleaned;
+function normDisplay(raw: string): string {
+  const c = stripClient(raw);
+  if (!c) return "";
+  const u = c.toUpperCase();
+  if (/^DEV[-_ ]?(?:DATA|D)$/.test(u)) return "DEV-D";
+  if (u === "QAS") return "TEST";
+  if (u === "PROD" || u === "PRD") return "PRD";
+  return c.replace(/\bQAS\b/gi, "TEST").replace(/\bPROD\b/gi, "PRD");
 }
-
-function normalizeLandscapeDisplay(raw: string): string {
-  const cleaned = stripLandscapeClient(raw);
-  if (!cleaned) return "";
-  const upper = cleaned.toUpperCase();
-  if (upper === "DEV_DATA" || upper === "DEV-DATA" || upper === "DEV-D" || upper === "DEV_D") {
-    return "DEV-D";
-  }
-  if (upper === "QAS") return "TEST";
-  if (upper === "PROD" || upper === "PRD") return "PRD";
-  return cleaned.replace(/\bQAS\b/gi, "TEST").replace(/\bPROD\b/gi, "PRD");
+export const targetTone = (s: string): TargetTone =>
+  DEV_DATA_RE.test(s) || DEV_RE.test(s)
+    ? "success"
+    : PRD_RE.test(s)
+      ? "danger"
+      : TEST_RE.test(s)
+        ? "warning"
+        : "neutral";
+export const targetLabel = (p: TargetProfile): string =>
+  isDevDataTarget(p) ? "DEV-D" : (p.label ? normDisplay(p.label) : "") || normSystem(p.system);
+export function targetTitle(p: TargetProfile): string {
+  if (isDevDataTarget(p)) return DEV_DATA_TOOLTIP;
+  const [label, sys] = [targetLabel(p), normSystem(p.system)];
+  return !sys || label.toLocaleLowerCase() === sys.toLocaleLowerCase()
+    ? label
+    : `${label} · ${sys}`;
 }
-
-export function targetTone(system: string): TargetTone {
-  if (devDataPattern.test(system)) return "success";
-  if (prdPattern.test(system)) return "danger";
-  if (testPattern.test(system)) return "warning";
-  if (devPattern.test(system)) return "success";
-  return "neutral";
-}
-
-export function formatTarget(profile: TargetProfile): string {
-  return targetTitle(profile);
-}
-
-export function targetLabel(profile: TargetProfile): string {
-  if (isDevDataTarget(profile)) return "DEV-D";
-  const label = profile.label ? normalizeLandscapeDisplay(profile.label) : "";
-  return label || normalizeLandscapeSystem(profile.system);
-}
-
-export function targetTitle(profile: TargetProfile): string {
-  if (isDevDataTarget(profile)) return DEV_DATA_TOOLTIP;
-  const label = targetLabel(profile);
-  const system = normalizeLandscapeSystem(profile.system);
-  if (!system || label.toLocaleLowerCase() === system.toLocaleLowerCase()) {
-    return label;
-  }
-  return `${label} · ${system}`;
-}
-
-export type SchemaType = "string" | "integer" | "number" | "boolean" | "json" | "enum";
-
-export interface Schema {
-  readonly type?: string | readonly string[] | undefined;
-  readonly properties?: Readonly<Record<string, Schema>> | undefined;
-  readonly required?: readonly string[] | undefined;
-  readonly enum?: readonly JsonValue[] | undefined;
-  readonly default?: JsonValue | undefined;
-  readonly description?: string | undefined;
-  readonly maxLength?: number | undefined;
-}
-
-export interface Tool {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: Schema;
-  readonly annotations?: { readonly readOnlyHint?: boolean | undefined } | undefined;
-}
-
-export type StepState =
-  | "pending"
-  | "submitted"
-  | "confirmed"
-  | "failed_preflight"
-  | "unknown"
-  | "unattempted";
+export const formatTarget = (p: TargetProfile): string => targetTitle(p);
 
 export interface DiffStats {
   readonly added: number;
@@ -606,12 +341,17 @@ export interface DiffStats {
   readonly status?: "added" | "modified" | "deleted" | undefined;
   readonly fileCount?: number | undefined;
 }
-
 export interface BatchStep {
   readonly index: number;
   readonly id?: string | undefined;
   readonly name: string;
-  readonly state: StepState;
+  readonly state:
+    | "pending"
+    | "submitted"
+    | "confirmed"
+    | "failed_preflight"
+    | "unknown"
+    | "unattempted";
   readonly tier?: number | undefined;
   readonly subTier?: string | number | undefined;
   readonly tierLabel?: string | undefined;
@@ -632,23 +372,6 @@ export interface BatchStep {
   readonly error?: JsonValue | undefined;
   readonly result?: JsonValue | undefined;
 }
-
-export type PlanState =
-  | "pending"
-  | "submitted"
-  | "confirmed"
-  | "unknown"
-  | "dismissed"
-  | "partial_stopped"
-  | "failed_preflight";
-
-export interface PlanScope {
-  readonly workspaceId: string;
-  readonly profileId?: string | undefined;
-  readonly system?: string | undefined;
-  readonly client?: string | undefined;
-}
-
 export interface ProposalLifecycleFields {
   readonly displayNumber?: number | undefined;
   readonly displayRef?: string | undefined;
@@ -664,9 +387,8 @@ export interface ProposalLifecycleFields {
   readonly body?: string | undefined;
   readonly updatedAt?: string | undefined;
 }
-
-export function isAgentTerminalProposal(
-  proposal:
+export const isAgentTerminalProposal = (
+  p:
     | {
         readonly supersededBy?: string | null | undefined;
         readonly withdrawnByAgent?: boolean | null | undefined;
@@ -674,36 +396,43 @@ export function isAgentTerminalProposal(
       }
     | null
     | undefined,
-): boolean {
-  if (!proposal) return false;
-  return Boolean(
-    proposal.supersededBy?.trim() ||
-    proposal.withdrawnByAgent === true ||
-    proposal.dismissedBy?.trim().toLowerCase() === "agent",
+): boolean =>
+  Boolean(
+    p &&
+    (p.supersededBy?.trim() ||
+      p.withdrawnByAgent === true ||
+      p.dismissedBy?.trim().toLowerCase() === "agent"),
   );
-}
 
+const LIFECYCLE_KEYS: readonly (keyof ProposalLifecycleFields)[] = [
+  "displayNumber",
+  "displayRef",
+  "supersedes",
+  "supersedesRef",
+  "supersededBy",
+  "supersededByRef",
+  "dismissedBy",
+  "withdrawnByAgent",
+  "withdrawnAt",
+  "withdrawReason",
+  "updateNote",
+  "body",
+  "updatedAt",
+];
 export function pickProposalLifecycleFields(
-  source: ProposalLifecycleFields | null | undefined,
+  src: ProposalLifecycleFields | null | undefined,
 ): ProposalLifecycleFields {
-  if (!source) return {};
-  return {
-    ...(source.displayNumber !== undefined ? { displayNumber: source.displayNumber } : {}),
-    ...(source.displayRef !== undefined ? { displayRef: source.displayRef } : {}),
-    ...(source.supersedes !== undefined ? { supersedes: source.supersedes } : {}),
-    ...(source.supersedesRef !== undefined ? { supersedesRef: source.supersedesRef } : {}),
-    ...(source.supersededBy !== undefined ? { supersededBy: source.supersededBy } : {}),
-    ...(source.supersededByRef !== undefined ? { supersededByRef: source.supersededByRef } : {}),
-    ...(source.dismissedBy !== undefined ? { dismissedBy: source.dismissedBy } : {}),
-    ...(source.withdrawnByAgent !== undefined ? { withdrawnByAgent: source.withdrawnByAgent } : {}),
-    ...(source.withdrawnAt !== undefined ? { withdrawnAt: source.withdrawnAt } : {}),
-    ...(source.withdrawReason !== undefined ? { withdrawReason: source.withdrawReason } : {}),
-    ...(source.updateNote !== undefined ? { updateNote: source.updateNote } : {}),
-    ...(source.body !== undefined ? { body: source.body } : {}),
-    ...(source.updatedAt !== undefined ? { updatedAt: source.updatedAt } : {}),
-  };
+  if (!src) return {};
+  const out: Record<string, unknown> = {};
+  for (const k of LIFECYCLE_KEYS) if (src[k] !== undefined) out[k] = src[k];
+  return out as ProposalLifecycleFields;
 }
-
+type PlanScope = {
+  readonly workspaceId: string;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly client?: string | undefined;
+};
 export interface Plan extends ProposalLifecycleFields {
   readonly id: string;
   readonly kind?: "batch" | undefined;
@@ -730,62 +459,13 @@ export interface Plan extends ProposalLifecycleFields {
   readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
   readonly scope?: PlanScope | undefined;
 }
-
 export type BatchPlan = Plan & { readonly kind: "batch"; readonly steps: readonly BatchStep[] };
-
 export interface RecoveryPlan extends Plan {
   readonly orphaned: boolean;
   readonly routeProven: boolean;
-  readonly recoveryArgsFileRequired?: boolean | undefined;
   readonly scope: PlanScope;
   readonly summary: JsonValue;
 }
-
-export type RecoveryVerdict = "matched" | "diverged" | "error";
-
-export type RecoveryStepVerdictStatus =
-  | "confirmed"
-  | "matched"
-  | "diverged"
-  | "not_applied"
-  | "unattempted"
-  | "error";
-
-export interface RecoveryStepVerdict {
-  readonly index: number;
-  readonly operation: string;
-  readonly title: string;
-  readonly objectType: string;
-  readonly objectName: string;
-  readonly method?: string | undefined;
-  readonly localPath?: string | undefined;
-  readonly stepState: string;
-  readonly status: RecoveryStepVerdictStatus;
-  readonly sapExists?: boolean | undefined;
-  readonly ctsVerified?: boolean | undefined;
-  readonly transport?: string | undefined;
-  readonly task?: string | undefined;
-  readonly willResume: boolean;
-  readonly message?: string | undefined;
-}
-
-export interface RecoveryDiffItem {
-  readonly stepIndex: number;
-  readonly operation: string;
-  readonly objectType: string;
-  readonly objectName: string;
-  readonly part?: string | undefined;
-  readonly method?: string | undefined;
-  readonly localPath?: string | undefined;
-  readonly sapSource: string;
-  readonly localSource: string;
-  readonly expectedSource?: string | undefined;
-  readonly unifiedDiff: string;
-  readonly added: number;
-  readonly deleted: number;
-  readonly truncated?: boolean | undefined;
-}
-
 export interface RecoveryReview {
   readonly token: string | null;
   readonly reads: JsonValue;
@@ -803,144 +483,76 @@ export interface RecoveryReview {
   readonly steps?: readonly RecoveryStepVerdict[] | undefined;
   readonly diffs?: readonly RecoveryDiffItem[] | undefined;
 }
-
 export interface Draft {
   readonly name: string;
   readonly values: Readonly<Record<string, string>>;
   readonly fromFile: boolean;
   readonly path: string;
 }
-
-const operationNames: Readonly<Record<string, string>> = {
-  sap_connection_info: "Сведения о маршруте SAP",
-  sap_list_transports: "Список запросов",
-  sap_get_transport: "Состав запроса",
-  sap_workbench_tasks: "Задачи Workbench",
-  sap_search_classes: "Поиск классов",
-  sap_search_objects: "Поиск объектов",
-  sap_repository_children: "Содержимое пакета или группы функций",
-  sap_read_source: "Чтение исходного кода",
-  sap_list_object_history: "История версий объекта",
-  sap_read_history_source: "Исходный код исторической версии",
-  sap_object_status: "Блокировки и статус CTS",
-  sap_check_source: "Проверка синтаксиса",
-  sap_bridge_status: "Статус шлюза SAP",
-  sap_preview_write: "Предпросмотр записи исходного кода",
-  sap_write_source: "Запись исходного кода",
-  sap_read_ddic: "Чтение определения DDIC",
-  sap_read_message_class: "Чтение класса сообщений",
-  sap_preview_ddic: "Предпросмотр изменения DDIC",
-  sap_write_ddic: "Запись определения DDIC",
-  sap_read_class_part: "Чтение части пула класса",
-  sap_preview_class_blocks: "Предпросмотр изменений в классе",
-  sap_write_class_blocks: "Запись блоков класса",
-  sap_create_transport: "Создание запроса",
-  sap_create_transport_task: "Создание задачи разработки в запросе",
-  sap_update_transport_description: "Изменение описания запроса",
-  sap_read_package: "Чтение пакета",
-  sap_create_package: "Создание пакета",
-  sap_record_object: "Добавление объекта в запрос",
-  sap_activate: "Активация функционального модуля",
-  sap_revert_source: "Сброс неактивной версии функционального модуля",
-  sap_run_unit_tests: "Запуск ABAP Unit",
-  sap_table_definition: "Поля таблицы или структуры",
-  sap_table_data: "Данные таблицы (SE16)",
-  sap_where_used: "Где используется объект",
-  sap_definition: "Переход к определению символа",
-  sap_source_search: "Поиск по исходному коду",
-  sap_outline: "Структура класса или интерфейса",
-  sap_class_overview: "Обзор класса или интерфейса",
-  sap_read_editor_buffer: "Буфер восстановления SE37",
-  sap_read_function_group: "Чтение группы функций",
-  sap_check_new_fm_request: "Проверка запроса для нового модуля",
-  sap_preview_structure_patch: "Предпросмотр изменения структуры",
-  sap_write_class_texts: "Запись текстов класса",
-  sap_create_class_component: "Создание компонента класса",
-  sap_create_interface_component: "Создание компонента интерфейса",
-  sap_move_method_visibility: "Перенос метода в другую секцию",
-  sap_write_class_part: "Запись части пула класса",
-  sap_create_function_group: "Создание группы функций",
-  sap_create_function_module: "Создание функционального модуля",
-  sap_delete_editor_buffer: "Удаление буфера SE37",
-  sap_patch_structure: "Изменение структуры",
-  sap_move_object_package: "Перенос объекта в пакет",
-  sap_install_bridge: "Установка моста SAP",
-  sap_delete_class_component: "Удаление метода класса",
-  sap_delete_ddic: "Удаление объекта DDIC",
-  sap_delete_object: "Удаление объекта репозитория",
-  sap_publish_batch: "Пакетная загрузка в SAP",
-};
-
-const fieldLabels: Readonly<Record<string, string>> = {
-  type: "Тип объекта",
-  name: "Имя объекта",
-  at: "Метка времени версии",
-  query: "Имя или маска",
-  method: "Метод",
-  section: "Секция",
-  part: "Часть пула класса",
-  source: "Исходный код",
-  state: "Версия исходного кода",
-  status: "Статус запроса",
-  withPackages: "Включить пакеты",
-  offset: "Смещение",
-  limit: "Максимум записей",
-  transport: "Запрос",
-  packageName: "Пакет",
-  text: "Описание запроса",
-  oldText: "Текущее описание",
-  updateTasks: "Обновить описание задач",
-  parentTransport: "Основной запрос",
-  affectedTasks: "Затрагиваемые задачи",
-  description: "Краткое описание",
-  language: "Ключ языка SAP",
-  expectedEtag: "Версия (ETag)",
-  transportLayer: "Транспортный слой",
-  tables: "Таблицы DDIC",
-  components: "Компоненты структуры",
-  enhancementCategory: "Категория расширения",
-  classParts: "Части пула класса",
-  sections: "Секции класса",
-  methods: "Методы",
-  parts: "Части пула класса",
-  table: "Таблица SAP",
-  fields: "Поля таблицы",
-  where: "Условие WHERE",
-  maxRows: "Максимум строк",
-  packages: "Пакеты SAP",
-  regex: "Регулярное выражение",
-  maxResults: "Максимум результатов",
-  contextLines: "Строк контекста",
-  runMode: "Режим запуска",
-  symbol: "Символ ABAP",
-  lineText: "Строка исходного кода",
-  objectType: "Тип объекта",
-  objectName: "Имя объекта",
-  functionGroup: "Группа функций",
-  functionName: "Функциональный модуль",
-  shortText: "Краткое описание",
-  component: "Компонент",
-  kind: "Вид компонента",
-  visibility: "Видимость",
-  typeSpec: "Тип",
-  lines: "Строки исходного кода",
-  confirmation: "Подтверждение",
-  operations: "Операции структуры",
-  maintenanceDialog: "Диалог обслуживания",
-  functionTables: "Табличные параметры",
-  importing: "Импортируемые параметры",
-  exporting: "Экспортируемые параметры",
-  changing: "Изменяемые параметры",
-  exceptions: "Исключения",
-};
-
-export type PlanOutcomeTone = "accent" | "warning" | "success" | "danger" | "neutral";
-
-export interface PlanOutcome {
-  readonly label: string;
-  readonly tone: PlanOutcomeTone;
-}
-
+const OP_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
+  `sap_connection_info=Сведения о маршруте SAP
+sap_list_transports=Список запросов
+sap_get_transport=Состав запроса
+sap_workbench_tasks=Задачи Workbench
+sap_search_classes=Поиск классов
+sap_search_objects=Поиск объектов
+sap_repository_children=Содержимое пакета или группы функций
+sap_read_source=Чтение исходного кода
+sap_list_object_history=История версий объекта
+sap_read_history_source=Исходный код исторической версии
+sap_object_status=Блокировки и статус CTS
+sap_check_source=Проверка синтаксиса
+sap_bridge_status=Статус шлюза SAP
+sap_preview_write=Предпросмотр записи исходного кода
+sap_write_source=Запись исходного кода
+sap_read_ddic=Чтение определения DDIC
+sap_read_message_class=Чтение класса сообщений
+sap_preview_ddic=Предпросмотр изменения DDIC
+sap_write_ddic=Запись определения DDIC
+sap_read_class_part=Чтение части пула класса
+sap_preview_class_blocks=Предпросмотр изменений в классе
+sap_write_class_blocks=Запись блоков класса
+sap_create_transport=Создание запроса
+sap_create_transport_task=Создание задачи разработки в запросе
+sap_update_transport_description=Изменение описания запроса
+sap_read_package=Чтение пакета
+sap_create_package=Создание пакета
+sap_record_object=Добавление объекта в запрос
+sap_activate=Активация функционального модуля
+sap_revert_source=Сброс неактивной версии функционального модуля
+sap_run_unit_tests=Запуск ABAP Unit
+sap_table_definition=Поля таблицы или структуры
+sap_table_data=Данные таблицы (SE16)
+sap_where_used=Где используется объект
+sap_definition=Переход к определению символа
+sap_source_search=Поиск по исходному коду
+sap_outline=Структура класса или интерфейса
+sap_class_overview=Обзор класса или интерфейса
+sap_read_editor_buffer=Буфер восстановления SE37
+sap_read_function_group=Чтение группы функций
+sap_check_new_fm_request=Проверка запроса для нового модуля
+sap_preview_structure_patch=Предпросмотр изменения структуры
+sap_write_class_texts=Запись текстов класса
+sap_create_class_component=Создание компонента класса
+sap_create_interface_component=Создание компонента интерфейса
+sap_move_method_visibility=Перенос метода в другую секцию
+sap_write_class_part=Запись части пула класса
+sap_create_function_group=Создание группы функций
+sap_create_function_module=Создание функционального модуля
+sap_delete_editor_buffer=Удаление буфера SE37
+sap_patch_structure=Изменение структуры
+sap_move_object_package=Перенос объекта в пакет
+sap_install_bridge=Установка моста SAP
+sap_delete_class_component=Удаление метода класса
+sap_delete_ddic=Удаление объекта DDIC
+sap_delete_object=Удаление объекта репозитория
+sap_publish_batch=Пакетная загрузка в SAP`
+    .split("\n")
+    .map((line) => {
+      const i = line.indexOf("=");
+      return [line.slice(0, i), line.slice(i + 1)] as const;
+    }),
+);
 export const planOutcomes = {
   pending: { label: "Ожидает подтверждения", tone: "accent" },
   submitted: { label: "Отправлено в SAP", tone: "warning" },
@@ -949,119 +561,71 @@ export const planOutcomes = {
   dismissed: { label: "Отклонено", tone: "neutral" },
   partial_stopped: { label: "Остановлено", tone: "warning" },
   failed_preflight: { label: "Ошибка проверки", tone: "danger" },
-} as const satisfies Readonly<Record<PlanState, PlanOutcome>>;
-
-export function getPlanOutcome(state: string | null | undefined): PlanOutcome {
-  const trimmed = typeof state === "string" ? state.trim() : "";
-  if (trimmed && Object.hasOwn(planOutcomes, trimmed)) {
-    return planOutcomes[trimmed as PlanState];
-  }
-  return { label: trimmed || "Неизвестно", tone: "neutral" };
-}
-
-const FATAL_SAP_PRE_MUTATION_CODES: ReadonlySet<string> = new Set([
-  "OPERATION_UNSUPPORTED",
-  "CREATION_UNSUPPORTED",
-  "ACTIVATION_UNSUPPORTED",
-  "BUFFER_CHECK_UNSUPPORTED",
-  "LANDSCAPE_WRITE_FORBIDDEN",
-  "CLASS_NOT_TRANSPORTABLE",
-  "INVALID_ARGUMENTS",
-  "INVALID_TARGET",
-  "INVALID_SOURCE",
-  "INVALID_DDIC_DEFINITION",
-  "INVALID_DDIC_KIND",
-  "INVALID_PATH",
-  "INVALID_ETAG",
-]);
-
-const FATAL_UNSUPPORTED_PR_ERROR_CODES: ReadonlySet<string> = new Set([
-  "OPERATION_UNSUPPORTED",
-  "CREATION_UNSUPPORTED",
-  "ACTIVATION_UNSUPPORTED",
-  "LANDSCAPE_WRITE_FORBIDDEN",
-]);
-
-export function isFatalPreMutationCode(code?: string | null): boolean {
-  const normalized = typeof code === "string" ? code.trim().toUpperCase() : "";
-  return normalized.length > 0 && FATAL_SAP_PRE_MUTATION_CODES.has(normalized);
-}
-
-export function isFatalUnsupportedPrErrorCode(code?: string | null): boolean {
-  const normalized = typeof code === "string" ? code.trim().toUpperCase() : "";
-  return normalized.length > 0 && FATAL_UNSUPPORTED_PR_ERROR_CODES.has(normalized);
-}
-
-export function asJsonObject(value: JsonValue | undefined): JsonObject | undefined {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
-}
-
-interface ParsedPlanErrorFields {
-  readonly code: string;
-  readonly message: string;
-  readonly detail: string;
-  readonly nextAction: string;
-}
-
-export function parsePlanErrorFields(error: Plan["error"]): ParsedPlanErrorFields | null {
+} as const satisfies Readonly<
+  Record<
+    PlanState,
+    {
+      readonly label: string;
+      readonly tone: "accent" | "warning" | "success" | "danger" | "neutral";
+    }
+  >
+>;
+export const getPlanOutcome = (state: string | null | undefined) => {
+  const t = trimS(state);
+  return t && Object.hasOwn(planOutcomes, t)
+    ? planOutcomes[t as PlanState]
+    : { label: t || "Неизвестно", tone: "neutral" as const };
+};
+const FATAL_PRE = new Set(
+  "OPERATION_UNSUPPORTED CREATION_UNSUPPORTED ACTIVATION_UNSUPPORTED BUFFER_CHECK_UNSUPPORTED LANDSCAPE_WRITE_FORBIDDEN CLASS_NOT_TRANSPORTABLE INVALID_ARGUMENTS INVALID_TARGET INVALID_SOURCE INVALID_DDIC_DEFINITION INVALID_DDIC_KIND INVALID_PATH INVALID_ETAG".split(
+    " ",
+  ),
+);
+const FATAL_PR = new Set(
+  "OPERATION_UNSUPPORTED CREATION_UNSUPPORTED ACTIVATION_UNSUPPORTED LANDSCAPE_WRITE_FORBIDDEN".split(
+    " ",
+  ),
+);
+export const isFatalPreMutationCode = (c?: string | null): boolean =>
+  Boolean(c && FATAL_PRE.has(c.trim().toUpperCase()));
+export const isFatalUnsupportedPrErrorCode = (c?: string | null): boolean =>
+  Boolean(c && FATAL_PR.has(c.trim().toUpperCase()));
+export const asJsonObject = (v: JsonValue | undefined): JsonObject | undefined =>
+  isRec(v) ? (v as JsonObject) : undefined;
+export function parsePlanErrorFields(error: Plan["error"]) {
   if (typeof error === "string") {
-    const trimmed = error.trim();
-    return trimmed ? { code: "", message: trimmed, detail: "", nextAction: "" } : null;
+    const t = error.trim();
+    return t ? { code: "", message: t, detail: "", nextAction: "" } : null;
   }
-  const record = asJsonObject(error);
-  if (!record) return null;
-  const trim = (value: JsonValue | undefined) => (typeof value === "string" ? value.trim() : "");
-  const code = trim(record.code);
-  const message = trim(record.message);
-  const detail = trim(record.detail);
-  const nextAction = trim(record.nextAction);
-  if (!code && !message && !detail && !nextAction) return null;
-  return { code, message, detail, nextAction };
+  const r = asJsonObject(error);
+  if (!r) return null;
+  const res = {
+    code: trimS(r.code),
+    message: trimS(r.message),
+    detail: trimS(r.detail),
+    nextAction: trimS(r.nextAction),
+  };
+  return res.code || res.message || res.detail || res.nextAction ? res : null;
 }
-
-export const NEW_TRANSPORT_SENTINEL = "$NEW_TRANSPORT";
-
-export function isNewTransportSentinel(value: string | null | undefined): boolean {
-  return typeof value === "string" && value.trim().toUpperCase() === NEW_TRANSPORT_SENTINEL;
-}
-
+export const isNewTransportSentinel = (v: string | null | undefined): boolean =>
+  typeof v === "string" && v.trim().toUpperCase() === "$NEW_TRANSPORT";
 export function batchStepAfter(step: BatchStep, steps: readonly BatchStep[]): string | undefined {
-  const indices = [
+  const ids = [
     ...new Set(
-      (step.dependsOn ?? []).flatMap((target) => {
-        const index = steps.findIndex(
-          (entry) =>
-            (entry.target && `${entry.target.type}:${entry.target.name}` === target) ||
-            (target === `TRKORR:${NEW_TRANSPORT_SENTINEL}` &&
-              entry.name === "sap_create_transport"),
+      (step.dependsOn ?? []).flatMap((t) => {
+        const i = steps.findIndex(
+          (e) =>
+            (e.target && `${e.target.type}:${e.target.name}` === t) ||
+            (t === "TRKORR:$NEW_TRANSPORT" && e.name === "sap_create_transport"),
         );
-        return index < 0 ? [] : [index + 1];
+        return i < 0 ? [] : [i + 1];
       }),
     ),
-  ].sort((left, right) => left - right);
-  const first = indices[0];
-  if (first === undefined) return undefined;
-  const contiguous = indices.every(
-    (value, index) => index === 0 || value === indices[index - 1]! + 1,
-  );
-  const last = indices.at(-1) ?? first;
-  return `После #${contiguous && indices.length > 1 ? `${first}–${last}` : indices.join(", #")}`;
+  ].sort((a, b) => a - b);
+  if (ids[0] === undefined) return undefined;
+  const cont = ids.every((v, i) => i === 0 || v === ids[i - 1]! + 1);
+  return `После #${cont && ids.length > 1 ? `${ids[0]}–${ids.at(-1)}` : ids.join(", #")}`;
 }
-
-export function batchStepStatus(step: BatchStep, steps: readonly BatchStep[]): string {
-  if (step.state === "confirmed") return "Подтверждено";
-  if (step.state === "failed_preflight") return "Ошибка проверки";
-  if (step.state === "unattempted") return "Не выполнялся";
-  if (step.state === "submitted" || step.state === "unknown") return "Валидация";
-  if (step.syntaxMode === "deferred_upstream") {
-    return batchStepAfter(step, steps) ?? "Готов";
-  }
-  if (step.deferredTransport && step.transportPending && !step.resolvedTransport) {
-    return "Ждёт TRKORR";
-  }
-  return "Готов";
-}
-
 export function batchTransport(plan: Plan): string | undefined {
   if (
     typeof plan.createdTransport === "string" &&
@@ -1070,269 +634,50 @@ export function batchTransport(plan: Plan): string | undefined {
   ) {
     return plan.createdTransport.trim();
   }
-  const summary = asJsonObject(plan.summary);
-  const transports = Array.isArray(summary?.transports)
-    ? summary.transports.filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0 && !isNewTransportSentinel(value),
+  const s = asJsonObject(plan.summary);
+  const ts = Array.isArray(s?.transports)
+    ? s.transports.filter(
+        (v): v is string =>
+          typeof v === "string" && Boolean(v.trim()) && !isNewTransportSentinel(v),
       )
     : [];
-  return transports.length === 1 ? transports[0]?.trim() : undefined;
+  return ts.length === 1 ? ts[0]?.trim() : undefined;
 }
-
 export function proposalSummary(plan: Plan): { title?: string; description?: string } {
-  const summary = asJsonObject(plan.summary);
-  const title =
-    typeof summary?.title === "string" && summary.title.trim() ? summary.title.trim() : undefined;
-  const description =
-    typeof summary?.description === "string" && summary.description.trim()
-      ? summary.description.trim()
-      : undefined;
+  const s = asJsonObject(plan.summary);
+  const [title, description] = [trimS(s?.title), trimS(s?.description)];
   return { ...(title ? { title } : {}), ...(description ? { description } : {}) };
 }
-
-export function stepCountRu(count: number): string {
-  const mod100 = Math.abs(count) % 100;
-  const mod10 = mod100 % 10;
-  const word =
-    mod100 >= 11 && mod100 <= 14
-      ? "шагов"
-      : mod10 === 1
-        ? "шаг"
-        : mod10 >= 2 && mod10 <= 4
-          ? "шага"
-          : "шагов";
-  return `${count} ${word}`;
+const plural = (n: number, one: string, few: string, many: string): string => {
+  const [m10, m100] = [Math.abs(n) % 10, Math.abs(n) % 100];
+  return m100 >= 11 && m100 <= 14 ? many : m10 === 1 ? one : m10 >= 2 && m10 <= 4 ? few : many;
+};
+export const stepCountRu = (n: number): string => `${n} ${plural(n, "шаг", "шага", "шагов")}`;
+export function formatTransportLine(tr: string | undefined, name?: string): string | undefined {
+  const c = tr?.trim();
+  return !c || c === "-" || c === "$TMP" ? undefined : name?.trim() ? `${c} · ${name.trim()}` : c;
 }
-
-export function objectCountRu(count: number): string {
-  const mod100 = Math.abs(count) % 100;
-  const mod10 = mod100 % 10;
-  const word =
-    mod100 >= 11 && mod100 <= 14
-      ? "объектов"
-      : mod10 === 1
-        ? "объект"
-        : mod10 >= 2 && mod10 <= 4
-          ? "объекта"
-          : "объектов";
-  return `${count} ${word}`;
-}
-
-export function formatTransportLine(
-  transport: string | undefined,
-  name?: string,
-): string | undefined {
-  const code = transport?.trim();
-  if (!code || code === "-" || code === "$TMP") return undefined;
-  const label = name?.trim();
-  return label ? `${code} · ${label}` : code;
-}
-
-export function operationName(name: string): string {
-  return operationNames[name] ?? name;
-}
-
-export function fieldName(name: string): string {
-  return fieldLabels[name] ?? name;
-}
-
-export function isReadTool(tool: Tool): boolean {
-  return tool.annotations?.readOnlyHint === true;
-}
-
-export function fieldKind(schema: Schema): SchemaType {
-  if (schema.enum?.every((value) => typeof value === "string")) return "enum";
-  const { type } = schema;
-  if (type === "string" || type === "integer" || type === "number" || type === "boolean")
-    return type;
-  return "json";
-}
-
-function parseArgument(name: string, schema: Schema, value: string): JsonValue {
-  const kind = fieldKind(schema);
-  if (kind === "string" || kind === "enum") return value;
-  if (kind === "boolean") return value === "true";
-  if (kind === "integer" || kind === "number") {
-    const number = Number(value);
-    if (
-      !value.trim() ||
-      !Number.isFinite(number) ||
-      (kind === "integer" && !Number.isSafeInteger(number))
-    ) {
-      throw new Error(
-        `«${fieldName(name)}» - введите ${kind === "integer" ? "целое число" : "число"}.`,
-      );
-    }
-    return number;
-  }
-  try {
-    const parsed = JSON.parse(value) as JsonValue;
-    if (schema.type === "object" && !asJsonObject(parsed)) throw new Error();
-    if (schema.type === "array" && !Array.isArray(parsed)) throw new Error();
-    return parsed;
-  } catch {
-    const shape =
-      schema.type === "object"
-        ? "объект JSON"
-        : schema.type === "array"
-          ? "массив JSON"
-          : "значение JSON";
-    throw new Error(`«${fieldName(name)}» - введите корректный ${shape}.`);
-  }
-}
-
-export function buildArgumentInput(tool: Tool, current: Draft): JsonObject {
-  if (current.fromFile) {
-    const path = current.path.trim();
-    if (!path || /^([/\\]|[A-Za-z]:)/.test(path) || path.split(/[/\\]/).includes("..")) {
-      throw new Error("Укажите путь к JSON-файлу внутри worktree.");
-    }
-    return { argsFile: path };
-  }
-  const args = Object.fromEntries(
-    Object.entries(tool.inputSchema.properties ?? {}).flatMap(([name, schema]) => {
-      const value = current.values[name];
-      if (value === undefined || value === "") {
-        if (tool.inputSchema.required?.includes(name)) {
-          throw new Error(`Заполните поле «${fieldName(name)}».`);
-        }
-        return [];
-      }
-      return [[name, parseArgument(name, schema, value)]];
-    }),
-  );
-  return { args };
-}
-
-export function hasDeferredDiff(value: JsonValue | undefined): boolean {
-  if (Array.isArray(value)) return value.some(hasDeferredDiff);
-  const data = asJsonObject(value);
-  return Boolean(
-    data &&
-    ((typeof data.diffDigest === "string" && typeof data.diff !== "string") ||
-      Object.values(data).some(hasDeferredDiff)),
-  );
-}
-
-export function paginateCode(code: string): string[] {
-  const chunks: string[] = [];
-  let start = 0;
-  while (start < code.length) {
-    let end = Math.min(start + 8000, code.length);
-    if (end < code.length) {
-      const breakAt = code.lastIndexOf("\n", end - 1) + 1;
-      if (breakAt > start) end = breakAt;
-    }
-    chunks.push(code.slice(start, end));
-    start = end;
-  }
-  return chunks;
-}
-
-export function splitOperationPayload(data: JsonValue): {
-  diff: string;
-  removedColumns: string[];
-  summary: JsonValue;
-} {
-  const details = asJsonObject(data);
-  const blockDiffs = Array.isArray(details?.blocks)
-    ? details.blocks.flatMap((item) => {
-        const block = asJsonObject(item);
-        return typeof block?.diff === "string" && block.diff
-          ? [`# ${String(block.block ?? "")}\n${block.diff}`]
-          : [];
-      })
-    : [];
-  const diff = typeof details?.diff === "string" ? details.diff : blockDiffs.join("\n");
-  const removed = details?.removedTableFields;
-  const removedColumns = Array.isArray(removed)
-    ? removed.filter((field): field is string => typeof field === "string")
-    : [];
-  const summary = details
-    ? Object.fromEntries(
-        Object.entries(details)
-          .filter(([key]) => !["diff", "removedTableFields"].includes(key))
-          .map(([key, value]) => [
-            key,
-            key === "blocks" && Array.isArray(value)
-              ? value.map((item) => {
-                  const block = asJsonObject(item);
-                  if (!block) return item;
-                  const { diff: _diff, ...rest } = block;
-                  return rest;
-                })
-              : value,
-          ]),
-      )
-    : data;
-  return { diff, removedColumns, summary };
-}
-
-export function profileName(profile: Profile): string {
-  return targetTitle(profile);
-}
-
-export const destructiveOperations: ReadonlySet<string> = new Set([
-  "sap_delete_class_component",
-  "sap_delete_ddic",
-  "sap_delete_object",
-]);
-
-export function destructiveImpact(plan: Plan): {
-  destructive: boolean;
-  whereUsed: number | null;
-  tableHasRows: boolean | null;
-  tableUnverified: boolean;
-} {
-  const preview = asJsonObject(plan.preview);
-  const impact = asJsonObject(preview?.impact);
-  const whereUsed = impact?.whereUsed;
-  const table = impact?.tableHasRows;
-  return {
-    destructive: destructiveOperations.has(plan.name),
-    whereUsed:
-      typeof whereUsed === "number" && Number.isSafeInteger(whereUsed) && whereUsed > 0
-        ? whereUsed
-        : null,
-    tableHasRows: table === true ? true : table === false ? false : null,
-    tableUnverified: plan.name === "sap_delete_ddic" && table !== true && table !== false,
-  };
-}
-
+export const operationName = (name: string): string => OP_NAMES[name] ?? name;
+export const fieldName = (name: string): string => name;
+export const profileName = (p: Profile): string => targetTitle(p);
 export function planTransport(plan: Plan): string {
   if (
     typeof plan.createdTransport === "string" &&
     plan.createdTransport.trim() &&
     !isNewTransportSentinel(plan.createdTransport)
-  ) {
+  )
     return plan.createdTransport.trim();
-  }
-  const preview = asJsonObject(plan.preview);
-  const transport = preview?.transport;
-  if (typeof transport === "string" && transport && !isNewTransportSentinel(transport)) {
-    return transport;
-  }
+  const tr = asJsonObject(plan.preview)?.transport;
+  if (typeof tr === "string" && tr && !isNewTransportSentinel(tr)) return tr;
   return plan.name === "sap_create_transport" || plan.deferredTransport
     ? "Новый запрос Workbench"
     : "-";
-}
-
-export function planDescription(plan: Plan): string {
-  const preview = asJsonObject(plan.preview);
-  const target = asJsonObject(preview?.target);
-  const destination = planTransport(plan);
-  const objectName = target?.name ?? preview?.packageName ?? preview?.text;
-  return typeof objectName === "string" && objectName
-    ? `${objectName} · ${destination}`
-    : destination;
 }
 
 export interface GitChoice {
   readonly projectId: string;
   readonly baseBranch: string;
 }
-
 export interface SettingsDraft {
   readonly label: string;
   readonly system: string;
@@ -1340,56 +685,15 @@ export interface SettingsDraft {
   readonly baseUrl: string;
   readonly git: GitChoice | null;
 }
-
 export interface CredentialFiles {
   readonly userFile: string;
   readonly passwordFile: string;
 }
-
-export type ProfileVerification = "legacy" | "verified" | "unverified";
 export type CredentialMode = "files" | "stored";
-
-export type SapResolvedEnvironment = SapEnvironment | "UNKNOWN";
-
-export type SapLandscapeAccessMode = "read-write" | "read-only" | "restricted";
-export type SapLandscapeCapabilityKey = "st22Dumps" | "stmsStatus" | "se16Read" | "readSource";
-export type SapLandscapeErrorCode =
-  | "ENV_POLICY_DENIED"
-  | "LANDSCAPE_WRITE_FORBIDDEN"
-  | "LANDSCAPE_CAPABILITY_DENIED"
-  | "LANDSCAPE_ENV_NOT_CONFIGURED"
-  | "LANDSCAPE_ENV_UNKNOWN";
-export type SapAtcGateMode = "off" | "warn" | "block";
-export type SapAtcGateThreshold = "off" | "p1" | "p2" | "p3";
-export type SapAtcGateAction = "warn" | "block";
-
-export interface SapEnvCapabilities {
-  readonly st22Dumps: boolean;
-  readonly stmsStatus: boolean;
-  readonly se16Read: boolean;
-  readonly readSource: boolean;
-}
-
-export interface PublicLandscapeEnvironment {
-  readonly env: SapEnvironment;
-  readonly system: string;
-  readonly client: string;
-  readonly baseUrl: string;
-  readonly enabled: boolean;
-  readonly accessMode: SapLandscapeAccessMode;
-  readonly writable: boolean;
-  readonly user?: string | undefined;
-  readonly userFile?: string | undefined;
-  readonly passwordFile?: string | undefined;
-  readonly verification?: ProfileVerification | string | undefined;
-  readonly credentialMode: CredentialMode;
-  readonly capabilities: SapEnvCapabilities;
-}
-
 export interface SettingsProfile extends SettingsDraft {
   readonly id: string;
   readonly allowedNamespaces?: readonly string[] | undefined;
-  readonly verification: ProfileVerification;
+  readonly verification: "legacy" | "verified" | "unverified";
   readonly credentialMode: CredentialMode;
   readonly userFile?: string | undefined;
   readonly passwordFile?: string | undefined;
@@ -1404,15 +708,12 @@ export interface SettingsProfile extends SettingsDraft {
     | Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>
     | undefined;
 }
-
 export interface SettingsProject {
   readonly id: string;
   readonly name: string;
   readonly path: string;
 }
-
 export const maxTimeoutSeconds = 300;
-
 export interface Snapshot {
   readonly agentMcp?: boolean | undefined;
   readonly revision: number;
@@ -1426,18 +727,11 @@ export interface Snapshot {
   readonly legacyError: string | null;
   readonly bugReporting?: BugReportingConfig | undefined;
 }
-
-export interface BoundProfile {
-  readonly workspaceId: string;
-  readonly profile: Pick<SettingsProfile, "id" | "label" | "system" | "client">;
-}
-
 export interface SettingsSystem {
   readonly id: string;
   readonly label: string;
   readonly client: string;
 }
-
 export interface SettingsEditor {
   readonly draft: SettingsDraft;
   readonly original?: SettingsProfile | undefined;
@@ -1449,18 +743,16 @@ export interface SettingsEditor {
   readonly files: CredentialFiles;
   readonly namespaces?: string | undefined;
 }
-
-export type SettingsFieldName = Exclude<keyof SettingsDraft, "git">;
-
 export interface Login {
   readonly user: string;
   readonly password: string;
 }
-
 export type FieldErrors = Partial<
-  Record<SettingsFieldName | keyof Login | keyof CredentialFiles | "namespaces", string>
+  Record<
+    Exclude<keyof SettingsDraft, "git"> | keyof Login | keyof CredentialFiles | "namespaces",
+    string
+  >
 >;
-
 export const defaultGateway = "https://sap-mcp.itlabs.io";
 export const defaultSystem = "erp-dev-100";
 export const emptyLogin: Login = { user: "", password: "" };
@@ -1471,215 +763,155 @@ export const blankDraft: SettingsDraft = {
   baseUrl: defaultGateway,
   git: null,
 };
-
-export const verificationLabels = {
-  legacy: "Из прежних настроек",
-  verified: "Чтение подтверждено",
-  unverified: "Требуется проверка",
-} as const;
-
-export const routeLabel = (profile: SettingsDraft): string => `${profile.system}/${profile.client}`;
-
-export const systemKey = (system: SettingsSystem): string => `${system.id}:${system.client}`;
-
-export const sameGit = (left: GitChoice | null, right: GitChoice | null): boolean =>
-  left?.projectId === right?.projectId && left?.baseBranch === right?.baseBranch;
-
-export function sameRoute(left: SettingsDraft, right: SettingsDraft): boolean {
-  return (
-    left.baseUrl === right.baseUrl && left.system === right.system && left.client === right.client
-  );
-}
-
-export function profileFiles(profile?: SettingsProfile): CredentialFiles {
-  return { userFile: profile?.userFile ?? "", passwordFile: profile?.passwordFile ?? "" };
-}
-
-function sameFiles(left: CredentialFiles, right: CredentialFiles): boolean {
-  return left.userFile === right.userFile && left.passwordFile === right.passwordFile;
-}
-
-function loginHasInput(currentLogin: Login): boolean {
-  return Boolean(currentLogin.user || currentLogin.password);
-}
-
-function needsNewStoredLogin(current: SettingsEditor, currentLogin: Login): boolean {
-  return current.original?.credentialMode !== "stored" || loginHasInput(currentLogin);
-}
-
-export function credentialsChanged(current: SettingsEditor, currentLogin: Login): boolean {
-  if (current.credentialMode === "stored") return needsNewStoredLogin(current, currentLogin);
-  return (
-    current.original?.credentialMode !== "files" ||
-    !sameFiles(current.files, profileFiles(current.original))
-  );
-}
-
+export const routeLabel = (p: SettingsDraft): string => `${p.system}/${p.client}`;
+export const systemKey = (s: SettingsSystem): string => `${s.id}:${s.client}`;
+export const sameGit = (a: GitChoice | null, b: GitChoice | null): boolean =>
+  a?.projectId === b?.projectId && a?.baseBranch === b?.baseBranch;
+export const sameRoute = (a: SettingsDraft, b: SettingsDraft): boolean =>
+  a.baseUrl === b.baseUrl && a.system === b.system && a.client === b.client;
+export const profileFiles = (p?: SettingsProfile): CredentialFiles => ({
+  userFile: p?.userFile ?? "",
+  passwordFile: p?.passwordFile ?? "",
+});
+const sameFiles = (a: CredentialFiles, b: CredentialFiles) =>
+  a.userFile === b.userFile && a.passwordFile === b.passwordFile;
+const needsStoredLogin = (c: SettingsEditor, l: Login) =>
+  c.original?.credentialMode !== "stored" || Boolean(l.user || l.password);
+export const credentialsChanged = (c: SettingsEditor, l: Login): boolean =>
+  c.credentialMode === "stored"
+    ? needsStoredLogin(c, l)
+    : c.original?.credentialMode !== "files" || !sameFiles(c.files, profileFiles(c.original));
 export function applySelectedSystem(
-  system: SettingsSystem,
-  previous: SettingsDraft,
+  s: SettingsSystem,
+  prev: SettingsDraft,
   systems: readonly SettingsSystem[] | null,
 ): SettingsDraft {
-  const former = systems?.find(
-    ({ id, client }) => id === previous.system && client === previous.client,
-  );
+  const former = systems?.find(({ id, client }) => id === prev.system && client === prev.client);
   return {
-    ...previous,
-    label: !previous.label || previous.label === former?.label ? system.label : previous.label,
-    system: system.id,
-    client: system.client,
+    ...prev,
+    label: !prev.label || prev.label === former?.label ? s.label : prev.label,
+    system: s.id,
+    client: s.client,
   };
 }
-
 export function gatewayError(rawUrl: string): string | undefined {
   try {
-    const url = new URL(rawUrl.trim());
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    const u = new URL(rawUrl.trim());
+    const loop = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
     if (
-      (url.protocol === "https:" || (url.protocol === "http:" && loopback)) &&
-      !url.username &&
-      !url.password &&
+      (u.protocol === "https:" || (u.protocol === "http:" && loop)) &&
+      !u.username &&
+      !u.password &&
       !/[?#]/.test(rawUrl)
-    ) {
+    )
       return undefined;
-    }
   } catch {
     return "Введите URL шлюза, например https://sap-mcp.example.com.";
   }
   return "Укажите HTTPS URL без учётных данных, параметров и фрагмента.";
 }
-
-function targetErrors(current: SettingsEditor): FieldErrors {
-  if (current.original) return {};
-  const { draft, systems, manual } = current;
-  const errors: FieldErrors = {};
-  const urlError = gatewayError(draft.baseUrl);
-  if (urlError) errors.baseUrl = urlError;
-  if (manual) {
-    if (!/^[\w-]+$/.test(draft.system.trim()))
-      errors.system = "Введите ID системы из настроек шлюза.";
-    if (!/^\d{3}$/.test(draft.client.trim())) errors.client = "Введите три цифры клиента.";
-  } else if (!systems?.some(({ id, client }) => id === draft.system && client === draft.client)) {
-    errors.system = "Загрузите каталог и выберите систему и клиент.";
+const draftNs = (c: SettingsEditor): string[] => {
+  const raw = c.namespaces ?? c.original?.allowedNamespaces?.join(",") ?? "";
+  return raw.trim() ? raw.split(",").map((v) => v.trim().toUpperCase()) : [];
+};
+export const grantsNamespaceAccess = (c: SettingsEditor): boolean =>
+  draftNs(c).some((v) => !c.original?.allowedNamespaces?.includes(v));
+export const namespacesChanged = (c: SettingsEditor): boolean => {
+  const norm = (vs: readonly string[]) => [...new Set(vs)].sort().join(",");
+  return norm(draftNs(c)) !== norm(c.original?.allowedNamespaces ?? []);
+};
+export function validateProfileDraft(c: SettingsEditor, login: Login): FieldErrors {
+  const errs: FieldErrors = {};
+  if (!c.original) {
+    const ue = gatewayError(c.draft.baseUrl);
+    if (ue) errs.baseUrl = ue;
+    if (c.manual) {
+      if (!/^[\w-]+$/.test(c.draft.system.trim()))
+        errs.system = "Введите ID системы из настроек шлюза.";
+      if (!/^\d{3}$/.test(c.draft.client.trim())) errs.client = "Введите три цифры клиента.";
+    } else if (
+      !c.systems?.some(({ id, client }) => id === c.draft.system && client === c.draft.client)
+    ) {
+      errs.system = "Загрузите каталог и выберите систему и клиент.";
+    }
   }
-  return errors;
-}
-
-function draftNamespaces(current: SettingsEditor): string[] {
-  const raw = current.namespaces ?? current.original?.allowedNamespaces?.join(",") ?? "";
-  return raw.trim() ? raw.split(",").map((value) => value.trim().toUpperCase()) : [];
-}
-
-export function grantsNamespaceAccess(current: SettingsEditor): boolean {
-  return draftNamespaces(current).some(
-    (value) => !current.original?.allowedNamespaces?.includes(value),
-  );
-}
-
-export function namespacesChanged(current: SettingsEditor): boolean {
-  const normalize = (values: readonly string[]) => [...new Set(values)].sort().join(",");
-  return (
-    normalize(draftNamespaces(current)) !== normalize(current.original?.allowedNamespaces ?? [])
-  );
-}
-
-export function validateProfileDraft(current: SettingsEditor, currentLogin: Login): FieldErrors {
-  const errors = targetErrors(current);
-  const namespaces = draftNamespaces(current);
-  if (namespaces.length > 32 || namespaces.some((value) => !/^\/[A-Z0-9_]{1,30}\/$/.test(value))) {
-    errors.namespaces = "Введите пространства имён через запятую, например /ACME/, /CORP/.";
+  const ns = draftNs(c);
+  if (ns.length > 32 || ns.some((v) => !/^\/[A-Z0-9_]{1,30}\/$/.test(v)))
+    errs.namespaces = "Введите пространства имён через запятую, например /ACME/, /CORP/.";
+  if (!c.draft.label.trim()) errs.label = "Введите название профиля.";
+  if (c.credentialMode === "files") {
+    if (!c.files.userFile.trim()) errs.userFile = "Укажите путь к файлу логина.";
+    if (!c.files.passwordFile.trim()) errs.passwordFile = "Укажите путь к файлу пароля.";
+  } else if (needsStoredLogin(c, login)) {
+    if (!login.user.trim() || /[:\r\n\x00]/.test(login.user.trim()))
+      errs.user = "Введите логин SAP.";
+    if (!login.password || /[\r\n\x00]/.test(login.password)) errs.password = "Введите пароль SAP.";
   }
-  const { label } = current.draft;
-  if (!label.trim()) errors.label = "Введите название профиля.";
-  if (current.credentialMode === "files") {
-    if (!current.files.userFile.trim()) errors.userFile = "Укажите путь к файлу логина.";
-    if (!current.files.passwordFile.trim()) errors.passwordFile = "Укажите путь к файлу пароля.";
-  } else if (needsNewStoredLogin(current, currentLogin)) {
-    const { user, password } = currentLogin;
-    if (!user.trim() || /[:\r\n\x00]/.test(user.trim())) errors.user = "Введите логин SAP.";
-    if (!password || /[\r\n\x00]/.test(password)) errors.password = "Введите пароль SAP.";
-  }
-  return errors;
+  return errs;
 }
-
-export function buildProfileInput(
-  current: SettingsEditor,
-  currentLogin: Login,
-): Record<string, unknown> {
-  const { label, system, client, baseUrl, git } = current.draft;
-  const profile = {
-    ...(current.original ? { id: current.original.id } : {}),
+export function buildProfileInput(c: SettingsEditor, login: Login): Record<string, unknown> {
+  const { label, system, client, baseUrl, git } = c.draft;
+  const p = {
+    ...(c.original ? { id: c.original.id } : {}),
     label,
     system,
     client,
     baseUrl,
     git,
-    ...(namespacesChanged(current) ? { allowedNamespaces: draftNamespaces(current) } : {}),
+    ...(namespacesChanged(c) ? { allowedNamespaces: draftNs(c) } : {}),
   };
-  if (current.credentialMode === "files") return { ...profile, ...current.files };
-  if (needsNewStoredLogin(current, currentLogin)) return { ...profile, credentials: currentLogin };
-  return profile;
+  return c.credentialMode === "files"
+    ? { ...p, ...c.files }
+    : needsStoredLogin(c, login)
+      ? { ...p, credentials: login }
+      : p;
 }
-
-export function isDraftDirty(current: SettingsEditor, currentLogin: Login): boolean {
-  const suggested = current.systems?.find(({ id }) => id === defaultSystem);
+export function isDraftDirty(c: SettingsEditor, l: Login): boolean {
+  const sug = c.systems?.find(({ id }) => id === defaultSystem);
   const saved =
-    current.original ??
-    (suggested && current.draft.baseUrl === defaultGateway
-      ? {
-          ...blankDraft,
-          label: suggested.label,
-          system: suggested.id,
-          client: suggested.client,
-        }
+    c.original ??
+    (sug && c.draft.baseUrl === defaultGateway
+      ? { ...blankDraft, label: sug.label, system: sug.id, client: sug.client }
       : blankDraft);
-  const credentialsDirty = current.original
-    ? credentialsChanged(current, currentLogin)
-    : loginHasInput(currentLogin) || !sameFiles(current.files, profileFiles());
+  const credDirty = c.original
+    ? credentialsChanged(c, l)
+    : Boolean(l.user || l.password) || !sameFiles(c.files, profileFiles());
   return (
-    credentialsDirty ||
-    namespacesChanged(current) ||
-    current.draft.label !== saved.label ||
-    !sameRoute(current.draft, saved) ||
-    !sameGit(current.draft.git, saved.git)
+    credDirty ||
+    namespacesChanged(c) ||
+    c.draft.label !== saved.label ||
+    !sameRoute(c.draft, saved) ||
+    !sameGit(c.draft.git, saved.git)
   );
 }
-
 export function rebaseProfileEditor(
-  current: SettingsEditor,
-  currentLogin: Login,
-  previousRevision: number,
+  c: SettingsEditor,
+  l: Login,
+  prevRev: number,
   next: Snapshot,
 ): { editor?: SettingsEditor; error?: string } {
-  const original = current.original;
-  if (!original) return {};
-  const updated = next.profiles.find(({ id }) => id === original.id);
-  if (!updated) {
-    return { error: "Профиль больше не найден. Черновик сохранён в открытой форме." };
-  }
-  if (!sameRoute(updated, original)) {
+  const orig = c.original;
+  if (!orig) return {};
+  const upd = next.profiles.find(({ id }) => id === orig.id);
+  if (!upd) return { error: "Профиль больше не найден. Черновик сохранён в открытой форме." };
+  if (!sameRoute(upd, orig))
     return {
       error: "Маршрут профиля изменился в прежних настройках. Черновик сохраняет исходный маршрут.",
     };
-  }
-  const { draft } = current;
-  const rebased: SettingsDraft = {
-    ...updated,
-    label: draft.label === original.label ? updated.label : draft.label,
-    git: sameGit(draft.git, original.git) ? updated.git : draft.git,
-  };
-  const changedCredentials = credentialsChanged(current, currentLogin);
+  const credChg = credentialsChanged(c, l);
   return {
     editor: {
-      ...current,
-      original: updated,
-      draft: rebased,
-      ...(namespacesChanged(current)
-        ? { namespaces: current.namespaces }
-        : { namespaces: undefined }),
-      credentialMode: changedCredentials ? current.credentialMode : updated.credentialMode,
-      files: changedCredentials ? current.files : profileFiles(updated),
-      tested: current.tested && (changedCredentials || previousRevision === next.revision),
+      ...c,
+      original: upd,
+      draft: {
+        ...upd,
+        label: c.draft.label === orig.label ? upd.label : c.draft.label,
+        git: sameGit(c.draft.git, orig.git) ? upd.git : c.draft.git,
+      },
+      namespaces: namespacesChanged(c) ? c.namespaces : undefined,
+      credentialMode: credChg ? c.credentialMode : upd.credentialMode,
+      files: credChg ? c.files : profileFiles(upd),
+      tested: c.tested && (credChg || prevRev === next.revision),
     },
   };
 }
@@ -1690,13 +922,7 @@ export interface BridgeStatus {
   readonly missing: readonly { readonly name: string; readonly purpose?: string | undefined }[];
   readonly capabilities: Readonly<Record<string, boolean>>;
 }
-
-export interface BridgeRow {
-  readonly key: string;
-  readonly label: string;
-  readonly status: string;
-}
-
+type BridgeRow = { readonly key: string; readonly label: string; readonly status: string };
 export interface BridgeView {
   readonly total: number;
   readonly available: number;
@@ -1705,7 +931,6 @@ export interface BridgeView {
   readonly manual: readonly BridgeRow[];
   readonly summary: string;
 }
-
 export const bridgeCapabilities = [
   { key: "classTexts", label: "Тексты классов", modules: ["Z_MCP_CHANGE_CLIF_TEXT"] },
   { key: "classActivate", label: "Активация классов", modules: ["Z_MCP_ACTIVATE_CLAS"] },
@@ -1731,82 +956,53 @@ export const bridgeCapabilities = [
   { key: "parameterTexts", label: "Тексты параметров", modules: ["Z_MCP_CHANGE_SUBCO_TEXT"] },
   { key: "classCheck", label: "Проверка классов", modules: ["Z_MCP_CHECK_CLAS"] },
 ] as const;
-
 export const manualBridgeModules = [
   { name: "Z_MCP_DELETE_OBJECT", label: "Удаление объектов" },
   { name: "Z_MCP_CREATE_CLASS_TYPE", label: "Создание типа класса" },
 ] as const;
-
-export const bridgeCapabilityLabel = (key: string): string =>
-  bridgeCapabilities.find((item) => item.key === key)?.label ?? key;
-
-export function bridgeModuleLabel(name: string): string {
-  const known = bridgeCapabilities.find((item) => item.modules.some((module) => module === name));
-  return known?.label ?? name;
-}
-
-function plural(count: number, one: string, few: string, many: string): string {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
-  return many;
-}
-
 export function bridgeStatusView(status: BridgeStatus): BridgeView {
-  const capabilities = status.capabilities ?? {};
-  const statusMissing = Array.isArray(status.missing) ? status.missing : [];
-  const statusInstalled = Array.isArray(status.installed) ? status.installed : [];
-  const known = new Set<string>(bridgeCapabilities.map((item) => item.key));
-  const unknown = Object.keys(capabilities)
-    .filter((key) => !known.has(key))
-    .sort();
+  const caps = status.capabilities ?? {};
+  const known = new Set<string>(bridgeCapabilities.map((i) => i.key));
   const missing: BridgeRow[] = [];
-  const represented = new Set<string>();
-  for (const key of [...bridgeCapabilities.map((item) => item.key), ...unknown]) {
-    if (capabilities[key] === true) continue;
-    missing.push({ key, label: bridgeCapabilityLabel(key), status: "Отсутствует" });
-    for (const module of bridgeCapabilities.find((item) => item.key === key)?.modules ?? []) {
-      represented.add(module);
+  const rep = new Set<string>();
+  for (const key of [
+    ...bridgeCapabilities.map((i) => i.key),
+    ...Object.keys(caps)
+      .filter((k) => !known.has(k))
+      .sort(),
+  ]) {
+    if (caps[key] === true) continue;
+    const item = bridgeCapabilities.find((i) => i.key === key);
+    missing.push({ key, label: item?.label ?? key, status: "Отсутствует" });
+    for (const m of item?.modules ?? []) rep.add(m);
+  }
+  for (const { name } of Array.isArray(status.missing) ? status.missing : []) {
+    if (!rep.has(name)) {
+      const label =
+        bridgeCapabilities.find((i) => i.modules.some((m) => m === name))?.label ?? name;
+      missing.push({ key: name, label, status: "Отсутствует" });
     }
   }
-  for (const { name } of statusMissing) {
-    if (represented.has(name)) continue;
-    missing.push({ key: name, label: bridgeModuleLabel(name), status: "Отсутствует" });
-  }
+  const installed = Array.isArray(status.installed) ? status.installed : [];
   const manual = manualBridgeModules
-    .filter(({ name }) => statusInstalled.some((module) => module === name))
+    .filter(({ name }) => installed.includes(name))
     .map(({ name, label }) => ({ key: name, label, status: "Вручную" }));
-  const total = Math.max(bridgeCapabilities.length, Object.keys(capabilities).length);
-  const available = Math.max(0, total - missing.length);
-  const allAvailable = missing.length === 0;
+  const total = Math.max(bridgeCapabilities.length, Object.keys(caps).length);
   return {
     total,
-    available,
-    allAvailable,
+    available: Math.max(0, total - missing.length),
+    allAvailable: missing.length === 0,
     missing,
     manual,
-    summary: allAvailable
-      ? `Все ${total} ${plural(total, "возможность", "возможности", "возможностей")} доступны`
-      : `Не хватает ${missing.length} ${plural(missing.length, "возможности", "возможностей", "возможностей")}`,
+    summary:
+      missing.length === 0
+        ? `Все ${total} ${plural(total, "возможность", "возможности", "возможностей")} доступны`
+        : `Не хватает ${missing.length} ${plural(missing.length, "возможности", "возможностей", "возможностей")}`,
   };
 }
 
 export type RepositoryTypeGroup = "DDIC";
-
-export interface RepositoryQuery {
-  readonly query: string;
-  readonly type: string;
-  readonly typeGroup?: RepositoryTypeGroup | undefined;
-  readonly prefix?: string | undefined;
-}
-
-export interface RepositoryTypeChip {
-  readonly value: string;
-  readonly label: string;
-}
-
-export const repositoryTypeChips: readonly RepositoryTypeChip[] = [
+export const repositoryTypeChips: readonly { readonly value: string; readonly label: string }[] = [
   { value: "all", label: "Все" },
   { value: "CLAS", label: "Классы" },
   { value: "DEVC", label: "Пакеты" },
@@ -1814,46 +1010,41 @@ export const repositoryTypeChips: readonly RepositoryTypeChip[] = [
   { value: "FUNC", label: "ФМ" },
   { value: "DDIC", label: "DDIC" },
 ];
-
-const repositoryPrefixes = new Map<
-  string,
-  { readonly type?: string; readonly typeGroup?: RepositoryTypeGroup }
->([
-  ["cl", { type: "CLAS" }],
-  ["pk", { type: "DEVC" }],
-  ["pr", { type: "PROG" }],
-  ["fm", { type: "FUNC" }],
-  ["dd", { typeGroup: "DDIC" }],
-  ["if", { type: "INTF" }],
-  ["in", { type: "INCL" }],
-  ["fg", { type: "FUGR" }],
-  ["tb", { type: "TABL" }],
-  ["dt", { type: "DTEL" }],
-  ["dm", { type: "DOMA" }],
-  ["ms", { type: "MSAG" }],
-]);
-
-export function parseRepositoryQuery(raw: string): RepositoryQuery {
+const REPO_PREFIXES: Readonly<Record<string, string>> = {
+  cl: "CLAS",
+  pk: "DEVC",
+  pr: "PROG",
+  fm: "FUNC",
+  dd: "DDIC",
+  if: "INTF",
+  in: "INCL",
+  fg: "FUGR",
+  tb: "TABL",
+  dt: "DTEL",
+  dm: "DOMA",
+  ms: "MSAG",
+};
+export function parseRepositoryQuery(raw: string): {
+  readonly query: string;
+  readonly type: string;
+  readonly typeGroup?: RepositoryTypeGroup | undefined;
+  readonly prefix?: string | undefined;
+} {
   const text = String(raw ?? "").trim();
-  const match = /^([a-z]{2}):\s*(.*)$/i.exec(text);
-  if (!match) return { query: text, type: "all" };
-  const prefix = match[1]!.toLowerCase();
-  const target = repositoryPrefixes.get(prefix);
+  const m = /^([a-z]{2}):\s*(.*)$/i.exec(text);
+  const prefix = m?.[1]?.toLowerCase();
+  const target = prefix ? REPO_PREFIXES[prefix] : undefined;
   if (!target) return { query: text, type: "all" };
-  return {
-    query: match[2]!.trim(),
-    type: target.type ?? "all",
-    ...(target.typeGroup ? { typeGroup: target.typeGroup } : {}),
-    prefix,
-  };
+  return target === "DDIC"
+    ? { query: m![2]!.trim(), type: "all", typeGroup: "DDIC", prefix }
+    : { query: m![2]!.trim(), type: target, prefix };
 }
-
-export function chipQuery(value: string, query: string): RepositoryQuery {
+export const chipQuery = (value: string, query: string) => {
   const text = String(query ?? "").trim();
-  if (value === "DDIC") return { query: text, type: "all", typeGroup: "DDIC" };
-  return { query: text, type: value || "all" };
-}
-
+  return value === "DDIC"
+    ? { query: text, type: "all", typeGroup: "DDIC" as const }
+    : { query: text, type: value || "all" };
+};
 export interface SourceMatch {
   readonly objectType: string;
   readonly objectName: string;
@@ -1861,7 +1052,6 @@ export interface SourceMatch {
   readonly lineNumber?: number | undefined;
   readonly text?: string | undefined;
 }
-
 export interface SourceGroup {
   readonly key: string;
   readonly objectType: string;
@@ -1869,29 +1059,24 @@ export interface SourceGroup {
   readonly matches: SourceMatch[];
   readonly lines: number[];
 }
-
 export function groupSourceMatches(matches: readonly SourceMatch[] | undefined): SourceGroup[] {
   const groups = new Map<string, SourceGroup>();
-  for (const match of matches ?? []) {
-    const objectType = String(match.objectType ?? "").toUpperCase();
-    const objectName = String(match.objectName ?? "").toUpperCase();
-    if (!objectType || !objectName) continue;
-    const key = `${objectType}:${objectName}`;
-    let group = groups.get(key);
-    if (!group) {
-      group = { key, objectType, objectName, matches: [], lines: [] };
-      groups.set(key, group);
-    }
-    group.matches.push(match);
+  for (const m of matches ?? []) {
+    const [ot, on] = [
+      String(m.objectType ?? "").toUpperCase(),
+      String(m.objectName ?? "").toUpperCase(),
+    ];
+    if (!ot || !on) continue;
+    const key = `${ot}:${on}`;
+    const g = groups.get(key) ?? { key, objectType: ot, objectName: on, matches: [], lines: [] };
+    groups.set(key, g);
+    g.matches.push(m);
     const line =
-      match.lineNumber ??
-      (Number.isSafeInteger(match.line) ? (match.line as number) + 1 : undefined);
-    if (line !== undefined && !group.lines.includes(line)) group.lines.push(line);
+      m.lineNumber ?? (Number.isSafeInteger(m.line) ? (m.line as number) + 1 : undefined);
+    if (line !== undefined && !g.lines.includes(line)) g.lines.push(line);
   }
   return [...groups.values()];
 }
-
-export type ObjectCategory = "source" | "container" | "ddic" | "messages";
 
 export type ObjectIconName =
   | "code"
@@ -1905,220 +1090,114 @@ export type ObjectIconName =
   | "flag"
   | "search"
   | "info";
-
-export interface ObjectTypeInfo {
-  readonly code: string;
-  readonly name: string;
-  readonly icon: ObjectIconName;
-  readonly category: ObjectCategory;
-}
-
-const objectTypes: readonly ObjectTypeInfo[] = [
-  { code: "CLAS", name: "Класс", icon: "code", category: "source" },
-  { code: "INTF", name: "Интерфейс", icon: "layers", category: "source" },
-  { code: "PROG", name: "Программа", icon: "file-text", category: "source" },
-  { code: "INCL", name: "Инклуд", icon: "file", category: "source" },
-  { code: "FUGR", name: "Группа функций", icon: "folder", category: "container" },
-  { code: "FUNC", name: "Функциональный модуль", icon: "blocks", category: "source" },
-  { code: "TABL", name: "Таблица", icon: "database", category: "ddic" },
-  { code: "STRU", name: "Структура", icon: "database", category: "ddic" },
-  { code: "DTEL", name: "Элемент данных", icon: "puzzle", category: "ddic" },
-  { code: "DOMA", name: "Домен", icon: "puzzle", category: "ddic" },
-  { code: "TTYP", name: "Табличный тип", icon: "layers", category: "ddic" },
-  { code: "VIEW", name: "Ракурс", icon: "database", category: "ddic" },
-  { code: "ENQU", name: "Объект блокировки", icon: "flag", category: "ddic" },
-  { code: "SHLP", name: "Средство поиска", icon: "search", category: "ddic" },
-  { code: "MSAG", name: "Класс сообщений", icon: "info", category: "messages" },
-  { code: "DEVC", name: "Пакет", icon: "folder", category: "container" },
-];
-
-const objectTypeAliases = new Map<string, ObjectTypeInfo>(
-  objectTypes.map((info) => [info.code, info]),
-);
-for (const [alias, code] of [
-  ["CLASS", "CLAS"],
-  ["INTERFACE", "INTF"],
-  ["REPORT", "PROG"],
-  ["INCLUDE", "INCL"],
-  ["FUNCTION", "FUNC"],
-  ["STRUCTURE", "STRU"],
-] as const) {
-  const info = objectTypes.find((entry) => entry.code === code);
-  if (info) objectTypeAliases.set(alias, info);
-}
-
-export function objectTypeCode(type: string): string {
-  const value = type.trim().toUpperCase();
-  return objectTypeAliases.get(value)?.code ?? value;
-}
-
-const ABAP_CLASS_POOL_INCLUDE_RE =
-  /^([A-Z0-9_/]+?)(=+)(CP|CCAU|CCDEF|CCIMP|CCMAC|CI|CO|CU|CL|CS|CT|CM[0-9A-Z]{3}|E|\d{1,5})$/i;
-const ABAP_INTERFACE_POOL_INCLUDE_RE = /^([A-Z0-9_/]+?)(=+)(IP|IU)$/i;
+const OBJ_TYPES: Readonly<Record<string, readonly [string, ObjectIconName]>> = {
+  CLAS: ["Класс", "code"],
+  INTF: ["Интерфейс", "layers"],
+  PROG: ["Программа", "file-text"],
+  INCL: ["Инклуд", "file"],
+  FUGR: ["Группа функций", "folder"],
+  FUNC: ["Функциональный модуль", "blocks"],
+  TABL: ["Таблица", "database"],
+  STRU: ["Структура", "database"],
+  DTEL: ["Элемент данных", "puzzle"],
+  DOMA: ["Домен", "puzzle"],
+  TTYP: ["Табличный тип", "layers"],
+  VIEW: ["Ракурс", "database"],
+  ENQU: ["Объект блокировки", "flag"],
+  SHLP: ["Средство поиска", "search"],
+  MSAG: ["Класс сообщений", "info"],
+  DEVC: ["Пакет", "folder"],
+};
+const OBJ_ALIASES: Readonly<Record<string, string>> = {
+  CLASS: "CLAS",
+  INTERFACE: "INTF",
+  REPORT: "PROG",
+  INCLUDE: "INCL",
+  FUNCTION: "FUNC",
+  STRUCTURE: "STRU",
+};
+export const objectTypeCode = (type: string): string => {
+  const v = type.trim().toUpperCase();
+  return OBJ_ALIASES[v] ?? v;
+};
+export const objectTypeName = (type: string): string | undefined =>
+  OBJ_TYPES[objectTypeCode(type)]?.[0];
+export const objectTypeIcon = (type: string): ObjectIconName =>
+  OBJ_TYPES[objectTypeCode(type)]?.[1] ?? "file-text";
 
 export interface NormalizedAbapObjectTarget {
   readonly type: string;
   readonly name: string;
   readonly normalized: boolean;
 }
-
 export function normalizeAbapIncludeName(
-  rawName: string,
+  raw: string,
 ): { readonly type: "CLAS" | "INTF"; readonly name: string } | null {
-  const trimmed = rawName.trim();
-  if (!trimmed || !trimmed.includes("=")) return null;
-
-  const classMatch = ABAP_CLASS_POOL_INCLUDE_RE.exec(trimmed);
-  if (classMatch?.[1]) {
-    const base = classMatch[1];
-    if (!base.endsWith("/") && /[A-Z0-9]/i.test(base)) {
-      return { type: "CLAS", name: base.toUpperCase() };
-    }
-  }
-
-  const intfMatch = ABAP_INTERFACE_POOL_INCLUDE_RE.exec(trimmed);
-  if (intfMatch?.[1]) {
-    const base = intfMatch[1];
-    if (!base.endsWith("/") && /[A-Z0-9]/i.test(base)) {
-      return { type: "INTF", name: base.toUpperCase() };
-    }
-  }
-
-  return null;
+  const t = raw.trim();
+  if (!t.includes("=")) return null;
+  const cls =
+    /^([A-Z0-9_/]+?)(=+)(CP|CCAU|CCDEF|CCIMP|CCMAC|CI|CO|CU|CL|CS|CT|CM[0-9A-Z]{3}|E|\d{1,5})$/i.exec(
+      t,
+    )?.[1];
+  if (cls && !cls.endsWith("/") && /[A-Z0-9]/i.test(cls))
+    return { type: "CLAS", name: cls.toUpperCase() };
+  const intf = /^([A-Z0-9_/]+?)(=+)(IP|IU)$/i.exec(t)?.[1];
+  return intf && !intf.endsWith("/") && /[A-Z0-9]/i.test(intf)
+    ? { type: "INTF", name: intf.toUpperCase() }
+    : null;
 }
-
 export function normalizeAbapObjectTarget(type: string, name: string): NormalizedAbapObjectTarget {
-  const trimmedName = name.trim();
-  const normalizedInclude = normalizeAbapIncludeName(trimmedName);
-  if (normalizedInclude) {
-    return {
-      type: normalizedInclude.type,
-      name: normalizedInclude.name,
-      normalized: true,
-    };
-  }
-  return {
-    type: objectTypeCode(type),
-    name: trimmedName,
-    normalized: false,
-  };
-}
-
-export function objectTypeInfo(type: string): ObjectTypeInfo | undefined {
-  return objectTypeAliases.get(type.trim().toUpperCase());
-}
-
-export function objectTypeName(type: string): string | undefined {
-  return objectTypeInfo(type)?.name;
-}
-
-export function objectTypeIcon(type: string): ObjectIconName {
-  return objectTypeInfo(type)?.icon ?? "file-text";
+  const t = name.trim();
+  const inc = normalizeAbapIncludeName(t);
+  return inc
+    ? { type: inc.type, name: inc.name, normalized: true }
+    : { type: objectTypeCode(type), name: t, normalized: false };
 }
 
 export const selectLimit = 500;
-
 export interface Option {
   readonly value: string;
   readonly label: string;
   readonly disabled?: boolean | undefined;
 }
-
 export interface BranchCatalog {
   readonly branches: readonly string[];
   readonly currentBranch: string | null;
 }
-
-export function defaultLocalBranch({ branches, currentBranch }: BranchCatalog): string {
-  const only = branches[0];
-  if (branches.length === 1 && only !== undefined) return only;
-  return currentBranch && branches.includes(currentBranch) ? currentBranch : "";
-}
-
+export const defaultLocalBranch = ({ branches, currentBranch }: BranchCatalog): string =>
+  branches.length === 1 && branches[0] !== undefined
+    ? branches[0]
+    : currentBranch && branches.includes(currentBranch)
+      ? currentBranch
+      : "";
 export function visibleOptions(
   options: readonly Option[],
   query: string,
   selected: string,
   reserved = 0,
 ): Option[] {
-  const term = query.trim().toLowerCase();
-  const limit = selectLimit - reserved;
-  const visible = options.filter(({ label }) => label.toLowerCase().includes(term)).slice(0, limit);
+  const [term, limit] = [query.trim().toLowerCase(), selectLimit - reserved];
+  const vis = options.filter(({ label }) => label.toLowerCase().includes(term)).slice(0, limit);
   const chosen = options.find(({ value }) => value === selected);
-  if (chosen && !visible.includes(chosen)) {
-    if (visible.length === limit) visible.pop();
-    visible.push(chosen);
+  if (chosen && !vis.includes(chosen)) {
+    if (vis.length === limit) vis.pop();
+    vis.push(chosen);
   }
-  return visible;
+  return vis;
 }
-
-const minute = 60;
-const hour = 60 * minute;
-const day = 24 * hour;
-
 export function relativeTimeRu(at: number, now = Date.now()): string {
   if (!Number.isFinite(at)) return "";
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
-  if (seconds < 5) return "сейчас";
-  if (seconds < minute) return `${seconds} с`;
-  if (seconds < hour) return `${Math.floor(seconds / minute)} мин`;
-  if (seconds < day) return `${Math.floor(seconds / hour)} ч`;
-  if (seconds < 30 * day) return `${Math.floor(seconds / day)} дн`;
-  if (seconds < 365 * day) return `${Math.floor(seconds / (30 * day))} мес`;
-  return `${Math.floor(seconds / (365 * day))} г`;
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 5) return "сейчас";
+  if (s < 60) return `${s} с`;
+  if (s < 3600) return `${Math.floor(s / 60)} мин`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ч`;
+  if (s < 2592000) return `${Math.floor(s / 86400)} дн`;
+  return s < 31536000 ? `${Math.floor(s / 2592000)} мес` : `${Math.floor(s / 31536000)} г`;
 }
-
-export function formatCardTimeHHMM(raw: string | number | undefined): string {
-  if (raw === undefined || raw === "") return "";
-  const ms = typeof raw === "number" ? raw : Date.parse(raw);
-  if (!Number.isFinite(ms)) return "";
-  const date = new Date(ms);
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${hh}:${mm}`;
-}
-
-export interface FormattedProposalTimestamp {
-  readonly label: string;
-  readonly title: string;
-}
-
-export function formatProposalHeaderTimestamp(input: {
-  readonly createdAt?: string | undefined;
-  readonly updatedAt?: string | undefined;
-  readonly withdrawnAt?: string | undefined;
-  readonly timestamp?: string | undefined;
-  readonly supersedes?: string | undefined;
-}): FormattedProposalTimestamp | null {
-  const isUpdated = Boolean(input.supersedes?.trim());
-  const raw = isUpdated
-    ? (input.updatedAt ?? input.createdAt ?? input.timestamp)
-    : (input.withdrawnAt ?? input.createdAt ?? input.updatedAt ?? input.timestamp);
-  const hhmm = formatCardTimeHHMM(raw);
-  if (!hhmm || !raw) return null;
-  const parsed = Date.parse(raw);
-  const localFull = Number.isFinite(parsed)
-    ? new Date(parsed).toLocaleString("ru-RU", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-    : raw;
-  return {
-    label: isUpdated ? `обн. ${hhmm}` : hhmm,
-    title: localFull === raw ? raw : `${localFull} (${raw})`,
-  };
-}
-
-export const diffSuffix = ".sap-review.diff";
-
-export type DiffApprovalKind = "method" | "source" | "operation";
 
 export interface DiffApproval extends ProposalLifecycleFields {
-  readonly kind: DiffApprovalKind;
+  readonly kind: "method" | "source" | "operation";
   readonly id: string;
   readonly systemLabel: string;
   readonly environmentTone?: "dev" | "test" | "prd" | "neutral" | undefined;
@@ -2127,7 +1206,6 @@ export interface DiffApproval extends ProposalLifecycleFields {
   readonly destructiveWarning?: string | undefined;
   readonly canApprove: boolean;
 }
-
 export interface DiffFileEntry {
   readonly path: string;
   readonly status: "added" | "deleted" | "modified" | "unchanged" | string;
@@ -2141,15 +1219,12 @@ export interface DiffFileEntry {
   readonly block?: string | undefined;
   readonly collapsed?: boolean | undefined;
 }
-
 export type DiffSource = readonly [path: string, before: string, after: string];
-
 export interface DiffReviewIdentity {
   readonly workspaceId: string;
   readonly token: string;
   readonly reviewDigest: string;
 }
-
 export interface DiffDocumentMetadata extends ProposalLifecycleFields {
   readonly version: 1;
   readonly files: readonly DiffFileEntry[];
@@ -2171,69 +1246,27 @@ export interface DiffDocumentMetadata extends ProposalLifecycleFields {
   readonly after?: string | undefined;
   readonly reviewDetails?: string | undefined;
 }
-
 export interface DiffDocument extends DiffDocumentMetadata {
   readonly patch: string;
 }
-
 export function writeDiffDocument(
   metadata: DiffDocumentMetadata,
   patch: string,
   sources: readonly DiffSource[] = [],
 ): string {
-  const hasContext =
+  const hasCtx =
     sources.length > 0 &&
     new TextEncoder().encode(JSON.stringify(sources)).byteLength <= 8 * 1024 * 1024;
-  const { version: _metadataVersion, ...metadataWithoutVersion } = metadata;
-  const header = JSON.stringify(
-    { version: 1, ...metadataWithoutVersion, ...(hasContext ? { sources } : {}) },
-    null,
-    2,
-  );
-  return `${header}\n\n${patch}`;
+  const { version: _, ...rest } = metadata;
+  return `${JSON.stringify({ version: 1, ...rest, ...(hasCtx ? { sources } : {}) }, null, 2)}\n\n${patch}`;
 }
-
-export function readDiffDocument(text: string): DiffDocument {
-  const separator = /\r?\n\r?\n/.exec(text);
-  if (!separator || separator.index === undefined) {
-    throw new Error("Нет заголовка сравнения.");
-  }
-  const metadata = JSON.parse(text.slice(0, separator.index)) as Partial<DiffDocumentMetadata>;
-  if (
-    metadata.version !== 1 ||
-    !Array.isArray(metadata.files) ||
-    !Array.isArray(metadata.warnings)
-  ) {
-    throw new Error("Неизвестный формат снимка.");
-  }
-  const approval = metadata.approval;
-  if (
-    approval != null &&
-    (!["method" as const, "source" as const, "operation" as const].includes(approval.kind) ||
-      ![approval.id, approval.systemLabel].every(
-        (value) => typeof value === "string" && value.trim(),
-      ) ||
-      typeof approval.canApprove !== "boolean" ||
-      !reviewIdentity(metadata))
-  ) {
-    throw new Error("Неизвестный формат подтверждения SAP.");
-  }
-  return {
-    ...metadata,
-    version: 1,
-    files: metadata.files,
-    warnings: metadata.warnings,
-    patch: text.slice(separator.index + separator[0].length),
-  } as DiffDocument;
-}
-
-export function reviewIdentity(snapshot: {
+export function reviewIdentity(s: {
   readonly workspaceId?: unknown;
   readonly token?: unknown;
   readonly reviewDigest?: unknown;
   readonly target?: { readonly name?: unknown; readonly type?: unknown } | null | undefined;
 }): DiffReviewIdentity | undefined {
-  const { workspaceId, token, reviewDigest, target } = snapshot;
+  const { workspaceId, token, reviewDigest, target } = s;
   if (
     typeof workspaceId !== "string" ||
     !workspaceId ||
@@ -2243,38 +1276,54 @@ export function reviewIdentity(snapshot: {
     !/^[a-f0-9]{64}$/.test(reviewDigest) ||
     typeof target?.name !== "string" ||
     typeof target?.type !== "string"
-  ) {
+  )
     return undefined;
-  }
   return { workspaceId, token, reviewDigest };
 }
-
+export function readDiffDocument(text: string): DiffDocument {
+  const sep = /\r?\n\r?\n/.exec(text);
+  if (!sep) throw new Error("Нет заголовка сравнения.");
+  const meta = JSON.parse(text.slice(0, sep.index)) as Partial<DiffDocumentMetadata>;
+  if (meta.version !== 1 || !Array.isArray(meta.files) || !Array.isArray(meta.warnings))
+    throw new Error("Неизвестный формат снимка.");
+  const a = meta.approval;
+  if (
+    a != null &&
+    (!["method", "source", "operation"].includes(a.kind) ||
+      !trimS(a.id) ||
+      !trimS(a.systemLabel) ||
+      typeof a.canApprove !== "boolean" ||
+      !reviewIdentity(meta))
+  ) {
+    throw new Error("Неизвестный формат подтверждения SAP.");
+  }
+  return {
+    ...meta,
+    version: 1,
+    files: meta.files,
+    warnings: meta.warnings,
+    patch: text.slice(sep.index + sep[0].length),
+  } as DiffDocument;
+}
 export function orderedDiffFiles<T extends { readonly name: string }>(
   files: readonly DiffFileEntry[],
   parsed: readonly T[],
-): { readonly byPath: ReadonlyMap<string, T>; readonly ordered: readonly DiffFileEntry[] } {
-  const byPath = new Map(parsed.map((file) => [file.name, file]));
-  return { byPath, ordered: files.filter((file) => byPath.has(file.path)) };
+) {
+  const byPath = new Map(parsed.map((f) => [f.name, f]));
+  return { byPath, ordered: files.filter((f) => byPath.has(f.path)) };
 }
-
-export function hunkCounter(active: number, total: number): string {
-  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(active) || active < 0) return "";
-  return `${Math.min(Math.trunc(active) + 1, Math.trunc(total))}/${Math.trunc(total)}`;
-}
+export const hunkCounter = (active: number, total: number): string =>
+  !Number.isFinite(total) || total <= 0 || !Number.isFinite(active) || active < 0
+    ? ""
+    : `${Math.min(Math.trunc(active) + 1, Math.trunc(total))}/${Math.trunc(total)}`;
 
 export type ClassPoolPart = "LOCALS_DEF" | "LOCALS_IMP" | "MACROS" | "TESTCLASSES";
-
-export const classPoolParts: readonly {
-  readonly id: ClassPoolPart;
-  readonly label: string;
-  readonly description: string;
-}[] = [
+export const classPoolParts = [
   { id: "LOCALS_DEF", label: "LOCALS_DEF", description: "Локальные определения (CCDEF)" },
   { id: "LOCALS_IMP", label: "LOCALS_IMP", description: "Локальные реализации (CCIMP)" },
   { id: "MACROS", label: "MACROS", description: "Макросы класса (CCMAC)" },
   { id: "TESTCLASSES", label: "TESTCLASSES", description: "Локальные тест-классы (CCAU)" },
-];
-
+] as const;
 export interface ClassMember {
   readonly name: string;
   readonly exposure?: string | null | undefined;
@@ -2302,28 +1351,11 @@ export interface ClassMember {
   readonly value?: string | null | undefined;
   readonly inherited?: boolean | null | undefined;
 }
-
-export interface MethodParameter {
-  readonly method: string;
-  readonly name: string;
-  readonly description: string;
-}
-
-export interface ClassInterface {
-  readonly name: string;
-  readonly description?: string | null | undefined;
-}
-
-export type ClassOverviewInterface = string | ClassInterface;
-
 export interface ClassRelation {
   readonly name: string;
   readonly description?: string | null | undefined;
   readonly packageName?: string | null | undefined;
 }
-
-export type ClassOverviewRelation = string | ClassRelation;
-
 export interface ClassOverview {
   readonly name?: string | undefined;
   readonly objectType?: string | undefined;
@@ -2345,162 +1377,94 @@ export interface ClassOverview {
   readonly visibility?: string | null | undefined;
   readonly createVisibility?: string | null | undefined;
   readonly superClass?: string | null | undefined;
-  readonly interfaces?: readonly ClassOverviewInterface[] | undefined;
-  readonly subClasses?: readonly ClassOverviewRelation[] | undefined;
-  readonly implementingClasses?: readonly ClassOverviewRelation[] | undefined;
+  readonly interfaces?:
+    | readonly (
+        | string
+        | { readonly name: string; readonly description?: string | null | undefined }
+      )[]
+    | undefined;
+  readonly subClasses?: readonly (string | ClassRelation)[] | undefined;
+  readonly implementingClasses?: readonly (string | ClassRelation)[] | undefined;
   readonly methods?: readonly ClassMember[] | undefined;
   readonly attributes?: readonly ClassMember[] | undefined;
   readonly events?: readonly ClassMember[] | undefined;
   readonly types?: readonly ClassMember[] | undefined;
   readonly aliases?: readonly ClassMember[] | undefined;
-  readonly parameters?: readonly MethodParameter[] | undefined;
+  readonly parameters?:
+    | readonly { readonly method: string; readonly name: string; readonly description: string }[]
+    | undefined;
 }
-
-export interface ClassOverviewMetadata {
-  readonly description: string | null;
-  readonly packageName: string | null;
-  readonly author: string | null;
-  readonly isFinal: boolean;
-  readonly isAbstract: boolean;
-  readonly isInactive: boolean;
-  readonly exposure: string | null;
-}
-
-export function overviewMetadata(
-  overview: ClassOverview | null | undefined,
-): ClassOverviewMetadata {
-  const description =
-    typeof overview?.description === "string" ? overview.description.trim() || null : null;
-  const rawPackage = overview?.packageName ?? overview?.devclass ?? overview?.package;
-  const packageName = typeof rawPackage === "string" ? rawPackage.trim() || null : null;
-  const rawAuthor = overview?.author ?? overview?.responsible ?? overview?.createdBy;
-  const author = typeof rawAuthor === "string" ? rawAuthor.trim() || null : null;
-  const rawExposure = overview?.createVisibility ?? overview?.visibility ?? overview?.exposure;
-  const exposure =
-    typeof rawExposure === "string" ? rawExposure.trim().toUpperCase() || null : null;
+export function overviewMetadata(o: ClassOverview | null | undefined) {
   return {
-    description,
-    packageName,
-    author,
-    isFinal: overview?.final === true || overview?.isFinal === true,
-    isAbstract: overview?.abstract === true || overview?.isAbstract === true,
-    isInactive:
-      overview?.inactive === true ||
-      String(overview?.state ?? "")
-        .trim()
-        .toUpperCase() === "INACTIVE",
-    exposure,
+    description: trimS(o?.description) || null,
+    packageName: trimS(o?.packageName ?? o?.devclass ?? o?.package) || null,
+    author: trimS(o?.author ?? o?.responsible ?? o?.createdBy) || null,
+    isFinal: o?.final === true || o?.isFinal === true,
+    isAbstract: o?.abstract === true || o?.isAbstract === true,
+    isInactive: o?.inactive === true || trimS(o?.state).toUpperCase() === "INACTIVE",
+    exposure: trimS(o?.createVisibility ?? o?.visibility ?? o?.exposure).toUpperCase() || null,
   };
 }
-
-export function overviewInterfaces(overview: ClassOverview | null | undefined): ClassInterface[] {
-  const raw = Array.isArray(overview?.interfaces) ? overview.interfaces : [];
-  const seen = new Set<string>();
-  const result: ClassInterface[] = [];
-  for (const item of raw) {
-    const name =
-      typeof item === "string"
-        ? item.trim()
-        : item && typeof item === "object" && typeof item.name === "string"
-          ? item.name.trim()
-          : "";
-    if (!name) continue;
-    const key = name.toUpperCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const description =
-      item && typeof item === "object" && typeof item.description === "string"
-        ? item.description.trim() || null
-        : null;
-    result.push(description ? { name, description } : { name });
-  }
-  return result;
-}
-
-function normalizeClassRelations(
-  raw: readonly ClassOverviewRelation[] | undefined,
+function dedupNamed(
+  raw: readonly (string | ClassRelation)[] | undefined,
+  sort: boolean,
 ): ClassRelation[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
-  const result: ClassRelation[] = [];
+  const res: ClassRelation[] = [];
   for (const item of raw) {
-    const name =
-      typeof item === "string"
-        ? item.trim()
-        : item && typeof item === "object" && typeof item.name === "string"
-          ? item.name.trim()
-          : "";
-    if (!name) continue;
-    const key = name.toUpperCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const description =
-      item && typeof item === "object" && typeof item.description === "string"
-        ? item.description.trim() || null
-        : null;
-    const packageName =
-      item && typeof item === "object" && typeof item.packageName === "string"
-        ? item.packageName.trim() || null
-        : null;
-    result.push({
+    const name = typeof item === "string" ? item.trim() : trimS(item?.name);
+    if (!name || seen.has(name.toUpperCase())) continue;
+    seen.add(name.toUpperCase());
+    const desc = typeof item === "object" && item ? trimS(item.description) : "";
+    const pkg = typeof item === "object" && item ? trimS(item.packageName) : "";
+    res.push({
       name,
-      ...(description ? { description } : {}),
-      ...(packageName ? { packageName } : {}),
+      ...(desc ? { description: desc } : {}),
+      ...(pkg ? { packageName: pkg } : {}),
     });
   }
-  return result.sort((left, right) => left.name.localeCompare(right.name, "en"));
+  return sort ? res.sort((a, b) => a.name.localeCompare(b.name, "en")) : res;
 }
-
+export const overviewInterfaces = (o: ClassOverview | null | undefined) =>
+  dedupNamed(o?.interfaces, false);
 export function overviewRelations(
-  overview: ClassOverview | null | undefined,
+  o: ClassOverview | null | undefined,
   objectType: string | null | undefined,
-): { readonly provided: boolean; readonly items: ClassRelation[] } {
-  const code = objectTypeCode(objectType ?? overview?.objectType ?? "CLAS");
-  const raw = code === "INTF" ? overview?.implementingClasses : overview?.subClasses;
-  if (!Array.isArray(raw)) {
-    return { provided: false, items: [] };
-  }
-  return { provided: true, items: normalizeClassRelations(raw) };
+) {
+  const raw =
+    objectTypeCode(objectType ?? o?.objectType ?? "CLAS") === "INTF"
+      ? o?.implementingClasses
+      : o?.subClasses;
+  return Array.isArray(raw)
+    ? { provided: true, items: dedupNamed(raw, true) }
+    : { provided: false, items: [] as ClassRelation[] };
 }
-
-export function buildSeometarelWhere(
+export const buildSeometarelWhere = (
   objectType: string | null | undefined,
   objectName: string,
-): string {
-  const escaped = objectName.trim().toUpperCase().replaceAll("'", "''");
-  const relType = objectTypeCode(objectType ?? "CLAS") === "INTF" ? "1" : "2";
-  return `REFCLSNAME = '${escaped}' AND RELTYPE = '${relType}' AND VERSION = '1'`;
-}
-
+): string =>
+  `REFCLSNAME = '${objectName.trim().toUpperCase().replaceAll("'", "''")}' AND RELTYPE = '${objectTypeCode(objectType ?? "CLAS") === "INTF" ? "1" : "2"}' AND VERSION = '1'`;
 export function parseSeometarelRows(
   rows: readonly Readonly<Record<string, unknown>>[] | null | undefined,
   excludeName?: string | null | undefined,
 ): ClassRelation[] {
   if (!Array.isArray(rows)) return [];
-  const exclude = String(excludeName ?? "")
-    .trim()
-    .toUpperCase();
-  const seen = new Set<string>();
-  const result: ClassRelation[] = [];
-  for (const row of rows) {
-    const raw = row?.CLSNAME ?? row?.clsname;
-    const name = typeof raw === "string" ? raw.trim() : "";
-    if (!name) continue;
-    const key = name.toUpperCase();
-    if (key === exclude || seen.has(key)) continue;
-    seen.add(key);
-    result.push({ name });
-  }
-  return result.sort((left, right) => left.name.localeCompare(right.name, "en"));
+  const ex = trimS(excludeName).toUpperCase();
+  return dedupNamed(
+    rows.flatMap((r) => {
+      const n = trimS(r?.CLSNAME ?? r?.clsname);
+      return n && n.toUpperCase() !== ex ? [n] : [];
+    }),
+    true,
+  );
 }
-
 export interface UnitVerdict {
   readonly tone: "quiet" | "pass" | "fail" | "warn";
   readonly text: string;
 }
-
 export function unitVerdict(
-  result:
+  r:
     | {
         readonly testsFound?: boolean | null;
         readonly passed?: boolean | null;
@@ -2509,383 +1473,254 @@ export function unitVerdict(
     | null
     | undefined,
 ): UnitVerdict {
-  const failures = Number.isSafeInteger(result?.failureCount) ? (result?.failureCount ?? 0) : 0;
-  if (result?.testsFound === false) return { tone: "quiet", text: "Тесты не найдены" };
-  if (result?.passed === true && failures === 0) return { tone: "pass", text: "ABAP Unit пройден" };
-  if (result?.passed === false || failures > 0) {
-    return {
-      tone: "fail",
-      text: failures > 0 ? `Ошибки ABAP Unit · ${failures}` : "Ошибки ABAP Unit",
-    };
-  }
-  if (result?.testsFound && result?.passed === null) {
-    return { tone: "warn", text: "Результат не определён" };
-  }
-  return { tone: "quiet", text: "Результат не определён" };
+  const f = Number.isSafeInteger(r?.failureCount) ? (r?.failureCount ?? 0) : 0;
+  if (r?.testsFound === false) return { tone: "quiet", text: "Тесты не найдены" };
+  if (r?.passed === true && f === 0) return { tone: "pass", text: "ABAP Unit пройден" };
+  if (r?.passed === false || f > 0)
+    return { tone: "fail", text: f > 0 ? `Ошибки ABAP Unit · ${f}` : "Ошибки ABAP Unit" };
+  return {
+    tone: r?.testsFound && r?.passed === null ? "warn" : "quiet",
+    text: "Результат не определён",
+  };
 }
-
-export function normalizedMember(name: string | null | undefined): string {
-  return String(name ?? "")
+const normMem = (n: string | null | undefined) =>
+  String(n ?? "")
     .toUpperCase()
     .replace(/^.*~/, "");
-}
-
-export function memberMatches(
-  candidate: string | null | undefined,
-  member: string | null | undefined,
-): boolean {
-  const left = normalizedMember(candidate);
-  const right = normalizedMember(member);
-  return (
-    Boolean(left && right) &&
-    (left === right || left.endsWith(`~${right}`) || right.endsWith(`~${left}`))
-  );
-}
-
-export function memberParameters(
-  overview: ClassOverview | null | undefined,
-  member: string | null | undefined,
-): { readonly name: string; readonly description: string }[] {
-  const parameters = Array.isArray(overview?.parameters) ? overview.parameters : [];
-  const requested = String(member ?? "").toUpperCase();
-  const exact = parameters.filter(
-    (parameter) => String(parameter.method ?? "").toUpperCase() === requested,
-  );
-  if (exact.length > 0) {
-    return exact.map((parameter) => ({
-      name: String(parameter.name ?? ""),
-      description: String(parameter.description ?? ""),
-    }));
-  }
-  const requestedOwner = normalizedMember(requested);
-  const candidates = requested.includes("~")
-    ? parameters.filter(
-        (parameter) => String(parameter.method ?? "").toUpperCase() === requestedOwner,
-      )
-    : parameters.filter((parameter) => memberMatches(parameter.method, member));
-  const owners = new Set(
-    candidates.map((parameter) => String(parameter.method ?? "").toUpperCase()).filter(Boolean),
-  );
-  if (owners.size !== 1) return [];
-  return candidates.map((parameter) => ({
-    name: String(parameter.name ?? ""),
-    description: String(parameter.description ?? ""),
-  }));
-}
-
-const exposureOrder: Readonly<Record<string, number>> = {
-  PUBLIC: 0,
-  PROTECTED: 1,
-  PRIVATE: 2,
+const memMatch = (a: string | null | undefined, b: string | null | undefined) => {
+  const [l, r] = [normMem(a), normMem(b)];
+  return Boolean(l && r) && (l === r || l.endsWith(`~${r}`) || r.endsWith(`~${l}`));
 };
-
-export interface ClassMemberFlags {
-  readonly isStatic: boolean;
-  readonly isRedefined: boolean;
-  readonly isInterface: boolean;
-  readonly isOwn: boolean;
-  readonly isReadOnly: boolean;
-  readonly isConstant: boolean;
-  readonly isAbstract: boolean;
-  readonly isFinal: boolean;
-  readonly interfaceName: string | null;
+export function memberParameters(
+  o: ClassOverview | null | undefined,
+  member: string | null | undefined,
+) {
+  const params = Array.isArray(o?.parameters) ? o.parameters : [];
+  const req = String(member ?? "").toUpperCase();
+  const exact = params.filter((p) => String(p.method ?? "").toUpperCase() === req);
+  if (exact.length > 0)
+    return exact.map((p) => ({
+      name: String(p.name ?? ""),
+      description: String(p.description ?? ""),
+    }));
+  const cands = req.includes("~")
+    ? params.filter((p) => String(p.method ?? "").toUpperCase() === normMem(req))
+    : params.filter((p) => memMatch(p.method, member));
+  const owners = new Set(cands.map((p) => String(p.method ?? "").toUpperCase()).filter(Boolean));
+  return owners.size === 1
+    ? cands.map((p) => ({ name: String(p.name ?? ""), description: String(p.description ?? "") }))
+    : [];
 }
-
-export function classMemberFlags(member: ClassMember | null | undefined): ClassMemberFlags {
-  const declaration = String(member?.declaration ?? "");
-  const name = String(member?.name ?? "");
-  const tildeIndex = name.indexOf("~");
-  const explicitIface =
-    typeof member?.interfaceName === "string" ? member.interfaceName.trim() : "";
-  const inferredIface = tildeIndex > 0 ? name.slice(0, tildeIndex).trim() : "";
-  const interfaceName = explicitIface || inferredIface || null;
-  const level = String(member?.level ?? "")
-    .trim()
-    .toUpperCase();
-  const isStatic =
-    member?.isStatic === true ||
-    member?.static === true ||
-    level === "STATIC" ||
-    /^\s*(?:CLASS-METHODS|CLASS-DATA|CLASS-EVENTS)\b/i.test(declaration);
-  const isRedefined =
-    member?.isRedefined === true ||
-    member?.redefinition === true ||
-    member?.redefined === true ||
-    /\bREDEFINITION\b/i.test(declaration);
+const EXP_ORDER: Readonly<Record<string, number>> = { PUBLIC: 0, PROTECTED: 1, PRIVATE: 2 };
+export function classMemberFlags(m: ClassMember | null | undefined) {
+  const decl = String(m?.declaration ?? "");
+  const name = String(m?.name ?? "");
+  const tilde = name.indexOf("~");
+  const interfaceName =
+    trimS(m?.interfaceName) || (tilde > 0 ? name.slice(0, tilde).trim() : "") || null;
+  const lvl = trimS(m?.level).toUpperCase();
+  const isRedefined = Boolean(
+    m?.isRedefined || m?.redefinition || m?.redefined || /\bREDEFINITION\b/i.test(decl),
+  );
   const isInterface = Boolean(interfaceName);
-  const isReadOnly =
-    member?.readOnly === true || member?.isReadOnly === true || /\bREAD-ONLY\b/i.test(declaration);
-  const isConstant =
-    member?.isConstant === true ||
-    member?.constant === true ||
-    level === "CONSTANT" ||
-    /^\s*CONSTANTS\b/i.test(declaration);
-  const isAbstract =
-    member?.isAbstract === true || member?.abstract === true || /\bABSTRACT\b/i.test(declaration);
-  const isFinal =
-    member?.isFinal === true || member?.final === true || /\bFINAL\b/i.test(declaration);
-  const isOwn = !isInterface && !isRedefined && member?.inherited !== true;
   return {
-    isStatic,
+    isStatic: Boolean(
+      m?.isStatic ||
+      m?.static ||
+      lvl === "STATIC" ||
+      /^\s*(?:CLASS-METHODS|CLASS-DATA|CLASS-EVENTS)\b/i.test(decl),
+    ),
     isRedefined,
     isInterface,
-    isOwn,
-    isReadOnly,
-    isConstant,
-    isAbstract,
-    isFinal,
+    isOwn: !isInterface && !isRedefined && m?.inherited !== true,
+    isReadOnly: Boolean(m?.readOnly || m?.isReadOnly || /\bREAD-ONLY\b/i.test(decl)),
+    isConstant: Boolean(
+      m?.isConstant || m?.constant || lvl === "CONSTANT" || /^\s*CONSTANTS\b/i.test(decl),
+    ),
+    isAbstract: Boolean(m?.isAbstract || m?.abstract || /\bABSTRACT\b/i.test(decl)),
+    isFinal: Boolean(m?.isFinal || m?.final || /\bFINAL\b/i.test(decl)),
     interfaceName,
   };
 }
-
-export function memberExposureShort(exposure: string | null | undefined): string {
-  const upper = String(exposure ?? "")
-    .trim()
-    .toUpperCase();
-  if (upper === "PUBLIC") return "PUB";
-  if (upper === "PROTECTED") return "PRO";
-  if (upper === "PRIVATE") return "PRI";
-  return upper ? upper.slice(0, 3) : "";
+export function memberExposureShort(e: string | null | undefined): string {
+  const u = trimS(e).toUpperCase();
+  return u === "PUBLIC"
+    ? "PUB"
+    : u === "PROTECTED"
+      ? "PRO"
+      : u === "PRIVATE"
+        ? "PRI"
+        : u.slice(0, 3);
 }
-
-export type MethodParameterDirection =
-  | "IMPORTING"
-  | "EXPORTING"
-  | "CHANGING"
-  | "RETURNING"
-  | "RAISING"
-  | "EXCEPTIONS";
-
+type ParamDir = "IMPORTING" | "EXPORTING" | "CHANGING" | "RETURNING" | "RAISING" | "EXCEPTIONS";
 export interface ParsedMethodParameter {
   readonly name: string;
-  readonly direction: MethodParameterDirection | null;
+  readonly direction: ParamDir | null;
   readonly typeSpec: string;
   readonly optional: boolean;
   readonly passByValue: boolean;
   readonly description: string;
 }
-
-function stripAbapComments(source: string): string {
-  return source
+function stripAbapComments(src: string): string {
+  return src
     .split(/\r?\n/)
     .map((line) => {
       if (line.startsWith("*")) return "";
-      let inQuote = false;
-      for (let index = 0; index < line.length; index += 1) {
-        const ch = line[index];
-        if (ch === "'") {
-          inQuote = !inQuote;
-        } else if (ch === '"' && !inQuote) {
-          return line.slice(0, index);
-        }
+      let q = false;
+      for (let i = 0; i < line.length; i += 1) {
+        if (line[i] === "'") q = !q;
+        else if (line[i] === '"' && !q) return line.slice(0, i);
       }
       return line;
     })
     .join(" ");
 }
-
-function parseSectionParameters(
-  direction: MethodParameterDirection,
+function parseSectionParams(
+  direction: ParamDir,
   rawBody: string,
 ): Omit<ParsedMethodParameter, "description">[] {
   const body = rawBody.replace(/\.\s*$/, "").trim();
   if (!body) return [];
-
   if (direction === "RAISING" || direction === "EXCEPTIONS") {
-    const cleaned = body.replace(/\bRESUMABLE\s*\(\s*([^)]+?)\s*\)/gi, "$1");
-    const tokens = cleaned
+    return body
+      .replace(/\bRESUMABLE\s*\(\s*([^)]+?)\s*\)/gi, "$1")
       .split(/[\s,]+/)
-      .map((token) => token.trim())
-      .filter((token) => Boolean(token) && /^[A-Za-z0-9_/~-]+$/.test(token));
-    return tokens.map((token) => ({
-      name: token.toUpperCase(),
-      direction,
-      typeSpec: "",
-      optional: false,
-      passByValue: false,
-    }));
+      .filter((t) => /^[A-Za-z0-9_/~-]+$/.test(t))
+      .map((t) => ({
+        name: t.toUpperCase(),
+        direction,
+        typeSpec: "",
+        optional: false,
+        passByValue: false,
+      }));
   }
-
-  const withoutPreferred = body.replace(/\bPREFERRED\s+PARAMETER\s+!?\S+/gi, "").trim();
-  const paramHeader =
+  const clean = body.replace(/\bPREFERRED\s+PARAMETER\s+!?\S+/gi, "").trim();
+  const re =
     /(?:^|\s)(?:(VALUE|REFERENCE)\s*\(\s*!?([A-Za-z_][A-Za-z0-9_]*)\s*\)|!?([A-Za-z_][A-Za-z0-9_]*))(?=\s+(?:TYPE|LIKE)\b)/gi;
-
-  const matches: {
-    readonly index: number;
-    readonly end: number;
-    readonly name: string;
-    readonly passByValue: boolean;
-  }[] = [];
-
-  for (const match of withoutPreferred.matchAll(paramHeader)) {
-    const start = match.index ?? 0;
-    const rawName = match[2] ?? match[3] ?? "";
-    if (!rawName) continue;
-    matches.push({
-      index: start,
-      end: start + match[0].length,
-      name: rawName.toUpperCase(),
-      passByValue: String(match[1] ?? "").toUpperCase() === "VALUE",
-    });
-  }
-
-  if (matches.length === 0) {
-    const fallback = withoutPreferred
+  const ms = [...clean.matchAll(re)].flatMap((m) => {
+    const nm = m[2] ?? m[3] ?? "";
+    const start = m.index ?? 0;
+    return nm
+      ? [
+          {
+            start,
+            end: start + m[0].length,
+            name: nm.toUpperCase(),
+            passByValue: String(m[1] ?? "").toUpperCase() === "VALUE",
+          },
+        ]
+      : [];
+  });
+  if (ms.length === 0) {
+    const opt = /\b(?:OPTIONAL|DEFAULT)\b/i.test(clean);
+    return clean
       .split(/[\s,]+/)
-      .map((token) => token.replace(/^!/, "").trim())
+      .map((t) => t.replace(/^!/, "").trim())
       .filter(
-        (token) =>
-          Boolean(token) &&
-          !/^(?:OPTIONAL|DEFAULT|PREFERRED|PARAMETER)$/i.test(token) &&
-          /^[A-Za-z_][A-Za-z0-9_]*$/.test(token),
-      );
-    return fallback.map((token) => ({
-      name: token.toUpperCase(),
-      direction,
-      typeSpec: "",
-      optional: /\b(?:OPTIONAL|DEFAULT)\b/i.test(withoutPreferred),
-      passByValue: false,
-    }));
+        (t) =>
+          /^[A-Za-z_][A-Za-z0-9_]*$/.test(t) &&
+          !/^(?:OPTIONAL|DEFAULT|PREFERRED|PARAMETER)$/i.test(t),
+      )
+      .map((t) => ({
+        name: t.toUpperCase(),
+        direction,
+        typeSpec: "",
+        optional: opt,
+        passByValue: false,
+      }));
   }
-
-  return matches.map((entry, idx) => {
-    const nextStart = matches[idx + 1]?.index ?? withoutPreferred.length;
-    const clause = withoutPreferred.slice(entry.end, nextStart).trim();
-    const optional = /\b(?:OPTIONAL|DEFAULT)\b/i.test(clause);
-    const typeSpec = clause
-      .replace(/\bOPTIONAL\b/gi, "")
-      .replace(/\bDEFAULT\s+(?:'(?:''|[^'])*'|[^\s,]+)/gi, "")
-      .replace(/\s+/g, " ")
-      .trim();
+  return ms.map((e, i) => {
+    const clause = clean.slice(e.end, ms[i + 1]?.start ?? clean.length).trim();
     return {
-      name: entry.name,
+      name: e.name,
       direction,
-      typeSpec,
-      optional,
-      passByValue: entry.passByValue,
+      typeSpec: clause
+        .replace(/\bOPTIONAL\b/gi, "")
+        .replace(/\bDEFAULT\s+(?:'(?:''|[^'])*'|[^\s,]+)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+      optional: /\b(?:OPTIONAL|DEFAULT)\b/i.test(clause),
+      passByValue: e.passByValue,
     };
   });
 }
-
 export function parseMethodParameters(
-  overview: ClassOverview | null | undefined,
-  member: ClassMember | null | undefined,
+  o: ClassOverview | null | undefined,
+  m: ClassMember | null | undefined,
 ): ParsedMethodParameter[] {
-  if (!member) return [];
-  const docParams = memberParameters(overview, member.name);
-  const descriptions = new Map<string, string>();
-  for (const param of docParams) {
-    const key = param.name.trim().toUpperCase();
-    if (key && !descriptions.has(key)) {
-      descriptions.set(key, param.description);
+  if (!m) return [];
+  const docParams = memberParameters(o, m.name);
+  const descs = new Map(
+    docParams.filter((p) => p.name.trim()).map((p) => [p.name.trim().toUpperCase(), p.description]),
+  );
+  const cleaned = stripAbapComments(String(m.declaration ?? ""));
+  const secs = [
+    ...cleaned.matchAll(/\b(IMPORTING|EXPORTING|CHANGING|RETURNING|RAISING|EXCEPTIONS)\b/gi),
+  ].map((x) => ({
+    direction: x[1]!.toUpperCase() as ParamDir,
+    start: x.index ?? 0,
+    bodyStart: (x.index ?? 0) + x[0].length,
+  }));
+  const res: ParsedMethodParameter[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < secs.length; i += 1) {
+    for (const item of parseSectionParams(
+      secs[i]!.direction,
+      cleaned.slice(secs[i]!.bodyStart, secs[i + 1]?.start ?? cleaned.length),
+    )) {
+      seen.add(item.name.toUpperCase());
+      res.push({ ...item, description: descs.get(item.name.toUpperCase()) ?? "" });
     }
   }
-
-  const cleaned = stripAbapComments(String(member.declaration ?? ""));
-  const sectionPattern = /\b(IMPORTING|EXPORTING|CHANGING|RETURNING|RAISING|EXCEPTIONS)\b/gi;
-  const sections: {
-    readonly direction: MethodParameterDirection;
-    readonly start: number;
-    readonly bodyStart: number;
-  }[] = [];
-  for (const match of cleaned.matchAll(sectionPattern)) {
-    const start = match.index ?? 0;
-    sections.push({
-      direction: match[1]!.toUpperCase() as MethodParameterDirection,
-      start,
-      bodyStart: start + match[0].length,
-    });
-  }
-
-  const result: ParsedMethodParameter[] = [];
-  const seen = new Set<string>();
-  for (let idx = 0; idx < sections.length; idx += 1) {
-    const current = sections[idx]!;
-    const end = sections[idx + 1]?.start ?? cleaned.length;
-    const parsed = parseSectionParameters(current.direction, cleaned.slice(current.bodyStart, end));
-    for (const item of parsed) {
-      const key = item.name.toUpperCase();
-      seen.add(key);
-      result.push({
-        ...item,
-        description: descriptions.get(key) ?? "",
+  for (const p of docParams) {
+    const k = p.name.trim().toUpperCase();
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      res.push({
+        name: p.name,
+        direction: null,
+        typeSpec: "",
+        optional: false,
+        passByValue: false,
+        description: p.description,
       });
     }
   }
-
-  for (const param of docParams) {
-    const key = param.name.trim().toUpperCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    result.push({
-      name: param.name,
-      direction: null,
-      typeSpec: "",
-      optional: false,
-      passByValue: false,
-      description: param.description,
-    });
-  }
-
-  return result;
+  return res;
 }
-
-export function memberTypeSummary(member: ClassMember): string {
-  const kind = String(member.kind ?? "").toUpperCase();
-  const declaration = String(member.declaration ?? "")
+export function memberTypeSummary(m: ClassMember): string {
+  const decl = String(m.declaration ?? "")
     .replace(/\s+/g, " ")
     .trim();
-  if (kind === "ALIAS") {
-    const explicit = String(member.target ?? member.aliasFor ?? "").trim();
-    if (explicit) return explicit;
-    const match = /\bFOR\s+([^\s.]+)/i.exec(declaration);
-    if (match?.[1]) return match[1].trim();
-    return declaration || "-";
+  if (String(m.kind ?? "").toUpperCase() === "ALIAS") {
+    return (
+      trimS(m.target ?? m.aliasFor) || /\bFOR\s+([^\s.]+)/i.exec(decl)?.[1]?.trim() || decl || "-"
+    );
   }
-  const explicitType = String(member.type ?? "").trim();
-  if (explicitType) return explicitType;
-  if (declaration) {
-    const cleaned = declaration.replace(/\.$/, "").trim();
-    const typeMatch = /\b(?:TYPE|LIKE)\s+(.+)$/i.exec(cleaned);
-    if (typeMatch?.[1]) {
-      return typeMatch[1]
+  if (trimS(m.type)) return trimS(m.type);
+  if (!decl) return "-";
+  const cleaned = decl.replace(/\.$/, "").trim();
+  const tm = /\b(?:TYPE|LIKE)\s+(.+)$/i.exec(cleaned)?.[1];
+  return tm
+    ? tm
         .replace(/\bREAD-ONLY\b/gi, "")
         .replace(/\s+/g, " ")
-        .trim();
-    }
-    return cleaned;
-  }
-  return "-";
+        .trim()
+    : cleaned;
 }
-
-export function membersInDeclarationOrder(
-  overview: ClassOverview | null | undefined,
-): ClassMember[] {
-  return [
-    ...(overview?.methods ?? []).map((member) => ({ ...member, kind: "METHOD" })),
-    ...(overview?.attributes ?? []).map((member) => ({ ...member, kind: "ATTRIBUTE" })),
-    ...(overview?.types ?? []).map((member) => ({ ...member, kind: "TYPE" })),
-    ...(overview?.events ?? []).map((member) => ({ ...member, kind: "EVENT" })),
-    ...(overview?.aliases ?? []).map((member) => ({ ...member, kind: "ALIAS" })),
-  ];
-}
-
-export function members(overview: ClassOverview | null | undefined): ClassMember[] {
-  const list: ClassMember[] = [
-    ...(overview?.methods ?? []).map((member) => ({ ...member, kind: "METHOD" })),
-    ...(overview?.attributes ?? []).map((member) => ({ ...member, kind: "ATTRIBUTE" })),
-    ...(overview?.events ?? []).map((member) => ({ ...member, kind: "EVENT" })),
-    ...(overview?.types ?? []).map((member) => ({ ...member, kind: "TYPE" })),
-    ...(overview?.aliases ?? []).map((member) => ({ ...member, kind: "ALIAS" })),
-  ];
-  return list.sort(
-    (left, right) =>
-      (exposureOrder[String(left.exposure ?? "")] ?? 9) -
-        (exposureOrder[String(right.exposure ?? "")] ?? 9) ||
-      String(left.name).localeCompare(String(right.name), "en"),
+export const membersInDeclarationOrder = (o: ClassOverview | null | undefined): ClassMember[] => [
+  ...(o?.methods ?? []).map((m) => ({ ...m, kind: "METHOD" })),
+  ...(o?.attributes ?? []).map((m) => ({ ...m, kind: "ATTRIBUTE" })),
+  ...(o?.types ?? []).map((m) => ({ ...m, kind: "TYPE" })),
+  ...(o?.events ?? []).map((m) => ({ ...m, kind: "EVENT" })),
+  ...(o?.aliases ?? []).map((m) => ({ ...m, kind: "ALIAS" })),
+];
+export const members = (o: ClassOverview | null | undefined): ClassMember[] =>
+  membersInDeclarationOrder(o).sort(
+    (a, b) =>
+      (EXP_ORDER[String(a.exposure ?? "")] ?? 9) - (EXP_ORDER[String(b.exposure ?? "")] ?? 9) ||
+      String(a.name).localeCompare(String(b.name), "en"),
   );
-}
-
 export type ClassMemberModifier = "all" | "own" | "redefined" | "static" | "interface";
 export type ClassMemberSort = "default" | "name-asc" | "name-desc" | "exposure";
 export type ClassOverviewTabId =
@@ -2896,34 +1731,15 @@ export type ClassOverviewTabId =
   | "aliases"
   | "relations"
   | "all";
-
-export function defaultOverviewTab(counts: {
-  readonly methods: number;
-  readonly attributes: number;
-  readonly types: number;
-  readonly events: number;
-  readonly aliases: number;
-  readonly relations: number;
-}): ClassOverviewTabId {
-  if (counts.methods > 0) return "methods";
-  if (counts.attributes > 0) return "attributes";
-  if (counts.types > 0) return "types";
-  if (counts.events > 0) return "events";
-  if (counts.aliases > 0) return "aliases";
-  if (counts.relations > 0) return "relations";
-  return "methods";
-}
-
+export const defaultOverviewTab = (
+  c: Readonly<Record<Exclude<ClassOverviewTabId, "all">, number>>,
+): ClassOverviewTabId =>
+  (["methods", "attributes", "types", "events", "aliases", "relations"] as const).find(
+    (k) => c[k] > 0,
+  ) ?? "methods";
 export function filterMembers(
-  memberList: readonly ClassMember[],
-  {
-    query = "",
-    exposure = "all",
-    kind = "all",
-    modifier = "all",
-    interfaceFilter = "",
-    overview,
-  }: {
+  list: readonly ClassMember[],
+  opts: {
     readonly query?: string | undefined;
     readonly exposure?: string | undefined;
     readonly kind?: string | undefined;
@@ -2932,106 +1748,79 @@ export function filterMembers(
     readonly overview?: ClassOverview | null | undefined;
   } = {},
 ): ClassMember[] {
-  const needle = String(query).trim().toLocaleLowerCase();
-  const ifaceNeedle = String(interfaceFilter).trim().toUpperCase();
-  return memberList.filter((member) => {
-    if (exposure !== "all" && String(member.exposure ?? "").toUpperCase() !== exposure)
+  const {
+    query = "",
+    exposure = "all",
+    kind = "all",
+    modifier = "all",
+    interfaceFilter = "",
+    overview,
+  } = opts;
+  const [needle, iface] = [query.trim().toLocaleLowerCase(), interfaceFilter.trim().toUpperCase()];
+  return list.filter((m) => {
+    if (exposure !== "all" && String(m.exposure ?? "").toUpperCase() !== exposure) return false;
+    if (kind !== "all" && String(m.kind ?? "").toUpperCase() !== kind) return false;
+    const f = classMemberFlags(m);
+    if (
+      iface &&
+      (f.interfaceName ?? "").toUpperCase() !== iface &&
+      !String(m.target ?? m.aliasFor ?? "")
+        .toUpperCase()
+        .startsWith(`${iface}~`) &&
+      !String(m.declaration ?? "")
+        .toUpperCase()
+        .includes(`${iface}~`)
+    )
       return false;
-    if (kind !== "all" && String(member.kind ?? "").toUpperCase() !== kind) return false;
-    const flags = classMemberFlags(member);
-    if (ifaceNeedle) {
-      const memberIface = (flags.interfaceName ?? "").toUpperCase();
-      const targetUpper = String(member.target ?? member.aliasFor ?? "").toUpperCase();
-      const declUpper = String(member.declaration ?? "").toUpperCase();
-      if (
-        memberIface !== ifaceNeedle &&
-        !targetUpper.startsWith(`${ifaceNeedle}~`) &&
-        !declUpper.includes(`${ifaceNeedle}~`)
-      ) {
-        return false;
-      }
-    }
-    if (modifier === "own" && !flags.isOwn) return false;
-    if (modifier === "redefined" && !flags.isRedefined) return false;
-    if (modifier === "static" && !flags.isStatic) return false;
-    if (modifier === "interface" && !flags.isInterface) return false;
+    if (
+      (modifier === "own" && !f.isOwn) ||
+      (modifier === "redefined" && !f.isRedefined) ||
+      (modifier === "static" && !f.isStatic) ||
+      (modifier === "interface" && !f.isInterface)
+    )
+      return false;
     if (!needle) return true;
-    const baseHaystack = `${member.name} ${member.description ?? ""} ${member.declaration ?? ""} ${member.type ?? ""} ${member.target ?? ""} ${member.aliasFor ?? ""} ${flags.interfaceName ?? ""}`;
-    if (baseHaystack.toLocaleLowerCase().includes(needle)) return true;
-    if (overview && String(member.kind ?? "").toUpperCase() === "METHOD") {
-      const params = memberParameters(overview, member.name);
-      if (
-        params.some((param) =>
-          `${param.name} ${param.description}`.toLocaleLowerCase().includes(needle),
-        )
-      ) {
-        return true;
-      }
-    }
-    return false;
-  });
-}
-
-export function sortMembers(
-  memberList: readonly ClassMember[],
-  sortBy: ClassMemberSort,
-): ClassMember[] {
-  if (sortBy === "default") return [...memberList];
-  return [...memberList].sort((left, right) => {
-    if (sortBy === "name-asc") {
-      return String(left.name).localeCompare(String(right.name), "en");
-    }
-    if (sortBy === "name-desc") {
-      return String(right.name).localeCompare(String(left.name), "en");
-    }
-    return (
-      (exposureOrder[String(left.exposure ?? "").toUpperCase()] ?? 9) -
-        (exposureOrder[String(right.exposure ?? "").toUpperCase()] ?? 9) ||
-      String(left.name).localeCompare(String(right.name), "en")
+    const hay = `${m.name} ${m.description ?? ""} ${m.declaration ?? ""} ${m.type ?? ""} ${m.target ?? ""} ${m.aliasFor ?? ""} ${f.interfaceName ?? ""}`;
+    if (hay.toLocaleLowerCase().includes(needle)) return true;
+    return Boolean(
+      overview &&
+      String(m.kind ?? "").toUpperCase() === "METHOD" &&
+      memberParameters(overview, m.name).some((p) =>
+        `${p.name} ${p.description}`.toLocaleLowerCase().includes(needle),
+      ),
     );
   });
 }
-
-export function canOpenMethodSource(
-  objectType: string | null | undefined,
-  member: ClassMember | null | undefined,
-): boolean {
-  return (
-    member?.kind === "METHOD" && ["CLASS", "CLAS"].includes(String(objectType ?? "").toUpperCase())
+export function sortMembers(list: readonly ClassMember[], sortBy: ClassMemberSort): ClassMember[] {
+  if (sortBy === "default") return [...list];
+  return [...list].sort((a, b) =>
+    sortBy === "name-asc"
+      ? String(a.name).localeCompare(String(b.name), "en")
+      : sortBy === "name-desc"
+        ? String(b.name).localeCompare(String(a.name), "en")
+        : (EXP_ORDER[String(a.exposure ?? "").toUpperCase()] ?? 9) -
+            (EXP_ORDER[String(b.exposure ?? "").toUpperCase()] ?? 9) ||
+          String(a.name).localeCompare(String(b.name), "en"),
   );
 }
-
-export function memberTitle(member: ClassMember | null | undefined): string {
-  const exposure = String(member?.exposure ?? "").toLowerCase();
-  const labels: Readonly<Record<string, string>> = {
-    public: "Публичный",
-    protected: "Защищённый",
-    private: "Приватный",
-  };
-  return labels[exposure] ?? String(member?.exposure ?? "");
-}
-
-export function memberDeclaration(
-  overview: ClassOverview | null | undefined,
-  member: ClassMember,
-): string {
-  const declaration = String(member.declaration ?? "").trim();
-  if (declaration) return declaration;
-  const name = String(member.name ?? "");
-  if (member.kind === "ATTRIBUTE") {
-    return `DATA ${name.toLowerCase()} TYPE ${String(member.type ?? "abap_bool").toLowerCase()}.`;
+export const canOpenMethodSource = (
+  objectType: string | null | undefined,
+  m: ClassMember | null | undefined,
+): boolean =>
+  m?.kind === "METHOD" && ["CLASS", "CLAS"].includes(String(objectType ?? "").toUpperCase());
+export function memberDeclaration(_o: ClassOverview | null | undefined, m: ClassMember): string {
+  const decl = trimS(m.declaration);
+  if (decl) return decl;
+  const n = String(m.name ?? "").toLowerCase();
+  if (m.kind === "ATTRIBUTE")
+    return `DATA ${n} TYPE ${String(m.type ?? "abap_bool").toLowerCase()}.`;
+  if (m.kind === "TYPE")
+    return `TYPES ${n}${m.type ? ` TYPE ${String(m.type).toLowerCase()}` : ""}.`;
+  if (m.kind === "ALIAS") {
+    const t = trimS(m.target ?? m.aliasFor);
+    return t ? `ALIASES ${n} FOR ${t.toLowerCase()}.` : `ALIASES ${n}.`;
   }
-  if (member.kind === "TYPE") {
-    return `TYPES ${name.toLowerCase()}${member.type ? ` TYPE ${String(member.type).toLowerCase()}` : ""}.`;
-  }
-  if (member.kind === "ALIAS") {
-    const target = String(member.target ?? member.aliasFor ?? "").trim();
-    return target
-      ? `ALIASES ${name.toLowerCase()} FOR ${target.toLowerCase()}.`
-      : `ALIASES ${name.toLowerCase()}.`;
-  }
-  if (member.kind === "EVENT") return `EVENTS ${name.toLowerCase()}.`;
-  return `METHODS ${name.toLowerCase()}.`;
+  return m.kind === "EVENT" ? `EVENTS ${n}.` : `METHODS ${n}.`;
 }
 
 export interface SnippetLine {
@@ -3039,9 +1828,8 @@ export interface SnippetLine {
   readonly text: string;
   readonly highlight: boolean;
 }
-
 export function snippetLines(
-  snippet:
+  s:
     | {
         readonly snippetStartLine?: number | null;
         readonly snippet?: string | null;
@@ -3052,26 +1840,20 @@ export function snippetLines(
   highlight?: number | null,
 ): SnippetLine[] {
   const start =
-    Number.isSafeInteger(snippet?.snippetStartLine) && snippet?.snippetStartLine
-      ? snippet.snippetStartLine
-      : 1;
-  const text = String(snippet?.snippet ?? "").replace(/\r\n?/g, "\n");
+    Number.isSafeInteger(s?.snippetStartLine) && s?.snippetStartLine ? s.snippetStartLine : 1;
   const target = Number.isSafeInteger(highlight)
     ? (highlight ?? undefined)
-    : (snippet?.lineNumber ?? undefined);
-  return text.split("\n").map((line, index) => ({
-    number: start + index,
-    text: line,
-    highlight: start + index === target,
-  }));
+    : (s?.lineNumber ?? undefined);
+  return String(s?.snippet ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((text, i) => ({ number: start + i, text, highlight: start + i === target }));
 }
-
 export interface WhereUsedSnippet {
   readonly snippet?: string | null;
   readonly snippetStartLine?: number | null;
   readonly lineNumber?: number | null;
 }
-
 export interface WhereUsedHit {
   readonly objectType?: string | null;
   readonly objectName?: string | null;
@@ -3083,8 +1865,7 @@ export interface WhereUsedHit {
   readonly sourceLineCount?: number | null;
   readonly snippets?: readonly WhereUsedSnippet[] | null;
 }
-
-export interface WhereUsedGroup {
+type WhereUsedGroup = {
   readonly key: string;
   readonly objectType: string;
   readonly objectName: string;
@@ -3093,77 +1874,59 @@ export interface WhereUsedGroup {
   readonly sourceReadError: string | null;
   readonly sourceLineCount: number | null;
   readonly snippets: readonly WhereUsedSnippet[];
-}
-
+};
 export function whereUsedGroups(
-  result: { readonly hits?: readonly WhereUsedHit[] | null } | null | undefined,
+  res: { readonly hits?: readonly WhereUsedHit[] | null } | null | undefined,
 ): WhereUsedGroup[] {
-  const hits = Array.isArray(result?.hits) ? result.hits : [];
-  return hits.map((hit) => {
-    const objectName = String(hit.objectName ?? "").trim();
-    const include = String(hit.include ?? "").trim();
-    const fallbackName = String(hit.name ?? "").trim();
-    const resolvedName = objectName || include || fallbackName;
+  return (Array.isArray(res?.hits) ? res.hits : []).map((h) => {
+    const [inc, resolved] = [
+      trimS(h.include),
+      trimS(h.objectName) || trimS(h.include) || trimS(h.name),
+    ];
     return {
-      key: [hit.objectType, resolvedName, include].join(":"),
-      objectType: String(hit.objectType ?? ""),
-      objectName: resolvedName,
-      include,
-      evidenceStatus: hit.evidenceStatus ?? null,
-      sourceReadError: hit.sourceReadError ?? hit.readError ?? null,
-      sourceLineCount: Number.isSafeInteger(hit.sourceLineCount)
-        ? (hit.sourceLineCount ?? null)
-        : null,
-      snippets: Array.isArray(hit.snippets) ? hit.snippets : [],
+      key: [h.objectType, resolved, inc].join(":"),
+      objectType: String(h.objectType ?? ""),
+      objectName: resolved,
+      include: inc,
+      evidenceStatus: h.evidenceStatus ?? null,
+      sourceReadError: h.sourceReadError ?? h.readError ?? null,
+      sourceLineCount: Number.isSafeInteger(h.sourceLineCount) ? (h.sourceLineCount ?? null) : null,
+      snippets: Array.isArray(h.snippets) ? h.snippets : [],
     };
   });
 }
-
 export interface WhereUsedEntry extends WhereUsedGroup {
   readonly snippet: WhereUsedSnippet | null;
   readonly line: number | null;
 }
-
-export function whereUsedEntries(
-  result: { readonly hits?: readonly WhereUsedHit[] | null } | null | undefined,
-): WhereUsedEntry[] {
-  const entries: WhereUsedEntry[] = [];
-  for (const group of whereUsedGroups(result)) {
-    if (group.snippets.length === 0) {
-      entries.push({ ...group, snippet: null, line: null });
-      continue;
-    }
-    for (const snippet of group.snippets) {
-      entries.push({
-        ...group,
-        snippet,
-        line: Number.isSafeInteger(snippet.lineNumber) ? (snippet.lineNumber ?? null) : null,
-      });
-    }
-  }
-  return entries;
-}
-
+export const whereUsedEntries = (
+  res: { readonly hits?: readonly WhereUsedHit[] | null } | null | undefined,
+): WhereUsedEntry[] =>
+  whereUsedGroups(res).flatMap<WhereUsedEntry>((g) =>
+    g.snippets.length === 0
+      ? [{ ...g, snippet: null, line: null }]
+      : g.snippets.map((snippet) => ({
+          ...g,
+          snippet,
+          line: Number.isSafeInteger(snippet.lineNumber) ? (snippet.lineNumber ?? null) : null,
+        })),
+  );
 export function assertionPair(
   text: string | null | undefined,
 ): { expected: string; received: string } | null {
-  const value = String(text ?? "");
-  const english =
-    /Expected\s*[:=]\s*([^\n;]+?)\s*[,;]\s*(?:Actual|Received)\s*[:=]\s*([^\n;]+)/i.exec(value);
-  const localized = /Ожидалось\s*[:=]?\s*([^;]+?)\s*[,;]\s*Получено\s*[:=]?\s*([^;]+)/i.exec(value);
-  const match = english ?? localized;
-  if (!match) return null;
-  const expected = match[1]!.trim();
-  const received = match[2]!.trim();
-  return expected || received ? { expected, received } : null;
+  const v = String(text ?? "");
+  const m =
+    /Expected\s*[:=]\s*([^\n;]+?)\s*[,;]\s*(?:Actual|Received)\s*[:=]\s*([^\n;]+)/i.exec(v) ??
+    /Ожидалось\s*[:=]?\s*([^;]+?)\s*[,;]\s*Получено\s*[:=]?\s*([^;]+)/i.exec(v);
+  return m && (m[1]!.trim() || m[2]!.trim())
+    ? { expected: m[1]!.trim(), received: m[2]!.trim() }
+    : null;
 }
-
 export interface FmDiagnosticsStat {
   readonly label: string;
   readonly value: string;
   readonly tone: "ok" | "warn" | "";
 }
-
 export interface FmDiagnostics {
   readonly active?: { readonly inactive?: boolean | null } | null;
   readonly lock?: {
@@ -3184,69 +1947,48 @@ export interface FmDiagnostics {
     readonly unavailable?: boolean | null;
   } | null;
 }
-
-export function fmStats(diagnostics: FmDiagnostics | null | undefined): FmDiagnosticsStat[] {
-  const active = diagnostics?.active;
-  const lock = diagnostics?.lock;
-  const buffer = diagnostics?.buffer;
-  const version: FmDiagnosticsStat =
-    active?.inactive === true
+export function fmStats(d: FmDiagnostics | null | undefined): FmDiagnosticsStat[] {
+  const [a, l, b] = [d?.active, d?.lock, d?.buffer];
+  const t = typeof b?.savedAt === "string" && b.savedAt ? new Date(b.savedAt) : null;
+  return [
+    a?.inactive === true
       ? { label: "Версия в SAP", value: "Черновик (INACTIVE)", tone: "warn" }
-      : {
-          label: "Версия в SAP",
-          value: active ? "Активная" : "Нет данных",
-          tone: active ? "ok" : "",
-        };
-  const locking: FmDiagnosticsStat =
-    lock?.unavailable === true
+      : { label: "Версия в SAP", value: a ? "Активная" : "Нет данных", tone: a ? "ok" : "" },
+    l?.unavailable === true
       ? { label: "Блокировка SM12", value: "Нет данных", tone: "" }
-      : lock?.locks?.locked === true || lock?.locked === true
+      : l?.locks?.locked === true || l?.locked === true
         ? {
             label: "Блокировка SM12",
-            value: lock?.locks?.owner ? `Занят: ${lock.locks.owner}` : "Занят",
+            value: l?.locks?.owner ? `Занят: ${l.locks.owner}` : "Занят",
             tone: "warn",
           }
-        : { label: "Блокировка SM12", value: "Свободен", tone: "ok" };
-  const savedAt = typeof buffer?.savedAt === "string" ? buffer.savedAt : "";
-  const time = savedAt ? new Date(savedAt) : null;
-  const bufferState: FmDiagnosticsStat =
-    buffer?.status === "unavailable"
+        : { label: "Блокировка SM12", value: "Свободен", tone: "ok" },
+    b?.status === "unavailable"
       ? { label: "Буфер SE37", value: "Недоступен", tone: "" }
-      : buffer?.exists === true && buffer?.deleted !== true
+      : b?.exists === true && b?.deleted !== true
         ? {
             label: "Буфер SE37",
-            value: `Найден${time && Number.isFinite(time.getTime()) ? ` (${time.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })})` : ""}`,
+            value: `Найден${t && Number.isFinite(t.getTime()) ? ` (${t.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })})` : ""}`,
             tone: "warn",
           }
-        : { label: "Буфер SE37", value: "Пуст", tone: "" };
-  return [version, locking, bufferState];
+        : { label: "Буфер SE37", value: "Пуст", tone: "" },
+  ];
 }
-
-export function canRevert(diagnostics: FmDiagnostics | null | undefined): boolean {
-  return (
-    diagnostics?.active?.inactive === true &&
-    diagnostics?.lock?.locks?.locked !== true &&
-    typeof diagnostics?.inactive?.etag === "string" &&
-    diagnostics.inactive.unavailable !== true
-  );
-}
-
-export function canDeleteBuffer(diagnostics: FmDiagnostics | null | undefined): boolean {
-  const buffer = diagnostics?.buffer;
-  const lock = diagnostics?.lock;
-  return (
-    buffer?.status !== "unavailable" &&
-    buffer?.exists === true &&
-    buffer?.deleted !== true &&
-    typeof buffer?.etag === "string" &&
-    /^"[a-f0-9]{64}"$/i.test(buffer.etag) &&
-    lock?.unavailable !== true &&
-    lock?.locks?.locked !== true
-  );
-}
+export const canRevert = (d: FmDiagnostics | null | undefined): boolean =>
+  d?.active?.inactive === true &&
+  d?.lock?.locks?.locked !== true &&
+  typeof d?.inactive?.etag === "string" &&
+  d.inactive.unavailable !== true;
+export const canDeleteBuffer = (d: FmDiagnostics | null | undefined): boolean =>
+  d?.buffer?.status !== "unavailable" &&
+  d?.buffer?.exists === true &&
+  d?.buffer?.deleted !== true &&
+  typeof d?.buffer?.etag === "string" &&
+  /^"[a-f0-9]{64}"$/i.test(d.buffer.etag) &&
+  d?.lock?.unavailable !== true &&
+  d?.lock?.locks?.locked !== true;
 
 export const rowLimits = [50, 100, 200, 500] as const;
-
 export interface TableField {
   readonly fieldname: string;
   readonly datatype?: string | null | undefined;
@@ -3256,7 +1998,6 @@ export interface TableField {
   readonly keyflag?: string | null | undefined;
   readonly rollname?: string | null | undefined;
 }
-
 export interface TableSnapshot {
   readonly mode?: string | null | undefined;
   readonly kind?: string | null | undefined;
@@ -3274,233 +2015,158 @@ export interface TableSnapshot {
     | null
     | undefined;
 }
-
-const sapFieldName = /^(?:\/[A-Za-z0-9_]+\/)?[A-Za-z0-9_]{1,30}$/;
-const normalizeColumn = (name: string): string => {
-  const text = String(name);
-  return sapFieldName.test(text) ? text.toUpperCase() : text;
-};
-
-export function definitionFields(snapshot: TableSnapshot | null | undefined): TableField[] {
-  const fields = snapshot?.definition?.fields;
-  return Array.isArray(fields)
-    ? fields.filter((field) => typeof field?.fieldname === "string" && Boolean(field.fieldname))
+const SAP_FIELD_RE = /^(?:\/[A-Za-z0-9_]+\/)?[A-Za-z0-9_]{1,30}$/;
+const normCol = (n: string): string =>
+  SAP_FIELD_RE.test(String(n)) ? String(n).toUpperCase() : String(n);
+export const definitionFields = (s: TableSnapshot | null | undefined): TableField[] =>
+  Array.isArray(s?.definition?.fields)
+    ? s.definition.fields.filter((f) => typeof f?.fieldname === "string" && Boolean(f.fieldname))
     : [];
-}
-
-export function returnedFields(snapshot: TableSnapshot | null | undefined): TableField[] {
-  const data = snapshot?.data;
-  if (!data) return [];
-  const firstRow = data.rows?.[0];
+export function returnedFields(s: TableSnapshot | null | undefined): TableField[] {
+  const d = s?.data;
+  if (!d) return [];
   const names =
-    Array.isArray(data.fields) && data.fields.length > 0
-      ? data.fields.map(normalizeColumn)
-      : firstRow && typeof firstRow === "object"
-        ? Object.keys(firstRow).map(normalizeColumn)
+    Array.isArray(d.fields) && d.fields.length > 0
+      ? d.fields.map(normCol)
+      : isRec(d.rows?.[0])
+        ? Object.keys(d.rows[0]).map(normCol)
         : [];
-  const known = new Map(
-    definitionFields(snapshot).map((field) => [normalizeColumn(field.fieldname), field]),
-  );
+  const known = new Map(definitionFields(s).map((f) => [normCol(f.fieldname), f]));
   return names.map(
-    (name) =>
-      known.get(name) ?? {
-        fieldname: name,
-        datatype: "",
-        leng: "",
-        domname: "",
-        description: "",
-      },
+    (fieldname) =>
+      known.get(fieldname) ?? { fieldname, datatype: "", leng: "", domname: "", description: "" },
   );
 }
-
-export function keyFieldNames(snapshot: TableSnapshot | null | undefined): string[] {
-  return definitionFields(snapshot)
-    .filter((field) => field.keyflag === "X")
-    .map((field) => normalizeColumn(field.fieldname));
+export const keyFieldNames = (s: TableSnapshot | null | undefined): string[] =>
+  definitionFields(s)
+    .filter((f) => f.keyflag === "X")
+    .map((f) => normCol(f.fieldname));
+export function initialColumns(s: TableSnapshot | null | undefined): string[] {
+  if (Array.isArray(s?.data?.fields) && s.data.fields.length > 0) return s.data.fields.map(normCol);
+  const def = definitionFields(s).map((f) => normCol(f.fieldname));
+  return def.length > 0
+    ? def.slice(0, 8)
+    : isRec(s?.data?.rows?.[0])
+      ? Object.keys(s.data.rows[0])
+      : [];
 }
-
-export function initialColumns(snapshot: TableSnapshot | null | undefined): string[] {
-  const dataFields = snapshot?.data?.fields;
-  if (Array.isArray(dataFields) && dataFields.length > 0) return dataFields.map(normalizeColumn);
-  const definition = definitionFields(snapshot).map((field) => normalizeColumn(field.fieldname));
-  if (definition.length > 0) return definition.slice(0, 8);
-  const row = snapshot?.data?.rows?.[0];
-  return row && typeof row === "object" ? Object.keys(row) : [];
-}
-
-export function initialMode(snapshot: TableSnapshot | null | undefined): "data" | "struct" {
-  return snapshot?.mode === "struct" || snapshot?.kind === "structure" ? "struct" : "data";
-}
-
-export function initialLimit(
-  snapshot: TableSnapshot | null | undefined,
-  preferredDefault = 100,
-): number {
-  const value = Number(snapshot?.maxRows);
-  if (rowLimits.includes(value as (typeof rowLimits)[number])) return value;
-  return rowLimits.includes(preferredDefault as (typeof rowLimits)[number])
-    ? preferredDefault
-    : 100;
-}
-
+export const initialMode = (s: TableSnapshot | null | undefined): "data" | "struct" =>
+  s?.mode === "struct" || s?.kind === "structure" ? "struct" : "data";
+export const initialLimit = (s: TableSnapshot | null | undefined, pref = 100): number => {
+  const v = Number(s?.maxRows);
+  return rowLimits.includes(v as (typeof rowLimits)[number])
+    ? v
+    : rowLimits.includes(pref as (typeof rowLimits)[number])
+      ? pref
+      : 100;
+};
+export const normalizedQuery = (t: string | null | undefined): string =>
+  String(t ?? "")
+    .trim()
+    .toLocaleLowerCase();
 export function filterTableRows(
   rows: readonly Readonly<Record<string, unknown>>[] | null | undefined,
-  columns: readonly string[],
+  cols: readonly string[],
   query: string,
-): Readonly<Record<string, unknown>>[] {
+) {
   if (!Array.isArray(rows)) return [];
-  const names = columns.map((name) => ({ name }));
-  return rows.filter((row) => matchesRow(row, names, query));
-}
-
-export function structureFields(
-  snapshot: TableSnapshot | null | undefined,
-  query: string,
-): TableField[] {
   const needle = normalizedQuery(query);
-  const fields = definitionFields(snapshot);
-  if (!needle) return fields;
-  return fields.filter((field) =>
-    `${field.fieldname} ${field.datatype ?? ""} ${field.domname ?? ""} ${field.description ?? ""}`
-      .toLocaleLowerCase()
-      .includes(needle),
-  );
+  return needle
+    ? rows.filter((r) =>
+        cols.some((c) =>
+          String(r?.[c] ?? "")
+            .toLocaleLowerCase()
+            .includes(needle),
+        ),
+      )
+    : [...rows];
 }
-
-export function tooLargeHint(snapshot: TableSnapshot | null | undefined): boolean {
-  return snapshot?.tooLarge === true;
+export function structureFields(s: TableSnapshot | null | undefined, query: string): TableField[] {
+  const [needle, fields] = [normalizedQuery(query), definitionFields(s)];
+  return needle
+    ? fields.filter((f) =>
+        `${f.fieldname} ${f.datatype ?? ""} ${f.domname ?? ""} ${f.description ?? ""}`
+          .toLocaleLowerCase()
+          .includes(needle),
+      )
+    : fields;
 }
-
-export function queryFields(columns: readonly string[], keyFields: readonly string[]): string[] {
-  const selected = [...new Set([...keyFields, ...columns])]
-    .map((name) => String(name))
-    .filter((name) => sapFieldName.test(name))
-    .map((name) => name.toUpperCase());
-  return selected.slice(0, 100);
-}
-
-export function describeKind(kind: string | null | undefined): string {
-  const labels: Readonly<Record<string, string>> = {
-    table: "Прозрачная таблица",
-    view: "Ракурс",
-    structure: "Структура",
-  };
-  return labels[String(kind ?? "")] ?? "Таблица SAP";
-}
-
+export const tooLargeHint = (s: TableSnapshot | null | undefined): boolean => s?.tooLarge === true;
+export const queryFields = (cols: readonly string[], keys: readonly string[]): string[] =>
+  [...new Set([...keys, ...cols])]
+    .map(String)
+    .filter((n) => SAP_FIELD_RE.test(n))
+    .map((n) => n.toUpperCase())
+    .slice(0, 100);
+export const describeKind = (k: string | null | undefined): string =>
+  ({ table: "Прозрачная таблица", view: "Ракурс", structure: "Структура" })[String(k ?? "")] ??
+  "Таблица SAP";
 export const emptyCell = "-";
-
-const numericTypes = /^(?:INT[1248]?|DEC|CURR|QUAN|FLTP|NUMC|PREC)$/i;
-const dateTypes = /^(?:DATS|TIMS)$/i;
-
-export function cellText(value: unknown): string {
-  if (value === null || value === undefined) return emptyCell;
-  const text = String(value);
-  if (text === "") return emptyCell;
-  if (/^\s+$/.test(text)) return text.replace(/ /g, "\u00a0");
-  return text;
+export function cellText(v: unknown): string {
+  if (v === null || v === undefined || String(v) === "") return emptyCell;
+  const t = String(v);
+  return /^\s+$/.test(t) ? t.replace(/ /g, "\u00a0") : t;
 }
-
-export function csvCell(value: unknown): string {
-  const text = value === null || value === undefined ? "" : String(value);
-  const safe = /^[\s]*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+export function csvCell(v: unknown): string {
+  const t = v === null || v === undefined ? "" : String(v);
+  const s = /^[\s]*[=+\-@\t\r]/.test(t) ? `'${t}` : t;
+  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
-
 export function csvText(
-  columns: readonly (string | { readonly name: string })[],
+  cols: readonly (string | { readonly name: string })[],
   rows: readonly Readonly<Record<string, unknown>>[],
 ): string {
-  const names = columns.map((column) => (typeof column === "string" ? column : column.name));
-  const lines = [names.map(csvCell).join(",")];
-  for (const row of rows) {
-    lines.push(names.map((name) => csvCell(row[name])).join(","));
-  }
-  return `${lines.join("\r\n")}\r\n`;
+  const names = cols.map((c) => (typeof c === "string" ? c : c.name));
+  return `${[names.map(csvCell).join(","), ...rows.map((r) => names.map((n) => csvCell(r[n])).join(","))].join("\r\n")}\r\n`;
 }
-
-export function abapValue(type: string | null | undefined, value: unknown): string {
-  const text = value === null || value === undefined ? "" : String(value);
+function abapVal(type: string | null | undefined, v: unknown): string {
+  const text = v === null || v === undefined ? "" : String(v);
   const kind = String(type ?? "")
     .toUpperCase()
     .replace(/\(.*$/, "");
   if (!text) return "''";
-  if (numericTypes.test(kind) && /^-?\d+(?:[.,]\d+)?$/.test(text)) return text.replace(",", ".");
-  if (dateTypes.test(kind) && /^\d{8}$/.test(text)) {
+  if (
+    /^(?:INT[1248]?|DEC|CURR|QUAN|FLTP|NUMC|PREC)$/i.test(kind) &&
+    /^-?\d+(?:[.,]\d+)?$/.test(text)
+  )
+    return text.replace(",", ".");
+  if (/^(?:DATS|TIMS)$/i.test(kind) && /^\d{8}$/.test(text))
     return kind === "TIMS"
       ? `'${text.slice(0, 2)}:${text.slice(2, 4)}:${text.slice(4, 6)}'`
       : `'${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}'`;
-  }
   return `'${text.replaceAll("'", "''")}'`;
 }
-
-export function abapRowValue(
+export const abapRowValue = (
   fields: readonly TableField[],
   row: Readonly<Record<string, unknown>> | null | undefined,
-): string {
-  const parts = fields.map(
-    (field) => `${field.fieldname} = ${abapValue(field.datatype, row?.[field.fieldname])}`,
-  );
-  return `VALUE #( ${parts.join(" ")} )`;
-}
-
-export function normalizedQuery(text: string | null | undefined): string {
-  return String(text ?? "")
-    .trim()
-    .toLocaleLowerCase();
-}
-
-export function matchesRow(
-  row: Readonly<Record<string, unknown>> | null | undefined,
-  columns: readonly (string | { readonly name: string })[],
-  query: string,
-): boolean {
-  const needle = normalizedQuery(query);
-  if (!needle) return true;
-  return columns.some((column) => {
-    const name = typeof column === "string" ? column : column.name;
-    return String(row?.[name] ?? "")
-      .toLocaleLowerCase()
-      .includes(needle);
-  });
-}
-
-export function compareValues(left: unknown, right: unknown): number {
-  const first = left === null || left === undefined ? "" : String(left);
-  const second = right === null || right === undefined ? "" : String(right);
-  const numeric = /^-?\d+(?:[.,]\d+)?$/;
-  if (numeric.test(first) && numeric.test(second)) {
-    return Number(first.replace(",", ".")) - Number(second.replace(",", "."));
-  }
-  return first.localeCompare(second, "ru", { numeric: true, sensitivity: "base" });
-}
-
+): string =>
+  `VALUE #( ${fields.map((f) => `${f.fieldname} = ${abapVal(f.datatype, row?.[f.fieldname])}`).join(" ")} )`;
 export function sortRows<T extends Readonly<Record<string, unknown>>>(
   rows: readonly T[],
-  column: string,
-  direction = 1,
+  col: string,
+  dir = 1,
 ): T[] {
-  return [...rows].sort((left, right) => compareValues(left[column], right[column]) * direction);
-}
-
-export function typedField(field: TableField | null | undefined): string {
-  const type = String(field?.datatype ?? "").toUpperCase();
-  const length = String(field?.leng ?? "").replace(/^0+/, "");
-  return length ? `${type}(${length})` : type;
-}
-
-export function escapeHtml(text: string | null | undefined): string {
-  return String(text ?? "").replace(/[&<>"']/g, (character) => {
-    const entities: Readonly<Record<string, string>> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[character] ?? character;
+  return [...rows].sort((a, b) => {
+    const [x, y] = [a[col] == null ? "" : String(a[col]), b[col] == null ? "" : String(b[col])];
+    const cmp =
+      /^-?\d+(?:[.,]\d+)?$/.test(x) && /^-?\d+(?:[.,]\d+)?$/.test(y)
+        ? Number(x.replace(",", ".")) - Number(y.replace(",", "."))
+        : x.localeCompare(y, "ru", { numeric: true, sensitivity: "base" });
+    return cmp * dir;
   });
 }
+export const typedField = (f: TableField | null | undefined): string => {
+  const [t, l] = [
+    String(f?.datatype ?? "").toUpperCase(),
+    String(f?.leng ?? "").replace(/^0+/, ""),
+  ];
+  return l ? `${t}(${l})` : t;
+};
+export const escapeHtml = (t: string | null | undefined): string =>
+  String(t ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
+  );
 
 export interface AbapUnitAssertion {
   readonly kind?: string | undefined;
@@ -3510,7 +2176,6 @@ export interface AbapUnitAssertion {
   readonly line?: number | undefined;
   readonly lineNumber?: number | undefined;
 }
-
 export interface AbapUnitTest {
   readonly name: string;
   readonly status?: string | undefined;
@@ -3522,18 +2187,15 @@ export interface AbapUnitTest {
   readonly lineNumber?: number | undefined;
   readonly assertions?: readonly AbapUnitAssertion[] | undefined;
 }
-
 export interface AbapUnitResult {
   readonly passed?: boolean | null | undefined;
   readonly testsFound?: boolean | null | undefined;
   readonly failureCount?: number | null | undefined;
   readonly tests?: readonly AbapUnitTest[] | undefined;
 }
-
 export interface WhereUsedResult {
   readonly hits: readonly WhereUsedHit[];
 }
-
 export interface DiffSnapshotPayload extends DiffDocumentMetadata {
   readonly rawText: string;
   readonly state?: "confirmed" | "stale" | "unknown" | string | undefined;
@@ -3542,7 +2204,6 @@ export interface DiffSnapshotPayload extends DiffDocumentMetadata {
   readonly contentBytes?: number | undefined;
   readonly contentDigest?: string | undefined;
 }
-
 export interface InspectorViewDocument {
   readonly viewKind: "class" | "whereUsed" | "unit" | "fm";
   readonly kind?: "class" | "whereUsed" | "unit" | "fm" | undefined;
@@ -3564,7 +2225,6 @@ export interface InspectorViewDocument {
   readonly diagnostics?: FmDiagnostics | undefined;
   readonly fm?: FmDiagnostics | undefined;
 }
-
 export interface TableViewDocument extends TableSnapshot {
   readonly viewKind?: "table" | undefined;
   readonly viewId?: string | undefined;
@@ -3578,16 +2238,10 @@ export interface TableViewDocument extends TableSnapshot {
   readonly client?: string | undefined;
   readonly profileLabel?: string | undefined;
 }
-
-export function normalizeUnitObjectType(type: string | null | undefined): string {
-  const upper = String(type ?? "")
-    .trim()
-    .toUpperCase();
-  if (upper === "CLAS") return "CLASS";
-  if (upper === "PROG") return "REPORT";
-  return upper || "CLASS";
-}
-
+export const normalizeUnitObjectType = (type: string | null | undefined): string => {
+  const u = trimS(type).toUpperCase();
+  return u === "CLAS" ? "CLASS" : u === "PROG" ? "REPORT" : u || "CLASS";
+};
 export function normalizeInspectorDocument(
   raw: Partial<InspectorViewDocument> & {
     readonly kind?: "class" | "whereUsed" | "unit" | "fm" | undefined;
@@ -3596,9 +2250,9 @@ export function normalizeInspectorDocument(
   fallbackViewId?: string | undefined,
 ): InspectorViewDocument {
   const viewKind = raw.viewKind ?? raw.kind ?? "class";
-  const diagnostics = raw.diagnostics ?? raw.fm;
   const viewId = raw.viewId ?? fallbackViewId;
   const functionName = raw.functionName ?? (viewKind === "fm" ? raw.objectName : undefined);
+  const diagnostics = raw.diagnostics ?? raw.fm;
   return {
     ...raw,
     viewKind,
@@ -3607,541 +2261,221 @@ export function normalizeInspectorDocument(
     ...(diagnostics ? { diagnostics } : {}),
   };
 }
-
 export function normalizeTableDocument(
   raw: Partial<TableViewDocument> & { readonly table?: string | undefined },
   fallbackViewId?: string | undefined,
 ): TableViewDocument {
   const viewId = raw.viewId ?? fallbackViewId;
-  return {
-    ...raw,
-    tableName: raw.tableName ?? raw.table ?? "",
-    ...(viewId ? { viewId } : {}),
-  };
+  return { ...raw, tableName: raw.tableName ?? raw.table ?? "", ...(viewId ? { viewId } : {}) };
 }
 
-const VALID_DDIC_KINDS: ReadonlySet<string> = new Set<SapDdicKind>([
-  "TTYP",
-  "TABL",
-  "STRU",
-  "DTEL",
-  "DOMA",
-]);
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+const cleanStr = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() ? v.trim() : undefined;
+const cleanInt = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && Math.trunc(v) >= 0 ? Math.trunc(v) : undefined;
+function pickClean(
+  r: Readonly<Record<string, unknown>>,
+  sk: string,
+  ik = "",
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of sk.split(" "))
+    if (k) {
+      const v = cleanStr(r[k]);
+      if (v !== undefined) out[k] = v;
+    }
+  for (const k of ik.split(" "))
+    if (k) {
+      const v = cleanInt(r[k]);
+      if (v !== undefined) out[k] = v;
+    }
+  return out;
 }
-
-function cleanOptionalString(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function cleanNonNegativeInt(value: unknown): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-  const truncated = Math.trunc(value);
-  return truncated >= 0 ? truncated : undefined;
-}
-
-function normalizeDdicLinkTarget(raw: unknown): SapDdicLinkTarget | undefined {
-  if (!isRecord(raw)) return undefined;
-  const type = cleanOptionalString(raw.type)?.toUpperCase();
-  const name = cleanOptionalString(raw.name)?.toUpperCase();
-  if (!type || !name) return undefined;
-  return { type, name };
-}
-
-function normalizeDdicKeyField(raw: unknown): SapDdicKeyFieldInfo | null {
-  if (!isRecord(raw)) return null;
-  const fieldName = cleanOptionalString(raw.fieldName);
-  if (!fieldName) return null;
-  const dataElement = cleanOptionalString(raw.dataElement);
-  const dataType = cleanOptionalString(raw.dataType);
-  const length = cleanNonNegativeInt(raw.length);
-  const decimals = cleanNonNegativeInt(raw.decimals);
-  const description = cleanOptionalString(raw.description);
-  return {
-    fieldName,
-    ...(dataElement !== undefined ? { dataElement } : {}),
-    ...(dataType !== undefined ? { dataType } : {}),
-    ...(length !== undefined ? { length } : {}),
-    ...(decimals !== undefined ? { decimals } : {}),
-    ...(description !== undefined ? { description } : {}),
-  };
-}
-
-function normalizeDdicTableType(raw: unknown): SapDdicTableTypeInfo | undefined {
-  if (!isRecord(raw)) return undefined;
-  const accessMode = cleanOptionalString(raw.accessMode);
-  const rowType = cleanOptionalString(raw.rowType);
-  const rowKind = cleanOptionalString(raw.rowKind);
-  const rowTarget = normalizeDdicLinkTarget(raw.rowTarget);
-  const dataType = cleanOptionalString(raw.dataType);
-  const length = cleanNonNegativeInt(raw.length);
-  const decimals = cleanNonNegativeInt(raw.decimals);
-  const keyDef = cleanOptionalString(raw.keyDef);
-  const keyKind = cleanOptionalString(raw.keyKind);
-  const keyFields = Array.isArray(raw.keyFields)
-    ? raw.keyFields
-        .map(normalizeDdicKeyField)
-        .filter((item): item is SapDdicKeyFieldInfo => item !== null)
-    : [];
-  return {
-    ...(accessMode !== undefined ? { accessMode } : {}),
-    ...(rowType !== undefined ? { rowType } : {}),
-    ...(rowKind !== undefined ? { rowKind } : {}),
-    ...(rowTarget !== undefined ? { rowTarget } : {}),
-    ...(dataType !== undefined ? { dataType } : {}),
-    ...(length !== undefined ? { length } : {}),
-    ...(decimals !== undefined ? { decimals } : {}),
-    ...(keyDef !== undefined ? { keyDef } : {}),
-    ...(keyKind !== undefined ? { keyKind } : {}),
-    keyFields,
-  };
-}
-
-function normalizeDdicComponent(raw: unknown): SapDdicComponent | null {
-  if (!isRecord(raw)) return null;
-  const name = cleanOptionalString(raw.name);
-  if (!name) return null;
-  const kind = cleanOptionalString(raw.kind);
-  const dataElement = cleanOptionalString(raw.dataElement);
-  const typeTarget = normalizeDdicLinkTarget(raw.typeTarget);
-  const domainName = cleanOptionalString(raw.domainName);
-  const dataType = cleanOptionalString(raw.dataType);
-  const length = cleanNonNegativeInt(raw.length);
-  const decimals = cleanNonNegativeInt(raw.decimals);
-  const description = cleanOptionalString(raw.description);
-  return {
-    name,
-    isKey: raw.isKey === true,
-    isInclude: raw.isInclude === true,
-    ...(kind !== undefined ? { kind } : {}),
-    ...(dataElement !== undefined ? { dataElement } : {}),
-    ...(typeTarget !== undefined ? { typeTarget } : {}),
-    ...(domainName !== undefined ? { domainName } : {}),
-    ...(dataType !== undefined ? { dataType } : {}),
-    ...(length !== undefined ? { length } : {}),
-    ...(decimals !== undefined ? { decimals } : {}),
-    ...(description !== undefined ? { description } : {}),
-  };
-}
-
-function normalizeDdicFieldLabel(raw: unknown): SapDdicFieldLabel | null {
-  if (!isRecord(raw)) return null;
-  const kind = cleanOptionalString(raw.kind);
-  const text = cleanOptionalString(raw.text);
-  if (!kind || !text) return null;
-  const length = cleanNonNegativeInt(raw.length);
-  return {
-    kind,
-    ...(length !== undefined ? { length } : {}),
-    text,
-  };
-}
-
-function normalizeDdicDataElement(raw: unknown): SapDdicDataElementInfo | undefined {
-  if (!isRecord(raw)) return undefined;
-  const domainName = cleanOptionalString(raw.domainName);
-  const dataType = cleanOptionalString(raw.dataType);
-  const length = cleanNonNegativeInt(raw.length);
-  const decimals = cleanNonNegativeInt(raw.decimals);
-  const outputLength = cleanNonNegativeInt(raw.outputLength);
-  const searchHelp = cleanOptionalString(raw.searchHelp);
-  const memoryId = cleanOptionalString(raw.memoryId);
-  const refKind = cleanOptionalString(raw.refKind);
-  const labels = Array.isArray(raw.labels)
-    ? raw.labels
-        .map(normalizeDdicFieldLabel)
-        .filter((item): item is SapDdicFieldLabel => item !== null)
-    : [];
-  return {
-    ...(domainName !== undefined ? { domainName } : {}),
-    ...(dataType !== undefined ? { dataType } : {}),
-    ...(length !== undefined ? { length } : {}),
-    ...(decimals !== undefined ? { decimals } : {}),
-    ...(outputLength !== undefined ? { outputLength } : {}),
-    ...(searchHelp !== undefined ? { searchHelp } : {}),
-    ...(memoryId !== undefined ? { memoryId } : {}),
-    ...(refKind !== undefined ? { refKind } : {}),
-    labels,
-  };
-}
-
-function normalizeDdicFixedValue(raw: unknown): SapDdicFixedValue | null {
-  if (!isRecord(raw)) return null;
-  const low = typeof raw.low === "string" ? raw.low.trim() : "";
-  const high = cleanOptionalString(raw.high);
-  const description = cleanOptionalString(raw.description);
-  if (!low && !high && !description) return null;
-  return {
-    low,
-    ...(high !== undefined ? { high } : {}),
-    ...(description !== undefined ? { description } : {}),
-  };
-}
-
-function normalizeDdicDomain(raw: unknown): SapDdicDomainInfo | undefined {
-  if (!isRecord(raw)) return undefined;
-  const dataType = cleanOptionalString(raw.dataType);
-  const length = cleanNonNegativeInt(raw.length);
-  const decimals = cleanNonNegativeInt(raw.decimals);
-  const outputLength = cleanNonNegativeInt(raw.outputLength);
-  const conversionExit = cleanOptionalString(raw.conversionExit);
-  const valueTable = cleanOptionalString(raw.valueTable);
-  const fixedValues = Array.isArray(raw.fixedValues)
-    ? raw.fixedValues
-        .map(normalizeDdicFixedValue)
-        .filter((item): item is SapDdicFixedValue => item !== null)
-    : [];
-  return {
-    ...(dataType !== undefined ? { dataType } : {}),
-    ...(length !== undefined ? { length } : {}),
-    ...(decimals !== undefined ? { decimals } : {}),
-    ...(outputLength !== undefined ? { outputLength } : {}),
-    lowercase: raw.lowercase === true,
-    signFlag: raw.signFlag === true,
-    ...(conversionExit !== undefined ? { conversionExit } : {}),
-    ...(valueTable !== undefined ? { valueTable } : {}),
-    fixedValues,
-  };
-}
-
+const mapNN = <T>(raw: unknown, fn: (x: unknown) => T | null): T[] =>
+  Array.isArray(raw) ? raw.map(fn).filter((x): x is T => x !== null) : [];
+const normLink = (raw: unknown): SapDdicLinkTarget | undefined => {
+  if (!isRec(raw)) return undefined;
+  const [t, n] = [cleanStr(raw.type)?.toUpperCase(), cleanStr(raw.name)?.toUpperCase()];
+  return t && n ? { type: t, name: n } : undefined;
+};
 export function normalizeDdicDefinition(raw: unknown): SapDdicDefinition | undefined {
-  if (!isRecord(raw)) return undefined;
-  const rawKind = cleanOptionalString(raw.kind)?.toUpperCase();
-  if (!rawKind || !VALID_DDIC_KINDS.has(rawKind)) return undefined;
-  const kind = rawKind as SapDdicKind;
-  const active = typeof raw.active === "boolean" ? raw.active : undefined;
-  const tabClass = cleanOptionalString(raw.tabClass);
-  const deliveryClass = cleanOptionalString(raw.deliveryClass);
-  const enhancementCategory = cleanOptionalString(raw.enhancementCategory);
-  const tableType = normalizeDdicTableType(raw.tableType);
-  const components = Array.isArray(raw.components)
-    ? raw.components
-        .map(normalizeDdicComponent)
-        .filter((item): item is SapDdicComponent => item !== null)
+  if (!isRec(raw)) return undefined;
+  const kind = cleanStr(raw.kind)?.toUpperCase();
+  if (!kind || !"TTYP TABL STRU DTEL DOMA".split(" ").includes(kind)) return undefined;
+  const tt = isRec(raw.tableType)
+    ? ({
+        ...pickClean(
+          raw.tableType,
+          "accessMode rowType rowKind dataType keyDef keyKind",
+          "length decimals",
+        ),
+        ...(normLink(raw.tableType.rowTarget)
+          ? { rowTarget: normLink(raw.tableType.rowTarget) }
+          : {}),
+        keyFields: mapNN<SapDdicKeyFieldInfo>(raw.tableType.keyFields, (i) =>
+          isRec(i) && cleanStr(i.fieldName)
+            ? ({
+                fieldName: cleanStr(i.fieldName)!,
+                ...pickClean(i, "dataElement dataType description", "length decimals"),
+              } as SapDdicKeyFieldInfo)
+            : null,
+        ),
+      } as SapDdicTableTypeInfo)
     : undefined;
-  const dataElement = normalizeDdicDataElement(raw.dataElement);
-  const domain = normalizeDdicDomain(raw.domain);
-  return {
-    kind,
-    ...(active !== undefined ? { active } : {}),
-    ...(tabClass !== undefined ? { tabClass } : {}),
-    ...(deliveryClass !== undefined ? { deliveryClass } : {}),
-    ...(enhancementCategory !== undefined ? { enhancementCategory } : {}),
-    ...(tableType !== undefined ? { tableType } : {}),
-    ...(components !== undefined ? { components } : {}),
-    ...(dataElement !== undefined ? { dataElement } : {}),
-    ...(domain !== undefined ? { domain } : {}),
-  };
-}
-
-export function normalizeSapObjectDetails(raw: SapObjectDetails): SapObjectDetails {
-  const attributes = Array.isArray(raw.attributes)
-    ? raw.attributes.map((item) => ({
-        label: typeof item.label === "string" ? item.label.trim() : "",
-        value: typeof item.value === "string" ? item.value.trim() : "",
-      }))
-    : [];
-  const sections = Array.isArray(raw.sections)
-    ? raw.sections.map((section) => {
-        const entries = Array.isArray(section.entries)
-          ? section.entries.map((entry: SapObjectDetailsEntry) => ({
-              name: typeof entry.name === "string" ? entry.name.trim() : "",
-              detail: typeof entry.detail === "string" ? entry.detail.trim() : "",
-              description: typeof entry.description === "string" ? entry.description.trim() : "",
-            }))
-          : [];
+  const de = isRec(raw.dataElement)
+    ? ({
+        ...pickClean(
+          raw.dataElement,
+          "domainName dataType searchHelp memoryId refKind",
+          "length decimals outputLength",
+        ),
+        labels: mapNN<SapDdicFieldLabel>(raw.dataElement.labels, (i) => {
+          if (!isRec(i)) return null;
+          const [k, text, length] = [cleanStr(i.kind), cleanStr(i.text), cleanInt(i.length)];
+          return k && text ? { kind: k, text, ...(length !== undefined ? { length } : {}) } : null;
+        }),
+      } as SapDdicDataElementInfo)
+    : undefined;
+  const dom = isRec(raw.domain)
+    ? ({
+        ...pickClean(
+          raw.domain,
+          "dataType conversionExit valueTable",
+          "length decimals outputLength",
+        ),
+        lowercase: raw.domain.lowercase === true,
+        signFlag: raw.domain.signFlag === true,
+        fixedValues: mapNN<SapDdicFixedValue>(raw.domain.fixedValues, (i) => {
+          if (!isRec(i)) return null;
+          const [low, high, description] = [
+            trimS(i.low),
+            cleanStr(i.high),
+            cleanStr(i.description),
+          ];
+          return low || high || description
+            ? {
+                low,
+                ...(high !== undefined ? { high } : {}),
+                ...(description !== undefined ? { description } : {}),
+              }
+            : null;
+        }),
+      } as SapDdicDomainInfo)
+    : undefined;
+  const comps = Array.isArray(raw.components)
+    ? mapNN<SapDdicComponent>(raw.components, (i) => {
+        if (!isRec(i) || !cleanStr(i.name)) return null;
+        const typeTarget = normLink(i.typeTarget);
         return {
-          title: typeof section.title === "string" ? section.title.trim() : "",
-          entries,
-          total: cleanNonNegativeInt(section.total) ?? entries.length,
-        };
+          name: cleanStr(i.name)!,
+          isKey: i.isKey === true,
+          isInclude: i.isInclude === true,
+          ...(typeTarget ? { typeTarget } : {}),
+          ...pickClean(i, "kind dataElement domainName dataType description", "length decimals"),
+        } as SapDdicComponent;
       })
-    : [];
-  const ddic = normalizeDdicDefinition(raw.ddic);
-  const packageName = cleanOptionalString(raw.packageName);
-  const description = cleanOptionalString(raw.description);
-  const language = cleanOptionalString(raw.language);
+    : undefined;
   return {
-    type: typeof raw.type === "string" ? raw.type.trim() : "",
-    name: typeof raw.name === "string" ? raw.name.trim() : "",
-    ...(packageName !== undefined ? { packageName } : {}),
-    ...(description !== undefined ? { description } : {}),
-    ...(language !== undefined ? { language } : {}),
-    attributes,
-    sections,
-    ...(ddic !== undefined ? { ddic } : {}),
-  };
+    kind: kind as SapDdicKind,
+    ...(typeof raw.active === "boolean" ? { active: raw.active } : {}),
+    ...pickClean(raw, "tabClass deliveryClass enhancementCategory"),
+    ...(tt ? { tableType: tt } : {}),
+    ...(comps ? { components: comps } : {}),
+    ...(de ? { dataElement: de } : {}),
+    ...(dom ? { domain: dom } : {}),
+  } as SapDdicDefinition;
 }
-
-export type SapEnvironment = "DEV" | "DEV_DATA" | "TEST" | "PRD";
+export function normalizeSapObjectDetails(raw: SapObjectDetails): SapObjectDetails {
+  const ddic = normalizeDdicDefinition(raw.ddic);
+  return {
+    type: trimS(raw.type),
+    name: trimS(raw.name),
+    ...pickClean(
+      raw as unknown as Readonly<Record<string, unknown>>,
+      "packageName description language",
+    ),
+    attributes: Array.isArray(raw.attributes)
+      ? raw.attributes.map((i) => ({ label: trimS(i.label), value: trimS(i.value) }))
+      : [],
+    sections: Array.isArray(raw.sections)
+      ? raw.sections.map((s) => {
+          const entries = Array.isArray(s.entries)
+            ? s.entries.map((e: SapObjectDetailsEntry) => ({
+                name: trimS(e.name),
+                detail: trimS(e.detail),
+                description: trimS(e.description),
+              }))
+            : [];
+          return { title: trimS(s.title), entries, total: cleanInt(s.total) ?? entries.length };
+        })
+      : [],
+    ...(ddic !== undefined ? { ddic } : {}),
+  } as SapObjectDetails;
+}
 
 export type SapEnvDisplayLabel = "DEV" | "DEV-D" | "TEST" | "PRD";
-
-export function formatEnvLabel(env: SapEnvironment): SapEnvDisplayLabel {
-  return env === "DEV_DATA" ? "DEV-D" : env;
-}
-
-export function formatEnvFullLabel(env: SapEnvironment): string {
-  return env === "DEV_DATA" ? DEV_DATA_TOOLTIP : formatEnvLabel(env);
-}
-
-export function defaultEnvCapabilities(env: SapEnvironment): SapEnvCapabilities {
-  if (env === "PRD") {
-    return {
-      st22Dumps: true,
-      stmsStatus: true,
-      se16Read: false,
-      readSource: false,
-    };
-  }
-  if (env === "DEV_DATA") {
-    return {
-      st22Dumps: true,
-      stmsStatus: false,
-      se16Read: true,
-      readSource: true,
-    };
-  }
-  return {
-    st22Dumps: true,
-    stmsStatus: true,
-    se16Read: true,
-    readSource: true,
-  };
-}
-
-export function defaultEnvAccessMode(env: SapEnvironment): SapLandscapeAccessMode {
-  if (env === "DEV") return "read-write";
-  if (env === "DEV_DATA" || env === "TEST") return "read-only";
-  return "restricted";
-}
-
+export const formatEnvLabel = (env: SapEnvironment): SapEnvDisplayLabel =>
+  env === "DEV_DATA" ? "DEV-D" : env;
+export const defaultEnvCapabilities = (env: SapEnvironment): SapEnvCapabilities => ({
+  st22Dumps: true,
+  stmsStatus: env !== "DEV_DATA",
+  se16Read: env !== "PRD",
+  readSource: env !== "PRD",
+});
+export const defaultEnvAccessMode = (env: SapEnvironment): SapLandscapeAccessMode =>
+  env === "DEV" ? "read-write" : env === "PRD" ? "restricted" : "read-only";
 export function resolveProfileEnvironment(
-  profile:
+  p:
     | Pick<SettingsProfile, "system" | "client" | "baseUrl" | "credentialMode" | "environments">
     | Pick<Profile, "system" | "client" | "baseUrl" | "environments">
     | null
     | undefined,
   env: SapEnvironment,
 ): PublicLandscapeEnvironment | null {
-  if (!profile) return null;
-  const configured = profile.environments?.[env];
-  if (configured) return configured;
-  if (env === "DEV") {
-    return {
-      env: "DEV",
-      system: profile.system,
-      client: profile.client,
-      baseUrl: profile.baseUrl ?? "",
-      enabled: true,
-      accessMode: "read-write",
-      writable: true,
-      credentialMode:
-        "credentialMode" in profile && profile.credentialMode ? profile.credentialMode : "stored",
-      capabilities: defaultEnvCapabilities("DEV"),
-    };
-  }
-  return null;
+  if (!p) return null;
+  if (p.environments?.[env]) return p.environments[env]!;
+  return env === "DEV"
+    ? {
+        env: "DEV",
+        system: p.system,
+        client: p.client,
+        baseUrl: p.baseUrl ?? "",
+        enabled: true,
+        accessMode: "read-write",
+        writable: true,
+        credentialMode: "credentialMode" in p && p.credentialMode ? p.credentialMode : "stored",
+        capabilities: defaultEnvCapabilities("DEV"),
+      }
+    : null;
 }
-
 export function formatSapLandscapeError(
   cause: unknown,
   env?: SapEnvironment | undefined,
   fallback = "Не удалось выполнить запрос к контуру SAP.",
 ): string {
-  const envLabel = env ? formatEnvLabel(env) : "выбранный контур";
-  const code =
-    typeof cause === "object" && cause !== null && "code" in cause
-      ? String((cause as { readonly code?: unknown }).code ?? "")
-      : "";
-  const message = cause instanceof Error && cause.message ? cause.message : "";
-  if (code === "LANDSCAPE_CAPABILITY_DENIED" || /LANDSCAPE_CAPABILITY_DENIED/i.test(message)) {
-    return `Операция в контуре ${envLabel} отключена в настройках ландшафта.`;
-  }
-  if (code === "LANDSCAPE_ENV_NOT_CONFIGURED" || /LANDSCAPE_ENV_NOT_CONFIGURED/i.test(message)) {
-    return `Контур ${envLabel} не настроен в профиле ландшафта.`;
-  }
-  if (code === "LANDSCAPE_ENV_UNKNOWN" || /LANDSCAPE_ENV_UNKNOWN/i.test(message)) {
+  const lbl = env ? formatEnvLabel(env) : "выбранный контур";
+  const code = isRec(cause) && "code" in cause ? String(cause.code ?? "") : "";
+  const msg = cause instanceof Error && cause.message ? cause.message : "";
+  const has = (k: string) => code === k || new RegExp(k, "i").test(msg);
+  if (has("LANDSCAPE_CAPABILITY_DENIED"))
+    return `Операция в контуре ${lbl} отключена в настройках ландшафта.`;
+  if (has("LANDSCAPE_ENV_NOT_CONFIGURED")) return `Контур ${lbl} не настроен в профиле ландшафта.`;
+  if (has("LANDSCAPE_ENV_UNKNOWN"))
     return "Контур SAP не определён. Проверьте настройки профиля ландшафта.";
-  }
-  if (code === "LANDSCAPE_WRITE_FORBIDDEN" || /LANDSCAPE_WRITE_FORBIDDEN/i.test(message)) {
-    return `Запись в контур ${envLabel} заблокирована на сервере.`;
-  }
-  return message || fallback;
+  if (has("LANDSCAPE_WRITE_FORBIDDEN")) return `Запись в контур ${lbl} заблокирована на сервере.`;
+  return msg || fallback;
 }
-
-export function normalizeSapEnvironment(value: unknown): SapEnvironment {
-  if (typeof value !== "string") return "DEV";
-  const upper = value.trim().toUpperCase();
-  if (
-    upper === "DEV_DATA" ||
-    upper === "DEV-DATA" ||
-    upper === "DEV-D" ||
-    upper === "DEV_D" ||
-    upper === "DEVDATA"
-  ) {
-    return "DEV_DATA";
-  }
-  if (upper === "PRD" || upper === "PROD") return "PRD";
-  if (upper === "TEST" || upper === "QAS") return "TEST";
-  return "DEV";
+export function normalizeSapEnvironment(v: unknown): SapEnvironment {
+  const u = trimS(v).toUpperCase();
+  if (/^DEV[-_ ]?(?:DATA|D)$/.test(u) || u === "DEVDATA") return "DEV_DATA";
+  if (u === "PRD" || u === "PROD") return "PRD";
+  return u === "TEST" || u === "QAS" ? "TEST" : "DEV";
 }
-
-export function normalizeSapEnvironmentTone(value: unknown): "dev" | "test" | "prd" {
-  if (typeof value !== "string") return "dev";
-  const lower = value.trim().toLowerCase();
-  if (lower === "prd" || lower === "prod") return "prd";
-  if (lower === "test" || lower === "qas") return "test";
-  return "dev";
+export function normalizeSapEnvironmentTone(v: unknown): "dev" | "test" | "prd" {
+  const l = trimS(v).toLowerCase();
+  return l === "prd" || l === "prod" ? "prd" : l === "test" || l === "qas" ? "test" : "dev";
 }
-
-export function normalizeDiffEnvironmentTone(value: unknown): "dev" | "test" | "prd" | "neutral" {
-  if (typeof value !== "string") return "neutral";
-  const lower = value.trim().toLowerCase();
-  if (lower === "" || lower === "neutral") return "neutral";
-  return normalizeSapEnvironmentTone(lower);
-}
-
-export type EnvPolicyDecision = "allow" | "confirm" | "deny";
-
-export type EnvPolicyCategory = "read" | "dryRun" | "local" | "write" | "cts" | "destructive";
-
-export interface EnvPolicyRuleSet {
-  readonly read: EnvPolicyDecision;
-  readonly dryRun: EnvPolicyDecision;
-  readonly local: EnvPolicyDecision;
-  readonly write: EnvPolicyDecision;
-  readonly cts: EnvPolicyDecision;
-  readonly destructive: EnvPolicyDecision;
-  readonly operations: Readonly<Record<string, EnvPolicyDecision>>;
-}
-
-export interface EnvPolicyConfig {
-  readonly schemaVersion: 1;
-  readonly environments: Readonly<Partial<Record<SapEnvironment, EnvPolicyRuleSet>>>;
-}
-
-export interface PendingPolicyRelaxation {
-  readonly id: string;
-  readonly env: SapEnvironment;
-  readonly scope: "category" | "operation";
-  readonly key: string;
-  readonly from: EnvPolicyDecision;
-  readonly to: EnvPolicyDecision;
-  readonly candidateDigest: string;
-  readonly sourcePath: string;
-  readonly detectedAt: string;
-}
-
-export interface EnvPolicyStatus {
-  readonly workspaceId: string;
-  readonly env: SapResolvedEnvironment;
-  readonly effectivePolicy: EnvPolicyConfig;
-  readonly sourcePath: string;
-  readonly localFilePresent: boolean;
-  readonly fileDigest?: string | null | undefined;
-  readonly parseError?: string | null | undefined;
-  readonly pendingRelaxations: readonly PendingPolicyRelaxation[];
-  readonly approvedRelaxationCount: number;
-}
-
-export type AuditEventKind =
-  | "read"
-  | "preflight"
-  | "dry_run"
-  | "propose"
-  | "confirm"
-  | "dismiss"
-  | "publish"
-  | "cts"
-  | "policy";
-
-export type AuditEventOutcome =
-  | "ok"
-  | "denied"
-  | "error"
-  | "confirmed"
-  | "dismissed"
-  | "pending"
-  | "unknown"
-  | "partial_stopped"
-  | "failed_preflight"
-  | "dry_run";
-
-export interface AuditTargetRef {
-  readonly type?: string | null | undefined;
-  readonly name?: string | null | undefined;
-  readonly method?: string | null | undefined;
-  readonly packageName?: string | null | undefined;
-  readonly transport?: string | null | undefined;
-}
-
-export interface AuditCtsReceipt {
-  readonly transport?: string | null | undefined;
-  readonly task?: string | null | undefined;
-  readonly operationId?: string | null | undefined;
-  readonly sourceState?: string | null | undefined;
-  readonly status?: string | null | undefined;
-}
-
-export interface AuditEvent {
-  readonly schemaVersion: 1;
-  readonly id: string;
-  readonly timestamp: string;
-  readonly actor: "agent" | "user" | "system";
-  readonly kind: AuditEventKind;
-  readonly threadId: string | null;
-  readonly worktreeId: string | null;
-  readonly profileId: string | null;
-  readonly system: string | null;
-  readonly client: string | null;
-  readonly env: SapEnvironment | null;
-  readonly tool: string | null;
-  readonly operation: string | null;
-  readonly target: AuditTargetRef | null;
-  readonly proposalId: string | null;
-  readonly ctsReceipt: AuditCtsReceipt | null;
-  readonly decision: EnvPolicyDecision;
-  readonly outcome: AuditEventOutcome;
-  readonly durationMs: number;
-  readonly dryRun?: boolean | undefined;
-  readonly errorCode?: string | null | undefined;
-  readonly errorMessage?: string | null | undefined;
-  readonly metadata?: Readonly<Record<string, JsonValue>> | undefined;
-}
-
-export interface AuditQueryResult {
-  readonly schemaVersion: 1;
-  readonly events: readonly AuditEvent[];
-  readonly total: number;
-  readonly hasMore: boolean;
-  readonly facets?:
-    | {
-        readonly threads: readonly string[];
-        readonly tools: readonly string[];
-        readonly operations: readonly string[];
-      }
-    | undefined;
-}
-
-export interface DryRunPreviewResult {
-  readonly dryRun: true;
-  readonly name: string;
-  readonly env: SapEnvironment;
-  readonly policyDecision: EnvPolicyDecision;
-  readonly canPropose: boolean;
-  readonly summary: JsonValue;
-  readonly target: AuditTargetRef | null;
-  readonly transport: string | null;
-  readonly argsDigest: string;
-  readonly preflightDigest: string;
-  readonly diffStats?: DiffStats | undefined;
-  readonly preview: JsonValue;
-  readonly warnings: readonly string[];
-  readonly destructiveWarning?: string | undefined;
-  readonly checkedAt: string;
+export function normalizeDiffEnvironmentTone(v: unknown): "dev" | "test" | "prd" | "neutral" {
+  const l = trimS(v).toLowerCase();
+  return !l || l === "neutral" ? "neutral" : normalizeSapEnvironmentTone(l);
 }

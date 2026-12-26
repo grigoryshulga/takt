@@ -14,7 +14,6 @@ import {
   sapPrStoreKey,
   selectActiveJobForPr,
   selectJobsForPr,
-  selectLatestJobForPr,
   selectSapPrByNumber,
   selectSapPrsForWorkspace,
 } from "./sapStore";
@@ -519,7 +518,7 @@ describe("global sapStore PR & jobs slices", () => {
     store.getState().applyJobEvent({ job });
     expect(selectActiveJobForPr(store.getState(), "pr-10")?.id).toBe("job-10");
     expect(selectJobsForPr(store.getState(), "pr-10")).toHaveLength(1);
-    expect(selectLatestJobForPr(store.getState(), "pr-10", "pr_merge")?.pct).toBe(40);
+    expect(selectJobsForPr(store.getState(), "pr-10")[0]?.pct).toBe(40);
     expect(store.getState().sapPrByKey[key]?.activeJobId).toBe("job-10");
 
     // Merge progress compatibility event updates both job and PR summary

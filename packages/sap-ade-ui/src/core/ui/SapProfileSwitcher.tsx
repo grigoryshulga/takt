@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Browser UI timers drive monotonic 5s Undo expiry and delayed skeleton visibility.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Browser timers drive 5s Undo expiry and delayed skeleton visibility.
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import {
   AlertTriangleIcon,
@@ -19,11 +19,9 @@ import { SapSkeleton } from "./SapSkeleton";
 import { useDelayedLoading } from "./useDelayedLoading";
 
 export const SAP_PROFILE_UNDO_MS = 5_000;
-
-const CANONICAL_ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
-const GENERIC_NEW_THREAD_HINT = "Чтобы работать с другим профилем, откройте новый тред";
-const NEW_THREAD_INSTRUCTION = "В новом треде выберите нужный профиль";
-const UNSUPPORTED_SERVER_MESSAGE = "Обновите сервер для выбора профиля SAP";
+const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
+const NEW_THREAD_HINT = "Чтобы работать с другим профилем, откройте новый тред";
+const NEW_THREAD_NOTE = "В новом треде выберите нужный профиль";
 
 export interface SapProfileChoice {
   readonly id: string;
@@ -32,12 +30,9 @@ export interface SapProfileChoice {
   readonly availableEnvs: readonly SapEnvironment[];
   readonly verified: boolean;
 }
-
-export function formatProfileChoiceLabel(
-  choice: Pick<SapProfileChoice, "label" | "disambiguator">,
-): string {
-  return choice.disambiguator ? `${choice.label} (${choice.disambiguator})` : choice.label;
-}
+export const formatProfileChoiceLabel = (
+  c: Pick<SapProfileChoice, "label" | "disambiguator">,
+): string => (c.disambiguator ? `${c.label} (${c.disambiguator})` : c.label);
 
 export type SapProfileBlockActionKind =
   | "open_pr"
@@ -67,7 +62,6 @@ export interface SapProfileErrorDescriptor {
   readonly isHardBlock?: boolean | undefined;
   readonly isUnknownFallback?: boolean | undefined;
 }
-
 export interface SapProfileUndoState {
   readonly environmentId: string;
   readonly threadId: string;
@@ -78,13 +72,11 @@ export interface SapProfileUndoState {
   readonly receivedAtMs: number;
   readonly deadlineMs: number;
 }
-
 export interface SapProfileNotification {
   readonly tone: "info" | "warning" | "error";
   readonly title: string;
   readonly description?: string | undefined;
 }
-
 export interface SapProfileSwitcherProps {
   readonly client: SapApiClient;
   readonly environmentId: string;
@@ -104,478 +96,331 @@ export interface SapProfileSwitcherProps {
   readonly className?: string | undefined;
 }
 
-function defaultMonotonicNow(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
+const defaultNow = (): number =>
+  typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : Date.now();
-}
 
-function normalizeAvailableEnvs(profile: SettingsProfile): readonly SapEnvironment[] {
+function normalizeEnvs(p: SettingsProfile): readonly SapEnvironment[] {
   const seen = new Set<SapEnvironment>();
-  if (Array.isArray(profile.availableEnvs)) {
-    for (const raw of profile.availableEnvs) {
-      if (typeof raw !== "string") continue;
-      const trimmed = raw.trim().toUpperCase();
-      if (!trimmed || trimmed === "UNKNOWN") continue;
-      seen.add(normalizeSapEnvironment(trimmed));
-    }
-    return CANONICAL_ENV_ORDER.filter((env) => seen.has(env));
-  }
-  if (profile.environments && typeof profile.environments === "object") {
-    for (const [key, value] of Object.entries(profile.environments)) {
-      if (!value || value.enabled === false) continue;
-      if (key.trim().toUpperCase() === "UNKNOWN") continue;
-      seen.add(normalizeSapEnvironment(key));
-    }
-    return CANONICAL_ENV_ORDER.filter((env) => seen.has(env));
-  }
-  if (profile.defaultEnv && profile.defaultEnv.trim().toUpperCase() !== "UNKNOWN") {
-    seen.add(normalizeSapEnvironment(profile.defaultEnv));
-    return CANONICAL_ENV_ORDER.filter((env) => seen.has(env));
-  }
-  if (profile.verification !== "unverified" && profile.system.trim().length > 0) {
-    seen.add(normalizeSapEnvironment(profile.system));
-    return CANONICAL_ENV_ORDER.filter((env) => seen.has(env));
-  }
-  return [];
+  const add = (r: string) => {
+    const t = r.trim().toUpperCase();
+    if (t && t !== "UNKNOWN") seen.add(normalizeSapEnvironment(t));
+  };
+  if (Array.isArray(p.availableEnvs)) {
+    for (const r of p.availableEnvs) if (typeof r === "string") add(r);
+  } else if (p.environments && typeof p.environments === "object") {
+    for (const [k, v] of Object.entries(p.environments)) if (v && v.enabled !== false) add(k);
+  } else if (p.defaultEnv && p.defaultEnv.trim().toUpperCase() !== "UNKNOWN") add(p.defaultEnv);
+  else if (p.verification !== "unverified" && p.system.trim()) add(p.system);
+  return ENV_ORDER.filter((e) => seen.has(e));
 }
 
-/** Projects settings profiles to the minimal non-secret UI choice shape (no defaultEnv, URLs, or credential paths). */
 export function projectProfileChoices(
   profiles: readonly SettingsProfile[] | null | undefined,
 ): readonly SapProfileChoice[] {
   if (!Array.isArray(profiles)) return [];
-  const raw: Array<{
-    readonly id: string;
-    readonly label: string;
-    readonly system: string | undefined;
-    readonly availableEnvs: readonly SapEnvironment[];
-    readonly verified: boolean;
-  }> = [];
-  for (const profile of profiles) {
-    if (!profile || typeof profile.id !== "string" || !profile.id.trim()) continue;
-    const availableEnvs = normalizeAvailableEnvs(profile);
-    const verified = profile.verification !== "unverified" && availableEnvs.length > 0;
-    const id = profile.id.trim();
-    const label =
-      typeof profile.label === "string" && profile.label.trim().length > 0
-        ? profile.label.trim()
-        : id;
-    const system =
-      typeof profile.system === "string" && profile.system.trim().length > 0
-        ? profile.system.trim()
+  const raw = profiles.flatMap((p) => {
+    const id = typeof p?.id === "string" ? p.id.trim() : "";
+    if (!id) return [];
+    const availableEnvs = normalizeEnvs(p);
+    return [
+      {
+        id,
+        label: typeof p.label === "string" && p.label.trim() ? p.label.trim() : id,
+        system: typeof p.system === "string" && p.system.trim() ? p.system.trim() : undefined,
+        availableEnvs,
+        verified: p.verification !== "unverified" && availableEnvs.length > 0,
+      },
+    ];
+  });
+  const byLbl = new Map<string, number>();
+  const byLblSys = new Map<string, number>();
+  for (const i of raw) {
+    const lk = i.label.toLowerCase();
+    byLbl.set(lk, (byLbl.get(lk) ?? 0) + 1);
+    const lsk = `${lk}\0${(i.system ?? "").toLowerCase()}`;
+    byLblSys.set(lsk, (byLblSys.get(lsk) ?? 0) + 1);
+  }
+  return raw.map((i) => {
+    const lk = i.label.toLowerCase();
+    const dis =
+      (byLbl.get(lk) ?? 0) > 1
+        ? i.system
+          ? (byLblSys.get(`${lk}\0${i.system.toLowerCase()}`) ?? 0) > 1
+            ? `${i.system} / ${i.id}`
+            : i.system
+          : i.id
         : undefined;
-    raw.push({
-      id,
-      label,
-      system,
-      availableEnvs,
-      verified,
-    });
-  }
-  const labelCounts = new Map<string, number>();
-  const labelSystemCounts = new Map<string, number>();
-  for (const item of raw) {
-    const labelKey = item.label.toLowerCase();
-    labelCounts.set(labelKey, (labelCounts.get(labelKey) ?? 0) + 1);
-    const labelSystemKey = `${labelKey}\u0000${(item.system ?? "").toLowerCase()}`;
-    labelSystemCounts.set(labelSystemKey, (labelSystemCounts.get(labelSystemKey) ?? 0) + 1);
-  }
-  return raw.map((item) => {
-    const labelKey = item.label.toLowerCase();
-    const isDuplicateLabel = (labelCounts.get(labelKey) ?? 0) > 1;
-    let disambiguator: string | undefined;
-    if (isDuplicateLabel) {
-      const labelSystemKey = `${labelKey}\u0000${(item.system ?? "").toLowerCase()}`;
-      const isDuplicateSystem = (labelSystemCounts.get(labelSystemKey) ?? 0) > 1;
-      if (item.system && !isDuplicateSystem) {
-        disambiguator = item.system;
-      } else if (item.system) {
-        disambiguator = `${item.system} / ${item.id}`;
-      } else {
-        disambiguator = item.id;
-      }
-    }
     return {
-      id: item.id,
-      label: item.label,
-      ...(disambiguator === undefined ? {} : { disambiguator }),
-      availableEnvs: item.availableEnvs,
-      verified: item.verified,
+      id: i.id,
+      label: i.label,
+      ...(dis !== undefined ? { disambiguator: dis } : {}),
+      availableEnvs: i.availableEnvs,
+      verified: i.verified,
     };
   });
 }
 
-export function remainingUndoMs(undo: SapProfileUndoState | null, nowMs: number): number {
-  if (undo === null) return 0;
-  return Math.max(0, undo.deadlineMs - nowMs);
-}
+export const remainingUndoMs = (u: SapProfileUndoState | null, nowMs: number): number =>
+  u ? Math.max(0, u.deadlineMs - nowMs) : 0;
+export const shouldInvalidateUndoOnBinding = (
+  u: SapProfileUndoState | null,
+  b: SapThreadBinding,
+): boolean => u !== null && b.threadId === u.threadId && b.version > u.version;
 
-export function shouldInvalidateUndoOnBinding(
-  undo: SapProfileUndoState | null,
-  binding: SapThreadBinding,
-): boolean {
-  if (undo === null) return false;
-  if (binding.threadId !== undo.threadId) return false;
-  return binding.version > undo.version;
-}
+type ErrRow = readonly [
+  msg: string,
+  action: SapProfileBlockActionKind,
+  label?: string,
+  flags?: string,
+  subNote?: string,
+];
+const ERR_TABLE: Readonly<Record<string, ErrRow>> = {
+  BINDING_PR_ACTIVE: [
+    "В этом треде открыт SAP PR. Проверьте незавершённые действия в PR перед сменой профиля.",
+    "open_pr",
+    "Открыть PR",
+    "H",
+  ],
+  BINDING_BUSY: [
+    "Выполняется операция SAP. Дождитесь её завершения.",
+    "open_operation",
+    "Открыть операцию",
+    "H",
+  ],
+  BINDING_PLAN_PENDING: [
+    "План не завершён. Проверьте выполненные шаги и завершите работу в исходной системе.",
+    "open_plan",
+    "Открыть план",
+    "H",
+  ],
+  BINDING_TRANSPORT_OPEN: [
+    "Релиз связанного транспорта не подтверждён. Проверьте запрос в CTS.",
+    "check_transport",
+    "Проверить транспорт",
+    "H",
+  ],
+  BINDING_STATE_UNKNOWN: [
+    "Не удалось проверить незавершённую работу. Профиль не изменён.",
+    "refresh",
+    "Обновить",
+    "H",
+  ],
+  BINDING_OWNER_REQUIRED: [
+    "У этой работы пока нет треда-владельца. Просмотр доступен. Чтобы продолжить запись или сменить профиль, назначьте владельца.",
+    "assign_owner",
+    "Назначить тред-владелец",
+    "H",
+    "Работа останется в исходной SAP-системе.",
+  ],
+  BINDING_OWNER_UNAVAILABLE: [
+    "Тред-владелец недоступен. Работу можно просмотреть. Для записи и смены профиля назначьте нового владельца.",
+    "assign_new_owner",
+    "Назначить нового владельца",
+    "H",
+  ],
+  BINDING_WORK_TARGET_UNKNOWN: [
+    "Исходная SAP-система работы не определена. Доступно только чтение.",
+    "open_history",
+    "Открыть историю",
+    "H",
+  ],
+  BINDING_OWNER_MISMATCH: [
+    "Выберите тред исходного проекта, каталога и SAP-системы. Если подходящего нет, откройте пустой тред и вручную выберите профиль исходной системы.",
+    "select_thread",
+    "Выбрать тред",
+    "B",
+  ],
+  PROFILE_NOT_FOUND: [
+    "Профиль недоступен. Выберите другой профиль.",
+    "open_settings",
+    "Настройки",
+    "P",
+  ],
+  PROFILE_UNVERIFIED: [
+    "Проверьте и сохраните профиль в настройках SAP.",
+    "open_settings",
+    "Настройки",
+    "P",
+  ],
+  PROFILE_ROUTE_CHANGED: [
+    "Цель профиля изменилась. Проверьте маршрут и заново выберите профиль.",
+    "open_settings",
+    "Настройки",
+    "P",
+  ],
+  THREAD_REQUIRED: [
+    "Откройте тред Takt и повторите действие.",
+    "reopen_thread",
+    "Открыть тред заново",
+    "D",
+  ],
+  THREAD_SCOPE_MISMATCH: [
+    "Тред недоступен в этой сессии. Откройте его заново.",
+    "reopen_thread",
+    "Открыть тред заново",
+    "D",
+  ],
+  BINDING_UNDO_EXPIRED: ["Время для отмены истекло", "refresh", "Обновить", "R"],
+  TEST_READ_ONLY: ["В TEST разрешено только чтение. Для записи выберите DEV.", "none"],
+  PRD_READ_ONLY: ["В PRD разрешено только чтение. Для записи выберите DEV.", "none"],
+  LANDSCAPE_WRITE_FORBIDDEN: [
+    "В выбранном контуре разрешено только чтение. Для записи выберите DEV.",
+    "none",
+  ],
+  LANDSCAPE_ENV_NOT_CONFIGURED: [
+    "Контур SAP не настроен или отключён. Проверьте профиль и контур в настройках.",
+    "open_settings",
+    "Настройки",
+  ],
+  LANDSCAPE_ENV_UNKNOWN: [
+    "Контур SAP не определён. Проверьте профиль и контур в настройках.",
+    "open_settings",
+    "Настройки",
+  ],
+};
+const NET_CODES = new Set(
+  "timeout network_error invalid_json invalid_response http_error auth_unavailable".split(" "),
+);
 
-function readErrorCode(error: unknown): {
-  readonly code: string;
-  readonly httpStatus: number;
-  readonly message: string;
-} {
-  if (error instanceof SapRpcError) {
-    return { code: error.code, httpStatus: error.httpStatus, message: error.message };
-  }
-  if (error && typeof error === "object") {
-    const rec = error as Readonly<Record<string, unknown>>;
-    const code = typeof rec.code === "string" ? rec.code : "";
-    const httpStatus = typeof rec.httpStatus === "number" ? rec.httpStatus : 0;
-    const message = typeof rec.message === "string" ? rec.message : "";
-    return { code, httpStatus, message };
-  }
-  return { code: "", httpStatus: 0, message: "" };
-}
-
-function isUnsupportedServerError(code: string, httpStatus: number, message: string): boolean {
-  if (code === "unknown_method" || code === "method_not_found" || code === "rpc_unknown") {
-    return true;
-  }
-  if (httpStatus === 404 && /unknown|not found|method|sap\.binding/i.test(message)) {
-    return true;
-  }
-  return false;
-}
-
-function isTransportOrNetworkError(code: string, httpStatus: number): boolean {
-  return (
-    code === "timeout" ||
-    code === "network_error" ||
-    code === "invalid_json" ||
-    code === "invalid_response" ||
-    code === "http_error" ||
-    code === "auth_unavailable" ||
-    httpStatus === 408 ||
-    httpStatus >= 500
-  );
-}
-
-function isSapUnreachableError(code: string, message: string): boolean {
-  return (
-    code === "sap_unreachable" ||
-    code === "connection_refused" ||
-    /нет связи с sap|sap unreachable/i.test(message)
-  );
-}
-
-/** Canonical #91 §3 -> #90 UI localization map (1:1 by SapRpcError.code). */
 export function describeSapBindingError(
   error: unknown,
   action: "read_binding" | "read_profiles" | "set" | "undo",
 ): SapProfileErrorDescriptor {
-  const { code, httpStatus, message } = readErrorCode(error);
-
-  if (isUnsupportedServerError(code, httpStatus, message)) {
-    return {
-      code: code || "unknown_method",
-      message: UNSUPPORTED_SERVER_MESSAGE,
-      showNewThread: false,
-      actionKind: "none",
-      disableWrites: true,
-    };
-  }
-
-  switch (code) {
-    case "BINDING_PR_ACTIVE":
-      return {
-        code,
-        message:
-          "В этом треде открыт SAP PR. Проверьте незавершённые действия в PR перед сменой профиля.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "open_pr",
-        actionLabel: "Открыть PR",
-        isHardBlock: true,
-      };
-    case "BINDING_BUSY":
-      return {
-        code,
-        message: "Выполняется операция SAP. Дождитесь её завершения.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "open_operation",
-        actionLabel: "Открыть операцию",
-        isHardBlock: true,
-      };
-    case "BINDING_PLAN_PENDING":
-      return {
-        code,
-        message:
-          "План не завершён. Проверьте выполненные шаги и завершите работу в исходной системе.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "open_plan",
-        actionLabel: "Открыть план",
-        isHardBlock: true,
-      };
-    case "BINDING_TRANSPORT_OPEN":
-      return {
-        code,
-        message: "Релиз связанного транспорта не подтверждён. Проверьте запрос в CTS.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "check_transport",
-        actionLabel: "Проверить транспорт",
-        isHardBlock: true,
-      };
-    case "BINDING_STATE_UNKNOWN":
-      return {
-        code,
-        message: "Не удалось проверить незавершённую работу. Профиль не изменён.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "refresh",
-        actionLabel: "Обновить",
-        isHardBlock: true,
-      };
-    case "BINDING_OWNER_REQUIRED":
-      return {
-        code,
-        message:
-          "У этой работы пока нет треда-владельца. Просмотр доступен. Чтобы продолжить запись или сменить профиль, назначьте владельца.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "assign_owner",
-        actionLabel: "Назначить тред-владелец",
-        subNote: "Работа останется в исходной SAP-системе.",
-        isHardBlock: true,
-      };
-    case "BINDING_OWNER_UNAVAILABLE":
-      return {
-        code,
-        message:
-          "Тред-владелец недоступен. Работу можно просмотреть. Для записи и смены профиля назначьте нового владельца.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "assign_new_owner",
-        actionLabel: "Назначить нового владельца",
-        isHardBlock: true,
-      };
-    case "BINDING_WORK_TARGET_UNKNOWN":
-      return {
-        code,
-        message: "Исходная SAP-система работы не определена. Доступно только чтение.",
-        showNewThread: true,
-        newThreadHint: GENERIC_NEW_THREAD_HINT,
-        actionKind: "open_history",
-        actionLabel: "Открыть историю",
-        isHardBlock: true,
-      };
-    case "BINDING_OWNER_MISMATCH":
-      return {
-        code,
-        message:
-          "Выберите тред исходного проекта, каталога и SAP-системы. Если подходящего нет, откройте пустой тред и вручную выберите профиль исходной системы.",
-        showNewThread: true,
-        actionKind: "select_thread",
-        actionLabel: "Выбрать тред",
-        isHardBlock: true,
-      };
-    case "PROFILE_NOT_FOUND":
-    case "PROFILE_UNVERIFIED":
-    case "PROFILE_ROUTE_CHANGED":
-      return {
-        code,
-        message:
-          code === "PROFILE_NOT_FOUND"
-            ? "Профиль недоступен. Выберите другой профиль."
-            : code === "PROFILE_UNVERIFIED"
-              ? "Проверьте и сохраните профиль в настройках SAP."
-              : "Цель профиля изменилась. Проверьте маршрут и заново выберите профиль.",
-        showNewThread: false,
-        actionKind: "open_settings",
-        actionLabel: "Настройки",
-        shouldRefreshProfiles: true,
-      };
-    case "THREAD_REQUIRED":
-    case "THREAD_SCOPE_MISMATCH":
-      return {
-        code,
-        message:
-          code === "THREAD_REQUIRED"
-            ? "Откройте тред Takt и повторите действие."
-            : "Тред недоступен в этой сессии. Откройте его заново.",
-        showNewThread: false,
-        actionKind: "reopen_thread",
-        actionLabel: "Открыть тред заново",
-        disableWrites: true,
-      };
-    case "BINDING_STALE":
-      return {
-        code,
-        message:
-          action === "undo"
-            ? "Профиль уже изменён. Отмена недоступна"
-            : "Привязка уже изменилась. Профиль обновлён.",
-        showNewThread: false,
-        actionKind: "refresh",
-        actionLabel: "Обновить",
-        shouldRefreshBinding: true,
-      };
-    case "BINDING_UNDO_EXPIRED":
-      return {
-        code,
-        message: "Время для отмены истекло",
-        showNewThread: false,
-        actionKind: "refresh",
-        actionLabel: "Обновить",
-        shouldRefreshBinding: true,
-      };
-    case "BINDING_STORE_ERROR":
-      return {
-        code,
-        message: "Не удалось прочитать или сохранить привязку.",
-        showNewThread: false,
-        actionKind: "refresh",
-        actionLabel: "Повторить",
-        shouldRefreshBinding: action !== "read_binding",
-      };
-    case "TEST_READ_ONLY":
-      return {
-        code,
-        message: "В TEST разрешено только чтение. Для записи выберите DEV.",
-        showNewThread: false,
-        actionKind: "none",
-      };
-    case "PRD_READ_ONLY":
-      return {
-        code,
-        message: "В PRD разрешено только чтение. Для записи выберите DEV.",
-        showNewThread: false,
-        actionKind: "none",
-      };
-    case "LANDSCAPE_WRITE_FORBIDDEN":
-      return {
-        code,
-        message: "В выбранном контуре разрешено только чтение. Для записи выберите DEV.",
-        showNewThread: false,
-        actionKind: "none",
-      };
-    case "LANDSCAPE_ENV_NOT_CONFIGURED":
-      return {
-        code,
-        message: "Контур SAP не настроен или отключён. Проверьте профиль и контур в настройках.",
-        showNewThread: false,
-        actionKind: "open_settings",
-        actionLabel: "Настройки",
-      };
-    case "LANDSCAPE_ENV_UNKNOWN":
-      return {
-        code,
-        message: "Контур SAP не определён. Проверьте профиль и контур в настройках.",
-        showNewThread: false,
-        actionKind: "open_settings",
-        actionLabel: "Настройки",
-      };
-    case "FORBIDDEN":
-    case "insufficient_scope":
-    case "not_permitted":
-      return {
-        code: code || "FORBIDDEN",
-        message: "Недостаточно прав для этого действия.",
-        showNewThread: false,
-        actionKind: "none",
-        disableWrites: true,
-      };
-    default:
-      break;
-  }
-
-  if (isSapUnreachableError(code, message)) {
-    return {
-      code: code || "sap_unreachable",
-      message: "Нет связи с SAP",
-      showNewThread: false,
-      actionKind: "refresh",
-      actionLabel: "Повторить",
-    };
-  }
-
-  if (action === "read_profiles") {
-    return {
-      code: code || "read_profiles_error",
-      message: "Не удалось загрузить профили",
-      showNewThread: false,
-      actionKind: "refresh",
-      actionLabel: "Повторить",
-    };
-  }
-
-  if (action === "read_binding") {
-    return {
-      code: code || "read_binding_error",
-      message: "Не удалось получить профиль треда",
-      showNewThread: false,
-      actionKind: "refresh",
-      actionLabel: "Повторить",
-    };
-  }
-
-  if (isTransportOrNetworkError(code, httpStatus)) {
-    return {
-      code: code || "network_error",
-      message:
-        action === "undo"
-          ? "Не удалось проверить результат отмены"
-          : "Не удалось проверить смену профиля",
-      showNewThread: false,
-      actionKind: "refresh",
-      actionLabel: "Обновить",
-      shouldRefreshBinding: true,
-    };
-  }
-
-  return {
-    code: code || "unknown_binding_error",
-    message: "Не удалось выполнить действие. Проверьте текущий профиль треда",
+  const rec =
+    error instanceof SapRpcError
+      ? error
+      : error && typeof error === "object"
+        ? (error as Readonly<Record<string, unknown>>)
+        : null;
+  const code = typeof rec?.code === "string" ? rec.code : "";
+  const status = typeof rec?.httpStatus === "number" ? rec.httpStatus : 0;
+  const msg = typeof rec?.message === "string" ? rec.message : "";
+  const mk = (
+    c: string,
+    message: string,
+    actionKind: SapProfileBlockActionKind,
+    actionLabel?: string,
+    extra?: Partial<SapProfileErrorDescriptor>,
+  ): SapProfileErrorDescriptor => ({
+    code: c,
+    message,
     showNewThread: false,
-    actionKind: "refresh",
-    actionLabel: "Обновить",
-    shouldRefreshBinding: true,
-    isUnknownFallback: true,
-  };
+    actionKind,
+    ...(actionLabel ? { actionLabel } : {}),
+    ...extra,
+  });
+
+  if (
+    code === "unknown_method" ||
+    code === "method_not_found" ||
+    code === "rpc_unknown" ||
+    (status === 404 && /unknown|not found|method|sap\.binding/i.test(msg))
+  )
+    return mk(
+      code || "unknown_method",
+      "Обновите сервер для выбора профиля SAP",
+      "none",
+      undefined,
+      { disableWrites: true },
+    );
+  if (code === "BINDING_STALE")
+    return mk(
+      code,
+      action === "undo"
+        ? "Профиль уже изменён. Отмена недоступна"
+        : "Привязка уже изменилась. Профиль обновлён.",
+      "refresh",
+      "Обновить",
+      { shouldRefreshBinding: true },
+    );
+  if (code === "BINDING_STORE_ERROR")
+    return mk(code, "Не удалось прочитать или сохранить привязку.", "refresh", "Повторить", {
+      shouldRefreshBinding: action !== "read_binding",
+    });
+  if (code === "FORBIDDEN" || code === "insufficient_scope" || code === "not_permitted")
+    return mk(code || "FORBIDDEN", "Недостаточно прав для этого действия.", "none", undefined, {
+      disableWrites: true,
+    });
+
+  const row = ERR_TABLE[code];
+  if (row) {
+    const [m, ak, al, f = "", subNote] = row;
+    const hard = f.includes("H") || f.includes("B");
+    return {
+      code,
+      message: m,
+      showNewThread: hard,
+      actionKind: ak,
+      ...(al ? { actionLabel: al } : {}),
+      ...(f.includes("H") ? { newThreadHint: NEW_THREAD_HINT } : {}),
+      ...(hard ? { isHardBlock: true } : {}),
+      ...(f.includes("P") ? { shouldRefreshProfiles: true } : {}),
+      ...(f.includes("R") ? { shouldRefreshBinding: true } : {}),
+      ...(f.includes("D") ? { disableWrites: true } : {}),
+      ...(subNote ? { subNote } : {}),
+    };
+  }
+  if (
+    code === "sap_unreachable" ||
+    code === "connection_refused" ||
+    /нет связи с sap|sap unreachable/i.test(msg)
+  )
+    return mk(code || "sap_unreachable", "Нет связи с SAP", "refresh", "Повторить");
+  if (action === "read_profiles")
+    return mk(
+      code || "read_profiles_error",
+      "Не удалось загрузить профили",
+      "refresh",
+      "Повторить",
+    );
+  if (action === "read_binding")
+    return mk(
+      code || "read_binding_error",
+      "Не удалось получить профиль треда",
+      "refresh",
+      "Повторить",
+    );
+  if (NET_CODES.has(code) || status === 408 || status >= 500)
+    return mk(
+      code || "network_error",
+      action === "undo"
+        ? "Не удалось проверить результат отмены"
+        : "Не удалось проверить смену профиля",
+      "refresh",
+      "Обновить",
+      { shouldRefreshBinding: true },
+    );
+  return mk(
+    code || "unknown_binding_error",
+    "Не удалось выполнить действие. Проверьте текущий профиль треда",
+    "refresh",
+    "Обновить",
+    { shouldRefreshBinding: true, isUnknownFallback: true },
+  );
 }
 
-function buildBindingCaller(
-  threadId: string,
-  workspaceId: string | undefined,
-  caller: SapCallerContext | undefined,
-): SapCallerContext {
-  return {
-    surface: caller?.surface ?? "panel",
-    contributionId: caller?.contributionId ?? "sap",
-    threadId,
-    ...(workspaceId
-      ? { workspaceId }
-      : caller?.workspaceId
-        ? { workspaceId: caller.workspaceId }
-        : {}),
-  };
-}
+const buildCaller = (threadId: string, wsId?: string, c?: SapCallerContext): SapCallerContext => ({
+  surface: c?.surface ?? "panel",
+  contributionId: c?.contributionId ?? "sap",
+  threadId,
+  ...(wsId || c?.workspaceId ? { workspaceId: wsId ?? c?.workspaceId } : {}),
+});
+const resolveLabel = (b: SapThreadBinding | null, ps: readonly SapProfileChoice[]): string | null =>
+  !b || b.mode === "unbound" || !b.profileId
+    ? null
+    : ps.find((p) => p.id === b.profileId)
+      ? formatProfileChoiceLabel(ps.find((p) => p.id === b.profileId)!)
+      : b.profileId;
 
-function resolveBindingLabel(
-  binding: SapThreadBinding | null,
-  profiles: readonly SapProfileChoice[],
-): string | null {
-  if (!binding || binding.mode === "unbound" || !binding.profileId) return null;
-  const matched = profiles.find((profile) => profile.id === binding.profileId);
-  return matched ? formatProfileChoiceLabel(matched) : binding.profileId;
-}
+const ACTION_BTN_CLS =
+  "cursor-pointer rounded-md border border-border/80 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring";
+const MENU_ITEM_CLS =
+  "flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground";
 
-function formatUndoCountdown(remainingMs: number): string {
-  return `${Math.max(1, Math.ceil(remainingMs / 1000))}с`;
-}
+type FetchSlot = { seq: number; inFlight: boolean; stale: boolean; abort: AbortController | null };
+const mkSlot = (): FetchSlot => ({ seq: 0, inFlight: false, stale: false, abort: null });
 
 export function SapProfileSwitcher(props: SapProfileSwitcherProps) {
   const scopeKey = `${props.environmentId}\n${props.threadId}`;
@@ -592,7 +437,7 @@ function SapProfileSwitcherInner({
   canCreateThread = true,
   readOnlyReason = "Только чтение: недостаточно прав для смены профиля",
   portalContainer,
-  now = defaultMonotonicNow,
+  now = defaultNow,
   onOpenSettings,
   onNewThread,
   onBlockAction,
@@ -603,11 +448,21 @@ function SapProfileSwitcherInner({
 }: SapProfileSwitcherProps & { readonly scopeKey: string }) {
   const activeKeyRef = useRef(scopeKey);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const undoButtonRef = useRef<HTMLButtonElement>(null);
+  const undoBtnRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
-  const nowRef = useRef(now);
-  const onBindingChangedRef = useRef(onBindingChanged);
-  const onNotifyRef = useRef(onNotify);
+  const refs = useRef({
+    now,
+    onBindingChanged,
+    onNotify,
+    binding: null as SapThreadBinding | null,
+    undo: null as SapProfileUndoState | null,
+    pending: null as "set" | "undo" | null,
+    canWrite: false,
+  });
+  const bSlot = useRef(mkSlot());
+  const pSlot = useRef(mkSlot());
+  const mutSeq = useRef(0);
+  const newThreadLock = useRef(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [binding, setBinding] = useState<SapThreadBinding | null>(null);
@@ -626,197 +481,149 @@ function SapProfileSwitcherInner({
   const [newThreadPending, setNewThreadPending] = useState(false);
   const [newThreadError, setNewThreadError] = useState<string | null>(null);
 
-  const bindingRef = useRef<SapThreadBinding | null>(null);
-  const undoRef = useRef<SapProfileUndoState | null>(null);
-
-  // Per-scope fetch state to ensure stale in-flight reads never overwrite newer state or loop.
-  const bindingReqSeqRef = useRef(0);
-  const bindingInFlightRef = useRef(false);
-  const bindingStaleRef = useRef(false);
-  const bindingAbortRef = useRef<AbortController | null>(null);
-  const profilesReqSeqRef = useRef(0);
-  const profilesInFlightRef = useRef(false);
-  const profilesStaleRef = useRef(false);
-  const profilesAbortRef = useRef<AbortController | null>(null);
-  const mutationSeqRef = useRef(0);
-  const pendingActionRef = useRef<"set" | "undo" | null>(null);
-  const newThreadPendingRef = useRef(false);
-  const effectiveWritesRef = useRef(false);
-
   const showSkeleton = useDelayedLoading(bindingLoading && binding === null, {
     delayMs: 150,
     minVisibleMs: 300,
   });
-
   const canWrite = canOperate && !writesDisabled && bindingError?.disableWrites !== true;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest callback and state refs for async RPC handlers without re-subscribing
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest refs for async RPC callbacks without re-subscribing
   useEffect(() => {
-    nowRef.current = now;
-    onBindingChangedRef.current = onBindingChanged;
-    onNotifyRef.current = onNotify;
-    bindingRef.current = binding;
-    undoRef.current = undo;
-    pendingActionRef.current = pendingAction;
-    effectiveWritesRef.current = canWrite;
+    refs.current = {
+      now,
+      onBindingChanged,
+      onNotify,
+      binding,
+      undo,
+      pending: pendingAction,
+      canWrite,
+    };
   });
 
-  const returnFocusIfNeeded = useCallback((el: HTMLElement | null) => {
-    if (el && el.ownerDocument.activeElement === el) {
-      triggerRef.current?.focus();
-    }
+  const clearUndo = useCallback((restoreFocus = false) => {
+    const el = undoBtnRef.current;
+    if (restoreFocus && el && el.ownerDocument.activeElement === el) triggerRef.current?.focus();
+    refs.current.undo = null;
+    setUndo(null);
+    setUndoRemainingMs(0);
   }, []);
-
-  const clearUndo = useCallback(
-    (restoreFocus = false) => {
-      if (restoreFocus) {
-        returnFocusIfNeeded(undoButtonRef.current);
-      }
-      undoRef.current = null;
-      setUndo(null);
-      setUndoRemainingMs(0);
-    },
-    [returnFocusIfNeeded],
-  );
 
   const applyBinding = useCallback(
     (next: SapThreadBinding) => {
-      const current = bindingRef.current;
-      if (current && current.threadId === next.threadId && next.version < current.version) {
-        return false;
-      }
-      bindingRef.current = next;
+      const cur = refs.current.binding;
+      if (cur && cur.threadId === next.threadId && next.version < cur.version) return false;
+      refs.current.binding = next;
       setBinding(next);
       setBindingError(null);
-      if (shouldInvalidateUndoOnBinding(undoRef.current, next)) {
-        clearUndo(true);
-      }
-      onBindingChangedRef.current?.(next);
+      if (shouldInvalidateUndoOnBinding(refs.current.undo, next)) clearUndo(true);
+      refs.current.onBindingChanged?.(next);
       return true;
     },
     [clearUndo],
   );
 
-  const fetchBindingRef = useRef<(options?: { readonly preserveError?: boolean }) => Promise<void>>(
+  const runSlot = useCallback(
+    async (
+      slot: FetchSlot,
+      setLoading: (v: boolean) => void,
+      skipLoading: boolean,
+      run: (sig: AbortSignal) => Promise<void>,
+      onErr: (e: unknown) => void,
+      rerun: () => void,
+    ) => {
+      const key = activeKeyRef.current;
+      if (slot.inFlight) {
+        slot.stale = true;
+        return;
+      }
+      slot.inFlight = true;
+      slot.stale = false;
+      const seq = ++slot.seq;
+      const ctrl = new AbortController();
+      slot.abort = ctrl;
+      if (!skipLoading) setLoading(true);
+      try {
+        await run(ctrl.signal);
+      } catch (err) {
+        if (
+          !ctrl.signal.aborted &&
+          mountedRef.current &&
+          activeKeyRef.current === key &&
+          seq === slot.seq
+        )
+          onErr(err);
+      } finally {
+        if (slot.abort === ctrl) slot.abort = null;
+        if (activeKeyRef.current === key && seq === slot.seq) {
+          slot.inFlight = false;
+          setLoading(false);
+          if (slot.stale && mountedRef.current) {
+            slot.stale = false;
+            rerun();
+          }
+        }
+      }
+    },
+    [],
+  );
+
+  const fetchBindingRef = useRef<(opts?: { readonly preserveError?: boolean }) => Promise<void>>(
     async () => {},
   );
   const fetchProfilesRef = useRef<() => Promise<void>>(async () => {});
 
   const fetchBinding = useCallback(
-    async (options?: { readonly preserveError?: boolean }) => {
+    (opts?: { readonly preserveError?: boolean }) => {
       const key = activeKeyRef.current;
-      if (bindingInFlightRef.current) {
-        bindingStaleRef.current = true;
-        return;
-      }
-      bindingInFlightRef.current = true;
-      bindingStaleRef.current = false;
-      const reqSeq = ++bindingReqSeqRef.current;
-      const controller = new AbortController();
-      bindingAbortRef.current = controller;
-      if (!bindingRef.current) {
-        setBindingLoading(true);
-      }
-      try {
-        const callCaller = buildBindingCaller(threadId, workspaceId, caller);
-        const result = await client.request(
-          "sap.binding.get",
-          { threadId },
-          { signal: controller.signal, caller: callCaller },
-        );
-        if (
-          !mountedRef.current ||
-          activeKeyRef.current !== key ||
-          reqSeq !== bindingReqSeqRef.current
-        ) {
-          return;
-        }
-        applyBinding(result);
-        if (!options?.preserveError) {
-          setActionError(null);
-        }
-      } catch (error) {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          activeKeyRef.current !== key ||
-          reqSeq !== bindingReqSeqRef.current
-        ) {
-          return;
-        }
-        const desc = describeSapBindingError(error, "read_binding");
-        if (desc.disableWrites) {
-          setWritesDisabled(true);
-        }
-        setBindingError(desc);
-      } finally {
-        if (bindingAbortRef.current === controller) {
-          bindingAbortRef.current = null;
-        }
-        if (activeKeyRef.current === key && reqSeq === bindingReqSeqRef.current) {
-          bindingInFlightRef.current = false;
-          setBindingLoading(false);
-          if (bindingStaleRef.current && mountedRef.current) {
-            bindingStaleRef.current = false;
-            void fetchBindingRef.current(options);
-          }
-        }
-      }
+      return runSlot(
+        bSlot.current,
+        setBindingLoading,
+        Boolean(refs.current.binding),
+        async (signal) => {
+          const res = await client.request(
+            "sap.binding.get",
+            { threadId },
+            { signal, caller: buildCaller(threadId, workspaceId, caller) },
+          );
+          if (!mountedRef.current || activeKeyRef.current !== key) return;
+          applyBinding(res);
+          if (!opts?.preserveError) setActionError(null);
+        },
+        (err) => {
+          const d = describeSapBindingError(err, "read_binding");
+          if (d.disableWrites) setWritesDisabled(true);
+          setBindingError(d);
+        },
+        () => {
+          void fetchBindingRef.current(opts);
+        },
+      );
     },
-    [applyBinding, caller, client, threadId, workspaceId],
+    [applyBinding, caller, client, runSlot, threadId, workspaceId],
   );
 
-  const fetchProfiles = useCallback(async () => {
+  const fetchProfiles = useCallback(() => {
     const key = activeKeyRef.current;
-    if (profilesInFlightRef.current) {
-      profilesStaleRef.current = true;
-      return;
-    }
-    profilesInFlightRef.current = true;
-    profilesStaleRef.current = false;
-    const reqSeq = ++profilesReqSeqRef.current;
-    const controller = new AbortController();
-    profilesAbortRef.current = controller;
-    setProfilesLoading(true);
-    try {
-      const snapshot = await client.request(
-        "sap.settings",
-        {},
-        { signal: controller.signal, caller: buildBindingCaller(threadId, workspaceId, caller) },
-      );
-      if (
-        !mountedRef.current ||
-        activeKeyRef.current !== key ||
-        reqSeq !== profilesReqSeqRef.current
-      ) {
-        return;
-      }
-      setProfiles(projectProfileChoices(snapshot?.profiles));
-      setProfilesError(null);
-    } catch (error) {
-      if (
-        controller.signal.aborted ||
-        !mountedRef.current ||
-        activeKeyRef.current !== key ||
-        reqSeq !== profilesReqSeqRef.current
-      ) {
-        return;
-      }
-      setProfilesError(describeSapBindingError(error, "read_profiles"));
-    } finally {
-      if (profilesAbortRef.current === controller) {
-        profilesAbortRef.current = null;
-      }
-      if (activeKeyRef.current === key && reqSeq === profilesReqSeqRef.current) {
-        profilesInFlightRef.current = false;
-        setProfilesLoading(false);
-        if (profilesStaleRef.current && mountedRef.current) {
-          profilesStaleRef.current = false;
-          void fetchProfilesRef.current();
-        }
-      }
-    }
-  }, [caller, client, threadId, workspaceId]);
+    return runSlot(
+      pSlot.current,
+      setProfilesLoading,
+      false,
+      async (signal) => {
+        const snap = await client.request(
+          "sap.settings",
+          {},
+          { signal, caller: buildCaller(threadId, workspaceId, caller) },
+        );
+        if (!mountedRef.current || activeKeyRef.current !== key) return;
+        setProfiles(projectProfileChoices(snap?.profiles));
+        setProfilesError(null);
+      },
+      (err) => setProfilesError(describeSapBindingError(err, "read_profiles")),
+      () => {
+        void fetchProfilesRef.current();
+      },
+    );
+  }, [caller, client, runSlot, threadId, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest fetch callbacks for subscription and stale re-read paths
   useEffect(() => {
@@ -828,163 +635,119 @@ function SapProfileSwitcherInner({
   useEffect(() => {
     mountedRef.current = true;
     activeKeyRef.current = scopeKey;
-    const unsubscribe = client.subscribeEvents(
-      (event) => {
+    const unsub = client.subscribeEvents(
+      (ev) => {
         if (!mountedRef.current || activeKeyRef.current !== scopeKey) return;
-        if (event.topic === "sap.binding.changed") {
-          if (event.threadId === undefined || event.threadId !== threadId) {
-            return;
-          }
+        if (ev.topic === "sap.binding.changed" && ev.threadId === threadId)
           void fetchBindingRef.current({ preserveError: true });
-        } else if (event.topic === "sap.settings.changed") {
-          void fetchProfilesRef.current();
-        }
+        else if (ev.topic === "sap.settings.changed") void fetchProfilesRef.current();
       },
       {
         onReady: ({ reconnected }) => {
-          if (!reconnected || !mountedRef.current || activeKeyRef.current !== scopeKey) return;
-          void fetchBindingRef.current({ preserveError: true });
-          void fetchProfilesRef.current();
+          if (reconnected && mountedRef.current && activeKeyRef.current === scopeKey) {
+            void fetchBindingRef.current({ preserveError: true });
+            void fetchProfilesRef.current();
+          }
         },
       },
     );
-
     void fetchBindingRef.current();
     void fetchProfilesRef.current();
-
     return () => {
       mountedRef.current = false;
-      unsubscribe();
-      bindingAbortRef.current?.abort();
-      profilesAbortRef.current?.abort();
+      unsub();
+      bSlot.current.abort?.abort();
+      pSlot.current.abort?.abort();
     };
   }, [client, scopeKey, threadId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears Undo timer and state if operate permission is revoked
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears Undo state if operate permission is revoked
   useEffect(() => {
-    if (!canOperate && undoRef.current !== null) {
-      clearUndo(true);
-    }
+    if (!canOperate && refs.current.undo !== null) clearUndo(true);
   }, [canOperate, clearUndo]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives monotonic 5s Undo countdown and checks expiry on tab visibility restore
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives 5s Undo countdown and checks expiry on tab visibility restore
   useEffect(() => {
     if (!undo) return;
-    const syncRemaining = () => {
-      const activeUndo = undoRef.current;
-      if (!activeUndo) return;
-      const remaining = remainingUndoMs(activeUndo, nowRef.current());
-      if (remaining <= 0) {
-        clearUndo(true);
-        return;
-      }
-      setUndoRemainingMs(remaining);
+    const sync = () => {
+      if (!refs.current.undo) return;
+      const rem = remainingUndoMs(refs.current.undo, refs.current.now());
+      if (rem <= 0) clearUndo(true);
+      else setUndoRemainingMs(rem);
     };
-    syncRemaining();
-    const interval = globalThis.setInterval(syncRemaining, 250);
+    sync();
+    const timer = globalThis.setInterval(sync, 250);
     const doc =
       triggerRef.current?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-    const onVisibility = () => {
-      if (doc && doc.visibilityState === "visible") {
-        syncRemaining();
-      }
+    const onVis = () => {
+      if (doc?.visibilityState === "visible") sync();
     };
-    if (doc) {
-      doc.addEventListener("visibilitychange", onVisibility);
-    }
+    doc?.addEventListener("visibilitychange", onVis);
     return () => {
-      globalThis.clearInterval(interval);
-      if (doc) {
-        doc.removeEventListener("visibilitychange", onVisibility);
-      }
+      globalThis.clearInterval(timer);
+      doc?.removeEventListener("visibilitychange", onVis);
     };
   }, [undo, clearUndo]);
 
   const handleSelectProfile = useCallback(
-    async (nextProfileId: string) => {
-      if (!effectiveWritesRef.current || pendingActionRef.current !== null) return;
-      const current = bindingRef.current;
-      if (current && current.profileId === nextProfileId && current.mode !== "unbound") {
+    async (nextPid: string) => {
+      if (!refs.current.canWrite || refs.current.pending !== null) return;
+      const cur = refs.current.binding;
+      if (
+        (cur && cur.profileId === nextPid && cur.mode !== "unbound") ||
+        (nextPid === "" && (!cur || cur.mode === "unbound"))
+      ) {
         setMenuOpen(false);
         return;
       }
-      if (nextProfileId === "" && (!current || current.mode === "unbound")) {
-        setMenuOpen(false);
-        return;
-      }
-
-      const key = activeKeyRef.current;
-      const previousProfileId = current && current.mode !== "unbound" ? current.profileId : "";
-      const mutationSeq = ++mutationSeqRef.current;
+      const [key, prevPid, seq] = [
+        activeKeyRef.current,
+        cur && cur.mode !== "unbound" ? cur.profileId : "",
+        ++mutSeq.current,
+      ];
       setMenuOpen(false);
       setActionError(null);
       setUndoNotice(null);
       setNewThreadError(null);
       clearUndo(false);
       setPendingAction("set");
-
       try {
-        const result: SapThreadBindingSetResult = await client.request(
+        const res: SapThreadBindingSetResult = await client.request(
           "sap.binding.set",
-          { threadId, profileId: nextProfileId },
-          { caller: buildBindingCaller(threadId, workspaceId, caller) },
+          { threadId, profileId: nextPid },
+          { caller: buildCaller(threadId, workspaceId, caller) },
         );
-        if (
-          !mountedRef.current ||
-          activeKeyRef.current !== key ||
-          mutationSeq !== mutationSeqRef.current
-        ) {
-          return;
-        }
-        const applied = applyBinding(result);
-        const resolvedLabel = resolveBindingLabel(result, profiles ?? []) ?? nextProfileId;
-        if (applied && typeof result.undoUntil === "number" && Number.isFinite(result.undoUntil)) {
-          const receivedAtMs = nowRef.current();
+        if (!mountedRef.current || activeKeyRef.current !== key || seq !== mutSeq.current) return;
+        const applied = applyBinding(res);
+        const label = resolveLabel(res, profiles ?? []) ?? nextPid;
+        if (applied && typeof res.undoUntil === "number" && Number.isFinite(res.undoUntil)) {
+          const receivedAtMs = refs.current.now();
           const nextUndo: SapProfileUndoState = {
             environmentId,
             threadId,
-            previousProfileId,
-            nextProfileId: result.profileId,
-            nextLabel: resolvedLabel,
-            version: result.version,
+            previousProfileId: prevPid,
+            nextProfileId: res.profileId,
+            nextLabel: label,
+            version: res.version,
             receivedAtMs,
             deadlineMs: receivedAtMs + SAP_PROFILE_UNDO_MS,
           };
-          undoRef.current = nextUndo;
+          refs.current.undo = nextUndo;
           setUndo(nextUndo);
           setUndoRemainingMs(SAP_PROFILE_UNDO_MS);
         }
-        setStatusMessage(
-          nextProfileId === "" ? "Профиль отвязан" : `Профиль этого треда: ${resolvedLabel}`,
-        );
-      } catch (error) {
-        if (
-          !mountedRef.current ||
-          activeKeyRef.current !== key ||
-          mutationSeq !== mutationSeqRef.current
-        ) {
-          return;
-        }
-        const desc = describeSapBindingError(error, "set");
-        if (desc.disableWrites) {
-          setWritesDisabled(true);
-        }
-        setActionError(desc);
-        setStatusMessage(desc.message);
-        if (desc.shouldRefreshProfiles) {
-          void fetchProfiles();
-        }
-        if (desc.shouldRefreshBinding) {
-          void fetchBinding({ preserveError: true });
-        }
+        setStatusMessage(nextPid === "" ? "Профиль отвязан" : `Профиль этого треда: ${label}`);
+      } catch (err) {
+        if (!mountedRef.current || activeKeyRef.current !== key || seq !== mutSeq.current) return;
+        const d = describeSapBindingError(err, "set");
+        if (d.disableWrites) setWritesDisabled(true);
+        setActionError(d);
+        setStatusMessage(d.message);
+        if (d.shouldRefreshProfiles) void fetchProfiles();
+        if (d.shouldRefreshBinding) void fetchBinding({ preserveError: true });
       } finally {
-        if (
-          mountedRef.current &&
-          activeKeyRef.current === key &&
-          mutationSeq === mutationSeqRef.current
-        ) {
+        if (mountedRef.current && activeKeyRef.current === key && seq === mutSeq.current)
           setPendingAction(null);
-        }
       }
     },
     [
@@ -1002,100 +765,59 @@ function SapProfileSwitcherInner({
   );
 
   const handleUndo = useCallback(async () => {
-    const activeUndo = undoRef.current;
-    if (!activeUndo || !effectiveWritesRef.current || pendingActionRef.current !== null) return;
-    if (remainingUndoMs(activeUndo, nowRef.current()) <= 0) {
+    const activeUndo = refs.current.undo;
+    if (!activeUndo || !refs.current.canWrite || refs.current.pending !== null) return;
+    if (remainingUndoMs(activeUndo, refs.current.now()) <= 0) {
       clearUndo(true);
       return;
     }
-
-    const key = activeKeyRef.current;
-    const mutationSeq = ++mutationSeqRef.current;
+    const [key, seq] = [activeKeyRef.current, ++mutSeq.current];
     setActionError(null);
     setPendingAction("undo");
     setStatusMessage("Отменяем смену…");
-
     try {
-      const result = await client.request(
+      const res = await client.request(
         "sap.binding.set",
-        {
-          threadId,
-          profileId: activeUndo.previousProfileId,
-          expectedVersion: activeUndo.version,
-        },
-        { caller: buildBindingCaller(threadId, workspaceId, caller) },
+        { threadId, profileId: activeUndo.previousProfileId, expectedVersion: activeUndo.version },
+        { caller: buildCaller(threadId, workspaceId, caller) },
       );
-      if (
-        !mountedRef.current ||
-        activeKeyRef.current !== key ||
-        mutationSeq !== mutationSeqRef.current
-      ) {
-        return;
-      }
+      if (!mountedRef.current || activeKeyRef.current !== key || seq !== mutSeq.current) return;
       clearUndo(true);
-      applyBinding(result);
+      applyBinding(res);
       setUndoNotice(null);
       setStatusMessage("Смена профиля отменена");
-    } catch (error) {
-      if (
-        !mountedRef.current ||
-        activeKeyRef.current !== key ||
-        mutationSeq !== mutationSeqRef.current
-      ) {
-        return;
-      }
+    } catch (err) {
+      if (!mountedRef.current || activeKeyRef.current !== key || seq !== mutSeq.current) return;
       clearUndo(true);
-      const desc = describeSapBindingError(error, "undo");
-      if (desc.disableWrites) {
-        setWritesDisabled(true);
-      }
-      if (desc.code === "BINDING_STALE" || desc.code === "BINDING_UNDO_EXPIRED") {
-        setUndoNotice(desc.message);
-        setStatusMessage(desc.message);
-      } else {
-        setActionError(desc);
-        setStatusMessage(desc.message);
-      }
-      if (desc.shouldRefreshBinding) {
-        void fetchBinding({ preserveError: true });
-      }
+      const d = describeSapBindingError(err, "undo");
+      if (d.disableWrites) setWritesDisabled(true);
+      if (d.code === "BINDING_STALE" || d.code === "BINDING_UNDO_EXPIRED") setUndoNotice(d.message);
+      else setActionError(d);
+      setStatusMessage(d.message);
+      if (d.shouldRefreshBinding) void fetchBinding({ preserveError: true });
     } finally {
-      if (
-        mountedRef.current &&
-        activeKeyRef.current === key &&
-        mutationSeq === mutationSeqRef.current
-      ) {
+      if (mountedRef.current && activeKeyRef.current === key && seq === mutSeq.current)
         setPendingAction(null);
-      }
     }
   }, [applyBinding, caller, clearUndo, client, fetchBinding, threadId, workspaceId]);
 
   const handleNewThread = useCallback(async () => {
-    if (!canCreateThread || !onNewThread || newThreadPendingRef.current) return;
-    newThreadPendingRef.current = true;
+    if (!canCreateThread || !onNewThread || newThreadLock.current) return;
+    newThreadLock.current = true;
     setNewThreadPending(true);
     setNewThreadError(null);
     try {
-      const result = await onNewThread();
-      if (!mountedRef.current) return;
-      if (result === false) {
+      if ((await onNewThread()) === false && mountedRef.current)
         setNewThreadError("Не удалось открыть новый тред");
-      } else {
-        setStatusMessage(NEW_THREAD_INSTRUCTION);
-        onNotifyRef.current?.({
-          tone: "info",
-          title: NEW_THREAD_INSTRUCTION,
-        });
+      else if (mountedRef.current) {
+        setStatusMessage(NEW_THREAD_NOTE);
+        refs.current.onNotify?.({ tone: "info", title: NEW_THREAD_NOTE });
       }
     } catch {
-      if (mountedRef.current) {
-        setNewThreadError("Не удалось открыть новый тред");
-      }
+      if (mountedRef.current) setNewThreadError("Не удалось открыть новый тред");
     } finally {
-      newThreadPendingRef.current = false;
-      if (mountedRef.current) {
-        setNewThreadPending(false);
-      }
+      newThreadLock.current = false;
+      if (mountedRef.current) setNewThreadPending(false);
     }
   }, [canCreateThread, onNewThread]);
 
@@ -1106,37 +828,23 @@ function SapProfileSwitcherInner({
 
   const profileList = profiles ?? [];
   const isBound = binding !== null && binding.mode !== "unbound" && binding.profileId.length > 0;
-  const matchedProfile = isBound
-    ? (profileList.find((profile) => profile.id === binding.profileId) ?? null)
-    : null;
-  const hasDiagnosticProblem =
-    binding?.diagnostic === "missing" || binding?.diagnostic === "unverified";
+  const matched = isBound ? (profileList.find((p) => p.id === binding.profileId) ?? null) : null;
+  const hasDiag = binding?.diagnostic === "missing" || binding?.diagnostic === "unverified";
   const allUnverified =
-    profiles !== null &&
-    profileList.length > 0 &&
-    profileList.every((profile) => !profile.verified);
+    profiles !== null && profileList.length > 0 && profileList.every((p) => !p.verified);
   const noProfiles =
     profiles !== null && profilesError === null && !profilesLoading && profileList.length === 0;
-
-  let displayLabel: string;
-  if (pendingAction === "set") {
-    displayLabel =
-      (isBound
-        ? matchedProfile
-          ? formatProfileChoiceLabel(matchedProfile)
-          : binding.profileId
-        : null) || "Выбрать профиль SAP";
-  } else if (hasDiagnosticProblem) {
-    displayLabel = "Профиль недоступен";
-  } else if (isBound) {
-    displayLabel = matchedProfile ? formatProfileChoiceLabel(matchedProfile) : binding.profileId;
-  } else if (noProfiles) {
-    displayLabel = "Добавить профиль SAP";
-  } else {
-    displayLabel = "Выбрать профиль SAP";
-  }
-
-  const accessibleName = `Профиль SAP этого треда, ${displayLabel}`;
+  const boundLabel = isBound
+    ? matched
+      ? formatProfileChoiceLabel(matched)
+      : binding.profileId
+    : null;
+  const displayLabel =
+    pendingAction === "set"
+      ? boundLabel || "Выбрать профиль SAP"
+      : hasDiag
+        ? "Профиль недоступен"
+        : (boundLabel ?? (noProfiles ? "Добавить профиль SAP" : "Выбрать профиль SAP"));
   const isBusy = pendingAction !== null;
   const visibleError: SapProfileErrorDescriptor | null =
     actionError && bindingError
@@ -1150,17 +858,12 @@ function SapProfileSwitcherInner({
               : actionError.subNote,
         }
       : (actionError ?? bindingError);
-  const canSwitchDespiteBindingError =
+  const canSwitchErr =
     bindingError === null ||
     bindingError.code === "sap_unreachable" ||
     bindingError.code === "connection_refused";
   const effectiveCanSelect =
-    canWrite &&
-    !isBusy &&
-    (binding !== null || canSwitchDespiteBindingError) &&
-    canSwitchDespiteBindingError &&
-    profilesError === null &&
-    profiles !== null;
+    canWrite && !isBusy && canSwitchErr && profilesError === null && profiles !== null;
 
   if (bindingLoading && binding === null) {
     return (
@@ -1218,21 +921,19 @@ function SapProfileSwitcherInner({
         </button>
       ) : (
         <MenuPrimitive.Root
-          onOpenChange={(open) => {
-            setMenuOpen(open);
-            if (open) {
-              void fetchProfiles();
-            }
+          onOpenChange={(o) => {
+            setMenuOpen(o);
+            if (o) void fetchProfiles();
           }}
           open={menuOpen}
         >
           <MenuPrimitive.Trigger
             aria-busy={isBusy || undefined}
             aria-haspopup="menu"
-            aria-label={accessibleName}
+            aria-label={`Профиль SAP этого треда, ${displayLabel}`}
             className={cn(
               "flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-foreground/80 outline-none transition-colors hover:bg-black/[0.035] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] disabled:cursor-default disabled:opacity-70 dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
-              hasDiagnosticProblem && "text-[var(--warning-foreground)]",
+              hasDiag && "text-[var(--warning-foreground)]",
             )}
             data-slot="sap-profile-trigger"
             disabled={isBusy || (!canWrite && !isBound && profileList.length === 0)}
@@ -1242,16 +943,11 @@ function SapProfileSwitcherInner({
               <SapLogoIcon
                 className={cn(
                   "size-4 shrink-0",
-                  hasDiagnosticProblem
-                    ? "text-[var(--warning-foreground)]"
-                    : "text-muted-foreground",
+                  hasDiag ? "text-[var(--warning-foreground)]" : "text-muted-foreground",
                 )}
               />
               <span
-                className={cn(
-                  "min-w-0 truncate",
-                  !isBound && !hasDiagnosticProblem && "text-muted-foreground",
-                )}
+                className={cn("min-w-0 truncate", !isBound && !hasDiag && "text-muted-foreground")}
               >
                 {displayLabel}
               </span>
@@ -1261,13 +957,12 @@ function SapProfileSwitcherInner({
                 <span className="text-3xs text-muted-foreground">Меняем профиль…</span>
               ) : pendingAction === "undo" ? (
                 <span className="text-3xs text-muted-foreground">Отменяем смену…</span>
-              ) : hasDiagnosticProblem ? (
+              ) : hasDiag ? (
                 <span className="text-3xs text-muted-foreground">Выбрать другой</span>
               ) : null}
               <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             </span>
           </MenuPrimitive.Trigger>
-
           <MenuPrimitive.Portal container={portalContainer ?? undefined}>
             <MenuPrimitive.Positioner
               align="start"
@@ -1293,77 +988,71 @@ function SapProfileSwitcherInner({
                       </button>
                     </div>
                   ) : null}
-
                   {allUnverified ? (
                     <div className="px-2.5 py-2 text-xs text-muted-foreground">
                       Все профили не проверены. Проверьте их в настройках SAP.
                     </div>
                   ) : null}
-
                   {profileList.length > 0 ? (
                     <div className="max-h-[min(var(--available-height),18rem)] overflow-y-auto p-1">
                       <MenuPrimitive.RadioGroup
-                        onValueChange={(value) => {
-                          if (!effectiveCanSelect) return;
-                          void handleSelectProfile(value);
+                        onValueChange={(v) => {
+                          if (effectiveCanSelect) void handleSelectProfile(v);
                         }}
                         value={isBound ? binding.profileId : ""}
                       >
-                        {profileList.map((profile) => {
-                          const itemDisabled = !effectiveCanSelect || !profile.verified;
-                          return (
-                            <MenuPrimitive.RadioItem
-                              className="flex min-h-8 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-checked:bg-foreground/[0.08] data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-60"
-                              data-profile-id={profile.id}
-                              data-slot="sap-profile-option"
-                              disabled={itemDisabled}
-                              key={profile.id}
-                              value={profile.id}
-                            >
-                              <span className="flex min-w-0 flex-1 items-center gap-2">
-                                <span
-                                  aria-hidden
-                                  className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-input"
-                                >
-                                  <MenuPrimitive.RadioItemIndicator className="size-1.5 rounded-full bg-[var(--sap-cta-batch)]" />
-                                </span>
-                                <span className="min-w-0 flex-1 truncate font-medium">
-                                  {profile.label}
-                                  {profile.disambiguator ? (
-                                    <span
-                                      className="ml-1 font-normal text-muted-foreground"
-                                      data-slot="sap-profile-disambiguator"
-                                    >
-                                      ({profile.disambiguator})
-                                    </span>
-                                  ) : null}
-                                </span>
+                        {profileList.map((p) => (
+                          <MenuPrimitive.RadioItem
+                            className="flex min-h-8 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-checked:bg-foreground/[0.08] data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-60"
+                            data-profile-id={p.id}
+                            data-slot="sap-profile-option"
+                            disabled={!effectiveCanSelect || !p.verified}
+                            key={p.id}
+                            value={p.id}
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                aria-hidden
+                                className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-input"
+                              >
+                                <MenuPrimitive.RadioItemIndicator className="size-1.5 rounded-full bg-[var(--sap-cta-batch)]" />
                               </span>
-                              <span className="flex shrink-0 items-center gap-1">
-                                {profile.verified ? (
-                                  profile.availableEnvs.map((env) => (
-                                    <SapContourBadge env={env} key={env} size="sm" />
-                                  ))
-                                ) : (
-                                  <span className="text-3xs text-muted-foreground">
-                                    Не проверен
+                              <span className="min-w-0 flex-1 truncate font-medium">
+                                {p.label}
+                                {p.disambiguator ? (
+                                  <span
+                                    className="ml-1 font-normal text-muted-foreground"
+                                    data-slot="sap-profile-disambiguator"
+                                  >
+                                    ({p.disambiguator})
                                   </span>
-                                )}
+                                ) : null}
                               </span>
-                            </MenuPrimitive.RadioItem>
-                          );
-                        })}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1">
+                              {p.verified ? (
+                                p.availableEnvs.map((env) => (
+                                  <SapContourBadge env={env} key={env} size="sm" />
+                                ))
+                              ) : (
+                                <span className="text-3xs text-muted-foreground">Не проверен</span>
+                              )}
+                            </span>
+                          </MenuPrimitive.RadioItem>
+                        ))}
                       </MenuPrimitive.RadioGroup>
                     </div>
                   ) : null}
                 </MenuPrimitive.Group>
-
                 {isBound && canWrite ? (
                   <>
                     <MenuPrimitive.Separator className="my-0.5 h-px bg-border/50" />
                     <div className="p-1">
                       <MenuPrimitive.Item
-                        className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-disabled:pointer-events-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-60"
+                        className={cn(
+                          MENU_ITEM_CLS,
+                          "data-disabled:pointer-events-none data-disabled:opacity-60",
+                        )}
                         data-slot="sap-profile-unbind"
                         disabled={isBusy}
                         onClick={() => void handleSelectProfile("")}
@@ -1374,11 +1063,10 @@ function SapProfileSwitcherInner({
                     </div>
                   </>
                 ) : null}
-
                 <MenuPrimitive.Separator className="my-0.5 h-px bg-border/50" />
                 <div className="p-1">
                   <MenuPrimitive.Item
-                    className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                    className={MENU_ITEM_CLS}
                     data-slot="sap-profile-settings"
                     onClick={handleOpenSettings}
                   >
@@ -1394,13 +1082,11 @@ function SapProfileSwitcherInner({
           </MenuPrimitive.Portal>
         </MenuPrimitive.Root>
       )}
-
       {!canOperate && readOnlyReason ? (
         <div className="px-2 text-3xs text-muted-foreground" data-slot="sap-profile-readonly">
           {readOnlyReason}
         </div>
       ) : null}
-
       {profilesError && !menuOpen ? (
         <div
           className="flex items-center justify-between gap-2 rounded-md border border-error/35 bg-error-surface px-2 py-1.5 text-xs text-error-foreground"
@@ -1420,13 +1106,12 @@ function SapProfileSwitcherInner({
           </button>
         </div>
       ) : null}
-
       {undo ? (
         <div
+          aria-live="polite"
           className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-card px-2.5 py-1.5 text-xs text-foreground"
           data-slot="sap-profile-undo"
           role="status"
-          aria-live="polite"
         >
           <span className="min-w-0 truncate font-medium">
             {pendingAction === "undo"
@@ -1436,15 +1121,13 @@ function SapProfileSwitcherInner({
                 : `Профиль этого треда: ${undo.nextLabel}`}
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
-            <span className="tabular-nums text-3xs text-muted-foreground">
-              {formatUndoCountdown(undoRemainingMs)}
-            </span>
+            <span className="tabular-nums text-3xs text-muted-foreground">{`${Math.max(1, Math.ceil(undoRemainingMs / 1000))}с`}</span>
             <button
               className="cursor-pointer rounded border border-border/80 bg-background px-2 py-0.5 text-xs font-medium outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
               data-slot="sap-profile-undo-button"
               disabled={pendingAction === "undo"}
               onClick={() => void handleUndo()}
-              ref={undoButtonRef}
+              ref={undoBtnRef}
               type="button"
             >
               Отменить
@@ -1460,13 +1143,12 @@ function SapProfileSwitcherInner({
           </span>
         </div>
       ) : null}
-
       {undoNotice ? (
         <div
+          aria-live="polite"
           className="flex items-center justify-between gap-2 rounded-md border border-warning/45 bg-warning-surface px-2.5 py-1.5 text-xs text-warning-foreground"
           data-slot="sap-profile-undo-notice"
           role="status"
-          aria-live="polite"
         >
           <span className="min-w-0 truncate">{undoNotice}</span>
           <button
@@ -1479,7 +1161,6 @@ function SapProfileSwitcherInner({
           </button>
         </div>
       ) : null}
-
       {visibleError ? (
         <div
           className={cn(
@@ -1519,37 +1200,23 @@ function SapProfileSwitcherInner({
               ) : null}
             </div>
           </div>
-
           <div className="flex flex-wrap items-center gap-1.5">
-            {visibleError.actionKind === "refresh" && visibleError.actionLabel ? (
+            {visibleError.actionKind !== "none" && visibleError.actionLabel ? (
               <button
-                className="cursor-pointer rounded-md border border-border/80 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                className={ACTION_BTN_CLS}
                 data-slot="sap-profile-error-action"
-                onClick={() => void fetchBinding({ preserveError: false })}
-                type="button"
-              >
-                {visibleError.actionLabel}
-              </button>
-            ) : visibleError.actionKind === "open_settings" && visibleError.actionLabel ? (
-              <button
-                className="cursor-pointer rounded-md border border-border/80 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                data-slot="sap-profile-error-action"
-                onClick={handleOpenSettings}
-                type="button"
-              >
-                {visibleError.actionLabel}
-              </button>
-            ) : visibleError.actionKind !== "none" && visibleError.actionLabel ? (
-              <button
-                className="cursor-pointer rounded-md border border-border/80 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                data-slot="sap-profile-error-action"
-                onClick={() => onBlockAction?.(visibleError.actionKind, visibleError.code)}
+                onClick={
+                  visibleError.actionKind === "refresh"
+                    ? () => void fetchBinding({ preserveError: false })
+                    : visibleError.actionKind === "open_settings"
+                      ? handleOpenSettings
+                      : () => onBlockAction?.(visibleError.actionKind, visibleError.code)
+                }
                 type="button"
               >
                 {visibleError.actionLabel}
               </button>
             ) : null}
-
             {visibleError.showNewThread && canCreateThread && onNewThread ? (
               <button
                 className="cursor-pointer rounded-md bg-[var(--sap-cta-batch)] px-2.5 py-1 text-xs font-medium text-[var(--sap-cta-batch-fg)] outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
@@ -1564,8 +1231,7 @@ function SapProfileSwitcherInner({
           </div>
         </div>
       ) : null}
-
-      <span className="sr-only" role="status" aria-live="polite">
+      <span aria-live="polite" className="sr-only" role="status">
         {statusMessage}
       </span>
     </div>

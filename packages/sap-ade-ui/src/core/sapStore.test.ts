@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  AUTO_NOTIFY_CHAT_STORAGE_KEY,
-  formatApprovalChatMessage,
-  readAutoNotifyChatPreference,
-  writeAutoNotifyChatPreference,
-} from "./chatBridge";
+import { AUTO_NOTIFY_CHAT_STORAGE_KEY, formatApprovalChatMessage } from "./chatBridge";
 import type { SapApiClient, SapRequestOptions } from "./sapApiClient";
 import {
   getPlanOutcome,
@@ -25,7 +20,6 @@ import {
   normalizeTerminalApprovalState,
   selectBackLabel,
   selectCanGoBack,
-  selectEnvironmentTone,
   selectOpenSapPrsForWorkspace,
   selectPendingApprovalCount,
   selectSapPrByNumber,
@@ -586,20 +580,6 @@ describe("sapStore views and badges", () => {
     expect(store.getState().byWorkspaceId["A"]?.generation).toBe(generation);
   });
 
-  it("maps a bound workspace route to an environment tone", () => {
-    const store = createSapStore();
-    store.getState().setActiveWorkspace("A");
-    expect(selectEnvironmentTone(store.getState(), "A")).toBeNull();
-    store.getState().applyWorkspaceMutation("A", workspace("A", "prd-100"));
-    expect(selectEnvironmentTone(store.getState(), "A")).toBe("danger");
-    store.getState().applyWorkspaceMutation("A", workspace("A", "test-200"));
-    expect(selectEnvironmentTone(store.getState(), "A")).toBe("warning");
-    store.getState().applyWorkspaceMutation("A", workspace("A", "qas-200"));
-    expect(selectEnvironmentTone(store.getState(), "A")).toBe("warning");
-    store.getState().applyWorkspaceMutation("A", null);
-    expect(selectEnvironmentTone(store.getState(), "A")).toBeNull();
-  });
-
   it("opens diff on its surface and stores multiple inspector/table/history entries in openViews without changing activeSurface", () => {
     const store = createSapStore();
     const openedEvents: Array<{ workspaceId: string; viewKey: string; title: string }> = [];
@@ -767,13 +747,6 @@ describe("sapStore views and badges", () => {
     expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(false);
     expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_DEMO");
 
-    // Legacy operations navigation safely normalizes to worktree surface
-    store.getState().navigateRepository("A", { query: "ZCL" });
-    store.getState().navigateOperations("A", "bridge");
-    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
-    expect(selectCanGoBack(store.getState(), "A")).toBe(false);
-
     // Top-level navigation clears navStack
     store.getState().setSurface("A", "worktree");
     expect(selectCanGoBack(store.getState(), "A")).toBe(false);
@@ -783,7 +756,7 @@ describe("sapStore views and badges", () => {
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
   });
 
-  it("navigates worktree, operations and repository subtabs", () => {
+  it("navigates worktree and repository subtabs", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");
     store.getState().navigateWorktreeTab("A", "transports", "ZCL_TEST");
@@ -792,9 +765,6 @@ describe("sapStore views and badges", () => {
 
     store.getState().navigateWorktreeTab("A", "approvals");
     expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
-
-    store.getState().navigateOperations("A", "recovery");
-    expect(store.getState().byWorkspaceId["A"]?.operationsInitialTab).toBe("recovery");
 
     store
       .getState()
@@ -989,7 +959,6 @@ describe("chatBridge and autoNotifyChat store preference", () => {
       value: storageMock,
     });
     try {
-      expect(readAutoNotifyChatPreference()).toBe(true);
       const store1 = createSapStore();
       expect(store1.getState().autoNotifyChat).toBe(true);
 
@@ -1006,11 +975,6 @@ describe("chatBridge and autoNotifyChat store preference", () => {
 
       const store3 = createSapStore();
       expect(store3.getState().autoNotifyChat).toBe(true);
-
-      writeAutoNotifyChatPreference(false);
-      expect(readAutoNotifyChatPreference()).toBe(false);
-      writeAutoNotifyChatPreference(true);
-      expect(readAutoNotifyChatPreference()).toBe(true);
     } finally {
       if (originalDescriptor) {
         Object.defineProperty(globalThis, "localStorage", originalDescriptor);
@@ -1020,37 +984,25 @@ describe("chatBridge and autoNotifyChat store preference", () => {
     }
   });
 
-  it("defaults readAutoNotifyChatPreference to true when localStorage is unavailable or throws", () => {
+  it("defaults autoNotifyChat to true when localStorage is unavailable or throws", () => {
     const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: undefined,
-    });
-    try {
-      expect(readAutoNotifyChatPreference()).toBe(true);
-    } finally {
-      if (originalDescriptor) {
-        Object.defineProperty(globalThis, "localStorage", originalDescriptor);
-      } else {
-        delete (globalThis as Record<string, unknown>).localStorage;
-      }
-    }
-
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: {
+    for (const value of [
+      undefined,
+      {
         getItem() {
           throw new Error("SecurityError");
         },
       },
-    });
-    try {
-      expect(readAutoNotifyChatPreference()).toBe(true);
-    } finally {
-      if (originalDescriptor) {
-        Object.defineProperty(globalThis, "localStorage", originalDescriptor);
-      } else {
-        delete (globalThis as Record<string, unknown>).localStorage;
+    ]) {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value });
+      try {
+        expect(createSapStore().getState().autoNotifyChat).toBe(true);
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(globalThis, "localStorage", originalDescriptor);
+        } else {
+          delete (globalThis as Record<string, unknown>).localStorage;
+        }
       }
     }
   });

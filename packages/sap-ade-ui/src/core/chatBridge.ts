@@ -3,45 +3,26 @@ import type { ReconciliationSummary } from "../worktree/reconciliationModel";
 
 export const AUTO_NOTIFY_CHAT_STORAGE_KEY = "sap-ade:auto-notify-chat";
 
-export function readAutoNotifyChatPreference(): boolean {
-  if (typeof globalThis.localStorage === "undefined") return true;
-  try {
-    return globalThis.localStorage.getItem(AUTO_NOTIFY_CHAT_STORAGE_KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-
-export function writeAutoNotifyChatPreference(enabled: boolean): void {
-  if (typeof globalThis.localStorage === "undefined") return;
-  try {
-    globalThis.localStorage.setItem(AUTO_NOTIFY_CHAT_STORAGE_KEY, enabled ? "1" : "0");
-  } catch {
-    // Ignore storage quota / privacy mode failures.
-  }
-}
-
 export function formatSapObjectUri(type: string, name: string): string {
-  const target = normalizeAbapObjectTarget(type, name);
-  return `sap://object/${encodeURIComponent(target.type)}/${encodeURIComponent(target.name)}`;
+  const t = normalizeAbapObjectTarget(type, name);
+  return `sap://object/${encodeURIComponent(t.type)}/${encodeURIComponent(t.name)}`;
 }
 
 export function formatSapTransportUri(trkorr: string): string {
-  const primary = trkorr.trim().split(/\s+/)[0] ?? "";
-  return `sap://transport/${encodeURIComponent(primary.toUpperCase())}`;
+  return `sap://transport/${encodeURIComponent((trkorr.trim().split(/\s+/)[0] ?? "").toUpperCase())}`;
 }
 
 export function formatSapDiffUri(
   id: string,
-  kind?: "review" | "operation" | "publish" | "object" | undefined,
+  kind?: "review" | "operation" | "publish" | "object",
 ): string {
   const base = `sap://diff/${encodeURIComponent(id.trim())}`;
   return kind ? `${base}?kind=${kind}` : base;
 }
 
 export function formatSapUnitUri(type: string, name: string): string {
-  const target = normalizeAbapObjectTarget(type, name);
-  return `sap://unit/${encodeURIComponent(target.type)}/${encodeURIComponent(target.name)}`;
+  const t = normalizeAbapObjectTarget(type, name);
+  return `sap://unit/${encodeURIComponent(t.type)}/${encodeURIComponent(t.name)}`;
 }
 
 export type ApprovalChatStatus =
@@ -64,7 +45,7 @@ export interface ApprovalChatMessageInput {
   readonly detail?: string | undefined;
 }
 
-const statusPrefix: Readonly<Record<ApprovalChatStatus, string>> = {
+const STATUS_PREFIX: Readonly<Record<ApprovalChatStatus, string>> = {
   confirmed: "Подтверждено в SAP",
   rejected: "Отклонено без записи в SAP",
   partial_stopped: "Загрузка остановлена (частично)",
@@ -73,89 +54,61 @@ const statusPrefix: Readonly<Record<ApprovalChatStatus, string>> = {
   reconciled: "Сверка с SAP и CTS завершена",
 };
 
-const SYNTHETIC_SAP_TARGET_TYPES = new Set(["BATCH", "OPERATION", "PUBLISH", "TRKORR"]);
+const SYNTHETIC_TYPES = new Set(["BATCH", "OPERATION", "PUBLISH", "TRKORR"]);
 
-export function isSyntheticSapTargetType(value: string | null | undefined): boolean {
-  const normalized = (value ?? "").trim().toUpperCase();
-  return normalized.length > 0 && SYNTHETIC_SAP_TARGET_TYPES.has(normalized);
-}
+export const isSyntheticSapTargetType = (value: string | null | undefined): boolean =>
+  SYNTHETIC_TYPES.has((value ?? "").trim().toUpperCase());
 
-/** Extracts a real SAP transport code; strips $TMP, $NEW_TRANSPORT, and any $-prefixed sentinel. */
 export function normalizeSapTransportCode(value: string | null | undefined): string {
   const code = (value ?? "").trim().split(/\s+/)[0] ?? "";
-  if (!code || code.startsWith("$")) return "";
-  return code.toUpperCase();
-}
-
-function isBatchApprovalTarget(
-  targetType: string | undefined,
-  cleanTitle: string | undefined,
-): boolean {
-  if (targetType?.trim().toUpperCase() === "BATCH") return true;
-  return Boolean(cleanTitle && /^пакетная\s+загрузка\b/iu.test(cleanTitle));
+  return !code || code.startsWith("$") ? "" : code.toUpperCase();
 }
 
 export function formatApprovalChatMessage(input: ApprovalChatMessageInput): string {
   const parts: string[] = [];
   const displayRef = input.displayRef?.trim() || "";
-  const cleanTitle = input.title?.trim() || "";
+  const title = input.title?.trim() || "";
   const proposalId = input.proposalId?.trim() || "";
-  const targetType = input.target?.type?.trim() || "";
-  const targetName = input.target?.name?.trim() || "";
-  const syntheticTarget = isSyntheticSapTargetType(targetType);
-  const isBatch = isBatchApprovalTarget(targetType, cleanTitle);
-  const hasValidObjectTarget = Boolean(targetType && targetName && !syntheticTarget);
-  const isBatchOrOperation = input.diffKind === "operation" || isBatch || syntheticTarget;
+  const tType = input.target?.type?.trim() || "";
+  const tName = input.target?.name?.trim() || "";
+  const synthetic = isSyntheticSapTargetType(tType);
+  const isBatch =
+    tType.toUpperCase() === "BATCH" || Boolean(title && /^пакетная\s+загрузка\b/iu.test(title));
+  const isBatchOrOp = input.diffKind === "operation" || isBatch || synthetic;
   const isProposalDiff =
     proposalId.length > 0 &&
-    (isBatchOrOperation || input.diffKind === "review" || input.diffKind === "publish");
+    (isBatchOrOp || input.diffKind === "review" || input.diffKind === "publish");
 
   if (isProposalDiff) {
-    const resolvedKind = input.diffKind ?? "operation";
-    const label = displayRef || (isBatch ? "Публикация" : cleanTitle) || "Публикация";
-    parts.push(`[${label}](${formatSapDiffUri(proposalId, resolvedKind)})`);
-  } else if (isBatchOrOperation) {
-    parts.push(displayRef || (isBatch ? "Публикация" : cleanTitle) || "Публикация");
-  } else if (hasValidObjectTarget) {
-    const normalized = normalizeAbapObjectTarget(targetType, targetName);
     parts.push(
-      `[${normalized.type} ${normalized.name}](${formatSapObjectUri(normalized.type, normalized.name)})`,
+      `[${displayRef || (isBatch ? "Публикация" : title) || "Публикация"}](${formatSapDiffUri(proposalId, input.diffKind ?? "operation")})`,
     );
-  } else if (displayRef) {
-    parts.push(
-      proposalId ? `[${displayRef}](${formatSapDiffUri(proposalId, input.diffKind)})` : displayRef,
-    );
-  } else if (cleanTitle) {
-    parts.push(
-      proposalId ? `[${cleanTitle}](${formatSapDiffUri(proposalId, input.diffKind)})` : cleanTitle,
-    );
+  } else if (isBatchOrOp) {
+    parts.push(displayRef || (isBatch ? "Публикация" : title) || "Публикация");
+  } else if (tType && tName && !synthetic) {
+    const n = normalizeAbapObjectTarget(tType, tName);
+    parts.push(`[${n.type} ${n.name}](${formatSapObjectUri(n.type, n.name)})`);
+  } else if (displayRef || title) {
+    const label = displayRef || title;
+    parts.push(proposalId ? `[${label}](${formatSapDiffUri(proposalId, input.diffKind)})` : label);
   } else if (proposalId) {
     parts.push(`[Публикация](${formatSapDiffUri(proposalId, input.diffKind)})`);
   }
 
   const trkorr =
     normalizeSapTransportCode(input.createdTransport) || normalizeSapTransportCode(input.transport);
-  if (trkorr) {
-    parts.push(`запрос [${trkorr}](${formatSapTransportUri(trkorr)})`);
-  }
+  if (trkorr) parts.push(`запрос [${trkorr}](${formatSapTransportUri(trkorr)})`);
   const detail = input.detail?.trim() || "";
-  if (detail && detail !== trkorr && !detail.startsWith("$")) {
-    parts.push(detail);
-  }
-  if (input.status === "partial_stopped") {
-    parts.push("[Pull Requests](sap://worktree/approvals)");
-  }
-
-  const headline =
-    parts.length > 0
-      ? `${statusPrefix[input.status]}: ${parts.join(" · ")}`
-      : statusPrefix[input.status];
-  return headline;
+  if (detail && detail !== trkorr && !detail.startsWith("$")) parts.push(detail);
+  if (input.status === "partial_stopped") parts.push("[Pull Requests](sap://worktree/approvals)");
+  return parts.length > 0
+    ? `${STATUS_PREFIX[input.status]}: ${parts.join(" · ")}`
+    : STATUS_PREFIX[input.status];
 }
 
 export function formatReconciliationChatMessage(
   summary: ReconciliationSummary,
-  planId?: string | undefined,
+  planId?: string,
 ): string {
   const statusText =
     summary.status === "match"
@@ -163,54 +116,41 @@ export function formatReconciliationChatMessage(
       : summary.status === "mismatch"
         ? "есть расхождения"
         : "ошибка чтения";
-  const headerParts: string[] = [`Сверка SAP/CTS (${statusText}):`];
+  const header: string[] = [`Сверка SAP/CTS (${statusText}):`];
   if (summary.targetLabel) {
-    const [rawType, ...rest] = summary.targetLabel.trim().split(/\s+/);
-    const rawName = rest.join(" ");
-    if (rawType && rawName && !isSyntheticSapTargetType(rawType)) {
-      const normalized = normalizeAbapObjectTarget(rawType, rawName);
-      headerParts.push(
-        `[${normalized.type} ${normalized.name}](${formatSapObjectUri(normalized.type, normalized.name)})`,
-      );
-    } else {
-      headerParts.push(summary.targetLabel);
-    }
-  } else {
-    headerParts.push(summary.operationTitle);
-  }
-  const trkorr = normalizeSapTransportCode(summary.transportLabel);
-  if (trkorr) {
-    headerParts.push(`· запрос [${trkorr}](${formatSapTransportUri(trkorr)})`);
-  }
-  if (planId?.trim()) {
-    headerParts.push(`· [Diff](${formatSapDiffUri(planId, "operation")})`);
-  }
+    const [rt, ...rest] = summary.targetLabel.trim().split(/\s+/);
+    const rn = rest.join(" ");
+    if (rt && rn && !isSyntheticSapTargetType(rt)) {
+      const n = normalizeAbapObjectTarget(rt, rn);
+      header.push(`[${n.type} ${n.name}](${formatSapObjectUri(n.type, n.name)})`);
+    } else header.push(summary.targetLabel);
+  } else header.push(summary.operationTitle);
+  const tr = normalizeSapTransportCode(summary.transportLabel);
+  if (tr) header.push(`· запрос [${tr}](${formatSapTransportUri(tr)})`);
+  if (planId?.trim()) header.push(`· [Diff](${formatSapDiffUri(planId, "operation")})`);
 
-  const lines: string[] = [headerParts.join(" ")];
-  if (summary.planDiagnostic) {
-    lines.push(`Причина: ${summary.planDiagnostic}`);
-  }
-  if (summary.batchStepLabel) {
-    lines.push(`Шаг: ${summary.batchStepLabel}`);
-  }
-
-  const notableItems = summary.items.filter((item) => item.status !== "match");
-  if (notableItems.length === 0) {
+  const lines: string[] = [header.join(" ")];
+  if (summary.planDiagnostic) lines.push(`Причина: ${summary.planDiagnostic}`);
+  if (summary.batchStepLabel) lines.push(`Шаг: ${summary.batchStepLabel}`);
+  const notable = summary.items.filter((i) => i.status !== "match");
+  if (notable.length === 0) {
     lines.push(`Проверок: ${summary.totalItems}, все совпадают.`);
   } else {
-    for (const item of notableItems.slice(0, 6)) {
+    for (const item of notable.slice(0, 6)) {
       if (item.error) {
-        const codePrefix = item.error.code ? `[${item.error.code}] ` : "";
-        lines.push(`- ${item.title}: ${codePrefix}${item.error.message}`);
+        lines.push(
+          `- ${item.title}: ${item.error.code ? `[${item.error.code}] ` : ""}${item.error.message}`,
+        );
         continue;
       }
-      const mismatches = item.fields.filter((field) => field.status === "mismatch");
+      const mismatches = item.fields.filter((f) => f.status === "mismatch");
       if (mismatches.length > 0) {
-        const fieldSummary = mismatches
-          .slice(0, 4)
-          .map((field) => `${field.label}: ожидалось ${field.expected}, в SAP ${field.actual}`)
-          .join("; ");
-        lines.push(`- ${item.title}${item.subtitle ? ` (${item.subtitle})` : ""}: ${fieldSummary}`);
+        lines.push(
+          `- ${item.title}${item.subtitle ? ` (${item.subtitle})` : ""}: ${mismatches
+            .slice(0, 4)
+            .map((f) => `${f.label}: ожидалось ${f.expected}, в SAP ${f.actual}`)
+            .join("; ")}`,
+        );
       } else if (item.summaryText) {
         lines.push(`- ${item.title}: ${item.summaryText}`);
       }
@@ -222,25 +162,14 @@ export function formatReconciliationChatMessage(
 export function extractUnitTestLine(test: AbapUnitTest): number | undefined {
   if (typeof test.lineNumber === "number" && test.lineNumber > 0) return test.lineNumber;
   if (typeof test.line === "number" && test.line > 0) return test.line;
-  for (const assertion of test.assertions ?? []) {
-    if (typeof assertion.lineNumber === "number" && assertion.lineNumber > 0) {
-      return assertion.lineNumber;
-    }
-    if (typeof assertion.line === "number" && assertion.line > 0) {
-      return assertion.line;
-    }
+  for (const a of test.assertions ?? []) {
+    if (typeof a.lineNumber === "number" && a.lineNumber > 0) return a.lineNumber;
+    if (typeof a.line === "number" && a.line > 0) return a.line;
   }
-  const texts = [
-    test.message ?? "",
-    ...(test.assertions ?? []).map((assertion) => assertion.message ?? ""),
-  ];
-  for (const text of texts) {
-    const match =
-      /(?:line|строка)\s*[:=#]?\s*(\d{1,6})/i.exec(text) ?? /:(\d{1,6})(?:\b|$)/.exec(text);
-    if (match?.[1]) {
-      const parsed = Number.parseInt(match[1], 10);
-      if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
-    }
+  for (const text of [test.message ?? "", ...(test.assertions ?? []).map((a) => a.message ?? "")]) {
+    const m = /(?:line|строка)\s*[:=#]?\s*(\d{1,6})/i.exec(text) ?? /:(\d{1,6})(?:\b|$)/.exec(text);
+    const parsed = m?.[1] ? Number.parseInt(m[1], 10) : 0;
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
   }
   return undefined;
 }
@@ -249,17 +178,8 @@ export function extractUnitTestMethod(test: AbapUnitTest): string | undefined {
   if (test.method?.trim()) return test.method.trim();
   const raw = test.name.trim();
   if (!raw) return undefined;
-  const arrowIndex = raw.lastIndexOf("=>");
-  if (arrowIndex >= 0) {
-    const candidate = raw.slice(arrowIndex + 2).trim();
-    return candidate || undefined;
-  }
-  const dotIndex = raw.lastIndexOf(".");
-  if (dotIndex >= 0) {
-    const candidate = raw.slice(dotIndex + 1).trim();
-    return candidate || undefined;
-  }
-  return raw;
+  const sep = raw.lastIndexOf("=>") >= 0 ? raw.lastIndexOf("=>") + 2 : raw.lastIndexOf(".") + 1;
+  return (sep > 0 ? raw.slice(sep).trim() : raw) || undefined;
 }
 
 export function formatFailedUnitTestsChatMessage(
@@ -267,34 +187,25 @@ export function formatFailedUnitTestsChatMessage(
   objectName: string,
   failedTests: readonly AbapUnitTest[],
 ): string {
-  const target = normalizeAbapObjectTarget(objectType, objectName);
-  const unitLink = `[ABAP Unit ${target.type} ${target.name}](${formatSapUnitUri(target.type, target.name)})`;
-  if (failedTests.length === 0) {
-    return `${unitLink}: упавших тестов нет.`;
-  }
-  const lines: string[] = [`${unitLink}: упало тестов: ${failedTests.length}. Проверь и исправь:`];
+  const t = normalizeAbapObjectTarget(objectType, objectName);
+  const link = `[ABAP Unit ${t.type} ${t.name}](${formatSapUnitUri(t.type, t.name)})`;
+  if (failedTests.length === 0) return `${link}: упавших тестов нет.`;
+  const lines = [`${link}: упало тестов: ${failedTests.length}. Проверь и исправь:`];
   for (const test of failedTests.slice(0, 10)) {
     const line = extractUnitTestLine(test);
-    const location = line ? ` (строка ${line})` : "";
-    const detailParts: string[] = [];
-    if (test.message?.trim()) detailParts.push(test.message.trim());
-    for (const assertion of (test.assertions ?? []).slice(0, 2)) {
-      const pair = assertionPair(assertion.message);
-      if (pair) {
-        detailParts.push(`ожидалось ${pair.expected}, получено ${pair.received}`);
-      } else if (assertion.expected !== undefined || assertion.actual !== undefined) {
-        detailParts.push(
-          `ожидалось ${String(assertion.expected ?? "")}, получено ${String(assertion.actual ?? "")}`,
-        );
-      } else if (assertion.message?.trim()) {
-        detailParts.push(assertion.message.trim());
-      }
+    const details: string[] = [];
+    if (test.message?.trim()) details.push(test.message.trim());
+    for (const a of (test.assertions ?? []).slice(0, 2)) {
+      const pair = assertionPair(a.message);
+      if (pair) details.push(`ожидалось ${pair.expected}, получено ${pair.received}`);
+      else if (a.expected !== undefined || a.actual !== undefined)
+        details.push(`ожидалось ${String(a.expected ?? "")}, получено ${String(a.actual ?? "")}`);
+      else if (a.message?.trim()) details.push(a.message.trim());
     }
-    const suffix = detailParts.length > 0 ? `: ${detailParts.join(" · ")}` : "";
-    lines.push(`- \`${test.name}\`${location}${suffix}`);
+    lines.push(
+      `- \`${test.name}\`${line ? ` (строка ${line})` : ""}${details.length ? `: ${details.join(" · ")}` : ""}`,
+    );
   }
-  if (failedTests.length > 10) {
-    lines.push(`- …и ещё ${failedTests.length - 10}`);
-  }
+  if (failedTests.length > 10) lines.push(`- …и ещё ${failedTests.length - 10}`);
   return lines.join("\n");
 }

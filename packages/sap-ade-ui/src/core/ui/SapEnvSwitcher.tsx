@@ -16,34 +16,9 @@ import { cn } from "./cn";
 import { SapTooltip } from "./SapTooltip";
 
 export type SapEnvSwitcherOptionId = "GIT" | SapEnvironment;
-
-const CAPABILITY_LABELS: Readonly<Record<SapLandscapeCapabilityKey, string>> = {
-  se16Read: "SE16",
-  st22Dumps: "ST22 дампы",
-  readSource: "Чтение исходного кода",
-  stmsStatus: "STMS статусы",
-};
-
-const ACTIVE_PILL_CLASSES: Readonly<Record<SapEnvSwitcherOptionId, string>> = {
-  GIT: "border-border/70 bg-popover text-foreground shadow-xs/10",
-  DEV: "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
-  DEV_DATA:
-    "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)]/75 text-[var(--sap-env-dev-fg)]",
-  TEST: "border-[var(--sap-env-test)]/70 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
-  PRD: "border-[var(--sap-env-prd)]/70 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
-};
-
-const ACTIVE_DOT_CLASSES: Readonly<Record<SapEnvironment, string>> = {
-  DEV: "bg-[var(--sap-env-dev)]",
-  DEV_DATA: "bg-[var(--sap-env-dev)]",
-  TEST: "bg-[var(--sap-env-test)]",
-  PRD: "bg-[var(--sap-env-prd)]",
-};
-
 export type SapLandscapeEnvironmentsMap = Readonly<
   Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>
 >;
-
 export interface SapEnvOptionAvailability {
   readonly env: SapEnvironment;
   readonly label: SapEnvDisplayLabel;
@@ -53,41 +28,56 @@ export interface SapEnvOptionAvailability {
   readonly disabledReason?: string | undefined;
 }
 
-export function isDevDataConfigured(
-  environments?: SapLandscapeEnvironmentsMap | null | undefined,
-): boolean {
-  const entry = environments?.DEV_DATA;
-  return Boolean(entry && entry.enabled !== false);
-}
+const CAP_LABELS: Readonly<Record<SapLandscapeCapabilityKey, string>> = {
+  se16Read: "SE16",
+  st22Dumps: "ST22 дампы",
+  readSource: "Чтение исходного кода",
+  stmsStatus: "STMS статусы",
+};
+const PILL_CLS: Readonly<Record<SapEnvSwitcherOptionId, string>> = {
+  GIT: "border-border/70 bg-popover text-foreground shadow-xs/10",
+  DEV: "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  DEV_DATA:
+    "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)]/75 text-[var(--sap-env-dev-fg)]",
+  TEST: "border-[var(--sap-env-test)]/70 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
+  PRD: "border-[var(--sap-env-prd)]/70 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
+};
+const DOT_CLS: Readonly<Record<SapEnvironment, string>> = {
+  DEV: "bg-[var(--sap-env-dev)]",
+  DEV_DATA: "bg-[var(--sap-env-dev)]",
+  TEST: "bg-[var(--sap-env-test)]",
+  PRD: "bg-[var(--sap-env-prd)]",
+};
 
-export function resolveDefaultDataEnv(
+export const isDevDataConfigured = (envs?: SapLandscapeEnvironmentsMap | null): boolean =>
+  Boolean(envs?.DEV_DATA && envs.DEV_DATA.enabled !== false);
+
+export const resolveDefaultDataEnv = (
   environments: SapLandscapeEnvironmentsMap | null | undefined,
   capability: SapLandscapeCapabilityKey,
-): SapEnvironment {
-  if (
-    isDevDataConfigured(environments) &&
-    evaluateSapEnvAvailability({ env: "DEV_DATA", environments, capability }).available
-  ) {
-    return "DEV_DATA";
-  }
-  return "DEV";
-}
+): SapEnvironment =>
+  isDevDataConfigured(environments) &&
+  evaluateSapEnvAvailability({ env: "DEV_DATA", environments, capability }).available
+    ? "DEV_DATA"
+    : "DEV";
 
-export function evaluateSapEnvAvailability(input: {
+export function evaluateSapEnvAvailability({
+  env,
+  environments,
+  capability,
+}: {
   readonly env: SapEnvironment;
   readonly environments?: SapLandscapeEnvironmentsMap | null | undefined;
   readonly capability?: SapLandscapeCapabilityKey | undefined;
 }): SapEnvOptionAvailability {
-  const label = formatEnvLabel(input.env);
-  const envConfig = input.environments?.[input.env] ?? null;
-
-  if (input.env === "DEV") {
-    const enabled = envConfig ? envConfig.enabled !== false : true;
-    const capAllowed =
-      !input.capability || !envConfig ? true : envConfig.capabilities[input.capability] !== false;
+  const label = formatEnvLabel(env);
+  const cfg = environments?.[env] ?? null;
+  if (env === "DEV") {
+    const enabled = cfg ? cfg.enabled !== false : true;
+    const capAllowed = !capability || !cfg || cfg.capabilities[capability] !== false;
     const available = enabled && capAllowed;
     return {
-      env: "DEV",
+      env,
       label,
       available,
       configured: true,
@@ -97,14 +87,13 @@ export function evaluateSapEnvAvailability(input: {
         : {
             disabledReason: !enabled
               ? "Контур DEV отключён в настройках ландшафта."
-              : `${CAPABILITY_LABELS[input.capability!]} в DEV отключён в настройках ландшафта.`,
+              : `${CAP_LABELS[capability!]} в DEV отключён в настройках ландшафта.`,
           }),
     };
   }
-
-  if (!envConfig || envConfig.enabled === false) {
+  if (!cfg || cfg.enabled === false) {
     return {
-      env: input.env,
+      env,
       label,
       available: false,
       configured: false,
@@ -112,42 +101,29 @@ export function evaluateSapEnvAvailability(input: {
       disabledReason: `Контур ${label} не настроен в профиле ландшафта.`,
     };
   }
-
-  const capAllowed = !input.capability || envConfig.capabilities[input.capability] === true;
-  if (!capAllowed) {
-    return {
-      env: input.env,
-      label,
-      available: false,
-      configured: true,
-      capabilityAllowed: false,
-      disabledReason: `${CAPABILITY_LABELS[input.capability!]} в ${label} отключён в настройках ландшафта.`,
-    };
-  }
-
-  return {
-    env: input.env,
-    label,
-    available: true,
-    configured: true,
-    capabilityAllowed: true,
-  };
+  const capAllowed = !capability || cfg.capabilities[capability] === true;
+  return capAllowed
+    ? { env, label, available: true, configured: true, capabilityAllowed: true }
+    : {
+        env,
+        label,
+        available: false,
+        configured: true,
+        capabilityAllowed: false,
+        disabledReason: `${CAP_LABELS[capability!]} в ${label} отключён в настройках ландшафта.`,
+      };
 }
 
 export function extractProfileLandscapeEnvironments(
   profile: Profile | SettingsProfile | null | undefined,
 ): SapLandscapeEnvironmentsMap {
   if (!profile) return {};
-  const dev = resolveProfileEnvironment(profile, "DEV");
-  const devData = resolveProfileEnvironment(profile, "DEV_DATA");
-  const test = resolveProfileEnvironment(profile, "TEST");
-  const prd = resolveProfileEnvironment(profile, "PRD");
-  return {
-    ...(dev ? { DEV: dev } : {}),
-    ...(devData ? { DEV_DATA: devData } : {}),
-    ...(test ? { TEST: test } : {}),
-    ...(prd ? { PRD: prd } : {}),
-  };
+  const out: Partial<Record<SapEnvironment, PublicLandscapeEnvironment>> = {};
+  for (const env of ["DEV", "DEV_DATA", "TEST", "PRD"] as const) {
+    const resolved = resolveProfileEnvironment(profile, env);
+    if (resolved) out[env] = resolved;
+  }
+  return out;
 }
 
 export function useLandscapeEnvironments(
@@ -155,7 +131,7 @@ export function useLandscapeEnvironments(
   profile: Profile | SettingsProfile | null | undefined,
 ): SapLandscapeEnvironmentsMap {
   const inlineEnvs = extractProfileLandscapeEnvironments(profile);
-  const hasInlineMultiEnv = Boolean(
+  const hasMulti = Boolean(
     profile?.environments?.DEV_DATA || profile?.environments?.TEST || profile?.environments?.PRD,
   );
   const profileId = profile?.id ?? "";
@@ -164,34 +140,26 @@ export function useLandscapeEnvironments(
     readonly envs: SapLandscapeEnvironmentsMap;
   } | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates configured TEST/PROD landscape environments from sap.settings when workspace.profile omits them
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates configured TEST/PRD landscape environments from sap.settings when workspace.profile omits them
   useEffect(() => {
-    if (hasInlineMultiEnv) return;
-    const controller = new AbortController();
+    if (hasMulti) return;
+    const ctrl = new AbortController();
     void client
-      .request("sap.settings", {}, { signal: controller.signal })
-      .then((snapshot) => {
-        if (controller.signal.aborted) return;
-        const matched =
-          (profileId ? snapshot.profiles?.find((item) => item.id === profileId) : undefined) ??
-          snapshot.profiles?.[0];
-        if (!matched) return;
-        setLoaded({
-          profileId,
-          envs: extractProfileLandscapeEnvironments(matched),
-        });
+      .request("sap.settings", {}, { signal: ctrl.signal })
+      .then((snap) => {
+        if (ctrl.signal.aborted) return;
+        const m =
+          (profileId ? snap.profiles?.find((i) => i.id === profileId) : undefined) ??
+          snap.profiles?.[0];
+        if (m) setLoaded({ profileId, envs: extractProfileLandscapeEnvironments(m) });
       })
-      .catch(() => {
-        // Keep inline DEV fallback when sap.settings is unavailable.
-      });
-    return () => controller.abort();
-  }, [client, hasInlineMultiEnv, profileId]);
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [client, hasMulti, profileId]);
 
-  if (hasInlineMultiEnv) return inlineEnvs;
-  if (loaded && loaded.profileId === profileId) {
-    return { ...inlineEnvs, ...loaded.envs };
-  }
-  return inlineEnvs;
+  return !hasMulti && loaded?.profileId === profileId
+    ? { ...inlineEnvs, ...loaded.envs }
+    : inlineEnvs;
 }
 
 export interface SapEnvSwitcherProps<T extends SapEnvSwitcherOptionId = SapEnvironment> {
@@ -224,28 +192,32 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
   className,
 }: SapEnvSwitcherProps<T>) {
   const showDevData = includeDevData && showDev && isDevDataConfigured(environments);
-  const envList: SapEnvironment[] = showDev
+  const envs: SapEnvironment[] = showDev
     ? showDevData
       ? ["DEV", "DEV_DATA", "TEST", "PRD"]
       : ["DEV", "TEST", "PRD"]
     : ["TEST", "PRD"];
-  const options: Array<{
-    readonly id: SapEnvSwitcherOptionId;
-    readonly label: string;
-    readonly available: boolean;
-    readonly disabledReason?: string | undefined;
-    readonly tooltip?: string | undefined;
-    readonly env?: SapEnvironment | undefined;
-  }> = [
-    ...(includeGitBase ? [{ id: "GIT" as const, label: "Git", available: true }] : []),
-    ...envList.map((env) => {
-      const status = evaluateSapEnvAvailability({ env, environments, capability });
+  const options = [
+    ...(includeGitBase
+      ? [
+          {
+            id: "GIT" as const,
+            label: "Git",
+            available: true,
+            disabledReason: undefined,
+            tooltip: undefined,
+            env: undefined,
+          },
+        ]
+      : []),
+    ...envs.map((env) => {
+      const s = evaluateSapEnvAvailability({ env, environments, capability });
       return {
-        id: env,
-        label: status.label,
-        available: status.available,
-        disabledReason: status.disabledReason,
-        tooltip: status.disabledReason ?? (env === "DEV_DATA" ? DEV_DATA_TOOLTIP : undefined),
+        id: env as SapEnvSwitcherOptionId,
+        label: s.label,
+        available: s.available,
+        disabledReason: s.disabledReason,
+        tooltip: s.disabledReason ?? (env === "DEV_DATA" ? DEV_DATA_TOOLTIP : undefined),
         env,
       };
     }),
@@ -268,63 +240,62 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
         className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-[var(--control-radius)] border border-border/60 bg-muted/70 p-0.5"
         role="group"
       >
-        {options.map((option) => {
-          const selected = option.id === value;
-          const isDisabled = disabled || !option.available;
-          const isDevData = option.env === "DEV_DATA";
-          const button = (
+        {options.map((o) => {
+          const selected = o.id === value;
+          const isDis = disabled || !o.available;
+          const isDD = o.env === "DEV_DATA";
+          const btn = (
             <button
               aria-label={
-                option.disabledReason
-                  ? `${option.label}: ${option.disabledReason}`
-                  : isDevData
+                o.disabledReason
+                  ? `${o.label}: ${o.disabledReason}`
+                  : isDD
                     ? DEV_DATA_TOOLTIP
-                    : option.label
+                    : o.label
               }
               aria-pressed={selected}
               className={cn(
                 "inline-flex h-5 shrink-0 select-none items-center gap-1 rounded-[calc(var(--control-radius)-2px)] border px-1.5 font-medium text-3xs leading-none tracking-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                isDevData && "font-mono",
+                isDD && "font-mono",
                 selected
-                  ? ACTIVE_PILL_CLASSES[option.id]
+                  ? PILL_CLS[o.id]
                   : "border-transparent text-muted-foreground hover:bg-popover/50 hover:text-foreground",
-                isDisabled &&
+                isDis &&
                   !selected &&
                   "cursor-not-allowed opacity-55 hover:bg-transparent hover:text-muted-foreground",
-                !isDisabled && "cursor-pointer",
+                !isDis && "cursor-pointer",
               )}
               data-active={selected ? "true" : "false"}
-              data-env-option={option.id}
-              data-locked={!option.available ? "true" : "false"}
-              data-readonly={isDevData ? "true" : undefined}
-              disabled={isDisabled}
-              key={option.id}
+              data-env-option={o.id}
+              data-locked={!o.available ? "true" : "false"}
+              data-readonly={isDD ? "true" : undefined}
+              disabled={isDis}
+              key={o.id}
               onClick={() => {
-                if (!isDisabled) onChange(option.id as T);
+                if (!isDis) onChange(o.id as T);
               }}
               type="button"
             >
-              {isDevData ? (
+              {isDD ? (
                 <DatabaseIcon aria-hidden className="size-2.5 shrink-0" />
-              ) : selected && option.env ? (
+              ) : selected && o.env ? (
                 <span
                   aria-hidden
-                  className={cn("size-1.5 shrink-0 rounded-full", ACTIVE_DOT_CLASSES[option.env])}
+                  className={cn("size-1.5 shrink-0 rounded-full", DOT_CLS[o.env])}
                 />
               ) : null}
-              <span className="sap-cap-trim">{option.label}</span>
-              {!option.available ? (
+              <span className="sap-cap-trim">{o.label}</span>
+              {!o.available ? (
                 <LockIcon aria-hidden className="size-2.5 shrink-0 opacity-80" />
               ) : null}
             </button>
           );
-
-          return option.tooltip ? (
-            <SapTooltip key={option.id} label={option.tooltip}>
-              <span className="inline-flex">{button}</span>
+          return o.tooltip ? (
+            <SapTooltip key={o.id} label={o.tooltip}>
+              <span className="inline-flex">{btn}</span>
             </SapTooltip>
           ) : (
-            button
+            btn
           );
         })}
       </div>
