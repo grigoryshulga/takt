@@ -342,21 +342,22 @@ const SCENARIOS = [
       await repoBtn.click();
       const inp = page.locator('input[aria-label="Имя или маска"]');
       await vis(inp, 20_000);
-      const geom = await page.evaluate(() => {
-        const bar = document.querySelector(
-          '[data-slot="sap-repository-type-trigger"]',
-        )?.parentElement;
-        if (!bar) return [];
-        return [...bar.querySelectorAll("button")]
-          .map((b) => b.getBoundingClientRect())
-          .filter((r) => r.width > 0 && r.height > 0);
-      });
+      const searchRoot = page.locator('[data-slot="sap-repository-search-tab"]');
+      const typeSelect = searchRoot.getByRole("combobox", { name: "Тип объекта" });
+      const findBtn = searchRoot.getByRole("button", { name: "Найти", exact: true });
+      await vis(typeSelect, 20_000);
+      await vis(findBtn, 20_000);
+      const geom = (
+        await Promise.all([inp.boundingBox(), typeSelect.boundingBox(), findBtn.boundingBox()])
+      )
+        .filter((r) => Boolean(r && r.width > 0 && r.height > 0))
+        .map((r) => ({ left: r.x, right: r.x + r.width, top: r.y, bottom: r.y + r.height }));
       let ov = 0;
       for (let i = 0; i < geom.length; i += 1)
         for (let j = i + 1; j < geom.length; j += 1) if (overlaps(geom[i], geom[j])) ov += 1;
       check(
-        "7 repo filter controls without overlap",
-        geom.length >= 7 && ov === 0,
+        "Repo search bar controls visible without overlap",
+        geom.length === 3 && ov === 0,
         `n=${geom.length}, ov=${ov}`,
       );
       await inp.fill(config.searchQuery);
@@ -553,7 +554,7 @@ const SCENARIOS = [
           "sap.whereUsed",
           { workspaceId: ws, name: config.className, maxResults: 20, targetEnv: "DEV" },
         ],
-        ["sap.history.list", { workspaceId: ws, object: { type: "CLAS", name: config.className } }],
+        ["sap.classOverview", { workspaceId: ws, name: config.className, targetEnv: "DEV" }],
         [
           "sap.locks.status",
           { workspaceId: ws, objectType: "CLAS", objectName: config.className, targetEnv: "DEV" },
