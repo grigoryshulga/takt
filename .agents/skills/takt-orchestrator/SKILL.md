@@ -10,20 +10,19 @@ Coordinate Takt (SAP ADE) development natively inside T3 Code using worktree thr
 ## Evergreen References (read on demand)
 
 - [`references/glossary.md`](references/glossary.md) — Takt / SAP ADE domain terms and boundaries.
-- [`references/decisions.md`](references/decisions.md) — Accepted ADRs (`ADR-D2-01..06`), `takt-core` invariants (`I-01..I-05`), packaging, and security rules.
-- [`references/roadmap.md`](references/roadmap.md) — Product horizon (`v1.5` shipped, `v1.6` active, `v2.0+` vision) and triage prioritization rules.
+- [`references/decisions.md`](references/decisions.md) — Accepted ADRs (`ADR-D2-01..06`, `ADR-V2-01..06`, `ADR-MONOREPO-01`), sidecar publication invariants (`I-01..I-05`), packaging, and security rules.
+- [`references/roadmap.md`](references/roadmap.md) — Product horizon (`v2.0.0` shipped, `v2.1+` vision) and 3-tier triage prioritization rules.
 - [`takt-release`](../takt-release/SKILL.md) — SemVer, release order, Layer A/B QA, Release Notes contract, and rollback.
 - [`takt-ui-design`](../takt-ui-design/SKILL.md) — D2 UI/UX invariants, density principles, tokens, and Figma Design Gate.
 - [`skills/t3-workflows/SKILL.md`](../../../skills/t3-workflows/SKILL.md) — Authoring and operating durable T3 Workflows.
 
 ## 1. Repositories & Single Tracker
 
-- **Single issue tracker:** All Takt issues (UI, core, docs, CI, releases) live in the main `takt` GitLab repository. Move or link cross-repo issues from `takt-core` and `takt-docs` into the `takt` tracker with `area::*` labels.
+- **Single issue tracker:** All Takt issues (UI, core/sidecar, docs, CI, releases) live in the main `takt` GitLab repository with `area::*` labels.
 - **Active repositories (default branch `main`):**
-  - `takt-core` — Go sidecar + TypeScript contracts + embedded `skillsbundle` (`takt-core/sidecar/internal/agentmcp/skillsbundle`).
-  - `takt` — Fork of T3 Code with `packages/sap-ade-*`, `scripts/sap-ade/`, `docs/sap-ade/`, and minimal upstream seams.
+  - `takt` — Unified monorepo (T3 Code fork + `packages/sap-ade-core/sidecar/` Go sidecar, TS contracts & embedded `skillsbundle`, `packages/sap-ade-*`, `scripts/sap-ade/`, `docs/sap-ade/`, and minimal upstream seams).
   - `takt-docs` — Documentation site (continuous deploy, no SemVer tags).
-  - Retired/excluded: legacy standalone skills and Orca plugin repositories.
+  - Archived / retired: `takt-core` (archived read-only after `v2.0.0`; merged into `takt/packages/sap-ade-core/sidecar/`), legacy standalone skills, and Orca plugin repositories.
 - **Milestones:** Group Milestones `vX.Y.Z`. Issues without a milestone belong to the backlog.
 
 ## 2. Board Labels & Issue/MR Hygiene
@@ -47,7 +46,7 @@ Coordinate Takt (SAP ADE) development natively inside T3 Code using worktree thr
    - **Per-release groups:** release implementation threads MUST live in their own per-release groups named by release version (`Takt vX.Y.Z`, e.g. `Takt v1.5.1`, `Takt v1.6.0`) with distinct icons/colors.
    - **Re-group immediately after launch:** because `t3_thread_launch` inherits the parent thread's group, immediately call `t3_thread_group` (`ungroup` → `group`) after launching any release worker thread to move it out of `Takt HQ` into its release group.
    - **Issue linking:** never link GitLab issues to the orchestrator thread (`Takt HQ`); link issues only to worker threads (or cite issue URLs in worker briefs when remote `link_issue` lacks `environmentId`).
-   - Reference repo-local execution skills in every worker brief: [`takt-bugfix`](../takt-bugfix/SKILL.md), [`takt-ui-feature`](../takt-ui-feature/SKILL.md), [`takt-mr-ready`](../takt-mr-ready/SKILL.md), [`takt-figma-screen`](../takt-figma-screen/SKILL.md) / [`takt-figma-handoff`](../takt-figma-handoff/SKILL.md) in `takt`; `takt-core-change` in `takt-core`.
+   - Reference repo-local execution skills in every worker brief: [`takt-bugfix`](../takt-bugfix/SKILL.md), [`takt-ui-feature`](../takt-ui-feature/SKILL.md), [`takt-mr-ready`](../takt-mr-ready/SKILL.md), [`takt-figma-screen`](../takt-figma-screen/SKILL.md) / [`takt-figma-handoff`](../takt-figma-handoff/SKILL.md), and `packages/sap-ade-core/AGENTS.md` for Go sidecar / contract work.
    - Settle completed threads via `t3_thread_organize` once their MR is merged or superseded.
 3. **Keep orchestrator chat free via tiered subagent delegation (proactive, no asking permission):**
    - Offload routine checks, GitLab API work, MR acceptance/merging, searches, and deep investigations to background subagents autonomously without asking the user first:
@@ -57,7 +56,7 @@ Coordinate Takt (SAP ADE) development natively inside T3 Code using worktree thr
      - `neon-medium` — complex tasks (multi-file changes, tricky CI root-cause analysis, complex coordination/reviews).
      - `carbon-high` — deep research (codebase audits, architectural investigations, RFC/ADR design).
    - **Worker (`t3_thread_launch`) model matrix (default to cheapest sufficient tier — do NOT default to `neon-high`):**
-     - `helium-high` (or `neon-low`) — mechanical/routine work (`sync-core`, version bumps, `SKILL.md` / `takt-docs` updates, simple `.gitlab-ci.yml` tweaks, small copy/i18n). Always include **"без `/code-review`"** in the worker brief.
+     - `helium-high` (or `neon-low`) — mechanical/routine work (version bumps, `SKILL.md` / `takt-docs` updates, simple `.gitlab-ci.yml` tweaks, small copy/i18n). Always include **"без `/code-review`"** in the worker brief.
      - `neon-low` (1–2 file obvious fixes) / `neon-medium` (localized bugfixes with known root cause, standard features/tests, 1–4 files). Always include **"без `/code-review`"** in the worker brief unless security/contract/concurrency risk exists.
      - `neon-high` — complex logic, concurrency/FSM, security/contracts, tight `UPSTREAM_LINE_BUDGET` seams, major UI features, and optional `/code-review`.
      - `carbon-high` — deep codebase/thread forensic audits, Security RFCs, architectural Blueprints, deep visual/UX critiques.
@@ -68,7 +67,7 @@ Coordinate Takt (SAP ADE) development natively inside T3 Code using worktree thr
    - **Worker Self-Ping (remote completion push):** include `<orchestratorEnvironmentId>` and `<orchestratorThreadId>` in every remote worker brief so the worker calls `t3_thread_send(environmentId, threadId, mode: "auto", message: ...)` immediately upon opening a Ready MR or hitting a blocker (replacing frequent timer polling with direct push).
    - **Remote completion safety net:** because `notifyOnCompletion` and self-pings across linked environments are best-effort, pair each remote wave launch with a single rare 15–20 minute `schedule` fallback check delegated to a `helium-low` subagent (never a tight polling loop).
    - **Release notes merge before `approve-ship`:** during `takt-release`, verify hygiene and fast-merge the generated release-notes MR (`docs/sap-ade/releases/X.Y.Z.md`) into `main` (and hold unrelated `takt/main` merges until the tag is created) BEFORE confirming `approve-ship`, so `release.mjs tag` tags the commit containing the release notes.
-   - Seamless handoff rule: every coding thread pushes its branch (and opens a clean Ready MR targeting `main`; use `git push -o ci.skip` when ready for immediate merge so runner minutes are spent once on `main`, not duplicated on MR pipelines).
+   - **Opt-in MR pipelines (`ci::mr`) & trunk-based `main`:** GitLab MR pipelines do **not** run automatically on every push (`workflow:rules` requires label `ci::mr` or `RUN_MR_CI=1`). Every coding thread verifies locally (`verify.mjs`), pushes with `git push -o ci.skip -u origin HEAD`, and opens a clean Ready MR targeting `main`; full CI (`sidecar:build`, `sidecar:go-test`, `sap-ade:gates`, `sap-ade:test`, `sap-ade:web-test`, `sap-ade:e2e`) runs once on `main` after merge without duplicate pipelines. Add the `ci::mr` label only when you explicitly want a pre-merge GitLab pipeline on a risky branch.
    - **Trunk-Based Fast Merge (anti-rebase-hell):** do NOT accumulate open MRs waiting in rebase/CI queues. Once a branch passes local `verify.mjs` (plus optional Neon High review when warranted), the orchestrator merges it directly into `main` (`should_remove_source_branch=true`). For back-to-back multi-MR bursts, pass `[ci skip]` on intermediate merges so only the final wave commit runs full `main` CI. Never put `[ci skip]` on a release-notes merge commit that is about to be tagged, because GitHub Actions skips `on.push.tags` workflows when the tagged commit message contains `[ci skip]`.
    - **Self-healing `main` (fix forward):** if post-merge `main` CI turns `red` or `masked_red`, `takt-ci-diagnose` handles it immediately — auto-retrying confirmed infra flakes once or dispatching a fast fix worker targeting `main`, escalating to **Needs you** only on conflict or repeated failure.
 5. **Selective verification & code review:**
