@@ -15,7 +15,6 @@ export interface SapSelectOption {
   readonly label: string;
   readonly disabled?: boolean | undefined;
 }
-
 export interface SapSelectProps {
   readonly value?: string | undefined;
   readonly defaultValue?: string | undefined;
@@ -35,55 +34,46 @@ export interface SapSelectProps {
   readonly triggerClassName?: string | undefined;
 }
 
-function optionTextFromNode(node: ReactNode): string {
-  if (typeof node === "string" || typeof node === "number") return String(node);
-  if (Array.isArray(node)) return node.map(optionTextFromNode).join("");
-  if (isValidElement<{ readonly children?: ReactNode }>(node)) {
-    return optionTextFromNode(node.props.children);
-  }
-  return "";
-}
+const nodeText = (n: ReactNode): string =>
+  typeof n === "string" || typeof n === "number"
+    ? String(n)
+    : Array.isArray(n)
+      ? n.map(nodeText).join("")
+      : isValidElement<{ readonly children?: ReactNode }>(n)
+        ? nodeText(n.props.children)
+        : "";
 
-function extractOptionsFromChildren(children: ReactNode): SapSelectOption[] {
-  const result: SapSelectOption[] = [];
-  const visit = (nodes: ReactNode) => {
-    Children.forEach(nodes, (child) => {
-      if (!isValidElement(child)) return;
-      const element = child as ReactElement<{
-        readonly value?: string | number | undefined;
-        readonly disabled?: boolean | undefined;
-        readonly children?: ReactNode | undefined;
+function extractOptions(children: ReactNode): SapSelectOption[] {
+  const out: SapSelectOption[] = [];
+  const visit = (nodes: ReactNode) =>
+    Children.forEach(nodes, (c) => {
+      if (!isValidElement(c)) return;
+      const el = c as ReactElement<{
+        value?: string | number;
+        disabled?: boolean;
+        children?: ReactNode;
       }>;
-      if (element.type === Fragment || element.type === "optgroup") {
-        visit(element.props.children);
-        return;
-      }
-      if (element.type === "option") {
-        const label = optionTextFromNode(element.props.children).trim();
-        const rawValue = element.props.value;
-        const value = rawValue === undefined ? label : String(rawValue);
-        result.push({
+      if (el.type === Fragment || el.type === "optgroup") visit(el.props.children);
+      else if (el.type === "option") {
+        const label = nodeText(el.props.children).trim();
+        const value = el.props.value === undefined ? label : String(el.props.value);
+        out.push({
           value,
           label: label || value,
-          ...(element.props.disabled ? { disabled: true } : {}),
+          ...(el.props.disabled ? { disabled: true } : {}),
         });
       }
     });
-  };
   visit(children);
-  return result;
+  return out;
 }
 
-function createSyntheticSelectChangeEvent(
+const syntheticChange = (
   value: string,
-  name: string | undefined,
-  id: string | undefined,
-): ChangeEvent<HTMLSelectElement> {
-  const target = {
-    value,
-    name: name ?? "",
-    id: id ?? "",
-  } as unknown as HTMLSelectElement;
+  name?: string,
+  id?: string,
+): ChangeEvent<HTMLSelectElement> => {
+  const target = { value, name: name ?? "", id: id ?? "" } as unknown as HTMLSelectElement;
   return {
     target,
     currentTarget: target,
@@ -101,12 +91,8 @@ function createSyntheticSelectChangeEvent(
     persist: () => {},
     nativeEvent: new Event("change", { bubbles: true }),
   };
-}
+};
 
-/**
- * Accessible select compatibility adapter delegating to the host's Select primitive,
- * supporting both `options` + `onValueChange` and native `<option>` + `onChange`.
- */
 export function SapSelect({
   value,
   defaultValue,
@@ -126,60 +112,54 @@ export function SapSelect({
   triggerClassName,
 }: SapSelectProps) {
   const { controls } = useSapHost();
-  const resolvedOptions =
-    options && options.length > 0 ? options : extractOptionsFromChildren(children);
-  const isControlled = value !== undefined;
-  const [uncontrolledValue, setUncontrolledValue] = useState<string>(defaultValue ?? "");
-  const currentValue = isControlled ? value : uncontrolledValue;
-  const knownOption = resolvedOptions.find((option) => option.value === currentValue);
-  const hasEmptyOption = resolvedOptions.some((option) => option.value === "");
-  const resolvedAriaLabel = ariaLabel ?? ariaLabelProp;
-  const nativePlaceholderValue = hasEmptyOption ? "__sap_select_placeholder__" : "";
+  const opts = options?.length ? options : extractOptions(children);
+  const controlled = value !== undefined;
+  const [uncontrolled, setUncontrolled] = useState(defaultValue ?? "");
+  const cur = controlled ? value : uncontrolled;
+  const known = opts.some((o) => o.value === cur);
+  const label = ariaLabel ?? ariaLabelProp;
+  const phVal = opts.some((o) => o.value === "") ? "__sap_select_placeholder__" : "";
 
-  const handleSelectChange = (next: string) => {
-    if (!isControlled) {
-      setUncontrolledValue(next);
-    }
+  const handle = (next: string) => {
+    if (!controlled) setUncontrolled(next);
     onValueChange?.(next);
-    if (onChange) {
-      onChange(createSyntheticSelectChangeEvent(next, name, id));
-    }
+    if (onChange) onChange(syntheticChange(next, name, id));
   };
 
   return (
     <span className={cn("relative inline-flex w-full min-w-0 items-center", className)}>
       <controls.Select
-        {...(resolvedAriaLabel === undefined ? {} : { "aria-label": resolvedAriaLabel })}
+        {...(label === undefined ? {} : { "aria-label": label })}
         className={cn("min-w-0", triggerClassName)}
         data-slot="sap-select"
         disabled={disabled}
         {...(id === undefined ? {} : { id })}
         {...(name === undefined ? {} : { name })}
-        onValueChange={handleSelectChange}
-        options={resolvedOptions}
+        onValueChange={handle}
+        options={opts}
         placeholder={placeholder}
         required={required}
         size={size}
-        value={currentValue}
+        value={cur}
       />
       <select
         aria-hidden="true"
-        aria-label={resolvedAriaLabel}
+        aria-label={label}
         className="pointer-events-none sr-only"
         data-slot="sap-select-native"
         disabled={disabled}
-        onChange={(event) => handleSelectChange(event.currentTarget.value)}
+        onChange={(e) => handle(e.currentTarget.value)}
         tabIndex={-1}
-        value={knownOption ? currentValue : nativePlaceholderValue}
+        value={known ? cur : phVal}
       >
-        {knownOption ? null : (
-          <option disabled value={nativePlaceholderValue}>
+        {!known && (
+          <option disabled value={phVal}>
             {placeholder}
           </option>
         )}
-        {resolvedOptions.map((option) => (
-          <option disabled={option.disabled} key={option.value} value={option.value}>
-            {option.label}
+        {opts.map((o) => (
+          <option disabled={o.disabled} key={o.value} value={o.value}>
+            {o.label}
           </option>
         ))}
       </select>

@@ -9,30 +9,23 @@ import { SapSelect } from "./SapSelect";
 import { SapTooltip } from "./SapTooltip";
 
 export { loadVerifiedProfiles, matchSapProfileQuery };
-
 export const DEFAULT_WORKTREE_PROFILE_VALUE = "__worktree__";
-
-export function formatReadProfileLabel(
-  profile: Pick<Profile, "label" | "system" | "client">,
-): string {
-  return targetTitle(profile);
-}
+export const formatReadProfileLabel = (p: Pick<Profile, "label" | "system" | "client">): string =>
+  targetTitle(p);
 
 export function useAvailableReadProfiles(
   client: SapApiClient,
   workspaceId: string,
 ): readonly AvailableProfile[] {
   const [profiles, setProfiles] = useState<readonly AvailableProfile[]>([]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads verified SAP profiles for read-only cross-system inspection
   useEffect(() => {
-    const controller = new AbortController();
-    void loadVerifiedProfiles(client, workspaceId, controller.signal).then((list) => {
-      if (!controller.signal.aborted) setProfiles(list);
+    const c = new AbortController();
+    void loadVerifiedProfiles(client, workspaceId, c.signal).then((l) => {
+      if (!c.signal.aborted) setProfiles(l);
     });
-    return () => controller.abort();
+    return () => c.abort();
   }, [client, workspaceId]);
-
   return profiles;
 }
 
@@ -44,6 +37,13 @@ export interface SapReadProfileSwitcherProps {
   readonly onChange: (nextProfileId: string | null, profile: AvailableProfile | null) => void;
 }
 
+const TONE_VARIANT = {
+  danger: "error",
+  warning: "warning",
+  success: "success",
+  neutral: "outline",
+} as const;
+
 export function SapReadProfileSwitcher({
   profiles,
   boundProfile,
@@ -51,87 +51,70 @@ export function SapReadProfileSwitcher({
   disabled = false,
   onChange,
 }: SapReadProfileSwitcherProps) {
-  const effectiveProfiles: AvailableProfile[] = [...profiles];
-  if (boundProfile && !effectiveProfiles.some((p) => p.id === boundProfile.id)) {
-    effectiveProfiles.unshift(boundProfile);
-  }
-  const activeOverride =
+  const list: AvailableProfile[] =
+    boundProfile && !profiles.some((p) => p.id === boundProfile.id)
+      ? [boundProfile, ...profiles]
+      : [...profiles];
+  const active =
     readProfileId && readProfileId !== boundProfile?.id
-      ? (effectiveProfiles.find((p) => p.id === readProfileId) ?? null)
+      ? (list.find((p) => p.id === readProfileId) ?? null)
       : null;
+  if (list.length < 2 && !active) return null;
 
-  if (effectiveProfiles.length < 2 && !activeOverride) {
-    return null;
-  }
-
-  const selectValue =
-    activeOverride?.id ??
-    (readProfileId && effectiveProfiles.some((p) => p.id === readProfileId)
+  const value =
+    active?.id ??
+    (readProfileId && list.some((p) => p.id === readProfileId)
       ? readProfileId
       : DEFAULT_WORKTREE_PROFILE_VALUE);
-
   const options = [
     ...(boundProfile
       ? [
           {
             value: DEFAULT_WORKTREE_PROFILE_VALUE,
-            label: `${formatReadProfileLabel(boundProfile)} · Worktree`,
+            label: `${targetTitle(boundProfile)} · Worktree`,
           },
         ]
       : []),
-    ...effectiveProfiles
-      .filter((profile) => profile.id !== boundProfile?.id)
-      .map((profile) => ({
-        value: profile.id,
-        label: `${formatReadProfileLabel(profile)} (RO)`,
-      })),
+    ...list
+      .filter((p) => p.id !== boundProfile?.id)
+      .map((p) => ({ value: p.id, label: `${targetTitle(p)} (RO)` })),
   ];
-
-  const overrideTone = activeOverride
-    ? targetTone(`${activeOverride.system} ${activeOverride.label}`)
-    : "neutral";
-  const badgeVariant =
-    overrideTone === "danger"
-      ? "error"
-      : overrideTone === "warning"
-        ? "warning"
-        : overrideTone === "success"
-          ? "success"
-          : "outline";
 
   return (
     <div
       className="flex shrink-0 items-center gap-1.5"
-      data-readonly-override={activeOverride ? "true" : "false"}
+      data-readonly-override={active ? "true" : "false"}
       data-slot="sap-read-profile-switcher"
     >
-      {activeOverride ? (
+      {active && (
         <SapTooltip
-          label={`Только чтение из ${formatReadProfileLabel(activeOverride)}. Основная привязка треда не изменена.`}
+          label={`Только чтение из ${targetTitle(active)}. Основная привязка треда не изменена.`}
         >
           <span className="inline-flex shrink-0">
-            <SapBadge className="gap-1 font-mono" size="sm" variant={badgeVariant}>
+            <SapBadge
+              className="gap-1 font-mono"
+              size="sm"
+              variant={TONE_VARIANT[targetTone(`${active.system} ${active.label}`)]}
+            >
               <EyeIcon aria-hidden className="size-3 shrink-0" />
-              <span className="sap-cap-trim">{`RO · ${targetLabel(activeOverride)}`}</span>
+              <span className="sap-cap-trim">{`RO · ${targetLabel(active)}`}</span>
             </SapBadge>
           </span>
         </SapTooltip>
-      ) : null}
+      )}
       <SapSelect
         ariaLabel="Система чтения SAP (только чтение)"
         className="w-40"
         disabled={disabled}
-        onValueChange={(value) => {
-          if (value === DEFAULT_WORKTREE_PROFILE_VALUE || value === boundProfile?.id) {
-            onChange(null, null);
-            return;
-          }
-          const picked = effectiveProfiles.find((p) => p.id === value) ?? null;
+        onValueChange={(v) => {
+          if (v === DEFAULT_WORKTREE_PROFILE_VALUE || v === boundProfile?.id)
+            return onChange(null, null);
+          const picked = list.find((p) => p.id === v) ?? null;
           onChange(picked ? picked.id : null, picked);
         }}
         options={options}
         size="compact"
-        value={selectValue}
+        value={value}
       />
     </div>
   );

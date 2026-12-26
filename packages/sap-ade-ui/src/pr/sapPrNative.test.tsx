@@ -4,7 +4,7 @@ import { SapPrActivityComments } from "./SapPrActivityComments";
 import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
 import { SapPrRecoveryCard } from "./SapPrRecoveryCard";
 import { SapPrVersionCompareCard } from "./SapPrVersionCompareCard";
-import { THICK_LEFT_BORDER, makePr, noop, renderWithHost } from "./prTestFixtures";
+import { THICK_LEFT_BORDER, makePr, noop, renderWithHost } from "./prTestFixtures.test-util";
 import { EMPTY_DRAFT_TRANSPORT_HINT, classifySapPrGeneralComments } from "./sapPrFormatting";
 
 describe("Native SAP PR UI & comments (Figma 72-74, Decision #7)", () => {

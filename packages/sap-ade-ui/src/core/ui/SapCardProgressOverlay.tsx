@@ -5,7 +5,6 @@ export interface SapCardProgressStep {
   readonly current: number;
   readonly total: number;
 }
-
 export interface SapCardProgressOverlayProps {
   readonly title: string;
   readonly subtitle?: string | undefined;
@@ -16,10 +15,8 @@ export interface SapCardProgressOverlayProps {
   readonly className?: string | undefined;
 }
 
-export function clampProgressPercent(percent: number | undefined): number | undefined {
-  if (percent === undefined || !Number.isFinite(percent)) return undefined;
-  return Math.max(0, Math.min(100, Math.round(percent)));
-}
+export const clampProgressPercent = (p: number | undefined): number | undefined =>
+  p !== undefined && Number.isFinite(p) ? Math.max(0, Math.min(100, Math.round(p))) : undefined;
 
 export function SapCardProgressOverlay({
   title,
@@ -30,13 +27,11 @@ export function SapCardProgressOverlay({
   step,
   className,
 }: SapCardProgressOverlayProps) {
-  const clampedPercent = clampProgressPercent(percent);
-  const showStep = Boolean(step && Number.isFinite(step.total) && step.total > 0);
+  const pct = clampProgressPercent(percent);
   const stepLabel =
-    showStep && step
+    step && Number.isFinite(step.total) && step.total > 0
       ? `${Math.max(0, Math.min(Math.round(step.total), Math.round(step.current)))} / ${Math.round(step.total)}`
       : null;
-  const showFooter = Boolean(status || clampedPercent !== undefined);
 
   return (
     <div
@@ -64,7 +59,7 @@ export function SapCardProgressOverlay({
               {title}
             </span>
           </div>
-          {stepLabel ? (
+          {stepLabel && (
             <SapBadge
               className="shrink-0 border-primary/20 bg-accent text-accent-foreground tabular-nums dark:bg-accent"
               data-slot="sap-card-progress-step"
@@ -73,10 +68,9 @@ export function SapCardProgressOverlay({
             >
               {stepLabel}
             </SapBadge>
-          ) : null}
+          )}
         </div>
-
-        {subtitle ? (
+        {subtitle && (
           <p
             className={cn(
               "mt-1 truncate text-muted-foreground text-xs leading-snug",
@@ -86,41 +80,37 @@ export function SapCardProgressOverlay({
           >
             {subtitle}
           </p>
-        ) : null}
-
+        )}
         <div
           aria-hidden
           className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-border/60"
           data-slot="sap-card-progress-track"
         >
-          {clampedPercent !== undefined ? (
-            <div
-              className="h-full rounded-full bg-primary transition-[width] duration-200 ease-out motion-reduce:transition-none"
-              data-mode="determinate"
-              data-slot="sap-card-progress-bar"
-              style={{ width: `${clampedPercent}%` }}
-            />
-          ) : (
-            <div
-              className="sap-card-progress-indeterminate h-full rounded-full bg-primary"
-              data-mode="indeterminate"
-              data-slot="sap-card-progress-bar"
-            />
-          )}
+          <div
+            className={cn(
+              "h-full rounded-full bg-primary",
+              pct !== undefined
+                ? "transition-[width] duration-200 ease-out motion-reduce:transition-none"
+                : "sap-card-progress-indeterminate",
+            )}
+            data-mode={pct !== undefined ? "determinate" : "indeterminate"}
+            data-slot="sap-card-progress-bar"
+            style={pct !== undefined ? { width: `${pct}%` } : undefined}
+          />
         </div>
-
-        {showFooter ? (
+        {(status || pct !== undefined) && (
           <div className="mt-2 flex min-w-0 items-center justify-between gap-2 text-muted-foreground text-xs leading-none">
             <span className="min-w-0 truncate" data-slot="sap-card-progress-status">
               {status ?? ""}
             </span>
-            {clampedPercent !== undefined ? (
-              <span className="shrink-0 tabular-nums" data-slot="sap-card-progress-percent">
-                {`${clampedPercent}%`}
-              </span>
-            ) : null}
+            {pct !== undefined && (
+              <span
+                className="shrink-0 tabular-nums"
+                data-slot="sap-card-progress-percent"
+              >{`${pct}%`}</span>
+            )}
           </div>
-        ) : null}
+        )}
       </div>
     </div>
   );

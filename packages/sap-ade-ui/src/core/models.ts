@@ -7,7 +7,6 @@ import type {
   RecoveryVerdict,
   SapEnvCapabilities,
   SapEnvironment,
-  SapLandscapeAccessMode,
   SapResolvedEnvironment,
 } from "@sap-ade/core/ports";
 import type {
@@ -459,7 +458,6 @@ export interface Plan extends ProposalLifecycleFields {
   readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
   readonly scope?: PlanScope | undefined;
 }
-export type BatchPlan = Plan & { readonly kind: "batch"; readonly steps: readonly BatchStep[] };
 export interface RecoveryPlan extends Plan {
   readonly orphaned: boolean;
   readonly routeProven: boolean;
@@ -626,23 +624,6 @@ export function batchStepAfter(step: BatchStep, steps: readonly BatchStep[]): st
   const cont = ids.every((v, i) => i === 0 || v === ids[i - 1]! + 1);
   return `После #${cont && ids.length > 1 ? `${ids[0]}–${ids.at(-1)}` : ids.join(", #")}`;
 }
-export function batchTransport(plan: Plan): string | undefined {
-  if (
-    typeof plan.createdTransport === "string" &&
-    plan.createdTransport.trim() &&
-    !isNewTransportSentinel(plan.createdTransport)
-  ) {
-    return plan.createdTransport.trim();
-  }
-  const s = asJsonObject(plan.summary);
-  const ts = Array.isArray(s?.transports)
-    ? s.transports.filter(
-        (v): v is string =>
-          typeof v === "string" && Boolean(v.trim()) && !isNewTransportSentinel(v),
-      )
-    : [];
-  return ts.length === 1 ? ts[0]?.trim() : undefined;
-}
 export function proposalSummary(plan: Plan): { title?: string; description?: string } {
   const s = asJsonObject(plan.summary);
   const [title, description] = [trimS(s?.title), trimS(s?.description)];
@@ -713,7 +694,6 @@ export interface SettingsProject {
   readonly name: string;
   readonly path: string;
 }
-export const maxTimeoutSeconds = 300;
 export interface Snapshot {
   readonly agentMcp?: boolean | undefined;
   readonly revision: number;
@@ -765,22 +745,10 @@ export const blankDraft: SettingsDraft = {
 };
 export const routeLabel = (p: SettingsDraft): string => `${p.system}/${p.client}`;
 export const systemKey = (s: SettingsSystem): string => `${s.id}:${s.client}`;
-export const sameGit = (a: GitChoice | null, b: GitChoice | null): boolean =>
-  a?.projectId === b?.projectId && a?.baseBranch === b?.baseBranch;
 export const sameRoute = (a: SettingsDraft, b: SettingsDraft): boolean =>
   a.baseUrl === b.baseUrl && a.system === b.system && a.client === b.client;
-export const profileFiles = (p?: SettingsProfile): CredentialFiles => ({
-  userFile: p?.userFile ?? "",
-  passwordFile: p?.passwordFile ?? "",
-});
-const sameFiles = (a: CredentialFiles, b: CredentialFiles) =>
-  a.userFile === b.userFile && a.passwordFile === b.passwordFile;
 const needsStoredLogin = (c: SettingsEditor, l: Login) =>
   c.original?.credentialMode !== "stored" || Boolean(l.user || l.password);
-export const credentialsChanged = (c: SettingsEditor, l: Login): boolean =>
-  c.credentialMode === "stored"
-    ? needsStoredLogin(c, l)
-    : c.original?.credentialMode !== "files" || !sameFiles(c.files, profileFiles(c.original));
 export function applySelectedSystem(
   s: SettingsSystem,
   prev: SettingsDraft,
@@ -814,9 +782,7 @@ const draftNs = (c: SettingsEditor): string[] => {
   const raw = c.namespaces ?? c.original?.allowedNamespaces?.join(",") ?? "";
   return raw.trim() ? raw.split(",").map((v) => v.trim().toUpperCase()) : [];
 };
-export const grantsNamespaceAccess = (c: SettingsEditor): boolean =>
-  draftNs(c).some((v) => !c.original?.allowedNamespaces?.includes(v));
-export const namespacesChanged = (c: SettingsEditor): boolean => {
+const namespacesChanged = (c: SettingsEditor): boolean => {
   const norm = (vs: readonly string[]) => [...new Set(vs)].sort().join(",");
   return norm(draftNs(c)) !== norm(c.original?.allowedNamespaces ?? []);
 };
@@ -865,55 +831,6 @@ export function buildProfileInput(c: SettingsEditor, login: Login): Record<strin
     : needsStoredLogin(c, login)
       ? { ...p, credentials: login }
       : p;
-}
-export function isDraftDirty(c: SettingsEditor, l: Login): boolean {
-  const sug = c.systems?.find(({ id }) => id === defaultSystem);
-  const saved =
-    c.original ??
-    (sug && c.draft.baseUrl === defaultGateway
-      ? { ...blankDraft, label: sug.label, system: sug.id, client: sug.client }
-      : blankDraft);
-  const credDirty = c.original
-    ? credentialsChanged(c, l)
-    : Boolean(l.user || l.password) || !sameFiles(c.files, profileFiles());
-  return (
-    credDirty ||
-    namespacesChanged(c) ||
-    c.draft.label !== saved.label ||
-    !sameRoute(c.draft, saved) ||
-    !sameGit(c.draft.git, saved.git)
-  );
-}
-export function rebaseProfileEditor(
-  c: SettingsEditor,
-  l: Login,
-  prevRev: number,
-  next: Snapshot,
-): { editor?: SettingsEditor; error?: string } {
-  const orig = c.original;
-  if (!orig) return {};
-  const upd = next.profiles.find(({ id }) => id === orig.id);
-  if (!upd) return { error: "Профиль больше не найден. Черновик сохранён в открытой форме." };
-  if (!sameRoute(upd, orig))
-    return {
-      error: "Маршрут профиля изменился в прежних настройках. Черновик сохраняет исходный маршрут.",
-    };
-  const credChg = credentialsChanged(c, l);
-  return {
-    editor: {
-      ...c,
-      original: upd,
-      draft: {
-        ...upd,
-        label: c.draft.label === orig.label ? upd.label : c.draft.label,
-        git: sameGit(c.draft.git, orig.git) ? upd.git : c.draft.git,
-      },
-      namespaces: namespacesChanged(c) ? c.namespaces : undefined,
-      credentialMode: credChg ? c.credentialMode : upd.credentialMode,
-      files: credChg ? c.files : profileFiles(upd),
-      tested: c.tested && (credChg || prevRev === next.revision),
-    },
-  };
 }
 
 export interface BridgeStatus {
@@ -2422,8 +2339,6 @@ export const defaultEnvCapabilities = (env: SapEnvironment): SapEnvCapabilities 
   se16Read: env !== "PRD",
   readSource: env !== "PRD",
 });
-export const defaultEnvAccessMode = (env: SapEnvironment): SapLandscapeAccessMode =>
-  env === "DEV" ? "read-write" : env === "PRD" ? "restricted" : "read-only";
 export function resolveProfileEnvironment(
   p:
     | Pick<SettingsProfile, "system" | "client" | "baseUrl" | "credentialMode" | "environments">

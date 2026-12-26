@@ -3,6 +3,15 @@ import { SearchIcon } from "lucide-react";
 import { useSapHost } from "../../host/SapHostContext";
 import { cn } from "./cn";
 
+const normVal = (v: unknown) =>
+  typeof v === "string" || typeof v === "number" ? v : Array.isArray(v) ? v.join(",") : undefined;
+const normStrVal = (v: unknown) => {
+  const r = normVal(v);
+  return r === undefined ? undefined : String(r);
+};
+const isInv = (inv: boolean, aria: unknown) =>
+  inv || (aria !== undefined && aria !== false && aria !== "false");
+
 export interface SapInputProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
   "className" | "size"
@@ -23,37 +32,22 @@ export function SapInput({
   ...props
 }: SapInputProps) {
   const { controls } = useSapHost();
-  const resolvedInvalid =
-    invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== "false");
-  const resolvedValue =
-    typeof value === "string" || typeof value === "number"
-      ? value
-      : Array.isArray(value)
-        ? value.join(",")
-        : undefined;
-  const resolvedDefaultValue =
-    typeof defaultValue === "string" || typeof defaultValue === "number"
-      ? defaultValue
-      : Array.isArray(defaultValue)
-        ? defaultValue.join(",")
-        : undefined;
-
+  const [rv, rdv] = [normVal(value), normVal(defaultValue)];
   return (
     <controls.Input
       {...props}
       {...(className === undefined ? {} : { className })}
       data-slot="sap-input"
-      {...(resolvedDefaultValue === undefined ? {} : { defaultValue: resolvedDefaultValue })}
-      invalid={resolvedInvalid}
+      {...(rdv === undefined ? {} : { defaultValue: rdv })}
+      invalid={isInv(invalid, ariaInvalid)}
       size={size}
       {...(type === undefined ? {} : { type })}
-      {...(resolvedValue === undefined ? {} : { value: resolvedValue })}
+      {...(rv === undefined ? {} : { value: rv })}
     />
   );
 }
 
 export interface SapSearchInputProps extends SapInputProps {
-  readonly className?: string | undefined;
   readonly wrapperClassName?: string | undefined;
 }
 
@@ -98,37 +92,23 @@ export function SapTextarea({
   ...props
 }: SapTextareaProps) {
   const { controls } = useSapHost();
-  const resolvedInvalid =
-    invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== "false");
-  const resolvedValue =
-    typeof value === "string" || typeof value === "number"
-      ? String(value)
-      : Array.isArray(value)
-        ? value.join(",")
-        : undefined;
-  const resolvedDefaultValue =
-    typeof defaultValue === "string" || typeof defaultValue === "number"
-      ? String(defaultValue)
-      : Array.isArray(defaultValue)
-        ? defaultValue.join(",")
-        : undefined;
-  const resolvedSpellCheck =
+  const [rv, rdv] = [normStrVal(value), normStrVal(defaultValue)];
+  const sc =
     props.spellCheck === undefined
       ? undefined
       : props.spellCheck === true || props.spellCheck === "true";
-  const resolvedClassName = cn(mono && "font-mono text-xs", className);
-
+  const cls = cn(mono && "font-mono text-xs", className);
   return (
     <controls.Textarea
       aria-label={props["aria-label"]}
       autoFocus={props.autoFocus}
-      {...(resolvedClassName ? { className: resolvedClassName } : {})}
+      {...(cls ? { className: cls } : {})}
       data-slot={dataSlot}
       {...(dataTestId === undefined ? {} : { "data-testid": dataTestId })}
-      {...(resolvedDefaultValue === undefined ? {} : { defaultValue: resolvedDefaultValue })}
+      {...(rdv === undefined ? {} : { defaultValue: rdv })}
       disabled={props.disabled}
       id={props.id}
-      invalid={resolvedInvalid}
+      invalid={isInv(invalid, ariaInvalid)}
       name={props.name}
       onBlur={props.onBlur}
       onChange={props.onChange}
@@ -136,8 +116,8 @@ export function SapTextarea({
       placeholder={props.placeholder}
       readOnly={props.readOnly}
       rows={rows}
-      {...(resolvedSpellCheck === undefined ? {} : { spellCheck: resolvedSpellCheck })}
-      {...(resolvedValue === undefined ? {} : { value: resolvedValue })}
+      {...(sc === undefined ? {} : { spellCheck: sc })}
+      {...(rv === undefined ? {} : { value: rv })}
     />
   );
 }

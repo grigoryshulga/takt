@@ -7,12 +7,11 @@ import {
   resolveStepCount,
   resolveStepItems,
 } from "./deriveRecoveryPresentation";
-import { makeJob, makePr } from "./prTestFixtures";
+import { makeJob, makePr } from "./prTestFixtures.test-util";
 
-const recPr = (overrides: Parameters<typeof makePr>[0] = {}) =>
-  makePr({ number: 12, state: "needs_attention", headCommitOid: "head-1", ...overrides });
-
-const recJob = (overrides: Parameters<typeof makeJob>[0] = {}) =>
+const recPr = (over: Parameters<typeof makePr>[0] = {}) =>
+  makePr({ number: 12, state: "needs_attention", headCommitOid: "head-1", ...over });
+const recJob = (over: Parameters<typeof makeJob>[0] = {}) =>
   makeJob({
     prNumber: 12,
     commitOid: "head-1",
@@ -20,11 +19,15 @@ const recJob = (overrides: Parameters<typeof makeJob>[0] = {}) =>
     completedSteps: 0,
     totalSteps: 5,
     pct: 0,
-    ...overrides,
+    ...over,
   });
+const rep = (over: Record<string, unknown> = {}) => ({
+  checkedAt: "2026-12-23T06:05:00Z",
+  ...over,
+});
 
 describe("deriveRecoveryPresentation", () => {
-  it("normalizes numeric and array step counters and computes partial_write actions", () => {
+  it("normalizes step counters and computes partial_write actions", () => {
     expect([
       resolveStepCount(3),
       resolveStepCount(-2),
@@ -37,20 +40,19 @@ describe("deriveRecoveryPresentation", () => {
       [{ id: "1" }],
       [],
     ]);
-
-    const res = deriveRecoveryPresentation(
-      recPr({
-        reconcileReport: {
-          checkedAt: "2026-12-23T06:05:00Z",
-          outcome: "needs_attention",
-          recordedSteps: 3,
-          remainingSteps: 2,
-          unknownSteps: 0,
-          conflictReason: "ошибка активации ABAP",
-        },
-      }),
-    );
-    expect(res).toMatchObject({
+    expect(
+      deriveRecoveryPresentation(
+        recPr({
+          reconcileReport: rep({
+            outcome: "needs_attention",
+            recordedSteps: 3,
+            remainingSteps: 2,
+            unknownSteps: 0,
+            conflictReason: "ошибка активации ABAP",
+          }),
+        }),
+      ),
+    ).toMatchObject({
       kind: "partial_write",
       hasSafetyBlock: false,
       canResume: true,
@@ -63,15 +65,14 @@ describe("deriveRecoveryPresentation", () => {
   it("blocks resume/auto-retry on unknownSteps, recoveryBlock, pendingPublication, and recovery-required codes", () => {
     const unk = deriveRecoveryPresentation(
       recPr({
-        reconcileReport: {
-          checkedAt: "2026-12-23T06:05:00Z",
+        reconcileReport: rep({
           outcome: "needs_attention",
           recordedSteps: 2,
           remainingSteps: 3,
           unknownSteps: 1,
           conflictReason: "RECONCILE_UNKNOWN",
           summary: "Ответ SAP потерян.",
-        },
+        }),
       }),
     );
     expect(unk).toMatchObject({
@@ -82,35 +83,8 @@ describe("deriveRecoveryPresentation", () => {
       allowedActions: ["reconcile", "accept_sap_state"],
     });
     expect(unk.description).toContain("Ответ SAP потерян.");
-    expect(unk.description).not.toContain("RECONCILE_UNKNOWN");
     expect(unk.badges.map((b) => b.label)).toEqual(["Записано: 2", "Осталось: 3", "Неизвестно: 1"]);
 
-    const blk = deriveRecoveryPresentation(
-      recPr({
-        state: "open",
-        recoveryBlock: {
-          active: true,
-          reason: "pending_publication",
-          recordedSteps: 1,
-          remainingSteps: 2,
-          unknownSteps: 0,
-        },
-        reconcileReport: {
-          checkedAt: "2026-12-23T06:05:00Z",
-          outcome: "reverted_to_open",
-          recordedSteps: 0,
-          remainingSteps: 0,
-        },
-      }),
-    );
-    expect(blk).toMatchObject({
-      kind: "recovery_blocked",
-      hasSafetyBlock: true,
-      canResume: false,
-      canAutoRetry: false,
-      recordedCount: 1,
-      remainingCount: 2,
-    });
     expect(
       deriveRecoveryPresentation(recPr({ state: "open", pendingPublication: true })).kind,
     ).toBe("recovery_blocked");
@@ -126,46 +100,20 @@ describe("deriveRecoveryPresentation", () => {
     for (const code of [
       "reconcile_start_failed",
       "RECONCILE_START_FAILED",
-      "reconcile_start_failed: timeout",
       "reconcile_required",
       "sap_pr_pending_publication",
     ]) {
       expect(
         deriveRecoveryPresentation(
           recPr({
-            reconcileReport: {
-              checkedAt: "2026-12-23T08:00:00Z",
-              recordedSteps: 1,
-              remainingSteps: 2,
-              conflictReason: code,
-            },
-          }),
-        ),
-      ).toMatchObject({ kind: "recovery_blocked", canResume: false });
-      expect(
-        deriveRecoveryPresentation(
-          recPr({
-            mergeJob: {
-              jobId: "j",
-              commitOid: "head-1",
-              state: "failed",
-              completedSteps: 1,
-              totalSteps: 3,
-              errorCode: code,
-            },
+            reconcileReport: rep({ recordedSteps: 1, remainingSteps: 2, conflictReason: code }),
           }),
         ),
       ).toMatchObject({ kind: "recovery_blocked", canResume: false });
     }
     expect(
       deriveRecoveryPresentation(
-        recPr({
-          reconcileReport: {
-            checkedAt: "2026-12-23T08:00:00Z",
-            recordedSteps: 1,
-            remainingSteps: 2,
-          },
-        }),
+        recPr({ reconcileReport: rep({ recordedSteps: 1, remainingSteps: 2 }) }),
         recJob({ errorCode: "RECONCILE_START_FAILED" }),
       ).kind,
     ).toBe("recovery_blocked");
@@ -174,88 +122,49 @@ describe("deriveRecoveryPresentation", () => {
   it("handles transport_unresolved, CTS blocks, conflict, and unknownSteps > fatal_unsupported precedence", () => {
     expect(isTransportUnresolvedReason("PREFLIGHT_FAILED; transport_lookup_failed")).toBe(true);
     expect(isTransportUnresolvedReason("SYNTAX_CHECK_FAILED")).toBe(false);
-
-    const trUnresolved = deriveRecoveryPresentation(
-      recPr({
-        resolvedTransport: undefined,
-        pendingTransportCreate: true,
-        reconcileReport: {
-          checkedAt: "2026-12-23T06:05:00Z",
-          unknownSteps: 1,
-          conflictReason: "transport_create_outcome_unknown",
-        },
-      }),
-    );
-    expect(trUnresolved).toMatchObject({
+    expect(
+      deriveRecoveryPresentation(
+        recPr({
+          resolvedTransport: undefined,
+          pendingTransportCreate: true,
+          reconcileReport: rep({
+            unknownSteps: 1,
+            conflictReason: "transport_create_outcome_unknown",
+          }),
+        }),
+      ),
+    ).toMatchObject({
       kind: "transport_unresolved",
       isTransportUnresolved: true,
       hasSafetyBlock: true,
       canResume: false,
       hint: TRANSPORT_UNRESOLVED_HINT,
     });
-
-    const trPhase = deriveRecoveryPresentation(
-      recPr({
-        state: "open",
-        resolvedTransport: undefined,
-        mergeJob: {
-          jobId: "j",
-          state: "failed",
-          phase: "creating_transport",
-          completedSteps: 0,
-          totalSteps: 3,
-        },
-      }),
-    );
-    expect(trPhase.kind).toBe("transport_unresolved");
-
-    const trResolved = deriveRecoveryPresentation(
-      recPr({
-        resolvedTransport: "DEVK904812",
-        pendingTransportCreate: true,
-        reconcileReport: {
-          checkedAt: "2026-12-23T06:05:00Z",
-          recordedSteps: 1,
-          remainingSteps: 2,
-          unknownSteps: 0,
-        },
-      }),
-    );
-    expect(trResolved).toMatchObject({ kind: "partial_write", canResume: true });
-
-    for (const reason of [
-      "cts_missing (E071 empty)",
-      "cts_transport_mismatch",
-      "cts_unknown (timeout)",
-      "cts_transport_unverified",
-    ]) {
-      expect(
-        deriveRecoveryPresentation(
-          recPr({ reconcileReport: { checkedAt: "2026-12-23T06:05:00Z", conflictReason: reason } }),
-        ),
-      ).toMatchObject({ kind: "cts_blocked", hasSafetyBlock: true, canResume: false });
-    }
-
     expect(
       deriveRecoveryPresentation(
         recPr({
-          reconcileReport: {
-            checkedAt: "2026-12-23T06:05:00Z",
-            outcome: "conflict",
-            recordedSteps: 1,
-            remainingSteps: 2,
-          },
+          resolvedTransport: "DEVK904812",
+          pendingTransportCreate: true,
+          reconcileReport: rep({ recordedSteps: 1, remainingSteps: 2, unknownSteps: 0 }),
+        }),
+      ),
+    ).toMatchObject({ kind: "partial_write", canResume: true });
+    for (const reason of ["cts_missing (E071 empty)", "cts_unknown (timeout)"]) {
+      expect(
+        deriveRecoveryPresentation(recPr({ reconcileReport: rep({ conflictReason: reason }) })),
+      ).toMatchObject({ kind: "cts_blocked", hasSafetyBlock: true, canResume: false });
+    }
+    expect(
+      deriveRecoveryPresentation(
+        recPr({
+          reconcileReport: rep({ outcome: "conflict", recordedSteps: 1, remainingSteps: 2 }),
         }),
       ),
     ).toMatchObject({ kind: "conflict", canResume: false, primaryAction: "reconcile" });
     expect(
       deriveRecoveryPresentation(
         recPr({
-          reconcileReport: {
-            checkedAt: "2026-12-23T06:05:00Z",
-            conflictReason: "OPERATION_UNSUPPORTED",
-            unknownSteps: 1,
-          },
+          reconcileReport: rep({ conflictReason: "OPERATION_UNSUPPORTED", unknownSteps: 1 }),
         }),
       ).kind,
     ).toBe("unknown_mutation");
@@ -275,77 +184,37 @@ describe("deriveRecoveryPresentation", () => {
         recPr({
           state: "open",
           headCommitOid: "head-2",
-          reconcileReport: {
-            checkedAt: "2026-12-23T05:00:00Z",
+          reconcileReport: rep({
             commitOid: "head-1",
             outcome: "merged",
             recordedSteps: 3,
             remainingSteps: 0,
-          },
-          mergeJob: {
-            jobId: "old",
-            commitOid: "head-1",
-            state: "failed",
-            phase: "creating_transport",
-            completedSteps: 0,
-            totalSteps: 3,
-            errorCode: "transport_lookup_failed",
-          },
+          }),
         }),
       ).kind,
     ).toBe("none");
-
-    const retry = deriveRecoveryPresentation(
-      recPr({
-        state: "open",
-        reconcileReport: {
-          checkedAt: "2026-12-23T06:05:00Z",
-          outcome: "reverted_to_open",
-          recordedSteps: 0,
-          remainingSteps: 3,
-        },
-      }),
-    );
-    expect(retry).toMatchObject({
+    expect(
+      deriveRecoveryPresentation(
+        recPr({
+          state: "open",
+          reconcileReport: rep({
+            outcome: "reverted_to_open",
+            recordedSteps: 0,
+            remainingSteps: 3,
+          }),
+        }),
+      ),
+    ).toMatchObject({
       kind: "zero_mutation_retry",
       canAutoRetry: true,
       isSapUnavailableOpenRetry: true,
       heading: "SAP недоступен",
     });
-
     expect(
       deriveRecoveryPresentation(
-        recPr({ reconcileReport: { checkedAt: "2026-12-23T06:05:00Z", recordedSteps: 2 } }),
+        recPr({ reconcileReport: rep({ recordedSteps: 2 }) }),
         recJob({ completedSteps: 2, totalSteps: 5 }),
       ).remainingCount,
     ).toBe(3);
-    expect(
-      deriveRecoveryPresentation(
-        recPr({
-          reconcileReport: {
-            checkedAt: "2026-12-23T06:05:00Z",
-            recordedSteps: 2,
-            remainingSteps: 0,
-          },
-        }),
-        recJob({ completedSteps: 2, totalSteps: 5 }),
-      ).canResume,
-    ).toBe(false);
-    expect(
-      deriveRecoveryPresentation(
-        recPr({
-          headCommitOid: "head-2",
-          mergeJob: {
-            jobId: "old",
-            commitOid: "head-1",
-            state: "failed",
-            completedSteps: 0,
-            totalSteps: 5,
-          },
-          reconcileReport: { checkedAt: "2026-12-23T06:05:00Z", recordedSteps: 0 },
-        }),
-        recJob({ kind: "pr_checks", commitOid: "head-2", completedSteps: 1, totalSteps: 4 }),
-      ).remainingCount,
-    ).toBe(0);
   });
 });

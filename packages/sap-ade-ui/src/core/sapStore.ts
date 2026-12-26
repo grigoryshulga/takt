@@ -1950,8 +1950,6 @@ function findPrByNumber(
   return hit ? { key: hit[0], pr: hit[1] } : null;
 }
 
-export const selectSapPrByKey = (s: SapStoreState, key: string): SapPullRequest | null =>
-  s.sapPrByKey[key] ?? null;
 export const selectSapPrById = (
   s: SapStoreState,
   prId: string | null | undefined,

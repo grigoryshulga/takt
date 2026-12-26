@@ -5,7 +5,6 @@ import { SapBadge } from "./SapBadge";
 import { cn } from "./cn";
 
 export type ObjectOverflowMenuBadgeTone = "neutral" | "success" | "warning" | "error";
-
 export interface ObjectOverflowMenuItem {
   readonly id: string;
   readonly label: string;
@@ -19,13 +18,11 @@ export interface ObjectOverflowMenuItem {
   readonly description?: string | undefined;
   readonly onSelect: () => void;
 }
-
 export interface ObjectOverflowMenuSection {
   readonly id: string;
   readonly label?: string | undefined;
   readonly items: readonly ObjectOverflowMenuItem[];
 }
-
 export interface ObjectOverflowMenuProps {
   readonly sections: readonly ObjectOverflowMenuSection[];
   readonly triggerLabel?: string | undefined;
@@ -35,7 +32,7 @@ export interface ObjectOverflowMenuProps {
   readonly className?: string | undefined;
 }
 
-const BADGE_VARIANT_MAP = {
+const BADGE_MAP = {
   neutral: "secondary",
   success: "success",
   warning: "warning",
@@ -50,19 +47,14 @@ export function ObjectOverflowMenu({
   onOpenChange,
   className,
 }: ObjectOverflowMenuProps) {
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-  const isControlled = open !== undefined;
-  const isOpen = isControlled ? open : uncontrolledOpen;
-
-  const setOpen = (nextOpen: boolean) => {
-    if (!isControlled) {
-      setUncontrolledOpen(nextOpen);
-    }
-    onOpenChange?.(nextOpen);
+  const [uncontrolled, setUncontrolled] = useState(false);
+  const isOpen = open ?? uncontrolled;
+  const setOpen = (next: boolean) => {
+    if (open === undefined) setUncontrolled(next);
+    onOpenChange?.(next);
   };
-
-  const visibleSections = sections.filter((section) => section.items.length > 0);
-  if (visibleSections.length === 0) return null;
+  const visible = sections.filter((s) => s.items.length > 0);
+  if (!visible.length) return null;
 
   return (
     <Popover.Root onOpenChange={setOpen} open={isOpen}>
@@ -74,7 +66,7 @@ export function ObjectOverflowMenu({
         )}
         data-slot="object-overflow-menu-trigger"
         disabled={disabled}
-        onClick={(event) => event.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
         type="button"
       >
         <MoreHorizontalIcon aria-hidden className="size-3.5" />
@@ -84,22 +76,22 @@ export function ObjectOverflowMenu({
           <Popover.Popup
             className="dropdown-glass w-60 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border/70 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
             data-slot="object-overflow-menu"
-            onClick={(event) => event.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
             role="menu"
           >
-            {visibleSections.map((section, sectionIndex) => (
+            {visible.map((sec, idx) => (
               <div
-                className={cn("p-1", sectionIndex > 0 && "border-border/50 border-t")}
-                data-section-id={section.id}
-                key={section.id}
+                className={cn("p-1", idx > 0 && "border-border/50 border-t")}
+                data-section-id={sec.id}
+                key={sec.id}
               >
-                {section.label ? (
+                {sec.label && (
                   <div className="px-2 py-1 font-medium text-3xs text-muted-foreground">
-                    {section.label}
+                    {sec.label}
                   </div>
-                ) : null}
+                )}
                 <div className="flex flex-col gap-0.5">
-                  {section.items.map((item) => {
+                  {sec.items.map((item) => {
                     const Icon = item.icon;
                     return (
                       <button
@@ -122,7 +114,7 @@ export function ObjectOverflowMenu({
                         title={item.description}
                         type="button"
                       >
-                        {Icon ? (
+                        {Icon && (
                           <Icon
                             aria-hidden
                             className={cn(
@@ -132,7 +124,7 @@ export function ObjectOverflowMenu({
                                 : "text-muted-foreground",
                             )}
                           />
-                        ) : null}
+                        )}
                         <span
                           className={cn(
                             "min-w-0 flex-1 truncate",
@@ -141,15 +133,15 @@ export function ObjectOverflowMenu({
                         >
                           {item.label}
                         </span>
-                        {item.badge ? (
+                        {item.badge && (
                           <SapBadge
                             className="shrink-0 font-mono tabular-nums"
                             size="sm"
-                            variant={BADGE_VARIANT_MAP[item.badgeTone ?? "neutral"]}
+                            variant={BADGE_MAP[item.badgeTone ?? "neutral"]}
                           >
                             {item.badge}
                           </SapBadge>
-                        ) : null}
+                        )}
                       </button>
                     );
                   })}
