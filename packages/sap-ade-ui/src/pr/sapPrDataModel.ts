@@ -1,4 +1,12 @@
-import { selectPostAtcActionableFindings } from "../atc/atcModel";
+import {
+  formatAtcTargetLabel,
+  isPostAtcRenderable,
+  normalizePostAtcSummary,
+  postAtcToCheckResult,
+  resolvePostAtcTargetLabel,
+  selectPostAtcActionableFindings,
+  summarizeAtcFindings,
+} from "../atc/atcModel";
 import type * as Rpc from "../core/sapRpcTypes";
 import {
   selectActiveJobForPr,
@@ -418,6 +426,179 @@ export function buildSapPrViewState(
     commits: pr.commits,
     comments,
     reviewThreads,
+  };
+}
+
+export interface SapPrAtcSnapshot {
+  readonly source: "post-atc" | "manual" | "none";
+  readonly status:
+    | "idle"
+    | "running"
+    | "passed"
+    | "warning"
+    | "action_required"
+    | "error"
+    | "skipped";
+  readonly result: Rpc.SapAtcCheckResult | null;
+  readonly findings: readonly Rpc.SapAtcFinding[];
+  readonly summary: Rpc.SapAtcSummary;
+  readonly violatingSummary?: Rpc.SapAtcSummary | undefined;
+  readonly violatingCount: number;
+  readonly threshold?: Rpc.SapPostAtcResult["threshold"] | undefined;
+  readonly action?: Rpc.SapPostAtcResult["action"] | undefined;
+  readonly variant: string;
+  readonly targetLabel: string;
+  readonly scopeKind: Rpc.SapAtcScopeKind;
+  readonly checkedAt?: string | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly isBlocked: boolean;
+  readonly isAuthoritativePostAtc: boolean;
+}
+
+export interface DeriveEffectiveAtcInput {
+  readonly pr: Pick<
+    Rpc.SapPullRequest,
+    "state" | "postAtc" | "blockedByPostAtc" | "resolvedTransport" | "transport"
+  > | null;
+  readonly manualResult: Rpc.SapAtcCheckResult | null;
+  readonly selectedScope?: Rpc.SapAtcScope | undefined;
+  readonly activeRun?: boolean | undefined;
+  readonly manualError?: string | null | undefined;
+}
+
+const EMPTY_ATC_SUMMARY: Rpc.SapAtcSummary = { p1: 0, p2: 0, p3: 0, total: 0 };
+
+function normalizeScopeKind(kind: string | undefined): Rpc.SapAtcScopeKind {
+  return kind === "transport" || kind === "package" || kind === "object" ? kind : "object";
+}
+
+function snapshotFromPostAtc(
+  postAtc: Rpc.SapPostAtcResult,
+  pr: NonNullable<DeriveEffectiveAtcInput["pr"]>,
+  activeRun: boolean,
+): SapPrAtcSnapshot {
+  const result = postAtcToCheckResult(postAtc);
+  const summary = summarizeAtcFindings(result.findings, result.summary);
+  const violatingSummary = postAtc.violatingSummary
+    ? normalizePostAtcSummary(postAtc.violatingSummary)
+    : undefined;
+  const violatingCount =
+    typeof postAtc.violatingCount === "number"
+      ? Math.max(0, Math.trunc(postAtc.violatingCount))
+      : (violatingSummary?.total ?? 0);
+  const rawStatus = postAtc.status;
+  const status: SapPrAtcSnapshot["status"] =
+    activeRun || rawStatus === "running" || rawStatus === "pending"
+      ? "running"
+      : rawStatus === "action_required"
+        ? "action_required"
+        : rawStatus === "warning"
+          ? "warning"
+          : rawStatus === "error"
+            ? "error"
+            : rawStatus === "skipped"
+              ? "skipped"
+              : summary.total > 0
+                ? "warning"
+                : "passed";
+  const isBlocked =
+    Boolean(pr.blockedByPostAtc) || (rawStatus === "action_required" && postAtc.action === "block");
+  const scopeKind: Rpc.SapAtcScopeKind = normalizeScopeKind(postAtc.scope?.kind ?? "transport");
+  return {
+    source: "post-atc",
+    status,
+    result,
+    findings: result.findings,
+    summary: { p1: summary.p1, p2: summary.p2, p3: summary.p3, total: summary.total },
+    violatingSummary,
+    violatingCount,
+    threshold: postAtc.threshold,
+    action: postAtc.action,
+    variant: postAtc.variant?.trim() || result.variant || "DEFAULT",
+    targetLabel: resolvePostAtcTargetLabel(postAtc),
+    scopeKind,
+    checkedAt: postAtc.checkedAt,
+    error: postAtc.error,
+    errorCode: postAtc.errorCode,
+    isBlocked,
+    isAuthoritativePostAtc: true,
+  };
+}
+
+function snapshotFromManualAtc(
+  manual: Rpc.SapAtcCheckResult,
+  pr: DeriveEffectiveAtcInput["pr"],
+  activeRun: boolean,
+  manualError: string | null | undefined,
+): SapPrAtcSnapshot {
+  const summary = summarizeAtcFindings(manual.findings, manual.summary);
+  const status: SapPrAtcSnapshot["status"] = activeRun
+    ? "running"
+    : manualError
+      ? "error"
+      : summary.total > 0
+        ? "warning"
+        : "passed";
+  return {
+    source: "manual",
+    status,
+    result: manual,
+    findings: manual.findings,
+    summary: { p1: summary.p1, p2: summary.p2, p3: summary.p3, total: summary.total },
+    violatingCount: summary.p1,
+    variant: manual.variant?.trim() || "DEFAULT",
+    targetLabel: formatAtcTargetLabel(manual.scope),
+    scopeKind: normalizeScopeKind(manual.scope.kind),
+    error: manualError ?? undefined,
+    isBlocked: Boolean(pr?.blockedByPostAtc),
+    isAuthoritativePostAtc: false,
+  };
+}
+
+export function deriveEffectiveAtcResult({
+  pr,
+  manualResult,
+  selectedScope,
+  activeRun = false,
+  manualError,
+}: DeriveEffectiveAtcInput): SapPrAtcSnapshot {
+  const postAtc = pr?.postAtc;
+  const hasAuthoritativePostAtc = Boolean(
+    pr?.state === "merged" && postAtc && isPostAtcRenderable(postAtc),
+  );
+  if (hasAuthoritativePostAtc && pr && postAtc) {
+    return snapshotFromPostAtc(postAtc, pr, activeRun);
+  }
+  if (manualResult && pr?.state !== "merged") {
+    return snapshotFromManualAtc(manualResult, pr, activeRun, manualError);
+  }
+  if (pr && postAtc && isPostAtcRenderable(postAtc)) {
+    return snapshotFromPostAtc(postAtc, pr, activeRun);
+  }
+  if (manualResult) {
+    return snapshotFromManualAtc(manualResult, pr, activeRun, manualError);
+  }
+  const fallbackTarget = selectedScope
+    ? formatAtcTargetLabel(selectedScope)
+    : (pr?.resolvedTransport ?? pr?.transport ?? "SAP");
+  return {
+    source: "none",
+    status: activeRun ? "running" : manualError ? "error" : "idle",
+    result: null,
+    findings: [],
+    summary: EMPTY_ATC_SUMMARY,
+    violatingCount: 0,
+    variant: "",
+    targetLabel: fallbackTarget,
+    scopeKind: selectedScope
+      ? normalizeScopeKind(selectedScope.kind)
+      : pr?.state === "merged"
+        ? "transport"
+        : "object",
+    error: manualError ?? undefined,
+    isBlocked: Boolean(pr?.blockedByPostAtc),
+    isAuthoritativePostAtc: false,
   };
 }
 

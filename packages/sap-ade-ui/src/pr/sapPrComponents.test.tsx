@@ -148,8 +148,8 @@ describe("SAP PR flat UI components", () => {
         }),
         pr: stackPr({ state: "merging" }),
       }),
-    ).toContain("Продолжаем публикацию (3/5 · попытка 2/3)");
-    expect(banner({ pr: stackPr({ state: "reconciling" }) })).toContain("Сверка с SAP и CTS…");
+    ).toContain("Запись в SAP  3 из 5");
+    expect(banner({ pr: stackPr({ state: "reconciling" }) })).toContain("Сверка с SAP…");
     expect(
       banner({
         onReconcile: noop,
@@ -161,7 +161,7 @@ describe("SAP PR flat UI components", () => {
     ).toContain("Завершить чекпоинт");
     expect(
       banner({ childPrNumbers: [3], onOpenTransport: noop, pr: stackPr({ state: "merged" }) }),
-    ).toContain("Разблокирован дочерний PR #3");
+    ).toBe("");
 
     const attention = banner({
       onAcceptSapState: noop,
@@ -179,7 +179,7 @@ describe("SAP PR flat UI components", () => {
       }),
     });
     expect(attention).toContain("Долить оставшиеся (2)");
-    expect(attention).toContain("Принять состояние SAP");
+    expect(attention).toContain("Сверить с SAP");
 
     const parentClosed = banner({
       onDetachDependency: noop,
@@ -200,8 +200,8 @@ describe("SAP PR flat UI components", () => {
         },
       }),
     });
-    expect(parentClosed).toContain("Родительский PR #1 закрыт без публикации");
-    expect(parentClosed).toContain("Отвязать зависимость");
+    expect(parentClosed).toContain("Родительский PR #1 закрыт");
+    expect(parentClosed).toContain("Отвязать");
 
     expect(
       banner({
@@ -212,9 +212,10 @@ describe("SAP PR flat UI components", () => {
             { kind: "syntax", status: "failure", summary: "2 ошибки" },
             { kind: "atc", status: "failure" },
           ],
+          stack: undefined,
         }),
       }),
-    ).toContain("Не пройдена 1 из 2: Синтаксис (2 ошибки)");
+    ).toContain("Ошибка проверок: Синтаксис");
 
     const fatalPr = stackPr({
       state: "needs_attention",
@@ -233,6 +234,7 @@ describe("SAP PR flat UI components", () => {
 
     const domainErr = banner({
       pr: stackPr({
+        stack: undefined,
         mergeJob: {
           jobId: "j",
           state: "failed",
@@ -243,7 +245,7 @@ describe("SAP PR flat UI components", () => {
         },
       }),
     });
-    expect(domainErr).toContain("Публикация не выполнена");
+    expect(domainErr).toContain("Нет профиля");
     expect(domainErr).not.toContain("SAP недоступен");
     expect(domainErr).not.toContain("Опубликовать в SAP");
 
@@ -263,10 +265,12 @@ describe("SAP PR flat UI components", () => {
       }),
     });
     expect(unknown).toContain('data-recovery-kind="unknown_mutation"');
+    expect(unknown).toContain("Неизвестно: 1");
     expect(unknown).not.toContain("Долить оставшиеся");
 
     const lock = banner({
       pr: stackPr({
+        stack: undefined,
         reasons: {
           blockedReason: "LOCKED_BY_OTHER_TRANSPORT",
           foreignTransport: "DEVK900999",
@@ -274,7 +278,7 @@ describe("SAP PR flat UI components", () => {
         },
       }),
     });
-    expect(lock).toContain("ZCL_DEMO · RUN");
+    expect(lock).toContain("ZCL_DEMO");
     expect(lock).not.toContain("LIMU METH");
   });
 
@@ -283,7 +287,10 @@ describe("SAP PR flat UI components", () => {
       <SapPrCommitsTab commits={stackPr().commits} onSelectCommitDiff={noop} />,
     );
     expect(commitsHtml).toContain("8f3a1c2");
-    expect(commitsHtml).toContain("ZCL_WM_PICKING_ORDER");
+    expect(commitsHtml).toContain("Добавить fallback");
+    expect(commitsHtml).toContain('data-slot="sap-pr-commit-diff-button"');
+    expect(commitsHtml).not.toContain("Агент");
+    expect(commitsHtml).not.toContain("ZCL_WM_PICKING_ORDER");
     expect(renderWithHost(<SapPrCommitsTab commits={[]} />)).toContain("Коммитов пока нет");
 
     const [pr, job] = [stackPr({ state: "merging" }), mergeJob()];

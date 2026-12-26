@@ -330,4 +330,66 @@ describe("ATC model, routing & UI", () => {
       "ATC временно недоступна в SAP.",
     );
   });
+
+  it("supports controlled mode with object grouping, split inspector, and zero-priority hiding", () => {
+    const groups = m.groupAtcFindingsByObject(SAMPLE.findings);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.objectName).toBe("ZCL_ORDER_SERVICE");
+    expect(groups[0]!.findings.map((f) => f.priority)).toEqual(["P1", "P1", "P2", "P3"]);
+
+    const p2Only = m.normalizeAtcCheckResult({
+      variant: "DEFAULT",
+      env: "DEV",
+      scope: { kind: "transport", trkorr: "DEVK900142" },
+      findings: [
+        {
+          priority: "P2",
+          checkId: "CI_NOFIELD",
+          message: "Нет ведущего поля индекса",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_TASKS",
+          line: 6,
+          snippet: "SELECT order_id FROM ztable.",
+        },
+      ],
+    });
+    const html = render(
+      <AtcChecksPane
+        controlled
+        controlledError={null}
+        controlledLoading={false}
+        controlledResult={p2Only}
+        controlledSelectedVariant="Z_STRICT"
+        controlledVariants={[
+          { name: "DEFAULT", isDefault: true },
+          { name: "Z_STRICT", isDefault: false },
+        ]}
+        dataSlot="sap-pr-atc-tab"
+        defaultGroupBy="object"
+        hideZeroPriorities
+        onFixFindings={noop}
+        onOpenFinding={noop}
+        onRunCheck={noop}
+        onSelectedVariantChange={noop}
+        resultVariantHint="Показан результат DEFAULT"
+        runButtonSlot="sap-pr-atc-run"
+        scopeKind="transport"
+        splitInspector
+        targetMetaLabel="Транспорт DEVK900142"
+        targetMetaTime="16:31"
+        trkorr="DEVK900142"
+        variantSelectSlot="sap-pr-atc-variant"
+        workspaceId="ws-1"
+      />,
+    );
+    expect(html).toContain('data-slot="sap-pr-atc-tab"');
+    expect(html).toContain('data-slot="sap-pr-atc-variant"');
+    expect(html).toContain('data-slot="sap-pr-atc-run"');
+    expect(html).toContain('data-atc-object-group="ZCL_ORDER_TASKS"');
+    expect(html).toContain('data-slot="sap-pr-atc-inspector"');
+    expect(html).toContain("Показан результат DEFAULT");
+    expect(html).toContain("Перейти к строке 6");
+    expect(html).not.toContain("P1 0");
+    expect(html).not.toContain("P3 0");
+  });
 });

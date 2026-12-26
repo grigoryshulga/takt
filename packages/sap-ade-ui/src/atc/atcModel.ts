@@ -151,6 +151,38 @@ export function summarizeAtcFindings(
 export const filterAtcFindings = (findings: readonly SapAtcFinding[], filter: AtcPriorityFilter) =>
   filter === "all" ? findings : findings.filter((f) => f.priority === filter);
 
+export interface AtcFindingObjectGroup {
+  readonly objectKey: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly findings: readonly SapAtcFinding[];
+}
+
+export function groupAtcFindingsByObject(
+  findings: readonly SapAtcFinding[],
+): readonly AtcFindingObjectGroup[] {
+  const byKey = new Map<
+    string,
+    { objectType: string; objectName: string; list: SapAtcFinding[] }
+  >();
+  for (const f of findings) {
+    const objectName = f.objectName.trim().toUpperCase() || "SAP";
+    const objectType = f.objectType.trim().toUpperCase() || "CLAS";
+    const key = `${objectType}:${objectName}`;
+    const bucket = byKey.get(key);
+    if (bucket) bucket.list.push(f);
+    else byKey.set(key, { objectType, objectName, list: [f] });
+  }
+  return [...byKey.entries()]
+    .sort(([, a], [, b]) => a.objectName.localeCompare(b.objectName))
+    .map(([objectKey, { objectType, objectName, list }]) => ({
+      objectKey,
+      objectType,
+      objectName,
+      findings: sortAtcFindings(list),
+    }));
+}
+
 export function normalizeAtcVariantsResult(raw: unknown): SapAtcVariantsResult {
   if (!isRec(raw))
     return { env: "DEV", system: "", client: "", defaultVariant: "", variants: [], count: 0 };

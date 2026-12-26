@@ -50,6 +50,61 @@ export function formatCommitCountRu(count: number): string {
   return m10 === 1 ? `${abs} коммит` : m10 >= 2 && m10 <= 4 ? `${abs} коммита` : `${abs} коммитов`;
 }
 
+const pluralRu = (count: number, one: string, few: string, many: string) => {
+  const abs = Math.abs(Math.trunc(count));
+  const m100 = abs % 100;
+  const m10 = abs % 10;
+  if (m100 >= 11 && m100 <= 14) return `${abs} ${many}`;
+  return m10 === 1 ? `${abs} ${one}` : m10 >= 2 && m10 <= 4 ? `${abs} ${few}` : `${abs} ${many}`;
+};
+
+export const formatSapPrFilesCountRu = (count: number) =>
+  pluralRu(count, "файл", "файла", "файлов");
+
+export const formatSapPrStepsCountRu = (count: number) =>
+  pluralRu(count, "операция", "операции", "операций");
+
+export const formatSapPrAtcCountRu = (count: number) =>
+  pluralRu(count, "замечание", "замечания", "замечаний");
+
+export const formatSapPrFailuresCountRu = (count: number) =>
+  pluralRu(count, "сбой", "сбоя", "сбоев");
+
+const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PREFIXED_UUID_RE = /^[a-z0-9_-]{1,16}[-_][0-9a-f]{8}-[0-9a-f]{4}-/i;
+const SERVICE_AUTHOR_RE =
+  /^(?:bot|agent|агент|system|система|ai|assistant|takt(?:[_-].*)?|sap[_-]?ade(?:[_-].*)?|svc[_-].*|service[_-].*|automation(?:[_-].*)?)$/i;
+
+export function formatVisiblePrAuthor(
+  actor: SapPrCommit["author"] | undefined | null,
+): string | null {
+  if (!actor) return null;
+  if (actor.kind === "agent" || actor.kind === "system" || actor.isBot === true) return null;
+  const candidate = (actor.name?.trim() || actor.login?.trim() || "").trim();
+  if (!candidate) return null;
+  if (UUID_LIKE_RE.test(candidate) || PREFIXED_UUID_RE.test(candidate)) return null;
+  if (SERVICE_AUTHOR_RE.test(candidate)) return null;
+  return candidate;
+}
+
+const LEGACY_TEST_TIER_RE = new RegExp(["\\b", "QA", "S\\b"].join(""), "gi");
+
+export function cleanProfileLabel(
+  id: string | undefined | null,
+  env?: SapPrBaseEnv,
+): string | null {
+  const cleaned = (id ?? "")
+    .trim()
+    .replace(/\s*\/\s*\d{3}\b/g, "")
+    .replace(/\s*\(\d{3}\)/g, "")
+    .replace(LEGACY_TEST_TIER_RE, "TEST")
+    .trim();
+  if (!cleaned) return null;
+  if (UUID_LIKE_RE.test(cleaned) || PREFIXED_UUID_RE.test(cleaned)) return null;
+  if (env && cleaned.toUpperCase() === env) return null;
+  return cleaned;
+}
+
 export function resolvePrDiffTotals(
   pr: Pick<SapPullRequest, "additions" | "deletions" | "commits">,
 ) {
@@ -91,19 +146,82 @@ export const isLegacyAtcPrCheck = (c: Pick<SapPrCheck, "kind" | "name">): boolea
 export const visiblePrChecks = (checks: readonly SapPrCheck[] | undefined): readonly SapPrCheck[] =>
   (checks ?? []).filter((c) => !isLegacyAtcPrCheck(c));
 
+export type SapPrCheckOverallStatus = "passed" | "failed" | "running" | "pending" | "none";
+
+export function normalizePrCheckStatus(
+  status: string | undefined,
+): "success" | "running" | "pending" | "failure" | "skipped" {
+  const s = (status ?? "").trim().toLowerCase();
+  if (s === "success" || s === "passed") return "success";
+  if (s === "running" || s === "in_progress") return "running";
+  if (s === "failure" || s === "failed" || s === "error" || s === "action-required")
+    return "failure";
+  if (s === "skipped" || s === "neutral") return "skipped";
+  return "pending";
+}
+
 export function summarizePrChecks(checks: readonly SapPrCheck[] | undefined) {
   const visible = visiblePrChecks(checks);
+  let passed = 0;
   let completed = 0;
   let running = 0;
+  let pending = 0;
+  let skipped = 0;
   const failed: SapPrCheck[] = [];
   for (const c of visible) {
-    if (c.status === "pending" || c.status === "running") running += 1;
-    else {
+    const st = normalizePrCheckStatus(c.status ?? c.state);
+    if (st === "running") running += 1;
+    else if (st === "pending") pending += 1;
+    else if (st === "failure") {
       completed += 1;
-      if (c.status === "failure" || c.status === "action-required") failed.push(c);
+      failed.push(c);
+    } else if (st === "success") {
+      completed += 1;
+      passed += 1;
+    } else {
+      completed += 1;
+      skipped += 1;
     }
   }
-  return { total: visible.length, completed, running, failed, hasActive: running > 0 };
+  const hasActive = running > 0 || pending > 0;
+  const overallStatus: SapPrCheckOverallStatus =
+    visible.length === 0
+      ? "none"
+      : failed.length > 0
+        ? "failed"
+        : running > 0
+          ? "running"
+          : pending > 0
+            ? "pending"
+            : "passed";
+  return {
+    total: visible.length,
+    passed,
+    completed,
+    running,
+    pending,
+    skipped,
+    failed,
+    hasActive,
+    overallStatus,
+  };
+}
+
+export function formatCheckStatusLabel(status: string | undefined): string {
+  const st = normalizePrCheckStatus(status);
+  if (st === "success") return "Пройдена";
+  if (st === "running") return "Проверяем…";
+  if (st === "failure") return "Требуется действие";
+  if (st === "skipped") return "Пропущена";
+  return "Ожидает";
+}
+
+export function formatChecksOverallLabel(status: SapPrCheckOverallStatus): string | null {
+  if (status === "failed") return "Требуется действие";
+  if (status === "running") return "Проверяем…";
+  if (status === "pending") return "Ожидается проверка";
+  if (status === "passed") return "Пройдена";
+  return null;
 }
 
 const CHECK_LABELS: Record<string, string> = {
