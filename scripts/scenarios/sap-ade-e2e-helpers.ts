@@ -47,6 +47,7 @@ const decodeLaunched = Schema.decodeUnknownEffect(
 );
 const SETTINGS_CALLER: JsonObject = { surface: "settings", contributionId: "sap" };
 const NOT_FOUND_RE = /not_found|not found|not bound|not attached|не привязан|не найден/i;
+const STALE_BINDING_RE = /BINDING_STATE_UNKNOWN|BINDING_TRANSPORT_OPEN/i;
 const REV_RE =
   /revision|conflict|stale|outdated|changed|409|изменились в другом окне|обновите их перед сохранением/i;
 const BLOCK_THREAD_RE = /треде\s+[«"'“]([^»"'”]+)[»"'”]|thread\s+[«"'“]([^»"'”]+)[»"'”]/i;
@@ -380,6 +381,7 @@ export async function cleanupSapProfile(
     readonly labelPrefix?: string | undefined;
     readonly threadId?: string | undefined;
     readonly workspaceId?: string | undefined;
+    readonly ignoreStaleBindingErrors?: boolean | undefined;
   },
 ): Promise<void> {
   const match = (p: { readonly id: string; readonly label?: string }) =>
@@ -388,12 +390,16 @@ export async function cleanupSapProfile(
     (spec.labelPrefix !== undefined &&
       typeof p.label === "string" &&
       p.label.startsWith(spec.labelPrefix));
-  const [retriedT, retriedW] = [new Set<string>(), new Set<string>()];
+  const [retriedT, retriedW, skippedIds] = [
+    new Set<string>(),
+    new Set<string>(),
+    new Set<string>(),
+  ];
   let explicitCleared = false;
   let lastErr: unknown;
   for (let i = 0; i < 15; i += 1) {
     let snap = await sapRpc<SettingsSnap>("sap.settings", {}, SETTINGS_CALLER);
-    const hits = snap.profiles.filter(match);
+    const hits = snap.profiles.filter((p) => !skippedIds.has(p.id) && match(p));
     if (!hits.length) return;
     const t = hits[0]!;
     try {
@@ -451,14 +457,33 @@ export async function cleanupSapProfile(
       const bt = (tm?.[1] ?? tm?.[2])?.trim();
       if (bt && !retriedT.has(bt)) {
         retriedT.add(bt);
-        await clearThreadBinding(sapRpc, bt);
+        try {
+          await clearThreadBinding(sapRpc, bt);
+        } catch (unbindErr) {
+          if (spec.ignoreStaleBindingErrors && STALE_BINDING_RE.test(errMsg(unbindErr))) {
+            skippedIds.add(t.id);
+            continue;
+          }
+          throw unbindErr;
+        }
         continue;
       }
       const bw = msg.match(BLOCK_WS_RE)?.[1]?.trim();
       if (bw && !retriedW.has(bw)) {
         retriedW.add(bw);
         await releaseWsResources(sapRpc, bw, spec.threadId);
-        await detachWs(sapRpc, bw, t.id, spec.threadId).catch(() => {});
+        try {
+          await detachWs(sapRpc, bw, t.id, spec.threadId);
+        } catch (detachErr) {
+          if (spec.ignoreStaleBindingErrors && STALE_BINDING_RE.test(errMsg(detachErr))) {
+            skippedIds.add(t.id);
+            continue;
+          }
+        }
+        continue;
+      }
+      if (spec.ignoreStaleBindingErrors && STALE_BINDING_RE.test(msg)) {
+        skippedIds.add(t.id);
         continue;
       }
       if (!REV_RE.test(msg))

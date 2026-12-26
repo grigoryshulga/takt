@@ -224,8 +224,8 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       { transportNumber: "DEVK900777", transportText: "LT-42 Billing transport" },
     ]);
     expect(
-      await rpcJson(built, "sap.publications.history", { params: { workspaceId: wsId }, caller }),
-    ).toMatchObject({ ok: true, data: { summary: { publishedCount: 1 } } });
+      await rpcJson(built, "sap.pr.list", { params: { workspaceId: wsId }, caller }),
+    ).toMatchObject({ ok: true, data: { prs: [] } });
     for (const removed of [
       "sap.taskClose.prepare",
       "sap.taskClose.get",

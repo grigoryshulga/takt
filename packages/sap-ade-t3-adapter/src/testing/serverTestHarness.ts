@@ -60,6 +60,11 @@ const handleRpc = (params) => {
   if (cfg.exitOnMethod && method === cfg.exitOnMethod) process.exit(1);
   if (method === "sap.custom.read") return { ok: true, data: { custom: true, echo: p } };
   if (method === "sap.create") return { ok: true, data: { created: true } };
+  if (method === "sap.pr.list") {
+    const wsId = p.workspaceId ?? caller.workspaceId ?? "";
+    if (!wsId || caller.workspaceId !== wsId) return { ok: false, code: "rpc_error", error: "Open target worktree." };
+    return { ok: true, data: { prs: [] } };
+  }
   if (method === "sap.attach") {
     const wsId = p.workspaceId ?? caller.workspaceId ?? "";
     const profileId = p.profileId ?? "";
@@ -119,7 +124,6 @@ const handleRpc = (params) => {
   if (method === "sap.settingsSetPrWritingStyle") return { ok: true, data: { revision: 4, prWritingStyle: { mode: p.mode, customInstructions: p.customInstructions ?? "" } } };
   if (method === "sap.pr.merge") return { ok: true, data: { jobId: "job-merge-1" } };
   if (method === "sap.bindTransport") return { ok: true, data: { number: p.number ?? "DEVK900123", text: p.text ?? "LT-42 Fix", status: "D", total: 3 } };
-  if (method === "sap.publications.history") return { ok: true, data: { workspaceId: p.workspaceId ?? "wt-1", system: "DEV", client: "100", summary: { publishedCount: 1, errorCount: 0, rejectedCount: 0, objectCount: 1, objects: [], transports: [], markdown: "## Summary" }, entries: [] } };
   if (method === "sap.test.emitPrEvents") {
     for (const ev of p.events ?? []) send({ jsonrpc: "2.0", method: "ui.event", params: { topic: ev.topic, payload: ev.payload ?? {} } });
     return { ok: true, data: { emitted: true } };
@@ -209,6 +213,7 @@ rl.on("line", (line) => {
 
 export const DEFAULT_MOCK_MANIFEST = [
   { method: "sap.context", access: "read-only", stateful: false },
+  { method: "sap.pr.list", access: "read-only", stateful: false },
   { method: "sap.custom.read", access: "read-only", stateful: false },
   { method: "sap.create", access: "operate", stateful: false },
   { method: "sap.attach", access: "operate", stateful: false },
@@ -223,7 +228,6 @@ export const DEFAULT_MOCK_MANIFEST = [
   { method: "sap.settingsSetPrWritingStyle", access: "operate", stateful: false },
   { method: "sap.pr.merge", access: "operate", stateful: false },
   { method: "sap.bindTransport", access: "operate", stateful: false },
-  { method: "sap.publications.history", access: "read-only", stateful: false },
   { method: "sap.taskClose.prepare", access: "operate", stateful: false },
   { method: "sap.taskClose.get", access: "read-only", stateful: false },
   { method: "sap.test.emitEvents", access: "operate", stateful: false },

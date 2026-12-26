@@ -110,7 +110,10 @@ test(
       const thread = await createWorktreeThread(projectPath, "SAP PR Lifecycle E2E");
       await nav(thread, "thread-initial");
       await verifyGoSidecarHealth(browser);
-      await cleanupSapProfile(sapRpc, { labelPrefix: `${sapMock.label} #` });
+      await cleanupSapProfile(sapRpc, {
+        labelPrefix: `${sapMock.label} #`,
+        ignoreStaleBindingErrors: true,
+      });
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
       profileId = attached.profileId;
@@ -502,7 +505,10 @@ test(
       const thread = await createWorktreeThread(projectPath, "SAP PR Stack E2E");
       await nav(thread, "thread-initial");
       await verifyGoSidecarHealth(browser);
-      await cleanupSapProfile(sapRpc, { labelPrefix: `${sapMock.label} #` });
+      await cleanupSapProfile(sapRpc, {
+        labelPrefix: `${sapMock.label} #`,
+        ignoreStaleBindingErrors: true,
+      });
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
       profileId = attached.profileId;
