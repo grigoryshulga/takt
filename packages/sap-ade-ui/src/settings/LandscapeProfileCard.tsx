@@ -4,75 +4,65 @@ import {
   formatEnvLabel,
   resolveProfileEnvironment,
   type PublicLandscapeEnvironment,
-  type SapEnvCapabilities,
   type SapEnvironment,
   type SapLandscapeCapabilityKey,
   type SettingsProfile,
 } from "../core/models";
+import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
-import { cn } from "../core/ui/cn";
 import { SapMixedIndicator } from "./SapMixedIndicator";
 import type { SapMixedFieldState, SapSettingFieldKey } from "./sapSyncModel";
 import { SapSettingsSection } from "./SettingsLayout";
 
-const PROD_CAPABILITY_OPTIONS: readonly {
-  readonly key: SapLandscapeCapabilityKey;
-  readonly label: string;
-}[] = [
+const PROD_CAPS: readonly { readonly key: SapLandscapeCapabilityKey; readonly label: string }[] = [
   { key: "st22Dumps", label: "ST22 дампы" },
   { key: "stmsStatus", label: "STMS статусы" },
   { key: "se16Read", label: "SE16 таблицы" },
   { key: "readSource", label: "Исходный код" },
 ];
 
-const ENV_DESCRIPTIONS: Readonly<Record<SapEnvironment, string>> = {
-  DEV: "Код, активация, CTS, SE16, ST22, ATC и ABAP Unit.",
-  DEV_DATA: "Только чтение: SE16 и ST22. Не участвует в маршруте STMS.",
-  TEST: "Только чтение: SE16, ST22, просмотр кода и статусы STMS.",
-  PRD: "Запись заблокирована на сервере. Доступны только отмеченные чтения:",
+const ENV_META: Readonly<
+  Record<SapEnvironment, { desc: string; role: string; dot: string; text: string }>
+> = {
+  DEV: {
+    desc: "Код, активация, CTS, SE16, ST22, ATC и ABAP Unit.",
+    role: "Чтение и запись",
+    dot: "bg-[var(--sap-env-dev)]",
+    text: "text-[var(--sap-env-dev-fg)]",
+  },
+  DEV_DATA: {
+    desc: "Только чтение: SE16 и ST22. Не участвует в маршруте STMS.",
+    role: "Только чтение",
+    dot: "bg-[var(--sap-env-dev)]",
+    text: "text-[var(--sap-env-dev-fg)]",
+  },
+  TEST: {
+    desc: "Только чтение: SE16, ST22, просмотр кода и статусы STMS.",
+    role: "Только чтение",
+    dot: "bg-[var(--sap-env-test)]",
+    text: "text-[var(--sap-env-test-fg)]",
+  },
+  PRD: {
+    desc: "Запись заблокирована на сервере. Доступны только отмеченные чтения:",
+    role: "Ограничено",
+    dot: "bg-[var(--sap-env-prd)]",
+    text: "text-[var(--sap-env-prd-fg)]",
+  },
 };
 
-const ENV_ROLE_LABELS: Readonly<Record<SapEnvironment, string>> = {
-  DEV: "Чтение и запись",
-  DEV_DATA: "Только чтение",
-  TEST: "Только чтение",
-  PRD: "Ограничено",
-};
-
-const ENV_DOT_CLASS: Readonly<Record<SapEnvironment, string>> = {
-  DEV: "bg-[var(--sap-env-dev)]",
-  DEV_DATA: "bg-[var(--sap-env-dev)]",
-  TEST: "bg-[var(--sap-env-test)]",
-  PRD: "bg-[var(--sap-env-prd)]",
-};
-
-const ENV_ROLE_TEXT_CLASS: Readonly<Record<SapEnvironment, string>> = {
-  DEV: "text-[var(--sap-env-dev-fg)]",
-  DEV_DATA: "text-[var(--sap-env-dev-fg)]",
-  TEST: "text-[var(--sap-env-test-fg)]",
-  PRD: "text-[var(--sap-env-prd-fg)]",
-};
-
-function formatHostDisplay(baseUrl: string | undefined): string {
-  const raw = (baseUrl ?? "").trim();
-  if (!raw) return "";
-  try {
-    const parsed = new URL(raw);
-    return parsed.host || raw;
-  } catch {
-    return raw.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+function formatEnvMeta(cfg: PublicLandscapeEnvironment | null): string {
+  if (!cfg) return "Не настроен";
+  let host = (cfg.baseUrl ?? "").trim();
+  if (host) {
+    try {
+      host = new URL(host).host || host;
+    } catch {
+      host = host.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    }
   }
-}
-
-function formatEnvMeta(envConfig: PublicLandscapeEnvironment | null): string {
-  if (!envConfig) return "Не настроен";
-  const host = formatHostDisplay(envConfig.baseUrl);
-  const user = envConfig.user?.trim() ?? "";
-  if (host && user) return `${host} (${user})`;
-  if (host) return host;
-  if (user) return user;
-  return "Подключение настроено";
+  const user = cfg.user?.trim() ?? "";
+  return host && user ? `${host} (${user})` : host || user || "Подключение настроено";
 }
 
 export interface LandscapeProfileCardProps {
@@ -102,24 +92,15 @@ export function LandscapeProfileCard({
   onConfigureEnv,
   onToggleProdCapability,
 }: LandscapeProfileCardProps) {
-  const devEnv = resolveProfileEnvironment(profile, "DEV");
   const devDataEnv = resolveProfileEnvironment(profile, "DEV_DATA");
-  const testEnv = resolveProfileEnvironment(profile, "TEST");
   const prodEnv = resolveProfileEnvironment(profile, "PRD");
-  const rows: readonly {
-    readonly env: SapEnvironment;
-    readonly config: PublicLandscapeEnvironment | null;
-  }[] = [
-    { env: "DEV", config: devEnv },
-    ...(devDataEnv && devDataEnv.enabled !== false
-      ? [{ env: "DEV_DATA" as const, config: devDataEnv }]
-      : []),
-    { env: "TEST", config: testEnv },
-    { env: "PRD", config: prodEnv },
+  const envs: readonly SapEnvironment[] = [
+    "DEV",
+    ...(devDataEnv && devDataEnv.enabled !== false ? (["DEV_DATA"] as const) : []),
+    "TEST",
+    "PRD",
   ];
-
-  const prodCapabilities: SapEnvCapabilities =
-    prodEnv?.capabilities ?? defaultEnvCapabilities("PRD");
+  const prodCaps = prodEnv?.capabilities ?? defaultEnvCapabilities("PRD");
 
   return (
     <SapSettingsSection
@@ -131,13 +112,7 @@ export function LandscapeProfileCard({
           DEV → TEST → PRD
         </span>
       }
-      title={
-        <span>
-          {"Ландшафт ("}
-          <span>{profile.label}</span>
-          {")"}
-        </span>
-      }
+      title={<span>{`Ландшафт (${profile.label})`}</span>}
       titleAction={
         <SapMixedIndicator
           busy={disabled || mixedBusy}
@@ -148,10 +123,11 @@ export function LandscapeProfileCard({
         />
       }
     >
-      {rows.map(({ env, config }) => {
+      {envs.map((env) => {
+        const cfg = resolveProfileEnvironment(profile, env);
+        const configured = cfg !== null && cfg.enabled !== false;
         const label = formatEnvLabel(env);
-        const configured = config !== null && config.enabled !== false;
-        const isProd = env === "PRD";
+        const meta = ENV_META[env];
         const busy = disabled || savingEnv === env;
         return (
           <div
@@ -167,27 +143,24 @@ export function LandscapeProfileCard({
                     aria-hidden
                     className={cn(
                       "size-2 shrink-0 rounded-full",
-                      configured ? ENV_DOT_CLASS[env] : "bg-muted-foreground/35",
+                      configured ? meta.dot : "bg-muted-foreground/35",
                     )}
                   />
                   <span className="font-semibold text-foreground text-xs">{label}</span>
                   <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
-                    {formatEnvMeta(configured ? config : null)}
+                    {formatEnvMeta(configured ? cfg : null)}
                   </span>
                 </div>
-                <p className="text-muted-foreground text-xs leading-normal">
-                  {ENV_DESCRIPTIONS[env]}
-                </p>
+                <p className="text-muted-foreground text-xs leading-normal">{meta.desc}</p>
               </div>
-
               <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
                 <span
                   className={cn(
                     "whitespace-nowrap font-medium text-xs",
-                    configured ? ENV_ROLE_TEXT_CLASS[env] : "text-muted-foreground",
+                    configured ? meta.text : "text-muted-foreground",
                   )}
                 >
-                  {ENV_ROLE_LABELS[env]}
+                  {meta.role}
                 </span>
                 <SapButton
                   disabled={busy}
@@ -206,21 +179,20 @@ export function LandscapeProfileCard({
                 </SapButton>
               </div>
             </div>
-
-            {isProd ? (
+            {env === "PRD" ? (
               <div
                 className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5"
                 data-slot="sap-prod-capabilities"
               >
-                {PROD_CAPABILITY_OPTIONS.map((option) => (
+                {PROD_CAPS.map((o) => (
                   <SapCheckbox
-                    checked={prodCapabilities[option.key]}
+                    checked={prodCaps[o.key]}
                     className="text-xs [&_span.font-medium]:font-normal [&_span.font-medium]:text-xs"
                     disabled={busy || !configured}
-                    id={`sap-prod-cap-${profile.id}-${option.key}`}
-                    key={option.key}
-                    label={option.label}
-                    onCheckedChange={(checked) => onToggleProdCapability(option.key, checked)}
+                    id={`sap-prod-cap-${profile.id}-${o.key}`}
+                    key={o.key}
+                    label={o.label}
+                    onCheckedChange={(checked) => onToggleProdCapability(o.key, checked)}
                   />
                 ))}
               </div>

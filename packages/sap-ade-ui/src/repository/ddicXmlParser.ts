@@ -13,7 +13,6 @@ export interface ParsedLocalDdicTableField {
   readonly precField?: string | undefined;
   readonly isInclude: boolean;
 }
-
 export interface ParsedLocalDdicTabl {
   readonly kind: "TABL";
   readonly tabName: string;
@@ -25,14 +24,12 @@ export interface ParsedLocalDdicTabl {
   readonly fieldCount: number;
   readonly keyCount: number;
 }
-
 export interface ParsedLocalDdicDtelLabels {
   readonly heading?: string | undefined;
   readonly short?: string | undefined;
   readonly medium?: string | undefined;
   readonly long?: string | undefined;
 }
-
 export interface ParsedLocalDdicDtel {
   readonly kind: "DTEL";
   readonly rollName: string;
@@ -45,13 +42,11 @@ export interface ParsedLocalDdicDtel {
   readonly labels: ParsedLocalDdicDtelLabels;
   readonly searchHelp?: string | undefined;
 }
-
 export interface ParsedLocalDdicFixedValue {
   readonly low: string;
   readonly high?: string | undefined;
   readonly description?: string | undefined;
 }
-
 export interface ParsedLocalDdicDoma {
   readonly kind: "DOMA";
   readonly domainName: string;
@@ -66,261 +61,186 @@ export interface ParsedLocalDdicDoma {
   readonly valueTable?: string | undefined;
   readonly fixedValues: readonly ParsedLocalDdicFixedValue[];
 }
-
 export type ParsedLocalDdicObject = ParsedLocalDdicTabl | ParsedLocalDdicDtel | ParsedLocalDdicDoma;
-
 export type ParseLocalDdicXmlResult =
   | { readonly ok: true; readonly data: ParsedLocalDdicObject }
   | { readonly ok: false; readonly error: string };
 
 export function detectLocalDdicKind(filePath: string): LocalDdicKind | null {
-  const normalized = filePath.trim().toLowerCase();
-  if (normalized.endsWith(".tabl.xml")) return "TABL";
-  if (normalized.endsWith(".dtel.xml")) return "DTEL";
-  if (normalized.endsWith(".doma.xml")) return "DOMA";
-  return null;
+  const n = filePath.trim().toLowerCase();
+  return n.endsWith(".tabl.xml")
+    ? "TABL"
+    : n.endsWith(".dtel.xml")
+      ? "DTEL"
+      : n.endsWith(".doma.xml")
+        ? "DOMA"
+        : null;
 }
 
-function decodeXmlEntities(raw: string): string {
-  return raw
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_match, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&amp;/g, "&");
-}
+const ENT: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+const decodeXml = (s: string) =>
+  s.replace(
+    /&(?:(lt|gt|quot|apos|amp)|#x([0-9a-fA-F]+)|#(\d+));/g,
+    (m, k?: string, hx?: string, dc?: string) =>
+      k
+        ? ENT[k]!
+        : hx
+          ? String.fromCodePoint(Number.parseInt(hx, 16))
+          : dc
+            ? String.fromCodePoint(Number.parseInt(dc, 10))
+            : m,
+  );
+const tag1 = (xml: string, t: string) =>
+  new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, "i").exec(xml)?.[1];
+const tags = (xml: string, t: string) =>
+  Array.from(
+    xml.matchAll(new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, "gi")),
+    (m) => m[1]!,
+  );
+const txt = (b: string, t: string) => {
+  const r = tag1(b, t);
+  return r !== undefined ? decodeXml(r).trim() || undefined : undefined;
+};
+const up = (b: string, t: string) => txt(b, t)?.toUpperCase();
+const num = (b: string, t: string) => {
+  const n = Number.parseInt(txt(b, t) ?? "", 10);
+  return Number.isFinite(n) ? n : undefined;
+};
+const pos = (b: string, t: string) => {
+  const n = num(b, t);
+  return n && n > 0 ? n : undefined;
+};
+const flg = (b: string, t: string) => up(b, t) === "X";
+const inferName = (p?: string) =>
+  p
+    ? (/^([a-z0-9_#/$%-]+)\.(?:tabl|dtel|doma)\.xml$/i
+        .exec(p.replaceAll("\\", "/").split("/").at(-1) ?? "")?.[1]
+        ?.replaceAll("#", "/")
+        .toUpperCase() ?? "")
+    : "";
 
-function extractFirstTagBlock(xml: string, tagName: string): string | undefined {
-  const re = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)</${tagName}>`, "i");
-  const match = re.exec(xml);
-  return match?.[1];
-}
+export function parseLocalDdicXml(xml: string, filePath?: string): ParseLocalDdicXmlResult {
+  const s = xml.trim();
+  if (!s.startsWith("<")) return { ok: false, error: "Пустой или некорректный DDIC XML." };
+  const kind: LocalDdicKind | null =
+    (filePath ? detectLocalDdicKind(filePath) : null) ??
+    (/<DD02V(?:\s|>)|<DD03P_TABLE(?:\s|>)/i.test(s)
+      ? "TABL"
+      : /<DD04V(?:\s|>)/i.test(s)
+        ? "DTEL"
+        : /<DD01V(?:\s|>)|<DD07V_TAB(?:\s|>)/i.test(s)
+          ? "DOMA"
+          : null);
+  if (!kind)
+    return {
+      ok: false,
+      error: "Не удалось определить тип DDIC (поддерживаются TABL, DTEL, DOMA).",
+    };
 
-function extractAllTagBlocks(xml: string, tagName: string): readonly string[] {
-  const re = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)</${tagName}>`, "gi");
-  const results: string[] = [];
-  for (const match of xml.matchAll(re)) {
-    if (match[1] !== undefined) {
-      results.push(match[1]);
+  if (kind === "TABL") {
+    const h = tag1(s, "DD02V") ?? "";
+    const tabName = (up(h, "TABNAME") ?? inferName(filePath)).toUpperCase();
+    if (!tabName) return { ok: false, error: "Не найдено имя таблицы (TABNAME) в .tabl.xml." };
+    const tabClass = up(h, "TABCLASS");
+    const fields: ParsedLocalDdicTableField[] = [];
+    for (const b of tags(tag1(s, "DD03P_TABLE") ?? s, "DD03P")) {
+      const fieldName = up(b, "FIELDNAME");
+      if (!fieldName) continue;
+      fields.push({
+        fieldName,
+        isKey: flg(b, "KEYFLAG"),
+        rollName: up(b, "ROLLNAME"),
+        dataType: up(b, "DATATYPE"),
+        length: num(b, "LENG") ?? num(b, "INTLEN"),
+        decimals: pos(b, "DECIMALS"),
+        domainName: up(b, "DOMNAME"),
+        description: txt(b, "DDTEXT"),
+        notNull: flg(b, "NOTNULL"),
+        precField: up(b, "PRECFIELD"),
+        isInclude: fieldName === ".INCLUDE" || fieldName === ".APPEND",
+      });
     }
-  }
-  return results;
-}
-
-function readTagText(block: string, tagName: string): string | undefined {
-  const raw = extractFirstTagBlock(block, tagName);
-  if (raw === undefined) return undefined;
-  const decoded = decodeXmlEntities(raw).trim();
-  return decoded.length > 0 ? decoded : undefined;
-}
-
-function readTagInt(block: string, tagName: string): number | undefined {
-  const raw = readTagText(block, tagName);
-  if (!raw) return undefined;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function readTagFlag(block: string, tagName: string): boolean {
-  const raw = readTagText(block, tagName);
-  return raw?.toUpperCase() === "X";
-}
-
-function inferNameFromPath(filePath: string | undefined): string {
-  if (!filePath) return "";
-  const clean = filePath.replaceAll("\\", "/");
-  const base = clean.slice(clean.lastIndexOf("/") + 1);
-  const match = /^([a-z0-9_#/$%-]+)\.(?:tabl|dtel|doma)\.xml$/i.exec(base);
-  return match?.[1]?.replaceAll("#", "/").toUpperCase() ?? "";
-}
-
-function inferKindFromXml(xml: string): LocalDdicKind | null {
-  if (/<DD02V(?:\s|>)/i.test(xml) || /<DD03P_TABLE(?:\s|>)/i.test(xml)) return "TABL";
-  if (/<DD04V(?:\s|>)/i.test(xml)) return "DTEL";
-  if (/<DD01V(?:\s|>)/i.test(xml) || /<DD07V_TAB(?:\s|>)/i.test(xml)) return "DOMA";
-  return null;
-}
-
-function parseTablXml(xml: string, filePath?: string): ParseLocalDdicXmlResult {
-  const header = extractFirstTagBlock(xml, "DD02V") ?? "";
-  const tabName = (readTagText(header, "TABNAME") ?? inferNameFromPath(filePath)).toUpperCase();
-  if (!tabName) {
-    return { ok: false, error: "Не найдено имя таблицы (TABNAME) в .tabl.xml." };
-  }
-  const description = readTagText(header, "DDTEXT");
-  const tabClass = readTagText(header, "TABCLASS")?.toUpperCase();
-  const deliveryClass = readTagText(header, "CONTFLAG")?.toUpperCase();
-  const isTransparentTable = tabClass === "TRANSP" || tabClass === "POOL" || tabClass === "CLUSTER";
-
-  const tableBlock = extractFirstTagBlock(xml, "DD03P_TABLE") ?? xml;
-  const fieldBlocks = extractAllTagBlocks(tableBlock, "DD03P");
-  const fields: ParsedLocalDdicTableField[] = [];
-
-  for (const block of fieldBlocks) {
-    const fieldName = readTagText(block, "FIELDNAME");
-    if (!fieldName) continue;
-    const upperField = fieldName.toUpperCase();
-    const isInclude = upperField === ".INCLUDE" || upperField === ".APPEND";
-    const isKey = readTagFlag(block, "KEYFLAG");
-    const rollName = readTagText(block, "ROLLNAME")?.toUpperCase();
-    const dataType = readTagText(block, "DATATYPE")?.toUpperCase();
-    const length = readTagInt(block, "LENG") ?? readTagInt(block, "INTLEN");
-    const decimals = readTagInt(block, "DECIMALS");
-    const domainName = readTagText(block, "DOMNAME")?.toUpperCase();
-    const fieldDesc = readTagText(block, "DDTEXT");
-    const notNull = readTagFlag(block, "NOTNULL");
-    const precField = readTagText(block, "PRECFIELD")?.toUpperCase();
-
-    fields.push({
-      fieldName: upperField,
-      isKey,
-      ...(rollName ? { rollName } : {}),
-      ...(dataType ? { dataType } : {}),
-      ...(length !== undefined ? { length } : {}),
-      ...(decimals !== undefined && decimals > 0 ? { decimals } : {}),
-      ...(domainName ? { domainName } : {}),
-      ...(fieldDesc ? { description: fieldDesc } : {}),
-      notNull,
-      ...(precField ? { precField } : {}),
-      isInclude,
-    });
-  }
-
-  const keyCount = fields.filter((field) => field.isKey).length;
-  return {
-    ok: true,
-    data: {
-      kind: "TABL",
-      tabName,
-      ...(description ? { description } : {}),
-      ...(tabClass ? { tabClass } : {}),
-      ...(deliveryClass ? { deliveryClass } : {}),
-      isTransparentTable,
-      fields,
-      fieldCount: fields.length,
-      keyCount,
-    },
-  };
-}
-
-function parseDtelXml(xml: string, filePath?: string): ParseLocalDdicXmlResult {
-  const header = extractFirstTagBlock(xml, "DD04V") ?? "";
-  const rollName = (readTagText(header, "ROLLNAME") ?? inferNameFromPath(filePath)).toUpperCase();
-  if (!rollName) {
-    return { ok: false, error: "Не найдено имя элемента данных (ROLLNAME) в .dtel.xml." };
-  }
-  const domainName = readTagText(header, "DOMNAME")?.toUpperCase();
-  const dataType = readTagText(header, "DATATYPE")?.toUpperCase();
-  const length = readTagInt(header, "LENG");
-  const decimals = readTagInt(header, "DECIMALS");
-  const outputLength = readTagInt(header, "OUTPUTLEN");
-  const description = readTagText(header, "DDTEXT");
-  const searchHelp = readTagText(header, "SHLPNAME")?.toUpperCase();
-
-  const heading = readTagText(header, "REPTEXT");
-  const short = readTagText(header, "SCRTEXT_S");
-  const medium = readTagText(header, "SCRTEXT_M");
-  const long = readTagText(header, "SCRTEXT_L");
-
-  return {
-    ok: true,
-    data: {
-      kind: "DTEL",
-      rollName,
-      ...(domainName ? { domainName } : {}),
-      ...(dataType ? { dataType } : {}),
-      ...(length !== undefined ? { length } : {}),
-      ...(decimals !== undefined && decimals > 0 ? { decimals } : {}),
-      ...(outputLength !== undefined ? { outputLength } : {}),
-      ...(description ? { description } : {}),
-      labels: {
-        ...(heading ? { heading } : {}),
-        ...(short ? { short } : {}),
-        ...(medium ? { medium } : {}),
-        ...(long ? { long } : {}),
+    return {
+      ok: true,
+      data: {
+        kind: "TABL",
+        tabName,
+        description: txt(h, "DDTEXT"),
+        tabClass,
+        deliveryClass: up(h, "CONTFLAG"),
+        isTransparentTable: tabClass === "TRANSP" || tabClass === "POOL" || tabClass === "CLUSTER",
+        fields,
+        fieldCount: fields.length,
+        keyCount: fields.filter((f) => f.isKey).length,
       },
-      ...(searchHelp ? { searchHelp } : {}),
-    },
-  };
-}
-
-function parseDomaXml(xml: string, filePath?: string): ParseLocalDdicXmlResult {
-  const header = extractFirstTagBlock(xml, "DD01V") ?? "";
-  const domainName = (readTagText(header, "DOMNAME") ?? inferNameFromPath(filePath)).toUpperCase();
-  if (!domainName) {
-    return { ok: false, error: "Не найдено имя домена (DOMNAME) в .doma.xml." };
+    };
   }
-  const description = readTagText(header, "DDTEXT");
-  const dataType = readTagText(header, "DATATYPE")?.toUpperCase();
-  const length = readTagInt(header, "LENG");
-  const decimals = readTagInt(header, "DECIMALS");
-  const outputLength = readTagInt(header, "OUTPUTLEN");
-  const lowercase = readTagFlag(header, "LOWERCASE");
-  const signFlag = readTagFlag(header, "SIGNFLAG");
-  const conversionExit = readTagText(header, "CONVEXIT")?.toUpperCase();
-  const valueTable = readTagText(header, "ENTITYTAB")?.toUpperCase();
 
-  const valuesBlock = extractFirstTagBlock(xml, "DD07V_TAB") ?? xml;
-  const valueItems = extractAllTagBlocks(valuesBlock, "DD07V");
+  if (kind === "DTEL") {
+    const h = tag1(s, "DD04V") ?? "";
+    const rollName = (up(h, "ROLLNAME") ?? inferName(filePath)).toUpperCase();
+    if (!rollName)
+      return { ok: false, error: "Не найдено имя элемента данных (ROLLNAME) в .dtel.xml." };
+    const [heading, short, medium, long] = [
+      txt(h, "REPTEXT"),
+      txt(h, "SCRTEXT_S"),
+      txt(h, "SCRTEXT_M"),
+      txt(h, "SCRTEXT_L"),
+    ];
+    return {
+      ok: true,
+      data: {
+        kind: "DTEL",
+        rollName,
+        domainName: up(h, "DOMNAME"),
+        dataType: up(h, "DATATYPE"),
+        length: num(h, "LENG"),
+        decimals: pos(h, "DECIMALS"),
+        outputLength: num(h, "OUTPUTLEN"),
+        description: txt(h, "DDTEXT"),
+        searchHelp: up(h, "SHLPNAME"),
+        labels: {
+          ...(heading ? { heading } : {}),
+          ...(short ? { short } : {}),
+          ...(medium ? { medium } : {}),
+          ...(long ? { long } : {}),
+        },
+      },
+    };
+  }
+
+  const h = tag1(s, "DD01V") ?? "";
+  const domainName = (up(h, "DOMNAME") ?? inferName(filePath)).toUpperCase();
+  if (!domainName) return { ok: false, error: "Не найдено имя домена (DOMNAME) в .doma.xml." };
   const fixedValues: ParsedLocalDdicFixedValue[] = [];
-  for (const item of valueItems) {
-    const low = readTagText(item, "DOMVALUE_L");
+  for (const b of tags(tag1(s, "DD07V_TAB") ?? s, "DD07V")) {
+    const low = txt(b, "DOMVALUE_L");
     if (low === undefined) continue;
-    const high = readTagText(item, "DOMVALUE_H");
-    const valDesc = readTagText(item, "DDTEXT");
-    fixedValues.push({
-      low,
-      ...(high ? { high } : {}),
-      ...(valDesc ? { description: valDesc } : {}),
-    });
+    const high = txt(b, "DOMVALUE_H");
+    const description = txt(b, "DDTEXT");
+    fixedValues.push({ low, ...(high ? { high } : {}), ...(description ? { description } : {}) });
   }
-
   return {
     ok: true,
     data: {
       kind: "DOMA",
       domainName,
-      ...(description ? { description } : {}),
-      ...(dataType ? { dataType } : {}),
-      ...(length !== undefined ? { length } : {}),
-      ...(decimals !== undefined && decimals > 0 ? { decimals } : {}),
-      ...(outputLength !== undefined ? { outputLength } : {}),
-      lowercase,
-      signFlag,
-      ...(conversionExit ? { conversionExit } : {}),
-      ...(valueTable ? { valueTable } : {}),
+      description: txt(h, "DDTEXT"),
+      dataType: up(h, "DATATYPE"),
+      length: num(h, "LENG"),
+      decimals: pos(h, "DECIMALS"),
+      outputLength: num(h, "OUTPUTLEN"),
+      lowercase: flg(h, "LOWERCASE"),
+      signFlag: flg(h, "SIGNFLAG"),
+      conversionExit: up(h, "CONVEXIT"),
+      valueTable: up(h, "ENTITYTAB"),
       fixedValues,
     },
   };
 }
 
-export function parseLocalDdicXml(xml: string, filePath?: string): ParseLocalDdicXmlResult {
-  const trimmed = xml.trim();
-  if (!trimmed || !trimmed.startsWith("<")) {
-    return { ok: false, error: "Пустой или некорректный DDIC XML." };
-  }
-
-  const kind = (filePath ? detectLocalDdicKind(filePath) : null) ?? inferKindFromXml(trimmed);
-  if (!kind) {
-    return {
-      ok: false,
-      error: "Не удалось определить тип DDIC (поддерживаются TABL, DTEL, DOMA).",
-    };
-  }
-
-  if (kind === "TABL") return parseTablXml(trimmed, filePath);
-  if (kind === "DTEL") return parseDtelXml(trimmed, filePath);
-  return parseDomaXml(trimmed, filePath);
-}
-
 export function parseDdicXml(xml: string, filePath?: string): ParsedLocalDdicObject {
-  const result = parseLocalDdicXml(xml, filePath);
-  if (!result.ok) {
-    throw new Error(result.error);
-  }
-  return result.data;
+  const res = parseLocalDdicXml(xml, filePath);
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }

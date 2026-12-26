@@ -8,7 +8,7 @@ import {
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   resolveProfileEnvironment,
   type GitChoice,
@@ -19,48 +19,16 @@ import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
 import { SapContourBadge } from "../core/ui/SapContourBadge";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapSettingsGroup } from "./SettingsLayout";
+import { SapSettingsGroup, useOutsideDismiss } from "./SettingsLayout";
 
 const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
 
-function profileEnvList(profile: SettingsProfile): readonly SapEnvironment[] {
-  const configured = ENV_ORDER.filter((env) => {
-    const entry = resolveProfileEnvironment(profile, env);
-    return entry !== null && entry.enabled !== false;
-  });
-  return configured.length > 0 ? configured : ["DEV"];
-}
-
-function profileConnectionStatus(profile: SettingsProfile): {
-  readonly label: string;
-  readonly dotClass: string;
-  readonly textClass: string;
-} {
-  if (profile.verification === "verified") {
-    return {
-      label: "Подключено",
-      dotClass: "bg-success",
-      textClass: "text-muted-foreground",
-    };
-  }
-  if (profile.verification === "unverified") {
-    return {
-      label: "Ошибка подключения",
-      dotClass: "bg-error",
-      textClass: "text-error-foreground",
-    };
-  }
-  return {
-    label: "Не настроено",
-    dotClass: "bg-muted-foreground/60",
-    textClass: "text-muted-foreground",
-  };
-}
-
-function ProfileRowMenu({
+export function ProfileOverflowMenu({
   isDefault,
   hasGit,
   disabled,
+  slotPrefix,
+  buttonVariant = "ghost",
   onSetDefault,
   onDuplicate,
   onDelete,
@@ -68,57 +36,40 @@ function ProfileRowMenu({
   readonly isDefault: boolean;
   readonly hasGit: boolean;
   readonly disabled: boolean;
+  readonly slotPrefix: string;
+  readonly buttonVariant?: "ghost" | "outline" | undefined;
   readonly onSetDefault: () => void;
   readonly onDuplicate: () => void;
   readonly onDelete: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useOutsideDismiss(open, () => setOpen(false));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses profile row overflow menu on outside click or Escape key
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [open]);
-
+  const itemCls =
+    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
   return (
     <div className="relative inline-flex" ref={rootRef}>
       <SapButton
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label="Действия с профилем"
-        data-slot="sap-profile-row-menu"
+        data-slot={slotPrefix}
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => setOpen((c) => !c)}
         size="icon-sm"
-        variant="ghost"
+        variant={buttonVariant}
       >
         <MoreHorizontalIcon aria-hidden className="size-4" />
       </SapButton>
       {open ? (
         <div
           className="dropdown-glass absolute top-full right-0 z-[130] mt-1 min-w-44 rounded-lg border border-border/60 p-1 shadow-md"
-          data-slot="sap-profile-row-menu-popup"
+          data-slot={`${slotPrefix}-popup`}
           role="menu"
         >
           {hasGit && !isDefault ? (
             <button
-              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-foreground text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={`${itemCls} text-foreground hover:bg-accent`}
               onClick={() => {
                 setOpen(false);
                 onSetDefault();
@@ -131,7 +82,7 @@ function ProfileRowMenu({
             </button>
           ) : null}
           <button
-            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-foreground text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className={`${itemCls} text-foreground hover:bg-accent`}
             onClick={() => {
               setOpen(false);
               onDuplicate();
@@ -143,7 +94,7 @@ function ProfileRowMenu({
             Дублировать
           </button>
           <button
-            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-error-foreground text-xs outline-none hover:bg-error-surface/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className={`${itemCls} text-error-foreground hover:bg-error-surface/60`}
             onClick={() => {
               setOpen(false);
               onDelete();
@@ -221,33 +172,32 @@ export function ProfileListCard({
     );
   }
 
-  const normalizedLabelOf = (profile: SettingsProfile) =>
-    profile.label.trim().length > 0 ? profile.label.trim() : profile.id.trim();
+  const labelOf = (p: SettingsProfile) => p.label.trim() || p.id.trim();
   const labelCounts = new Map<string, number>();
   const labelDisplay = new Map<string, string>();
-  const labelSystemCounts = new Map<string, number>();
-  for (const profile of profiles) {
-    const labelText = normalizedLabelOf(profile);
-    const labelKey = labelText.toLowerCase();
-    labelCounts.set(labelKey, (labelCounts.get(labelKey) ?? 0) + 1);
-    if (!labelDisplay.has(labelKey)) labelDisplay.set(labelKey, labelText);
-    const labelSystemKey = `${labelKey}\u0000${profile.system.trim().toLowerCase()}`;
-    labelSystemCounts.set(labelSystemKey, (labelSystemCounts.get(labelSystemKey) ?? 0) + 1);
+  const labelSysCounts = new Map<string, number>();
+  for (const p of profiles) {
+    const t = labelOf(p);
+    const k = t.toLowerCase();
+    labelCounts.set(k, (labelCounts.get(k) ?? 0) + 1);
+    if (!labelDisplay.has(k)) labelDisplay.set(k, t);
+    const sk = `${k}\0${p.system.trim().toLowerCase()}`;
+    labelSysCounts.set(sk, (labelSysCounts.get(sk) ?? 0) + 1);
   }
-  const duplicateLabels = [...labelCounts.entries()]
-    .filter(([, count]) => count > 1)
-    .map(([key]) => labelDisplay.get(key) ?? key);
+  const dupes = [...labelCounts.entries()]
+    .filter(([, n]) => n > 1)
+    .map(([k]) => labelDisplay.get(k) ?? k);
 
   return (
     <div className="space-y-2.5" data-slot="sap-profile-list">
-      {duplicateLabels.length > 0 ? (
+      {dupes.length > 0 ? (
         <div
           className="rounded-lg border border-warning/30 bg-warning-surface/50 px-3 py-2 text-warning-foreground text-xs"
           data-slot="sap-profile-duplicate-warning"
           role="status"
         >
-          Обнаружены профили с одинаковым названием: {duplicateLabels.join(", ")}. В переключателе
-          они различаются по системе.
+          Обнаружены профили с одинаковым названием: {dupes.join(", ")}. В переключателе они
+          различаются по системе.
         </div>
       ) : null}
       <SapSettingsGroup className="overflow-visible">
@@ -258,14 +208,27 @@ export function ProfileListCard({
             profile.git.projectId === defaultGit.projectId &&
             profile.git.baseBranch === defaultGit.baseBranch,
           );
-          const envs = profileEnvList(profile);
-          const status = profileConnectionStatus(profile);
-          const labelText = normalizedLabelOf(profile);
-          const labelSystemKey = `${labelText.toLowerCase()}\u0000${profile.system.trim().toLowerCase()}`;
-          const isDuplicateLabelAndSystem = (labelSystemCounts.get(labelSystemKey) ?? 0) > 1;
-          const systemText = isDuplicateLabelAndSystem
-            ? `${profile.system || "SAP"} (${profile.id})`
-            : profile.system || "SAP";
+          const envs = ENV_ORDER.filter((env) => {
+            const e = resolveProfileEnvironment(profile, env);
+            return e !== null && e.enabled !== false;
+          });
+          const shownEnvs = envs.length > 0 ? envs : (["DEV"] as const);
+          const status =
+            profile.verification === "verified"
+              ? { label: "Подключено", dot: "bg-success", text: "text-muted-foreground" }
+              : profile.verification === "unverified"
+                ? { label: "Ошибка подключения", dot: "bg-error", text: "text-error-foreground" }
+                : {
+                    label: "Не настроено",
+                    dot: "bg-muted-foreground/60",
+                    text: "text-muted-foreground",
+                  };
+          const labelText = labelOf(profile);
+          const sk = `${labelText.toLowerCase()}\0${profile.system.trim().toLowerCase()}`;
+          const sysText =
+            (labelSysCounts.get(sk) ?? 0) > 1
+              ? `${profile.system || "SAP"} (${profile.id})`
+              : profile.system || "SAP";
           return (
             <div
               className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-3 py-2.5 transition-colors hover:bg-accent/25 sm:flex sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-3"
@@ -289,10 +252,9 @@ export function ProfileListCard({
                   ) : null}
                 </span>
                 <span className="hidden min-w-0 truncate font-mono text-muted-foreground text-xs sm:block">
-                  {systemText}
+                  {sysText}
                 </span>
               </button>
-
               <button
                 className="order-3 col-span-2 flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:order-2 sm:col-span-1 sm:shrink-0 sm:justify-end sm:gap-3"
                 disabled={disabled}
@@ -302,35 +264,31 @@ export function ProfileListCard({
               >
                 <span className="flex min-w-0 items-center gap-1">
                   <span className="truncate font-mono text-2xs text-muted-foreground sm:hidden">
-                    {systemText}
+                    {sysText}
                   </span>
-                  {envs.map((env) => (
+                  {shownEnvs.map((env) => (
                     <SapContourBadge env={env} key={env} />
                   ))}
                 </span>
-
                 <span
                   className={cn(
                     "inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap",
-                    status.textClass,
+                    status.text,
                   )}
                 >
-                  <span
-                    aria-hidden
-                    className={cn("size-1.5 shrink-0 rounded-full", status.dotClass)}
-                  />
+                  <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", status.dot)} />
                   {status.label}
                 </span>
               </button>
-
               <div className="order-2 flex shrink-0 items-center gap-0.5 sm:order-3">
-                <ProfileRowMenu
+                <ProfileOverflowMenu
                   disabled={disabled}
                   hasGit={Boolean(profile.git)}
                   isDefault={isDefault}
                   onDelete={() => onDelete(profile)}
                   onDuplicate={() => onDuplicate(profile)}
                   onSetDefault={() => onSetDefault(profile)}
+                  slotPrefix="sap-profile-row-menu"
                 />
                 <button
                   aria-hidden

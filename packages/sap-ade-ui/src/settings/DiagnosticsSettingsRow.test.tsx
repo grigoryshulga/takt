@@ -7,10 +7,10 @@ import {
   DIAGNOSTICS_COLLECT_ERROR,
   DIAGNOSTICS_COPIED_RESET_MS,
   DIAGNOSTICS_COPY_ERROR,
+  DiagnosticsSettingsRowView,
   INITIAL_DIAGNOSTICS_COPY_STATE,
   type DiagnosticsCopyState,
-} from "./diagnosticsCopyController";
-import { DiagnosticsSettingsRowView } from "./DiagnosticsSettingsRow";
+} from "./DiagnosticsSettingsRow";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);

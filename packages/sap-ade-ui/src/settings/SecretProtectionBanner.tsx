@@ -7,7 +7,7 @@ import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
 export type CredentialStoragePolicy = "allowed" | "file-fallback" | "blocked";
 
-const backendLabels: Readonly<Record<SapSecretBackend, string>> = {
+const BACKEND_LABELS: Readonly<Record<SapSecretBackend, string>> = {
   "1password": "1Password (op://)",
   "file-0600": "Файл 0600",
   keychain: "OS Keyring",
@@ -19,12 +19,10 @@ export function credentialStoragePolicy(
   protection: SapSecretProtection | undefined,
   keyringAvailable: boolean,
 ): CredentialStoragePolicy {
-  const backend = protection?.backend;
-  if (backend === "keychain" || backend === "safeStorage" || backend === "1password") {
-    return "allowed";
-  }
-  if (backend === "none") return "blocked";
-  if (backend === "file-0600") return "file-fallback";
+  const b = protection?.backend;
+  if (b === "keychain" || b === "safeStorage" || b === "1password") return "allowed";
+  if (b === "none") return "blocked";
+  if (b === "file-0600") return "file-fallback";
   return keyringAvailable ? "allowed" : "blocked";
 }
 
@@ -36,6 +34,16 @@ export function storedCredentialsAllowed(
   return (
     policy === "allowed" || (policy === "file-fallback" && fileFallbackAccepted && !isPrdDraft)
   );
+}
+
+export function storageBlockMessage(policy: CredentialStoragePolicy, isProd: boolean): string {
+  if (policy === "file-fallback" && isProd) {
+    return "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Настройте системный Keyring или 1Password (op://).";
+  }
+  if (policy === "file-fallback") {
+    return "Хранилище ОС недоступно. Разрешите хранение в файле 0600 для не-PRD профилей или настройте системный Keyring.";
+  }
+  return "Сохранение паролей в хранилище заблокировано. Настройте системный Keyring или 1Password (op://).";
 }
 
 export interface SecretProtectionBannerProps {
@@ -56,8 +64,11 @@ export function SecretProtectionBanner({
   headerAction,
 }: SecretProtectionBannerProps) {
   const policy = credentialStoragePolicy(protection, keyringAvailable);
-  const backend = protection?.backend;
-  const label = backend ? backendLabels[backend] : keyringAvailable ? "Хранилище T3Code" : "";
+  const label = protection?.backend
+    ? BACKEND_LABELS[protection.backend]
+    : keyringAvailable
+      ? "Хранилище T3Code"
+      : "";
 
   if (policy === "allowed") {
     return (

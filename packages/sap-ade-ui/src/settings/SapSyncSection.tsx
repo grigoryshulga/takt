@@ -8,14 +8,19 @@ import type {
   SapSyncMergeStrategy,
   SapSyncSnapshot,
 } from "../core/sapRpcTypes";
+import { cn } from "../core/ui/cn";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapTextarea } from "../core/ui/SapInput";
 import { SapTabs } from "../core/ui/SapTabs";
-import { cn } from "../core/ui/cn";
-import { SapFoldedSettingsSection, SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 import { formatSyncDigest, sanitizeSyncSnapshotForExport } from "./sapSyncModel";
+import {
+  SapFoldedSettingsSection,
+  SapSettingsRow,
+  SapSettingsSection,
+  settingsErrorMessage as messageOf,
+} from "./SettingsLayout";
 
 export interface SapSyncPeerEnvironment {
   readonly name: string;
@@ -47,8 +52,8 @@ export function prepareSyncImportSnapshot(
   snapshot: SapSyncSnapshot,
   includeProfiles: boolean,
 ): SapSyncSnapshot {
-  const sanitized = sanitizeSyncSnapshotForExport(snapshot);
-  return includeProfiles ? sanitized : { ...sanitized, profiles: [] };
+  const clean = sanitizeSyncSnapshotForExport(snapshot);
+  return includeProfiles ? clean : { ...clean, profiles: [] };
 }
 
 const STRATEGY_ITEMS = [
@@ -56,7 +61,6 @@ const STRATEGY_ITEMS = [
   { id: "prefer-incoming", label: "Входящие" },
   { id: "prefer-local", label: "Локальные" },
 ] as const;
-
 const SCOPE_LABELS: Readonly<Record<string, string>> = {
   settings: "Настройки",
   profile: "Профиль",
@@ -64,37 +68,10 @@ const SCOPE_LABELS: Readonly<Record<string, string>> = {
   projectSetting: "Проект",
   policy: "Политика",
 };
-
 const RESOLUTION_LABELS: Readonly<Record<"kept_local" | "applied_incoming", string>> = {
   kept_local: "оставлено локальное",
   applied_incoming: "применено входящее",
 };
-
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
-function credentialSummary(
-  protection: SapSecretProtection | undefined,
-  keyringAvailable: boolean,
-): { readonly text: string; readonly protected: boolean } {
-  if (protection?.protected === true || (protection === undefined && keyringAvailable)) {
-    return {
-      text: "Секреты изолированы в хранилище T3Code",
-      protected: true,
-    };
-  }
-  if (protection?.backend === "file-0600") {
-    return {
-      text: "Файл 0600 · секреты не включаются в снимок",
-      protected: false,
-    };
-  }
-  return {
-    text: "Секреты не включаются в снимок",
-    protected: false,
-  };
-}
 
 export function SapSyncSection({
   client,
@@ -111,38 +88,34 @@ export function SapSyncSection({
   onSynced,
   onFeedback,
 }: SapSyncSectionProps) {
-  const sanitizedInitial = initialSyncSnapshot
-    ? sanitizeSyncSnapshotForExport(initialSyncSnapshot)
-    : null;
-  const [syncProfilesEnabled, setSyncProfilesEnabled] = useState(true);
-  const [includeProjectSettings, setIncludeProjectSettings] = useState(true);
+  const initClean = initialSyncSnapshot ? sanitizeSyncSnapshotForExport(initialSyncSnapshot) : null;
+  const [syncProfiles, setSyncProfiles] = useState(true);
+  const [includeProjects, setIncludeProjects] = useState(true);
   const [strategy, setStrategy] = useState<SapSyncMergeStrategy>("merge");
   const [busy, setBusy] = useState<"export" | "preview" | "apply" | null>(null);
   const [syncError, setSyncError] = useState(initialError);
-  const [currentRevision, setCurrentRevision] = useState(revision);
-  const [exportedSnapshot, setExportedSnapshot] = useState<SapSyncSnapshot | null>(
-    sanitizedInitial,
-  );
-  const [snapshotDraft, setSnapshotDraft] = useState<string>(
-    sanitizedInitial ? JSON.stringify(sanitizedInitial, null, 2) : "",
-  );
-  const [importResult, setImportResult] = useState<SapSyncImportResult | null>(initialPreview);
+  const [curRev, setCurRev] = useState(revision);
+  const [exported, setExported] = useState<SapSyncSnapshot | null>(initClean);
+  const [draft, setDraft] = useState(initClean ? JSON.stringify(initClean, null, 2) : "");
+  const [importRes, setImportRes] = useState<SapSyncImportResult | null>(initialPreview);
 
-  const displayRevision = Math.max(revision, currentRevision);
-  const credStatus = credentialSummary(protection, keyringAvailable);
-  const formattedDigest = formatSyncDigest(exportedSnapshot?.digest);
   const isDisabled = disabled || busy !== null;
-  const initialExpanded =
-    defaultOpen ??
-    Boolean(
-      initialError ||
-      (initialPreview && (initialPreview.conflicts.length > 0 || initialPreview.dryRun)),
-    );
+  const credProtected =
+    protection?.protected === true || (protection === undefined && keyringAvailable);
+  const credText = credProtected
+    ? "Секреты изолированы в хранилище T3Code"
+    : protection?.backend === "file-0600"
+      ? "Файл 0600 · секреты не включаются в снимок"
+      : "Секреты не включаются в снимок";
+  const digest = formatSyncDigest(exported?.digest);
+  const summaryText = digest
+    ? `JSON без секретов · ${digest}`
+    : `JSON без секретов · rev. ${Math.max(revision, curRev)}`;
 
-  const parseDraftSnapshot = (): SapSyncSnapshot | null => {
-    const trimmed = snapshotDraft.trim();
+  const parseDraft = (): SapSyncSnapshot | null => {
+    const trimmed = draft.trim();
     if (!trimmed) {
-      if (exportedSnapshot !== null) return exportedSnapshot;
+      if (exported) return exported;
       setSyncError("Вставьте JSON снимка или сначала выполните экспорт.");
       return null;
     }
@@ -159,73 +132,67 @@ export function SapSyncSection({
     }
   };
 
-  const handleExportSnapshot = () => {
+  const handleExport = () => {
     if (isDisabled) return;
     setBusy("export");
     setSyncError("");
-    void (async () => {
-      try {
-        const result = await client.request("sap.sync.exportSnapshot", {
-          includeProjectSettings,
-          includePolicies: true,
-        });
-        const clean = sanitizeSyncSnapshotForExport(result.snapshot);
-        setExportedSnapshot(clean);
-        setSnapshotDraft(JSON.stringify(clean, null, 2));
-        setCurrentRevision(clean.revision);
+    void client
+      .request("sap.sync.exportSnapshot", {
+        includeProjectSettings: includeProjects,
+        includePolicies: true,
+      })
+      .then((res) => {
+        const clean = sanitizeSyncSnapshotForExport(res.snapshot);
+        setExported(clean);
+        setDraft(JSON.stringify(clean, null, 2));
+        setCurRev(clean.revision);
         onFeedback?.(`Снимок SAP экспортирован (rev. ${clean.revision}).`);
-      } catch (failure) {
-        setSyncError(messageOf(failure, "Не удалось экспортировать снимок настроек SAP."));
-      } finally {
-        setBusy(null);
-      }
-    })();
+      })
+      .catch((err) =>
+        setSyncError(messageOf(err, "Не удалось экспортировать снимок настроек SAP.")),
+      )
+      .finally(() => setBusy(null));
   };
 
   const handleImport = (dryRun: boolean) => {
     if (isDisabled) return;
-    const candidate = parseDraftSnapshot();
-    if (candidate === null) return;
+    const candidate = parseDraft();
+    if (!candidate) return;
     setBusy(dryRun ? "preview" : "apply");
     setSyncError("");
-    void (async () => {
-      try {
-        const result = await client.request("sap.sync.importSnapshot", {
-          snapshot: prepareSyncImportSnapshot(candidate, syncProfilesEnabled),
-          strategy,
-          dryRun,
-        });
-        const cleanSnapshot = sanitizeSyncSnapshotForExport(result.snapshot);
-        setImportResult({ ...result, snapshot: cleanSnapshot });
+    void client
+      .request("sap.sync.importSnapshot", {
+        snapshot: prepareSyncImportSnapshot(candidate, syncProfiles),
+        strategy,
+        dryRun,
+      })
+      .then((res) => {
+        const clean = sanitizeSyncSnapshotForExport(res.snapshot);
+        setImportRes({ ...res, snapshot: clean });
         if (!dryRun) {
-          setExportedSnapshot(cleanSnapshot);
-          setSnapshotDraft(JSON.stringify(cleanSnapshot, null, 2));
-          setCurrentRevision(result.revisionAfter);
+          setExported(clean);
+          setDraft(JSON.stringify(clean, null, 2));
+          setCurRev(res.revisionAfter);
           onSynced?.();
           onFeedback?.(
-            result.changed
-              ? `Изменения применены (rev. ${result.revisionAfter}).`
+            res.changed
+              ? `Изменения применены (rev. ${res.revisionAfter}).`
               : "Изменений не требуется, настройки уже синхронизированы.",
           );
         }
-      } catch (failure) {
+      })
+      .catch((err) =>
         setSyncError(
           messageOf(
-            failure,
+            err,
             dryRun
               ? "Не удалось выполнить предпросмотр импорта."
               : "Не удалось применить снимок настроек SAP.",
           ),
-        );
-      } finally {
-        setBusy(null);
-      }
-    })();
+        ),
+      )
+      .finally(() => setBusy(null));
   };
-
-  const summaryText = formattedDigest
-    ? `JSON без секретов · ${formattedDigest}`
-    : `JSON без секретов · rev. ${displayRevision}`;
 
   const body = (
     <div className="space-y-3" data-slot="sap-sync-panel">
@@ -234,16 +201,15 @@ export function SapSyncSection({
           {syncError}
         </SapAlert>
       ) : null}
-
       <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-background/60">
         <SapSettingsRow
           className="py-2.5"
           control={
             <SapSwitch
               aria-label="Включать профили ландшафта"
-              checked={syncProfilesEnabled}
+              checked={syncProfiles}
               disabled={isDisabled}
-              onCheckedChange={setSyncProfilesEnabled}
+              onCheckedChange={setSyncProfiles}
             />
           }
           description={`Профили DEV / TEST / PRD (${profiles.length})`}
@@ -254,21 +220,21 @@ export function SapSyncSection({
           control={
             <SapSwitch
               aria-label="Включать настройки проектов"
-              checked={includeProjectSettings}
+              checked={includeProjects}
               disabled={isDisabled}
-              onCheckedChange={setIncludeProjectSettings}
+              onCheckedChange={setIncludeProjects}
             />
           }
           description="Привязки и правила репозиториев без служебных ключей."
           title="Настройки проектов"
         />
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-muted-foreground text-xs sm:px-4">
-          <span data-slot="sap-sync-secret-status">{credStatus.text}</span>
+          <span data-slot="sap-sync-secret-status">{credText}</span>
           <LockIcon
             aria-hidden
             className={cn(
               "size-3.5 shrink-0",
-              credStatus.protected ? "text-success-foreground" : "text-warning-foreground",
+              credProtected ? "text-success-foreground" : "text-warning-foreground",
             )}
             data-slot="sap-sync-secret-lock"
           />
@@ -287,7 +253,7 @@ export function SapSyncSection({
         <div className="flex flex-wrap items-center gap-1.5">
           <SapButton
             disabled={isDisabled}
-            onClick={handleExportSnapshot}
+            onClick={handleExport}
             pending={busy === "export"}
             pendingLabel="Экспорт…"
             size="xs"
@@ -326,66 +292,61 @@ export function SapSyncSection({
         className="h-28 resize-y font-mono text-2xs"
         disabled={isDisabled}
         mono
-        onChange={(event) => {
-          setSnapshotDraft(event.currentTarget.value);
+        onChange={(e) => {
+          setDraft(e.currentTarget.value);
           setSyncError("");
         }}
         placeholder="Нажмите «Экспортировать» или вставьте JSON снимка с другой машины (без секретов)..."
-        value={snapshotDraft}
+        value={draft}
       />
 
-      {importResult ? (
+      {importRes ? (
         <div
           className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs"
           data-slot="sap-sync-import-summary"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-foreground">
-              {importResult.dryRun ? "Предпросмотр (dry-run)" : "Результат импорта"}
+              {importRes.dryRun ? "Предпросмотр (dry-run)" : "Результат импорта"}
             </span>
             <div className="flex flex-wrap items-center gap-2 font-mono text-2xs text-muted-foreground tabular-nums">
-              <span>{`Применено: ${importResult.summary.appliedCount}`}</span>
-              <span>{`Пропущено: ${importResult.summary.skippedCount}`}</span>
+              <span>{`Применено: ${importRes.summary.appliedCount}`}</span>
+              <span>{`Пропущено: ${importRes.summary.skippedCount}`}</span>
               <span
                 className={
-                  importResult.summary.conflictCount > 0
+                  importRes.summary.conflictCount > 0
                     ? "font-medium text-warning-foreground"
                     : undefined
                 }
               >
-                {`Конфликты: ${importResult.summary.conflictCount}`}
+                {`Конфликты: ${importRes.summary.conflictCount}`}
               </span>
             </div>
           </div>
-
-          {importResult.conflicts.length > 0 ? (
+          {importRes.conflicts.length > 0 ? (
             <ul
               className="divide-y divide-border/50 rounded-md border border-border/60 bg-background/60"
               data-slot="sap-sync-conflicts-list"
             >
-              {importResult.conflicts.map((conflict) => (
+              {importRes.conflicts.map((c) => (
                 <li
                   className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
-                  key={`${conflict.scope}:${conflict.id}:${conflict.field ?? ""}:${conflict.resolution}:${conflict.reason ?? ""}`}
+                  key={`${c.scope}:${c.id}:${c.field ?? ""}:${c.resolution}:${c.reason ?? ""}`}
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">
-                      {SCOPE_LABELS[conflict.scope] ?? conflict.scope}
+                      {SCOPE_LABELS[c.scope] ?? c.scope}
                     </span>
-                    <span className="font-mono text-foreground">{conflict.id}</span>
-                    {conflict.field ? (
-                      <span className="font-mono text-muted-foreground">
-                        {`.${conflict.field}`}
-                      </span>
+                    <span className="font-mono text-foreground">{c.id}</span>
+                    {c.field ? (
+                      <span className="font-mono text-muted-foreground">{`.${c.field}`}</span>
                     ) : null}
                   </div>
                   <div className="flex items-center gap-1.5 text-muted-foreground">
                     <span className="font-medium text-foreground">
-                      {RESOLUTION_LABELS[conflict.resolution]}
+                      {RESOLUTION_LABELS[c.resolution]}
                     </span>
-                    {conflict.reason ? (
-                      <span className="font-mono">{`(${conflict.reason})`}</span>
-                    ) : null}
+                    {c.reason ? <span className="font-mono">{`(${c.reason})`}</span> : null}
                   </div>
                 </li>
               ))}
@@ -396,25 +357,27 @@ export function SapSyncSection({
     </div>
   );
 
-  if (flat) {
-    return (
-      <div data-slot="sap-sync-section">
+  return (
+    <div data-slot="sap-sync-section">
+      {flat ? (
         <SapSettingsSection description={summaryText} title="Перенос снимка настроек">
           <div className="px-3 py-4 sm:px-4">{body}</div>
         </SapSettingsSection>
-      </div>
-    );
-  }
-
-  return (
-    <div data-slot="sap-sync-section">
-      <SapFoldedSettingsSection
-        defaultOpen={initialExpanded}
-        summary={summaryText}
-        title="Перенос снимка настроек"
-      >
-        {body}
-      </SapFoldedSettingsSection>
+      ) : (
+        <SapFoldedSettingsSection
+          defaultOpen={
+            defaultOpen ??
+            Boolean(
+              initialError ||
+              (initialPreview && (initialPreview.conflicts.length > 0 || initialPreview.dryRun)),
+            )
+          }
+          summary={summaryText}
+          title="Перенос снимка настроек"
+        >
+          {body}
+        </SapFoldedSettingsSection>
+      )}
     </div>
   );
 }

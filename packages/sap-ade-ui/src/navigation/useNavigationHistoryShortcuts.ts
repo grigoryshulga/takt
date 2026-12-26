@@ -19,34 +19,31 @@ export function useNavigationHistoryShortcuts({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers global Alt+ArrowLeft/Alt+ArrowRight and Mouse4/Mouse5 navigation shortcuts while the SAP surface is active
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const direction = resolveNavigationHistoryKeyEvent(event);
-      if (direction === "back" && canBack) {
-        event.preventDefault();
+    const onKey = (e: KeyboardEvent) => {
+      const dir = resolveNavigationHistoryKeyEvent(e);
+      if (dir === "back" && canBack) {
+        e.preventDefault();
         onBack();
-      } else if (direction === "forward" && canForward) {
-        event.preventDefault();
+      } else if (dir === "forward" && canForward) {
+        e.preventDefault();
         onForward();
       }
     };
-
-    const handleMouseUp = (event: MouseEvent) => {
-      if (isEditableShortcutTarget(event.target)) return;
-      if (event.button === 3 && canBack) {
-        event.preventDefault();
+    const onMouse = (e: MouseEvent) => {
+      if (isEditableShortcutTarget(e.target)) return;
+      if (e.button === 3 && canBack) {
+        e.preventDefault();
         onBack();
-      } else if (event.button === 4 && canForward) {
-        event.preventDefault();
+      } else if (e.button === 4 && canForward) {
+        e.preventDefault();
         onForward();
       }
     };
-
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mouseup", onMouse);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mouseup", onMouse);
     };
   }, [canBack, canForward, enabled, onBack, onForward]);
 }

@@ -1,7 +1,8 @@
+import { useEffect, useRef, useState } from "react";
+import type { SapApiClient } from "../core/sapApiClient";
+import type { SapRpcMethodMap } from "../core/sapRpcTypes";
 import type {
   SapDataExplorerColumnPrefs,
-  SapDataExplorerMetricDraft,
-  SapDatasetAggregateMetric,
   SapDatasetColumnSchema,
   SapDatasetExportResult,
   SapDatasetFilter,
@@ -11,12 +12,8 @@ import type {
   SapDatasetQueryPlan,
 } from "./types";
 
-const COLUMN_PREFS_STORAGE_PREFIX = "sap-ade:dataset-cols:v1:";
-const SAP_DATS_RE = /^(\d{4})(\d{2})(\d{2})$/;
-const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const RU_DATE_RE = /^(\d{2})\.(\d{2})\.(\d{4})$/;
-
-const NUMERIC_SAP_TYPES = new Set([
+const PREFS_KEY = "sap-ade:dataset-cols:v1:";
+const NUM_SAP = new Set([
   "INT1",
   "INT2",
   "INT4",
@@ -28,559 +25,379 @@ const NUMERIC_SAP_TYPES = new Set([
   "DF16_DEC",
   "DF34_DEC",
 ]);
+const CODE_SAP = new Set(["NUMC", "DATS", "TIMS", "CLNT", "LANG", "UNIT", "CUKY"]);
+const OP_SYM: Readonly<Record<SapDatasetFilterOp, string>> = {
+  eq: "=",
+  neq: "≠",
+  contains: "содержит",
+  starts_with: "начинается с",
+  ends_with: "заканчивается на",
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+  in: "in",
+  not_in: "not in",
+  between: "между",
+  is_empty: "пусто",
+  is_null: "пусто",
+  is_not_empty: "не пусто",
+  not_null: "не пусто",
+};
+const ENV_MAP = {
+  "DEV-D": { label: "DEV-D", tone: "dev", readOnlyData: true },
+  DEV_DATA: { label: "DEV-D", tone: "dev", readOnlyData: true },
+  "DEV-DATA": { label: "DEV-D", tone: "dev", readOnlyData: true },
+  DEV: { label: "DEV", tone: "dev", readOnlyData: false },
+  TEST: { label: "TEST", tone: "test", readOnlyData: false },
+  PRD: { label: "PRD", tone: "prd", readOnlyData: false },
+  PROD: { label: "PRD", tone: "prd", readOnlyData: false },
+} as const;
 
-const CODE_SAP_TYPES = new Set(["NUMC", "DATS", "TIMS", "CLNT", "LANG", "UNIT", "CUKY"]);
+type DatasetMethod =
+  | "sap.dataset.meta"
+  | "sap.dataset.page"
+  | "sap.dataset.aggregate"
+  | "sap.dataset.distinct";
 
-export function resolveColumnLabel(column: SapDatasetColumnSchema): string {
-  const label = column.label?.trim();
-  if (label) return label;
-  const description = column.description?.trim();
-  if (description) return description;
-  return column.name;
+export function useDatasetRpc<M extends DatasetMethod>(
+  client: SapApiClient,
+  method: M,
+  params: SapRpcMethodMap[M]["input"],
+  opts: {
+    readonly enabled: boolean;
+    readonly key: string;
+    readonly fallbackError: string;
+    readonly initialData?: SapRpcMethodMap[M]["output"] | null | undefined;
+    readonly initialMatch?: boolean | undefined;
+    readonly debounceMs?: number | undefined;
+  },
+) {
+  const [st, setSt] = useState<{
+    key: string;
+    data: SapRpcMethodMap[M]["output"] | null;
+    error: string | null;
+  }>(() => ({
+    key: opts.initialMatch ? opts.key : "",
+    data: opts.initialData ?? null,
+    error: null,
+  }));
+  const seqRef = useRef(0);
+  const paramsJson = JSON.stringify(params);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- executes abortable sap.dataset.* RPC when request key changes
+  useEffect(() => {
+    if (!opts.enabled || !opts.key) return;
+    const ctrl = new AbortController();
+    const seq = (seqRef.current += 1);
+    const payload = JSON.parse(paramsJson) as SapRpcMethodMap[M]["input"];
+    const run = () => {
+      void client.request(method, payload, { signal: ctrl.signal }).then(
+        (res) =>
+          !ctrl.signal.aborted &&
+          seqRef.current === seq &&
+          setSt({ key: opts.key, data: res, error: null }),
+        (e: unknown) =>
+          !ctrl.signal.aborted &&
+          seqRef.current === seq &&
+          setSt((p) => ({
+            ...p,
+            key: opts.key,
+            error: e instanceof Error && e.message ? e.message : opts.fallbackError,
+          })),
+      );
+    };
+    if (!opts.debounceMs) {
+      run();
+      return () => ctrl.abort();
+    }
+    // oxlint-disable-next-line effecttsgo/global-timers -- debounces live dataset RPC search input in browser renderer
+    const t = globalThis.setTimeout(run, opts.debounceMs);
+    return () => {
+      globalThis.clearTimeout(t);
+      ctrl.abort();
+    };
+  }, [client, method, opts.debounceMs, opts.enabled, opts.fallbackError, opts.key, paramsJson]);
+  return {
+    data: st.data,
+    error: st.key === opts.key ? st.error : null,
+    loading: opts.enabled && Boolean(opts.key) && st.key !== opts.key,
+  };
 }
 
-export function formatColumnSapType(column: SapDatasetColumnSchema): string {
-  const sapType = column.sapType?.trim().toUpperCase();
-  if (!sapType) return column.sqliteType || "TEXT";
-  if (column.length > 0 && sapType !== "DATS" && sapType !== "TIMS") {
-    return `${sapType}(${column.length})`;
-  }
-  return sapType;
-}
+export const resolveColumnLabel = (c: SapDatasetColumnSchema) =>
+  c.label?.trim() || c.description?.trim() || c.name;
+export const isDatsColumn = (c: SapDatasetColumnSchema | undefined) =>
+  c?.sapType?.trim().toUpperCase() === "DATS";
+export const isNumericColumn = (c: SapDatasetColumnSchema | undefined) =>
+  Boolean(
+    c &&
+    (NUM_SAP.has(c.sapType?.trim().toUpperCase() ?? "") ||
+      (!/^(CHAR|NUMC|DATS|TIMS)$/i.test(c.sapType?.trim() ?? "") &&
+        (c.sqliteType === "INTEGER" || c.sqliteType === "REAL"))),
+  );
+export const isMonospaceColumn = (c: SapDatasetColumnSchema | undefined) =>
+  Boolean(
+    c &&
+    (c.key ||
+      isNumericColumn(c) ||
+      CODE_SAP.has(c.sapType?.trim().toUpperCase() ?? "") ||
+      (c.sapType?.trim().toUpperCase() === "CHAR" && c.length > 0 && c.length <= 18)),
+  );
 
-export function isDatsColumn(column: SapDatasetColumnSchema | undefined): boolean {
-  return column?.sapType?.trim().toUpperCase() === "DATS";
-}
-
-export function isNumericColumn(column: SapDatasetColumnSchema | undefined): boolean {
-  if (!column) return false;
-  const sapType = column.sapType?.trim().toUpperCase() ?? "";
-  if (NUMERIC_SAP_TYPES.has(sapType)) return true;
-  if (sapType === "CHAR" || sapType === "NUMC" || sapType === "DATS" || sapType === "TIMS") {
-    return false;
-  }
-  return column.sqliteType === "INTEGER" || column.sqliteType === "REAL";
-}
-
-export function isMonospaceColumn(column: SapDatasetColumnSchema | undefined): boolean {
-  if (!column) return false;
-  if (column.key || isNumericColumn(column)) return true;
-  const sapType = column.sapType?.trim().toUpperCase() ?? "";
-  if (CODE_SAP_TYPES.has(sapType)) return true;
-  // Short uppercase SAP code fields (e.g. WERKS, MTART, MATKL, VKORG, MEINS) read best in mono.
-  return sapType === "CHAR" && column.length > 0 && column.length <= 18;
-}
-
-export function formatSapDatsValue(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed === "00000000") return "";
-  const sapMatch = SAP_DATS_RE.exec(trimmed);
-  if (sapMatch) {
-    return `${sapMatch[3]}.${sapMatch[2]}.${sapMatch[1]}`;
-  }
-  const isoMatch = ISO_DATE_RE.exec(trimmed);
-  if (isoMatch) {
-    return `${isoMatch[3]}.${isoMatch[2]}.${isoMatch[1]}`;
-  }
-  return trimmed;
-}
-
-export function normalizeDatsToInputIso(raw: string | number | boolean | undefined): string {
-  if (raw === undefined || raw === null) return "";
-  const trimmed = String(raw).trim();
-  if (!trimmed || trimmed === "00000000") return "";
-  const isoMatch = ISO_DATE_RE.exec(trimmed);
-  if (isoMatch) return trimmed;
-  const sapMatch = SAP_DATS_RE.exec(trimmed);
-  if (sapMatch) return `${sapMatch[1]}-${sapMatch[2]}-${sapMatch[3]}`;
-  const ruMatch = RU_DATE_RE.exec(trimmed);
-  if (ruMatch) return `${ruMatch[3]}-${ruMatch[2]}-${ruMatch[1]}`;
-  return trimmed;
-}
-
-export function normalizeDateInputToSapDats(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  const sapMatch = SAP_DATS_RE.exec(trimmed);
-  if (sapMatch) return trimmed;
-  const isoMatch = ISO_DATE_RE.exec(trimmed);
-  if (isoMatch) return `${isoMatch[1]}${isoMatch[2]}${isoMatch[3]}`;
-  const ruMatch = RU_DATE_RE.exec(trimmed);
-  if (ruMatch) return `${ruMatch[3]}${ruMatch[2]}${ruMatch[1]}`;
-  return trimmed;
-}
-
-export function formatGroupedInteger(value: number): string {
-  if (!Number.isFinite(value)) return String(value);
-  const sign = value < 0 ? "-" : "";
-  const abs = Math.abs(Math.trunc(value));
-  return `${sign}${abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0")}`;
-}
-
-export function formatGroupedNumber(value: number, fractionDigits?: number | undefined): string {
-  if (!Number.isFinite(value)) return String(value);
-  const fixed =
-    fractionDigits !== undefined
-      ? value.toFixed(fractionDigits)
-      : Number.isInteger(value)
-        ? String(value)
-        : Number(value.toFixed(4)).toString();
-  const [intPart = "0", decPart] = fixed.split(".");
-  const sign = intPart.startsWith("-") ? "-" : "";
-  const digits = sign ? intPart.slice(1) : intPart;
-  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0");
-  return decPart !== undefined ? `${sign}${grouped}.${decPart}` : `${sign}${grouped}`;
-}
-
-export function formatCellValue(
-  value: unknown,
-  column?: SapDatasetColumnSchema | undefined,
+function convertDats(
+  raw: string | number | boolean | undefined,
+  fmt: "ru" | "iso" | "sap",
 ): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "boolean") return value ? "X" : "";
-  if (typeof value === "number") {
-    const sapType = column?.sapType?.trim().toUpperCase() ?? "";
-    const decimals = sapType === "CURR" || sapType === "QUAN" || sapType === "DEC" ? 2 : undefined;
-    return formatGroupedNumber(value, decimals);
-  }
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  if (isDatsColumn(column)) {
-    return formatSapDatsValue(text);
-  }
-  return text;
+  const s = raw == null ? "" : String(raw).trim();
+  if (!s || (fmt !== "sap" && s === "00000000")) return "";
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(s) ?? /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const ru = m ? null : /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);
+  const p = m ? [m[1]!, m[2]!, m[3]!] : ru ? [ru[3]!, ru[2]!, ru[1]!] : null;
+  return !p
+    ? s
+    : fmt === "ru"
+      ? `${p[2]}.${p[1]}.${p[0]}`
+      : fmt === "iso"
+        ? `${p[0]}-${p[1]}-${p[2]}`
+        : `${p[0]}${p[1]}${p[2]}`;
 }
+export const formatSapDatsValue = (raw: string) => convertDats(raw, "ru");
+export const normalizeDatsToInputIso = (raw: string | number | boolean | undefined) =>
+  convertDats(raw, "iso");
+export const normalizeDateInputToSapDats = (raw: string) => convertDats(raw, "sap");
 
-export function isCellValueEmpty(value: unknown): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === "string") return value.trim() === "" || value.trim() === "00000000";
-  return false;
+export function formatGroupedNumber(v: number, digits?: number | undefined): string {
+  if (!Number.isFinite(v)) return String(v);
+  const fixed =
+    digits !== undefined
+      ? v.toFixed(digits)
+      : Number.isInteger(v)
+        ? String(v)
+        : Number(v.toFixed(4)).toString();
+  const [ip = "0", dp] = fixed.split(".");
+  const sign = ip.startsWith("-") ? "-" : "";
+  const g = (sign ? ip.slice(1) : ip).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0");
+  return dp !== undefined ? `${sign}${g}.${dp}` : `${sign}${g}`;
 }
+export const formatGroupedInteger = (v: number) =>
+  Number.isFinite(v) ? formatGroupedNumber(Math.trunc(v), 0) : String(v);
+
+export function formatCellValue(v: unknown, col?: SapDatasetColumnSchema | undefined): string {
+  if (v == null) return "";
+  if (typeof v === "boolean") return v ? "X" : "";
+  if (typeof v === "number")
+    return formatGroupedNumber(
+      v,
+      /^(CURR|QUAN|DEC)$/i.test(col?.sapType?.trim() ?? "") ? 2 : undefined,
+    );
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  return isDatsColumn(col) ? formatSapDatsValue(s) : s;
+}
+export const isCellValueEmpty = (v: unknown) =>
+  v == null || (typeof v === "string" && (!v.trim() || v.trim() === "00000000"));
 
 export function normalizeCanonicalDatasetEnv(raw: string | null | undefined): {
   readonly label: string;
   readonly tone: "dev" | "test" | "prd" | "neutral";
   readonly readOnlyData: boolean;
 } {
-  const upper = (raw ?? "").trim().toUpperCase();
-  if (upper === "DEV-D" || upper === "DEV_DATA" || upper === "DEV-DATA") {
-    return { label: "DEV-D", tone: "dev", readOnlyData: true };
-  }
-  if (upper === "DEV") {
-    return { label: "DEV", tone: "dev", readOnlyData: false };
-  }
-  if (upper === "TEST") {
-    return { label: "TEST", tone: "test", readOnlyData: false };
-  }
-  if (upper === "PRD" || upper === "PROD") {
-    return { label: "PRD", tone: "prd", readOnlyData: false };
-  }
-  return { label: upper || "SAP", tone: "neutral", readOnlyData: false };
+  const u = (raw ?? "").trim().toUpperCase();
+  return u in ENV_MAP
+    ? ENV_MAP[u as keyof typeof ENV_MAP]
+    : { label: u || "SAP", tone: "neutral", readOnlyData: false };
 }
 
-export function readDatasetColumnPrefs(datasetId: string): SapDataExplorerColumnPrefs | null {
-  if (!datasetId || typeof globalThis.localStorage === "undefined") return null;
+export function readDatasetColumnPrefs(id: string): SapDataExplorerColumnPrefs | null {
+  if (!id || typeof globalThis.localStorage === "undefined") return null;
   try {
-    const raw = globalThis.localStorage.getItem(`${COLUMN_PREFS_STORAGE_PREFIX}${datasetId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    const record = parsed as Record<string, unknown>;
-    const orderedCols = Array.isArray(record.orderedCols)
-      ? record.orderedCols.filter((item): item is string => typeof item === "string" && item !== "")
-      : [];
-    const hiddenCols = Array.isArray(record.hiddenCols)
-      ? record.hiddenCols.filter((item): item is string => typeof item === "string" && item !== "")
-      : [];
-    return { orderedCols, hiddenCols };
+    const r = JSON.parse(globalThis.localStorage.getItem(`${PREFS_KEY}${id}`) || "null") as Record<
+      string,
+      unknown
+    > | null;
+    if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+    const s = (v: unknown) =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
+    return { orderedCols: s(r.orderedCols), hiddenCols: s(r.hiddenCols) };
   } catch {
     return null;
   }
 }
-
 export function writeDatasetColumnPrefs(
-  datasetId: string,
-  prefs: SapDataExplorerColumnPrefs,
+  id: string,
+  prefs: SapDataExplorerColumnPrefs | null,
 ): void {
-  if (!datasetId || typeof globalThis.localStorage === "undefined") return;
+  if (!id || typeof globalThis.localStorage === "undefined") return;
   try {
-    globalThis.localStorage.setItem(
-      `${COLUMN_PREFS_STORAGE_PREFIX}${datasetId}`,
-      JSON.stringify({
-        orderedCols: [...prefs.orderedCols],
-        hiddenCols: [...prefs.hiddenCols],
-      }),
-    );
+    if (prefs) globalThis.localStorage.setItem(`${PREFS_KEY}${id}`, JSON.stringify(prefs));
+    else globalThis.localStorage.removeItem(`${PREFS_KEY}${id}`);
   } catch {
-    // Ignore storage quota or private-mode errors.
+    /* ignore */
   }
 }
-
-export function clearDatasetColumnPrefs(datasetId: string): void {
-  if (!datasetId || typeof globalThis.localStorage === "undefined") return;
-  try {
-    globalThis.localStorage.removeItem(`${COLUMN_PREFS_STORAGE_PREFIX}${datasetId}`);
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-export function defaultColumnPrefs(
-  columns: readonly SapDatasetColumnSchema[],
-): SapDataExplorerColumnPrefs {
-  const orderedCols = columns.map((col) => col.name);
-  // Hide MANDT by default when other columns exist, keeping all domain fields visible.
-  const hiddenCols =
-    columns.length > 1
-      ? columns.filter((col) => col.name.toUpperCase() === "MANDT").map((col) => col.name)
-      : [];
-  return { orderedCols, hiddenCols };
-}
+export const clearDatasetColumnPrefs = (id: string) => writeDatasetColumnPrefs(id, null);
 
 export function reconcileColumnPrefs(
-  columns: readonly SapDatasetColumnSchema[],
+  cols: readonly SapDatasetColumnSchema[],
   prefs: SapDataExplorerColumnPrefs | null,
 ): SapDataExplorerColumnPrefs {
-  if (columns.length === 0) return { orderedCols: [], hiddenCols: [] };
-  const validNames = new Set(columns.map((col) => col.name));
-  const base = prefs ?? defaultColumnPrefs(columns);
-
-  const orderedSet = new Set<string>();
-  const orderedCols: string[] = [];
-  for (const name of base.orderedCols) {
-    if (validNames.has(name) && !orderedSet.has(name)) {
-      orderedSet.add(name);
-      orderedCols.push(name);
-    }
-  }
-  for (const col of columns) {
-    if (!orderedSet.has(col.name)) {
-      orderedSet.add(col.name);
-      orderedCols.push(col.name);
-    }
-  }
-
-  const hiddenSet = new Set(base.hiddenCols.filter((name) => validNames.has(name)));
-  // Enforce invariant: at least 1 visible column.
-  if (hiddenSet.size >= orderedCols.length && orderedCols[0]) {
-    hiddenSet.delete(orderedCols[0]);
-  }
-
-  return {
-    orderedCols,
-    hiddenCols: orderedCols.filter((name) => hiddenSet.has(name)),
+  if (!cols.length) return { orderedCols: [], hiddenCols: [] };
+  const valid = new Set(cols.map((c) => c.name));
+  const base = prefs ?? {
+    orderedCols: cols.map((c) => c.name),
+    hiddenCols:
+      cols.length > 1
+        ? cols.filter((c) => c.name.toUpperCase() === "MANDT").map((c) => c.name)
+        : [],
   };
+  const orderedCols = [
+    ...new Set([...base.orderedCols, ...cols.map((c) => c.name)].filter((n) => valid.has(n))),
+  ];
+  const hiddenSet = new Set(base.hiddenCols.filter((n) => valid.has(n)));
+  if (hiddenSet.size >= orderedCols.length && orderedCols[0]) hiddenSet.delete(orderedCols[0]);
+  return { orderedCols, hiddenCols: orderedCols.filter((n) => hiddenSet.has(n)) };
 }
-
 export function applyColumnPrefs(
-  columns: readonly SapDatasetColumnSchema[],
+  cols: readonly SapDatasetColumnSchema[],
   prefs: SapDataExplorerColumnPrefs | null,
-): {
-  readonly orderedColumns: readonly SapDatasetColumnSchema[];
-  readonly visibleColumns: readonly SapDatasetColumnSchema[];
-  readonly hiddenSet: ReadonlySet<string>;
-} {
-  const reconciled = reconcileColumnPrefs(columns, prefs);
-  const byName = new Map(columns.map((col) => [col.name, col]));
-  const orderedColumns = reconciled.orderedCols
-    .map((name) => byName.get(name))
-    .filter((col): col is SapDatasetColumnSchema => col !== undefined);
-  const hiddenSet = new Set(reconciled.hiddenCols);
-  const visibleColumns = orderedColumns.filter((col) => !hiddenSet.has(col.name));
+) {
+  const rec = reconcileColumnPrefs(cols, prefs);
+  const byName = new Map(cols.map((c) => [c.name, c]));
+  const orderedColumns = rec.orderedCols
+    .map((n) => byName.get(n))
+    .filter((c): c is SapDatasetColumnSchema => c !== undefined);
+  const hiddenSet = new Set(rec.hiddenCols);
+  const vis = orderedColumns.filter((c) => !hiddenSet.has(c.name));
   return {
     orderedColumns,
-    visibleColumns:
-      visibleColumns.length > 0
-        ? visibleColumns
-        : orderedColumns.slice(0, Math.min(1, orderedColumns.length)),
+    visibleColumns: vis.length ? vis : orderedColumns.slice(0, 1),
     hiddenSet,
   };
 }
-
 export function reorderColumnList(
-  orderedCols: readonly string[],
-  fromCol: string,
-  toCol: string,
-  position: "before" | "after" = "before",
+  cols: readonly string[],
+  from: string,
+  to: string,
+  pos: "before" | "after" = "before",
 ): readonly string[] {
-  if (fromCol === toCol) return orderedCols;
-  const fromIdx = orderedCols.indexOf(fromCol);
-  const toIdx = orderedCols.indexOf(toCol);
-  if (fromIdx === -1 || toIdx === -1) return orderedCols;
-  const next = orderedCols.filter((name) => name !== fromCol);
-  const targetIdx = next.indexOf(toCol);
-  if (targetIdx === -1) return orderedCols;
-  const insertAt = position === "after" ? targetIdx + 1 : targetIdx;
-  next.splice(insertAt, 0, fromCol);
+  if (from === to || !cols.includes(from) || !cols.includes(to)) return cols;
+  const next = cols.filter((n) => n !== from);
+  next.splice(next.indexOf(to) + (pos === "after" ? 1 : 0), 0, from);
   return next;
 }
-
-export function findEmptyColumnNames(
-  columns: readonly SapDatasetColumnSchema[],
+export const findEmptyColumnNames = (
+  cols: readonly SapDatasetColumnSchema[],
   rows: readonly Readonly<Record<string, unknown>>[],
-): readonly string[] {
-  if (rows.length === 0) return [];
-  return columns
-    .filter((col) => rows.every((row) => isCellValueEmpty(row[col.name])))
-    .map((col) => col.name);
-}
-
-export function formatFilterOperatorSymbol(op: SapDatasetFilterOp): string {
-  switch (op) {
-    case "eq":
-      return "=";
-    case "neq":
-      return "≠";
-    case "contains":
-      return "содержит";
-    case "starts_with":
-      return "начинается с";
-    case "ends_with":
-      return "заканчивается на";
-    case "gt":
-      return ">";
-    case "gte":
-      return "≥";
-    case "lt":
-      return "<";
-    case "lte":
-      return "≤";
-    case "in":
-      return "in";
-    case "not_in":
-      return "not in";
-    case "between":
-      return "между";
-    case "is_empty":
-    case "is_null":
-      return "пусто";
-    case "is_not_empty":
-    case "not_null":
-      return "не пусто";
-  }
-}
+) =>
+  rows.length
+    ? cols.filter((c) => rows.every((r) => isCellValueEmpty(r[c.name]))).map((c) => c.name)
+    : [];
 
 export function formatFilterChipParts(
-  filter: SapDatasetFilter,
-  column?: SapDatasetColumnSchema | undefined,
-): {
-  readonly columnLabel: string;
-  readonly operatorLabel: string;
-  readonly valueLabel: string;
-} {
-  const columnLabel = column ? resolveColumnLabel(column) : filter.field;
-  const operatorLabel = formatFilterOperatorSymbol(filter.op);
-  const formatVal = (val: unknown) =>
-    isDatsColumn(column) ? formatSapDatsValue(String(val ?? "")) : String(val ?? "");
-
-  if (
-    filter.op === "is_empty" ||
-    filter.op === "is_null" ||
-    filter.op === "is_not_empty" ||
-    filter.op === "not_null"
-  ) {
+  f: SapDatasetFilter,
+  col?: SapDatasetColumnSchema | undefined,
+) {
+  const columnLabel = col ? resolveColumnLabel(col) : f.field;
+  const operatorLabel = OP_SYM[f.op];
+  const fmt = (v: unknown) =>
+    isDatsColumn(col) ? formatSapDatsValue(String(v ?? "")) : String(v ?? "");
+  if (/^(is_empty|is_null|is_not_empty|not_null)$/.test(f.op))
     return { columnLabel, operatorLabel, valueLabel: "" };
+  if (f.op === "between")
+    return { columnLabel, operatorLabel, valueLabel: `${fmt(f.value)} – ${fmt(f.valueTo)}` };
+  if (f.op === "in" || f.op === "not_in") {
+    const vals = (f.values ?? []).map(fmt);
+    return {
+      columnLabel,
+      operatorLabel,
+      valueLabel:
+        vals.length <= 2 ? vals.join(", ") : `${vals.slice(0, 2).join(", ")} +${vals.length - 2}`,
+    };
   }
-  if (filter.op === "between") {
-    const from = formatVal(filter.value);
-    const to = formatVal(filter.valueTo);
-    return { columnLabel, operatorLabel, valueLabel: `${from} – ${to}` };
-  }
-  if (filter.op === "in" || filter.op === "not_in") {
-    const vals = (filter.values ?? []).map((v) => formatVal(v));
-    const preview =
-      vals.length <= 2 ? vals.join(", ") : `${vals.slice(0, 2).join(", ")} +${vals.length - 2}`;
-    return { columnLabel, operatorLabel, valueLabel: preview };
-  }
-  return { columnLabel, operatorLabel, valueLabel: formatVal(filter.value) };
+  return { columnLabel, operatorLabel, valueLabel: fmt(f.value) };
 }
-
-export function upsertColumnFilter(
+export const upsertColumnFilter = (
   filters: readonly SapDatasetFilter[],
-  nextFilter: SapDatasetFilter | null,
+  next: SapDatasetFilter | null,
   field: string,
-): readonly SapDatasetFilter[] {
-  const remaining = filters.filter((item) => item.field !== field);
-  if (!nextFilter) return remaining;
-  return [...remaining, nextFilter];
-}
+) =>
+  next
+    ? [...filters.filter((f) => f.field !== field), next]
+    : filters.filter((f) => f.field !== field);
 
 export function buildPlanTableNames(
   meta: SapDatasetMetadata | null,
-  fallbackTable?: string | undefined,
+  fb?: string | undefined,
 ): readonly string[] {
-  const planNodes = meta?.queryPlan?.nodes;
-  if (planNodes && planNodes.length > 0) {
-    return planNodes.map((node) => node.table.trim().toUpperCase()).filter(Boolean);
-  }
-  const sources = meta?.sources;
-  if (sources && sources.length > 0) {
-    return sources.map((source) => source.table.trim().toUpperCase()).filter(Boolean);
-  }
-  const table = (meta?.tableName ?? fallbackTable ?? "").trim().toUpperCase();
-  return table ? [table] : [];
+  const list = meta?.queryPlan?.nodes?.length
+    ? meta.queryPlan.nodes
+    : meta?.sources?.length
+      ? meta.sources
+      : null;
+  return list
+    ? list.map((x) => x.table.trim().toUpperCase()).filter(Boolean)
+    : (meta?.tableName ?? fb ?? "").trim()
+      ? [(meta?.tableName ?? fb ?? "").trim().toUpperCase()]
+      : [];
 }
-
-export function formatIndexBadgeLabel(coverage: SapDatasetIndexCoverage | null | undefined): {
-  readonly label: string;
-  readonly tone: "success" | "warning" | "neutral";
-} | null {
-  if (!coverage) return null;
-  if (coverage.matchedIndex) {
-    const idx = coverage.matchedIndex;
-    const base = idx.dbIndex || idx.name;
-    const label = idx.primary ? `${base} PRIMARY` : base;
+export function formatIndexBadgeLabel(cov: SapDatasetIndexCoverage | null | undefined) {
+  if (!cov) return null;
+  if (cov.matchedIndex) {
+    const m = cov.matchedIndex;
     return {
-      label,
-      tone: coverage.status === "partial_index" ? "warning" : "success",
+      label: m.primary ? `${m.dbIndex || m.name} PRIMARY` : m.dbIndex || m.name,
+      tone: (cov.status === "partial_index" ? "warning" : "success") as "success" | "warning",
     };
   }
-  if (coverage.status === "full_table_scan") {
-    return { label: "FULL SCAN", tone: "warning" };
-  }
-  return null;
+  return cov.status === "full_table_scan" ? { label: "FULL SCAN", tone: "warning" as const } : null;
 }
-
 export function buildPlanSql(
   plan: SapDatasetQueryPlan | null | undefined,
   meta: SapDatasetMetadata | null,
 ): string {
-  const explicit = plan?.generatedSql?.trim();
-  if (explicit) return explicit;
+  if (plan?.generatedSql?.trim()) return plan.generatedSql.trim();
   const nodes = plan?.nodes ?? [];
-  if (nodes.length === 0) {
-    const table = meta?.tableName || "DATASET";
-    const cols =
-      meta && meta.schema.length > 0
-        ? meta.schema
-            .slice(0, 10)
-            .map((c) => c.name)
-            .join(", ")
-        : "*";
-    return `SELECT ${cols}\nFROM   ${table};`;
-  }
-  const primary = nodes[0]!;
-  const primaryAlias = primary.alias?.trim();
-  const cols =
-    meta && meta.schema.length > 0
-      ? meta.schema
-          .slice(0, 12)
-          .map((c) => c.name)
-          .join(", ")
-      : "*";
-  const lines: string[] = [
+  const cols = meta?.schema.length
+    ? meta.schema
+        .slice(0, nodes.length ? 12 : 10)
+        .map((c) => c.name)
+        .join(", ")
+    : "*";
+  if (!nodes.length) return `SELECT ${cols}\nFROM   ${meta?.tableName || "DATASET"};`;
+  const first = nodes[0]!;
+  const byAlias = new Map(nodes.map((n) => [n.alias || n.table, n]));
+  const lines = [
     `SELECT ${cols}`,
-    `FROM   ${primary.table}${primaryAlias ? ` AS ${primaryAlias}` : ""}`,
-  ];
-  const joins = plan?.joins ?? [];
-  const nodeByAlias = new Map(nodes.map((n) => [n.alias || n.table, n]));
-  for (const join of joins) {
-    const rightNode = nodeByAlias.get(join.rightAlias);
-    const rightTable = rightNode?.table ?? join.rightAlias;
-    const rightAlias = rightNode?.alias ? ` AS ${rightNode.alias}` : "";
-    const joinKw = `${join.type.toUpperCase()} JOIN`;
-    const onClause =
-      join.keys && join.keys.length > 0
-        ? ` ON ${join.keys.map((k) => `${join.leftAlias}.${k.leftColumn} = ${join.rightAlias}.${k.rightColumn}`).join(" AND ")}`
+    `FROM   ${first.table}${first.alias?.trim() ? ` AS ${first.alias.trim()}` : ""}`,
+    ...(plan?.joins ?? []).map((j) => {
+      const rn = byAlias.get(j.rightAlias);
+      const on = j.keys?.length
+        ? ` ON ${j.keys.map((k) => `${j.leftAlias}.${k.leftColumn} = ${j.rightAlias}.${k.rightColumn}`).join(" AND ")}`
         : "";
-    lines.push(`${joinKw} ${rightTable}${rightAlias}${onClause}`);
-  }
-  if (plan?.where && plan.where.length > 0) {
-    lines.push(`WHERE  ${plan.where.join("\n  AND  ")}`);
-  }
-  if (plan?.groupBy && plan.groupBy.length > 0) {
-    lines.push(`GROUP BY ${plan.groupBy.join(", ")}`);
-  }
-  if (plan?.having && plan.having.length > 0) {
-    lines.push(`HAVING ${plan.having.join(" AND ")}`);
-  }
-  if (plan?.orderBy && plan.orderBy.length > 0) {
-    lines.push(`ORDER BY ${plan.orderBy.join(", ")}`);
-  }
+      return `${j.type.toUpperCase()} JOIN ${rn?.table ?? j.rightAlias}${rn?.alias ? ` AS ${rn.alias}` : ""}${on}`;
+    }),
+    ...(plan?.where?.length ? [`WHERE  ${plan.where.join("\n  AND  ")}`] : []),
+    ...(plan?.groupBy?.length ? [`GROUP BY ${plan.groupBy.join(", ")}`] : []),
+    ...(plan?.having?.length ? [`HAVING ${plan.having.join(" AND ")}`] : []),
+    ...(plan?.orderBy?.length ? [`ORDER BY ${plan.orderBy.join(", ")}`] : []),
+  ];
   return `${lines.join("\n")};`;
 }
-
-export function sanitizeMetricAlias(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/[^A-Za-z0-9_]/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return (cleaned || "metric").slice(0, 64);
-}
-
-export function metricDraftToWire(draft: SapDataExplorerMetricDraft): SapDatasetAggregateMetric {
-  if (draft.op === "count") {
-    return {
-      op: "count",
-      alias: sanitizeMetricAlias(draft.alias || "count_all"),
-    };
-  }
-  const field = draft.field?.trim() || "";
-  const defaultAlias = sanitizeMetricAlias(`${draft.op}_${field || "val"}`);
-  return {
-    op: draft.op,
-    ...(field ? { field } : {}),
-    alias: sanitizeMetricAlias(draft.alias || defaultAlias),
-  };
-}
-
-export function formatMetricOpBadge(op: SapDatasetAggregateMetric["op"]): string {
-  switch (op) {
-    case "count":
-      return "COUNT(*)";
-    case "count_distinct":
-      return "COUNT DISTINCT";
-    case "sum":
-      return "SUM";
-    case "avg":
-      return "AVG";
-    case "min":
-      return "MIN";
-    case "max":
-      return "MAX";
-  }
-}
-
-export function formatMetricColumnHeader(
-  metric: SapDataExplorerMetricDraft,
-  columnMap: ReadonlyMap<string, SapDatasetColumnSchema>,
-): string {
-  if (metric.op === "count") return "COUNT(*)";
-  const col = metric.field ? columnMap.get(metric.field) : undefined;
-  const shortName = col ? resolveColumnLabel(col) : (metric.field ?? "");
-  switch (metric.op) {
-    case "sum":
-      return `SUM ${shortName}`;
-    case "avg":
-      return `AVG ${shortName}`;
-    case "min":
-      return `MIN ${shortName}`;
-    case "max":
-      return `MAX ${shortName}`;
-    case "count_distinct":
-      return `Уник. ${shortName}`;
-  }
-}
-
-export function triggerExportDownload(result: SapDatasetExportResult): boolean {
-  if (typeof globalThis.document === "undefined" || typeof globalThis.atob !== "function") {
+export function triggerExportDownload(res: SapDatasetExportResult): boolean {
+  if (typeof globalThis.document === "undefined" || typeof globalThis.atob !== "function")
     return false;
-  }
   try {
-    const binary = globalThis.atob(result.contentBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const blob = new Blob([bytes], { type: result.mimeType || "application/octet-stream" });
-    const url = URL.createObjectURL(blob);
-    const anchor = globalThis.document.createElement("a");
-    anchor.href = url;
-    anchor.download = result.filename || `dataset.${result.format}`;
-    anchor.style.display = "none";
-    globalThis.document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
+    const url = URL.createObjectURL(
+      new Blob([Uint8Array.from(globalThis.atob(res.contentBase64), (c) => c.charCodeAt(0))], {
+        type: res.mimeType || "application/octet-stream",
+      }),
+    );
+    const a = Object.assign(globalThis.document.createElement("a"), {
+      href: url,
+      download: res.filename || `dataset.${res.format}`,
+    });
+    globalThis.document.body.appendChild(a);
+    a.click();
+    a.remove();
     URL.revokeObjectURL(url);
     return true;
   } catch {

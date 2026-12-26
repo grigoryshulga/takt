@@ -11,58 +11,46 @@ export const BUG_REPORTING_MODE_ITEMS = [
   { id: "auto", label: "Автоматически" },
 ] as const;
 
-export const DEFAULT_BUG_REPORTING_CONFIG: BugReportingConfig = {
-  mode: "off",
+export const DEFAULT_BUG_REPORTING_CONFIG: BugReportingConfig = { mode: "off" };
+
+export const normalizeBugReportingMode = (v: unknown): BugReportingMode =>
+  v === "consent" || v === "auto" || v === "off" ? v : "off";
+
+const MODE_DESC: Readonly<Record<BugReportingMode, string>> = {
+  consent:
+    "Перед отправкой появится карточка отчёта. Секреты и данные SAP вырезаются автоматически.",
+  auto: "Отчёты отправляются автоматически без подтверждения. Секреты и данные SAP вырезаются автоматически.",
+  off: "Отправка отчётов отключена. Секреты и данные SAP не покидают окружение.",
 };
-
-export function normalizeBugReportingMode(value: unknown): BugReportingMode {
-  if (value === "consent" || value === "auto" || value === "off") return value;
-  return "off";
-}
-
-export function bugReportingModeDescription(mode: BugReportingMode): string {
-  switch (mode) {
-    case "consent":
-      return "Перед отправкой появится карточка отчёта. Секреты и данные SAP вырезаются автоматически.";
-    case "auto":
-      return "Отчёты отправляются автоматически без подтверждения. Секреты и данные SAP вырезаются автоматически.";
-    case "off":
-      return "Отправка отчётов отключена. Секреты и данные SAP не покидают окружение.";
-  }
-}
+export const bugReportingModeDescription = (mode: BugReportingMode): string => MODE_DESC[mode];
 
 export function sanitizeGitlabHostInput(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
+  const t = raw.trim();
+  if (!t) return "";
   try {
-    const parsed = new URL(
-      /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
-    );
-    return parsed.host.trim();
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`).host.trim();
   } catch {
-    const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
-    const withoutAuth = withoutScheme.includes("@")
-      ? withoutScheme.slice(withoutScheme.lastIndexOf("@") + 1)
-      : withoutScheme;
-    return (withoutAuth.split(/[/?#]/)[0] ?? "").trim();
+    const noScheme = t.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+    const noAuth = noScheme.includes("@")
+      ? noScheme.slice(noScheme.lastIndexOf("@") + 1)
+      : noScheme;
+    return (noAuth.split(/[/?#]/)[0] ?? "").trim();
   }
 }
 
 export function sanitizeGitlabProjectInput(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || trimmed.includes("@")) {
+  const t = raw.trim();
+  if (!t) return "";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t) || t.includes("@")) {
     try {
-      const parsed = new URL(
-        /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
-      );
-      return parsed.pathname.replace(/^\/+|\/+$/g, "").trim();
+      return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`).pathname
+        .replace(/^\/+|\/+$/g, "")
+        .trim();
     } catch {
-      const afterAt = trimmed.includes("@") ? trimmed.slice(trimmed.lastIndexOf("@") + 1) : trimmed;
-      const slashIdx = afterAt.indexOf("/");
-      const pathPart = slashIdx >= 0 ? afterAt.slice(slashIdx + 1) : afterAt;
+      const afterAt = t.includes("@") ? t.slice(t.lastIndexOf("@") + 1) : t;
+      const idx = afterAt.indexOf("/");
       return (
-        pathPart
+        (idx >= 0 ? afterAt.slice(idx + 1) : afterAt)
           .split(/[?#]/)[0]
           ?.replace(/^\/+|\/+$/g, "")
           .trim() ?? ""
@@ -70,17 +58,15 @@ export function sanitizeGitlabProjectInput(raw: string): string {
     }
   }
   return (
-    trimmed
+    t
       .split(/[?#]/)[0]
       ?.replace(/^\/+|\/+$/g, "")
       .trim() ?? ""
   );
 }
 
-export function formatGlabAuthCommand(host?: string | undefined): string {
-  const cleanHost = host ? sanitizeGitlabHostInput(host) : "";
-  return `glab auth login --hostname ${cleanHost || "gitlab.example.com"}`;
-}
+export const formatGlabAuthCommand = (host?: string | undefined): string =>
+  `glab auth login --hostname ${(host ? sanitizeGitlabHostInput(host) : "") || "gitlab.example.com"}`;
 
 export interface GlabStatusPresentation {
   readonly tone: "idle" | "ok" | "warning" | "error";
@@ -92,89 +78,81 @@ export interface GlabStatusPresentation {
   readonly hint?: string | undefined;
 }
 
+const GLAB_STATUS_META: Readonly<
+  Record<
+    Exclude<BugReportCheckGlabStatus, "ok" | "glab_not_authenticated">,
+    { tone: "warning" | "error"; title: string; hint: string }
+  >
+> = {
+  glab_not_installed: {
+    tone: "warning",
+    title: "glab не найден",
+    hint: "Установите локальный GitLab CLI (glab) и выполните авторизацию.",
+  },
+  not_configured: {
+    tone: "warning",
+    title: "Подключение не настроено",
+    hint: "Укажите хост и проект GitLab.",
+  },
+  project_inaccessible: {
+    tone: "error",
+    title: "Проект GitLab недоступен",
+    hint: "Проверьте путь проекта и права доступа в локальном glab.",
+  },
+  network_error: {
+    tone: "error",
+    title: "Ошибка сети или VPN",
+    hint: "Проверьте подключение к VPN и доступность хоста GitLab.",
+  },
+  timeout: {
+    tone: "error",
+    title: "Превышено время ожидания glab",
+    hint: "Проверьте подключение к VPN и повторите проверку.",
+  },
+  rate_limited: {
+    tone: "warning",
+    title: "Превышен лимит запросов",
+    hint: "Повторите проверку чуть позже.",
+  },
+};
+
 export function describeGlabCheckResult(
   result: SapBugReportCheckGlabResult | null,
   fallbackHost?: string | undefined,
 ): GlabStatusPresentation {
-  const resolvedHost = sanitizeGitlabHostInput(result?.gitlabHost ?? fallbackHost ?? "");
-  if (!result) {
+  const host = sanitizeGitlabHostInput(result?.gitlabHost ?? fallbackHost ?? "");
+  if (!result)
     return {
       tone: "idle",
       status: "idle",
       title: "Статус glab не проверен",
-      ...(resolvedHost ? { host: resolvedHost } : {}),
+      ...(host ? { host } : {}),
+    };
+  if (result.status === "ok") {
+    const rawUser = result.username?.trim();
+    const username = rawUser ? (rawUser.startsWith("@") ? rawUser : `@${rawUser}`) : undefined;
+    return {
+      tone: "ok",
+      status: "ok",
+      title: "glab подключён",
+      ...(username ? { username } : {}),
+      ...(host ? { host } : {}),
     };
   }
-  switch (result.status) {
-    case "ok": {
-      const rawUser = result.username?.trim();
-      const username = rawUser ? (rawUser.startsWith("@") ? rawUser : `@${rawUser}`) : undefined;
-      return {
-        tone: "ok",
-        status: "ok",
-        title: "glab подключён",
-        ...(username ? { username } : {}),
-        ...(resolvedHost ? { host: resolvedHost } : {}),
-      };
-    }
-    case "glab_not_authenticated":
-      return {
-        tone: "warning",
-        status: "glab_not_authenticated",
-        title: "glab не авторизован",
-        command: formatGlabAuthCommand(resolvedHost),
-        ...(result.hint ? { hint: result.hint } : {}),
-      };
-    case "glab_not_installed":
-      return {
-        tone: "warning",
-        status: "glab_not_installed",
-        title: "glab не найден",
-        hint:
-          result.hint ??
-          result.message ??
-          "Установите локальный GitLab CLI (glab) и выполните авторизацию.",
-      };
-    case "not_configured":
-      return {
-        tone: "warning",
-        status: "not_configured",
-        title: "Подключение не настроено",
-        hint: result.hint ?? result.message ?? "Укажите хост и проект GitLab.",
-      };
-    case "project_inaccessible":
-      return {
-        tone: "error",
-        status: "project_inaccessible",
-        title: "Проект GitLab недоступен",
-        hint:
-          result.hint ??
-          result.message ??
-          "Проверьте путь проекта и права доступа в локальном glab.",
-      };
-    case "network_error":
-      return {
-        tone: "error",
-        status: "network_error",
-        title: "Ошибка сети или VPN",
-        hint:
-          result.hint ??
-          result.message ??
-          "Проверьте подключение к VPN и доступность хоста GitLab.",
-      };
-    case "timeout":
-      return {
-        tone: "error",
-        status: "timeout",
-        title: "Превышено время ожидания glab",
-        hint: result.hint ?? result.message ?? "Проверьте подключение к VPN и повторите проверку.",
-      };
-    case "rate_limited":
-      return {
-        tone: "warning",
-        status: "rate_limited",
-        title: "Превышен лимит запросов",
-        hint: result.hint ?? result.message ?? "Повторите проверку чуть позже.",
-      };
+  if (result.status === "glab_not_authenticated") {
+    return {
+      tone: "warning",
+      status: "glab_not_authenticated",
+      title: "glab не авторизован",
+      command: formatGlabAuthCommand(host),
+      ...(result.hint ? { hint: result.hint } : {}),
+    };
   }
+  const meta = GLAB_STATUS_META[result.status];
+  return {
+    tone: meta.tone,
+    status: result.status,
+    title: meta.title,
+    hint: result.hint ?? result.message ?? meta.hint,
+  };
 }

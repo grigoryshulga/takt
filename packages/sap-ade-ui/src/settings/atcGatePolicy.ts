@@ -15,13 +15,11 @@ export interface AtcGatePolicyPair {
   readonly threshold: SapAtcGateThreshold;
   readonly action: SapAtcGateAction;
 }
-
 export interface AtcGatePolicyTriple {
   readonly atcGateMode: SapAtcGateMode;
   readonly atcGateThreshold: SapAtcGateThreshold;
   readonly atcGateAction: SapAtcGateAction;
 }
-
 export interface AtcGatePolicyInput {
   readonly atcGateMode?: unknown;
   readonly atcGateThreshold?: unknown;
@@ -33,224 +31,165 @@ export const DEFAULT_ATC_GATE_POLICY: AtcGatePolicyTriple = {
   atcGateThreshold: "p1",
   atcGateAction: "block",
 };
-
 export const ATC_THRESHOLD_OPTIONS = [
   { value: "off", label: "Выкл" },
   { value: "p1", label: "P1" },
   { value: "p2", label: "P2" },
   { value: "p3", label: "P3" },
 ] as const;
-
 export const ATC_ACTION_ITEMS = [
   { id: "warn", label: "Предупреждение" },
   { id: "block", label: "Блок" },
 ] as const;
-
 export const ATC_POST_PUBLISH_BASE_HINT = "Проверяет код в SAP после публикации в DEV.";
-
 export const ATC_BLOCK_ACTION_TOOLTIP =
   "Требует исправить замечания до дальнейшего продвижения. Запись в SAP и повторная публикация исправлений не блокируются.";
+export const DEFAULT_ARCHITECTURE_RULES_FILE = "sap-architecture.json";
 
-const THRESHOLD_LABELS = Object.fromEntries(
-  ATC_THRESHOLD_OPTIONS.map((item) => [item.value, item.label]),
-) as Readonly<Record<SapAtcGateThreshold, string>>;
+const THRESHOLD_LBL = { off: "Выкл", p1: "P1", p2: "P2", p3: "P3" } as const;
+const ACTION_LBL = { warn: "Предупреждение", block: "Блок" } as const;
 
-const ACTION_LABELS = Object.fromEntries(
-  ATC_ACTION_ITEMS.map((item) => [item.id, item.label]),
-) as Readonly<Record<SapAtcGateAction, string>>;
+const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+const parseEnum = <T extends string>(v: unknown, allowed: readonly T[]): T | undefined => {
+  if (typeof v !== "string") return undefined;
+  const n = v.trim().toLowerCase() as T;
+  return allowed.includes(n) ? n : undefined;
+};
 
-export function parseAtcGateMode(value: unknown): SapAtcGateMode | undefined {
-  if (typeof value !== "string") return undefined;
-  const normalized = value.trim().toLowerCase();
-  return normalized === "off" || normalized === "warn" || normalized === "block"
-    ? normalized
-    : undefined;
-}
+export const parseAtcGateMode = (v: unknown) =>
+  parseEnum<SapAtcGateMode>(v, ["off", "warn", "block"]);
+export const parseAtcGateThreshold = (v: unknown) =>
+  parseEnum<SapAtcGateThreshold>(v, ["off", "p1", "p2", "p3"]);
+export const parseAtcGateAction = (v: unknown) => parseEnum<SapAtcGateAction>(v, ["warn", "block"]);
 
-export function parseAtcGateThreshold(value: unknown): SapAtcGateThreshold | undefined {
-  if (typeof value !== "string") return undefined;
-  const normalized = value.trim().toLowerCase();
-  return normalized === "off" || normalized === "p1" || normalized === "p2" || normalized === "p3"
-    ? normalized
-    : undefined;
-}
-
-export function parseAtcGateAction(value: unknown): SapAtcGateAction | undefined {
-  if (typeof value !== "string") return undefined;
-  const normalized = value.trim().toLowerCase();
-  return normalized === "warn" || normalized === "block" ? normalized : undefined;
-}
-
-export function hasAtcGatePolicyFields(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  return (
-    parseAtcGateThreshold(value.atcGateThreshold) !== undefined ||
-    parseAtcGateAction(value.atcGateAction) !== undefined ||
-    parseAtcGateMode(value.atcGateMode) !== undefined
-  );
-}
+export const hasAtcGatePolicyFields = (v: unknown): boolean =>
+  isRec(v) &&
+  (parseAtcGateThreshold(v.atcGateThreshold) !== undefined ||
+    parseAtcGateAction(v.atcGateAction) !== undefined ||
+    parseAtcGateMode(v.atcGateMode) !== undefined);
 
 export function legacyAtcGateModeToPolicy(mode: unknown): AtcGatePolicyPair {
-  const parsed = parseAtcGateMode(mode);
-  if (parsed === "warn") return { threshold: "p3", action: "warn" };
-  if (parsed === "block") return { threshold: "p1", action: "block" };
+  const m = parseAtcGateMode(mode);
+  if (m === "warn") return { threshold: "p3", action: "warn" };
+  if (m === "block") return { threshold: "p1", action: "block" };
   return { threshold: "off", action: "warn" };
 }
 
-export function atcGatePolicyToLegacyMode(
-  threshold: SapAtcGateThreshold,
-  action: SapAtcGateAction,
-): SapAtcGateMode {
-  if (threshold === "off") return "off";
-  return action === "block" ? "block" : "warn";
-}
+export const atcGatePolicyToLegacyMode = (
+  t: SapAtcGateThreshold,
+  a: SapAtcGateAction,
+): SapAtcGateMode => (t === "off" ? "off" : a === "block" ? "block" : "warn");
 
-function resolveAgainstPair(input: unknown, base: AtcGatePolicyPair): AtcGatePolicyTriple {
-  if (!isRecord(input)) {
-    return {
-      atcGateThreshold: base.threshold,
-      atcGateAction: base.action,
-      atcGateMode: atcGatePolicyToLegacyMode(base.threshold, base.action),
-    };
-  }
-
-  const explicitThreshold = parseAtcGateThreshold(input.atcGateThreshold);
-  const explicitAction = parseAtcGateAction(input.atcGateAction);
-  const legacyMode = parseAtcGateMode(input.atcGateMode);
-  const legacyPair = legacyMode !== undefined ? legacyAtcGateModeToPolicy(legacyMode) : undefined;
-
-  if (explicitThreshold !== undefined || explicitAction !== undefined) {
-    const threshold = explicitThreshold ?? legacyPair?.threshold ?? base.threshold;
-    const action = explicitAction ?? legacyPair?.action ?? base.action;
-    return {
-      atcGateThreshold: threshold,
-      atcGateAction: action,
-      atcGateMode: atcGatePolicyToLegacyMode(threshold, action),
-    };
-  }
-
-  if (legacyPair !== undefined) {
-    return {
-      atcGateThreshold: legacyPair.threshold,
-      atcGateAction: legacyPair.action,
-      atcGateMode: atcGatePolicyToLegacyMode(legacyPair.threshold, legacyPair.action),
-    };
-  }
-
-  return {
-    atcGateThreshold: base.threshold,
-    atcGateAction: base.action,
-    atcGateMode: atcGatePolicyToLegacyMode(base.threshold, base.action),
-  };
+function resolveAgainst(input: unknown, base: AtcGatePolicyPair): AtcGatePolicyTriple {
+  const make = (threshold: SapAtcGateThreshold, action: SapAtcGateAction): AtcGatePolicyTriple => ({
+    atcGateThreshold: threshold,
+    atcGateAction: action,
+    atcGateMode: atcGatePolicyToLegacyMode(threshold, action),
+  });
+  if (!isRec(input)) return make(base.threshold, base.action);
+  const t = parseAtcGateThreshold(input.atcGateThreshold);
+  const a = parseAtcGateAction(input.atcGateAction);
+  const lm = parseAtcGateMode(input.atcGateMode);
+  const lp = lm !== undefined ? legacyAtcGateModeToPolicy(lm) : undefined;
+  if (t !== undefined || a !== undefined)
+    return make(t ?? lp?.threshold ?? base.threshold, a ?? lp?.action ?? base.action);
+  return lp ? make(lp.threshold, lp.action) : make(base.threshold, base.action);
 }
 
 export function resolveAtcGatePolicy(
   input: unknown,
   fallback: AtcGatePolicyInput = DEFAULT_ATC_GATE_POLICY,
 ): AtcGatePolicyTriple {
-  const resolvedFallback = resolveAgainstPair(fallback, {
+  const fb = resolveAgainst(fallback, {
     threshold: DEFAULT_ATC_GATE_POLICY.atcGateThreshold,
     action: DEFAULT_ATC_GATE_POLICY.atcGateAction,
   });
-  return resolveAgainstPair(input, {
-    threshold: resolvedFallback.atcGateThreshold,
-    action: resolvedFallback.atcGateAction,
-  });
+  return resolveAgainst(input, { threshold: fb.atcGateThreshold, action: fb.atcGateAction });
 }
 
 export function applyAtcThresholdChange(
-  current: AtcGatePolicyInput,
-  nextThreshold: SapAtcGateThreshold,
+  cur: AtcGatePolicyInput,
+  next: SapAtcGateThreshold,
 ): AtcGatePolicyTriple {
-  const resolved = resolveAtcGatePolicy(current);
+  const r = resolveAtcGatePolicy(cur);
   return {
-    atcGateThreshold: nextThreshold,
-    atcGateAction: resolved.atcGateAction,
-    atcGateMode: atcGatePolicyToLegacyMode(nextThreshold, resolved.atcGateAction),
+    atcGateThreshold: next,
+    atcGateAction: r.atcGateAction,
+    atcGateMode: atcGatePolicyToLegacyMode(next, r.atcGateAction),
   };
 }
 
 export function applyAtcActionChange(
-  current: AtcGatePolicyInput,
-  nextAction: SapAtcGateAction,
+  cur: AtcGatePolicyInput,
+  next: SapAtcGateAction,
 ): AtcGatePolicyTriple {
-  const resolved = resolveAtcGatePolicy(current);
+  const r = resolveAtcGatePolicy(cur);
   return {
-    atcGateThreshold: resolved.atcGateThreshold,
-    atcGateAction: nextAction,
-    atcGateMode: atcGatePolicyToLegacyMode(resolved.atcGateThreshold, nextAction),
+    atcGateThreshold: r.atcGateThreshold,
+    atcGateAction: next,
+    atcGateMode: atcGatePolicyToLegacyMode(r.atcGateThreshold, next),
   };
 }
 
 export function formatAtcGatePolicyLabel(policy: AtcGatePolicyInput): string {
-  const resolved = resolveAtcGatePolicy(policy);
-  if (resolved.atcGateThreshold === "off") {
-    return THRESHOLD_LABELS.off;
-  }
-  return `${THRESHOLD_LABELS[resolved.atcGateThreshold]} · ${ACTION_LABELS[resolved.atcGateAction]}`;
+  const r = resolveAtcGatePolicy(policy);
+  return r.atcGateThreshold === "off"
+    ? THRESHOLD_LBL.off
+    : `${THRESHOLD_LBL[r.atcGateThreshold]} · ${ACTION_LBL[r.atcGateAction]}`;
 }
 
 export function describeAtcGatePolicy(policy: AtcGatePolicyInput): string {
-  const resolved = resolveAtcGatePolicy(policy);
-  if (resolved.atcGateThreshold === "off") {
+  const r = resolveAtcGatePolicy(policy);
+  if (r.atcGateThreshold === "off") {
     return "Автозапуск выключен. Доступен ручной запуск «Проверить ATC» на опубликованной публикации, транспорте и в поиске по репозиторию.";
   }
-  if (resolved.atcGateAction === "block") {
-    if (resolved.atcGateThreshold === "p1") {
-      return "Порог P1: при критических замечаниях публикация получает «Требует исправления», дальнейшее продвижение блокируется до исправления и повторной публикации. Запись в SAP не блокируется.";
-    }
-    if (resolved.atcGateThreshold === "p2") {
-      return "Порог P1–P2: при критических и важных замечаниях публикация получает «Требует исправления», дальнейшее продвижение блокируется до исправления и повторной публикации. Запись в SAP не блокируется.";
-    }
-    return "Порог P1–P3: при любых замечаниях публикация получает «Требует исправления», дальнейшее продвижение блокируется до исправления и повторной публикации. Запись в SAP не блокируется.";
+  const scope =
+    r.atcGateThreshold === "p1" ? "P1" : r.atcGateThreshold === "p2" ? "P1–P2" : "P1–P3";
+  if (r.atcGateAction === "block") {
+    const kind =
+      r.atcGateThreshold === "p1"
+        ? "критических"
+        : r.atcGateThreshold === "p2"
+          ? "критических и важных"
+          : "любых";
+    return `Порог ${scope}: при ${kind} замечаниях публикация получает «Требует исправления», дальнейшее продвижение блокируется до исправления и повторной публикации. Запись в SAP не блокируется.`;
   }
-  if (resolved.atcGateThreshold === "p1") {
-    return "Порог P1: показываем только критические замечания. Исправлять не обязательно, продвижение не блокируется.";
-  }
-  if (resolved.atcGateThreshold === "p2") {
-    return "Порог P1–P2: показываем критические и важные замечания. Исправлять не обязательно, продвижение не блокируется.";
-  }
-  return "Порог P1–P3: показываем все замечания. Исправлять не обязательно, продвижение не блокируется.";
+  const kind =
+    r.atcGateThreshold === "p1"
+      ? "только критические"
+      : r.atcGateThreshold === "p2"
+        ? "критические и важные"
+        : "все";
+  return `Порог ${scope}: показываем ${kind} замечания. Исправлять не обязательно, продвижение не блокируется.`;
 }
 
 export function atcGateCanonicalKey(
-  workflow: AtcGatePolicyInput & { readonly atcCheckVariant?: string | undefined },
+  wf: AtcGatePolicyInput & { readonly atcCheckVariant?: string | undefined },
 ): string {
-  const resolved = resolveAtcGatePolicy(workflow);
-  const variant =
-    typeof workflow.atcCheckVariant === "string" ? workflow.atcCheckVariant.trim() : "";
-  if (resolved.atcGateThreshold === "off") {
-    return `off\0${variant}`;
-  }
-  return `${resolved.atcGateThreshold}\0${resolved.atcGateAction}\0${variant}`;
+  const r = resolveAtcGatePolicy(wf);
+  const v = typeof wf.atcCheckVariant === "string" ? wf.atcCheckVariant.trim() : "";
+  return r.atcGateThreshold === "off"
+    ? `off\0${v}`
+    : `${r.atcGateThreshold}\0${r.atcGateAction}\0${v}`;
 }
 
-export const DEFAULT_ARCHITECTURE_RULES_FILE = "sap-architecture.json";
+export const normalizeArchitectureRulesPath = (path: string | undefined): string =>
+  path?.trim() || DEFAULT_ARCHITECTURE_RULES_FILE;
 
-export function normalizeArchitectureRulesPath(path: string | undefined): string {
-  const normalized = path?.trim();
-  return normalized || DEFAULT_ARCHITECTURE_RULES_FILE;
-}
+export const architecturePathForProfile = (path: string | undefined): string => {
+  const n = normalizeArchitectureRulesPath(path);
+  return n === DEFAULT_ARCHITECTURE_RULES_FILE ? "" : n;
+};
 
-export function architecturePathForProfile(path: string | undefined): string {
-  const normalized = normalizeArchitectureRulesPath(path);
-  return normalized === DEFAULT_ARCHITECTURE_RULES_FILE ? "" : normalized;
-}
-
-export function resolveEffectiveArchitecturePath(
-  profileArchitecturePath: string | undefined,
-  workflowArchitectureRulesPath: string | undefined,
-): string {
-  return (
-    architecturePathForProfile(profileArchitecturePath) ||
-    architecturePathForProfile(workflowArchitectureRulesPath) ||
-    DEFAULT_ARCHITECTURE_RULES_FILE
-  );
-}
+export const resolveEffectiveArchitecturePath = (
+  profilePath: string | undefined,
+  wfPath: string | undefined,
+): string =>
+  architecturePathForProfile(profilePath) ||
+  architecturePathForProfile(wfPath) ||
+  DEFAULT_ARCHITECTURE_RULES_FILE;
 
 export function buildAtcProfileSyncPayload(
   profile: SettingsProfile,
@@ -276,9 +215,7 @@ export function buildAtcProfileSyncPayload(
       ...(profile.allowedNamespaces ? { allowedNamespaces: profile.allowedNamespaces } : {}),
       git: profile.git ?? null,
       ...(architecturePath !== undefined ? { architecturePath } : {}),
-      atcGateMode: policy.atcGateMode,
-      atcGateThreshold: policy.atcGateThreshold,
-      atcGateAction: policy.atcGateAction,
+      ...policy,
       defaultCheckVariant: workflow.atcCheckVariant.trim(),
     },
   };
@@ -292,12 +229,10 @@ export interface AtcProfileSyncTarget {
   readonly workflow: SapWorkflowSettings;
   readonly architecturePath?: string | undefined;
 }
-
 export interface AtcProfileSyncFailure {
   readonly envId: string;
   readonly cause: unknown;
 }
-
 export interface AtcProfileSyncController {
   enqueue(
     targets: readonly AtcProfileSyncTarget[],
@@ -306,58 +241,47 @@ export interface AtcProfileSyncController {
   ): Promise<readonly AtcProfileSyncFailure[]>;
 }
 
-/**
- * Serializes `sap.settingsSaveProfile` calls and tracks the latest snapshot revision per environment
- * so rapid ATC control clicks never collide on optimistic revision checks.
- */
 export function createAtcProfileSyncController(): AtcProfileSyncController {
   const revisions = new Map<string, number>();
   let queue: Promise<unknown> = Promise.resolve();
-
   return {
     enqueue(targets, onSnapshot, onError) {
       const eligible = targets.filter(
         (
-          item,
-        ): item is AtcProfileSyncTarget & {
-          readonly snapshot: SapSettingsSnapshot;
-          readonly profile: SettingsProfile;
+          i,
+        ): i is AtcProfileSyncTarget & {
+          snapshot: SapSettingsSnapshot;
+          profile: SettingsProfile;
         } =>
-          item.snapshot !== null &&
-          item.profile !== null &&
           Boolean(
-            item.profile.id &&
-            item.profile.label &&
-            item.profile.system &&
-            item.profile.client &&
-            item.profile.baseUrl,
+            i.snapshot &&
+            i.profile?.id &&
+            i.profile.label &&
+            i.profile.system &&
+            i.profile.client &&
+            i.profile.baseUrl,
           ),
       );
       if (eligible.length === 0) return Promise.resolve([]);
-
       const run = queue
         .catch(() => {})
         .then(async () => {
           const failures: AtcProfileSyncFailure[] = [];
           for (const item of eligible) {
             try {
-              const tracked = revisions.get(item.envId) ?? 0;
-              const revision = Math.max(tracked, item.snapshot.revision);
-              const payload = buildAtcProfileSyncPayload(
-                item.profile,
-                revision,
-                item.workflow,
-                item.architecturePath,
+              const rev = Math.max(revisions.get(item.envId) ?? 0, item.snapshot.revision);
+              const updated = await item.client.request(
+                "sap.settingsSaveProfile",
+                buildAtcProfileSyncPayload(item.profile, rev, item.workflow, item.architecturePath),
               );
-              const updated = await item.client.request("sap.settingsSaveProfile", payload);
               if (updated && typeof updated.revision === "number") {
                 revisions.set(item.envId, updated.revision);
                 onSnapshot?.(item.envId, updated);
               }
             } catch (cause) {
-              const failure = { envId: item.envId, cause };
-              failures.push(failure);
-              onError?.(failure);
+              const f = { envId: item.envId, cause };
+              failures.push(f);
+              onError?.(f);
             }
           }
           return failures;

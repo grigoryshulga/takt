@@ -24,7 +24,6 @@ import {
 import type { SapTableQueryResult } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
-import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -45,97 +44,63 @@ import { SapTableGridSkeleton } from "../core/ui/SapSkeleton";
 import { SapTabs } from "../core/ui/SapTabs";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
-import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
-import { ColumnsPopover, ColumnVisibilityPopover } from "./ColumnsPopover";
-import { TableDataGrid, type TableSort } from "./TableDataGrid";
-import { TableRowDrawer } from "./TableRowDrawer";
+import { ColumnsPopover, ColumnVisibilityPopover, pluralizeRu } from "./ColumnsPopover";
 import {
   DEFAULT_STRUCTURE_COLUMNS,
   STRUCTURE_COLUMN_ITEMS,
-  TableStructureGrid,
+  TableGrid,
+  TableRowDrawer,
   type StructureColumnId,
-} from "./TableStructureGrid";
+  type TableSort,
+} from "./TableGrids";
 
 type TableMode = "data" | "struct";
+const LIMIT_OPTS = rowLimits.map((v) => ({ value: String(v), label: `${v} строк` }));
+const HDR_CLS = cn(
+  SAP_SURFACE_SUBHEADER_CLASS,
+  "h-auto min-h-10 flex-col items-stretch gap-0 p-0 in-data-[preview-panel-mode=inline]:mb-0 in-data-[preview-panel-mode=inline]:h-auto in-data-[preview-panel-mode=inline]:min-h-10 in-data-[preview-panel-mode=inline]:border-b-border/60",
+);
+const WHERE_BOX =
+  "flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring dark:bg-input/32 @min-[520px]/table-toolbar:w-auto @min-[520px]/table-toolbar:min-w-28 @min-[520px]/table-toolbar:flex-1";
 
-export function initialWhere(document: TableViewDocument): string {
-  const direct = (document as { readonly where?: unknown }).where;
-  if (typeof direct === "string") return direct;
-  const nested = (document.data as { readonly where?: unknown } | undefined)?.where;
-  if (typeof nested === "string") return nested;
-  return "";
+export function initialWhere(doc: TableViewDocument): string {
+  const d = (doc as { readonly where?: unknown }).where;
+  if (typeof d === "string") return d;
+  const n = (doc.data as { readonly where?: unknown } | undefined)?.where;
+  return typeof n === "string" ? n : "";
 }
 
-export function documentKey(document: TableViewDocument): string {
-  return `${document.viewId ?? document.tableName}|${document.kind ?? ""}|${document.mode ?? ""}|${initialWhere(document)}|${document.profileId ?? ""}`;
-}
+export const documentKey = (d: TableViewDocument) =>
+  `${d.viewId ?? d.tableName}|${d.kind ?? ""}|${d.mode ?? ""}|${initialWhere(d)}|${d.profileId ?? ""}`;
 
 export function mergeQueryResult(
-  snapshot: TableViewDocument,
-  result: SapTableQueryResult | TableViewDocument,
-  requestedColumns: readonly string[],
-): { readonly snapshot: TableViewDocument; readonly columns: readonly string[] } {
-  const tooLarge = result.tooLarge === true;
-  const resultTableName =
-    "tableName" in result && typeof result.tableName === "string" ? result.tableName : "";
+  snap: TableViewDocument,
+  res: SapTableQueryResult | TableViewDocument,
+  reqCols: readonly string[],
+) {
+  const name = "tableName" in res && typeof res.tableName === "string" ? res.tableName : "";
   const next: TableViewDocument = {
-    ...snapshot,
-    ...result,
-    tableName: resultTableName || snapshot.tableName,
-    ...(tooLarge ? { data: undefined } : {}),
+    ...snap,
+    ...res,
+    tableName: name || snap.tableName,
+    ...(res.tooLarge === true ? { data: undefined } : {}),
   };
-  const columns = requestedColumns.length > 0 ? requestedColumns : initialColumns(next);
-  return { snapshot: next, columns };
+  return { snapshot: next, columns: reqCols.length ? reqCols : initialColumns(next) };
 }
 
-function limitOptions() {
-  return rowLimits.map((value) => ({ value: String(value), label: `${value} строк` }));
-}
-
-function rowCountRu(count: number): string {
-  const mod100 = Math.abs(count) % 100;
-  const mod10 = mod100 % 10;
-  const word =
-    mod100 >= 11 && mod100 <= 14
-      ? "строк"
-      : mod10 === 1
-        ? "строка"
-        : mod10 >= 2 && mod10 <= 4
-          ? "строки"
-          : "строк";
-  return `${count} ${word}`;
-}
-
-function errorText(cause: unknown, env?: SapEnvironment | undefined): string {
-  return formatSapLandscapeError(cause, env, "Не удалось загрузить таблицу SAP.");
-}
-
-function sortToggle(current: TableSort | null, column: string): TableSort {
-  if (current && current.column === column) {
-    return { column, direction: -current.direction };
-  }
-  return { column, direction: 1 };
-}
-
-export function SapTablePane(props: SapTablePaneProps) {
-  const { document } = props;
-  if (!document) {
-    return <SapEmptyState compact title="Таблица SAP" />;
-  }
-  return (
+export const SapTablePane = (props: SapTablePaneProps) =>
+  props.document ? (
     <TableSession
-      key={`${props.workspaceId}:${documentKey(document)}`}
+      key={`${props.workspaceId}:${documentKey(props.document)}`}
       {...props}
-      document={document}
+      document={props.document}
     />
+  ) : (
+    <SapEmptyState compact title="Таблица SAP" />
   );
-}
-
-interface TableSessionProps extends SapTablePaneProps {
-  readonly document: TableViewDocument;
-}
 
 function TableSession({
   workspaceId,
@@ -144,319 +109,201 @@ function TableSession({
   nav,
   document,
   hideTitle = false,
-}: TableSessionProps) {
-  const defaultSe16Limit = useSapStore((state) => state.uiPreferences.se16RowLimit);
-  const [prevDocument, setPrevDocument] = useState(document);
-  const [snapshot, setSnapshot] = useState<TableViewDocument>(document);
+}: SapTablePaneProps & { readonly document: TableViewDocument }) {
+  const defaultLimit = useSapStore((s) => s.uiPreferences.se16RowLimit);
+  const [prevDoc, setPrevDoc] = useState(document);
+  const [snapshot, setSnapshot] = useState(document);
   const [mode, setMode] = useState<TableMode>(initialMode(document));
   const [columns, setColumns] = useState<readonly string[]>(initialColumns(document));
-  if (prevDocument !== document) {
-    setPrevDocument(document);
-    let nextSnapshot = snapshot;
-    if (snapshot === prevDocument) {
-      nextSnapshot = document;
-    } else if (
-      (snapshot.definition === undefined && document.definition !== undefined) ||
-      (snapshot.data === undefined && document.data !== undefined)
-    ) {
-      nextSnapshot = {
-        ...snapshot,
-        ...(snapshot.definition === undefined && document.definition !== undefined
-          ? { definition: document.definition }
-          : {}),
-        ...(snapshot.data === undefined && document.data !== undefined
-          ? { data: document.data }
-          : {}),
-      };
-    }
-    if (nextSnapshot !== snapshot) {
-      setSnapshot(nextSnapshot);
-    }
-    if (columns.length === 0) {
-      const defaults = initialColumns(nextSnapshot);
-      if (defaults.length > 0) {
-        setColumns(defaults);
-      }
+  if (prevDoc !== document) {
+    setPrevDoc(document);
+    const next =
+      snapshot === prevDoc
+        ? document
+        : {
+            ...snapshot,
+            ...(snapshot.definition === undefined && document.definition !== undefined
+              ? { definition: document.definition }
+              : {}),
+            ...(snapshot.data === undefined && document.data !== undefined
+              ? { data: document.data }
+              : {}),
+          };
+    if (next !== snapshot) setSnapshot(next);
+    if (!columns.length) {
+      const def = initialColumns(next);
+      if (def.length) setColumns(def);
     }
   }
+
   const [where, setWhere] = useState(() => initialWhere(document));
-  const [limit, setLimit] = useState(() => initialLimit(document, defaultSe16Limit));
-  const [selectedEnv, setSelectedEnv] = useState<SapEnvironment | null>(null);
+  const [limit, setLimit] = useState(() => initialLimit(document, defaultLimit));
+  const [selEnv, setSelEnv] = useState<SapEnvironment | null>(null);
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<TableSort | null>(null);
   const [selected, setSelected] = useState<Readonly<Record<string, unknown>> | null>(null);
   const [pending, setPending] = useState(false);
-  const [pendingSource, setPendingSource] = useState<"query" | "keys" | "refresh" | "retry" | null>(
-    null,
-  );
-  const boundProfile = workspace?.profile ?? null;
-  const landscapeEnvs = useLandscapeEnvironments(client, boundProfile);
-  const defaultEnv = resolveDefaultDataEnv(landscapeEnvs, "se16Read");
-  const targetEnv: SapEnvironment = (() => {
-    if (selectedEnv === null) return defaultEnv;
-    if (
-      selectedEnv === "DEV_DATA" &&
-      !evaluateSapEnvAvailability({
-        env: "DEV_DATA",
-        environments: landscapeEnvs,
-        capability: "se16Read",
-      }).available
-    ) {
-      return "DEV";
-    }
-    return selectedEnv;
-  })();
-  const tableScopeKey = `${workspaceId}\0${document.tableName}\0${targetEnv}`;
-  const errorBanner = useScopedBanner(tableScopeKey);
-  const error = errorBanner.value || null;
-  const setError = (next: string | null, scopeKeyOverride?: string | undefined) =>
-    errorBanner.set(next ?? "", scopeKeyOverride);
-  const [columnsOpen, setColumnsOpen] = useState(false);
-  const [structureColumns, setStructureColumns] =
+  const [colsOpen, setColsOpen] = useState(false);
+  const [structCols, setStructCols] =
     useState<readonly StructureColumnId[]>(DEFAULT_STRUCTURE_COLUMNS);
-  const noticeBanner = useScopedBanner(tableScopeKey);
-  const notice = noticeBanner.value;
-  const setNotice = noticeBanner.set;
-  const showDelayedSkeleton = useDelayedLoading(pending);
-  const [readProfileId, setReadProfileId] = useState<string | null>(() => {
-    const docProfileId = document.profileId?.trim();
-    if (docProfileId && docProfileId !== boundProfile?.id) return docProfileId;
-    return null;
-  });
-  const availableProfiles = useAvailableReadProfiles(client, workspaceId);
-  const controller = useRef<AbortController | null>(null);
-  const pendingSourceRef = useRef<"query" | "keys" | "refresh" | "retry" | null>(null);
 
+  const bound = workspace?.profile ?? null;
+  const envs = useLandscapeEnvironments(client, bound);
+  const targetEnv: SapEnvironment =
+    selEnv === null
+      ? resolveDefaultDataEnv(envs, "se16Read")
+      : selEnv === "DEV_DATA" &&
+          !evaluateSapEnvAvailability({
+            env: "DEV_DATA",
+            environments: envs,
+            capability: "se16Read",
+          }).available
+        ? "DEV"
+        : selEnv;
+  const scopeKey = `${workspaceId}\0${document.tableName}\0${targetEnv}`;
+  const errB = useScopedBanner(scopeKey);
+  const noteB = useScopedBanner(scopeKey);
+  const delayedSkel = useDelayedLoading(pending);
+  const [readProfId, setReadProfId] = useState<string | null>(() =>
+    document.profileId?.trim() && document.profileId.trim() !== bound?.id
+      ? document.profileId.trim()
+      : null,
+  );
+  const profiles = useAvailableReadProfiles(client, workspaceId);
+  const ctrlRef = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP table query when the table session unmounts
   useEffect(
     () => () => {
-      controller.current?.abort();
-      controller.current = null;
-      pendingSourceRef.current = null;
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
     },
     [],
   );
 
-  const structureOnly = snapshot.kind === "structure";
-  const definition = definitionFields(snapshot);
-  const fields = definition.length > 0 ? definition : returnedFields(snapshot);
-  const effectiveMode: TableMode = structureOnly ? "struct" : mode;
-  const rawRows = snapshot.data?.rows;
-  const filteredRows = useMemo(
-    () => filterTableRows(rawRows ?? [], columns, filter),
-    [rawRows, columns, filter],
-  );
-  const sortedRows = useMemo(
-    () => (sort ? sortRows(filteredRows, sort.column, sort.direction) : filteredRows),
-    [filteredRows, sort],
-  );
+  const structOnly = snapshot.kind === "structure";
+  const fields = definitionFields(snapshot).length
+    ? definitionFields(snapshot)
+    : returnedFields(snapshot);
+  const effMode: TableMode = structOnly ? "struct" : mode;
+  const sortedRows = useMemo(() => {
+    const f = filterTableRows(snapshot.data?.rows ?? [], columns, filter);
+    return sort ? sortRows(f, sort.column, sort.direction) : f;
+  }, [snapshot.data?.rows, columns, filter, sort]);
 
-  async function runQuery(overrides?: {
+  async function runQuery(ov?: {
     readonly columns?: readonly string[];
     readonly maxRows?: number;
     readonly where?: string;
     readonly profileId?: string | null;
     readonly targetEnv?: SapEnvironment;
-    readonly source?: "query" | "keys" | "refresh" | "retry";
   }) {
-    if (
-      controller.current &&
-      overrides?.source !== undefined &&
-      overrides.source !== "query" &&
-      pendingSourceRef.current === overrides.source
-    ) {
-      return;
-    }
-    controller.current?.abort();
-    const current = new AbortController();
-    controller.current = current;
-    const nextSource = overrides?.source ?? "query";
-    pendingSourceRef.current = nextSource;
-    const requestedColumns = overrides?.columns ?? columns;
-    const requestedLimit = overrides?.maxRows ?? limit;
-    const requestedWhere = (overrides?.where ?? where).trim();
-    const effectiveProfileId =
-      overrides && "profileId" in overrides ? (overrides.profileId ?? null) : readProfileId;
-    const requestedEnv = overrides?.targetEnv ?? targetEnv;
-    const requestedFields = queryFields(requestedColumns, keyFieldNames(snapshot));
+    ctrlRef.current?.abort();
+    const cur = new AbortController();
+    ctrlRef.current = cur;
+    const reqCols = ov?.columns ?? columns;
+    const reqLimit = ov?.maxRows ?? limit;
+    const effProf = ov && "profileId" in ov ? (ov.profileId ?? null) : readProfId;
+    const reqEnv = ov?.targetEnv ?? targetEnv;
+    const reqFields = queryFields(reqCols, keyFieldNames(snapshot));
     setPending(true);
-    setPendingSource(nextSource);
-    setError(null);
-    setNotice("");
+    errB.set("");
+    noteB.set("");
     try {
-      const requestOptions = {
-        signal: current.signal,
+      const base = {
+        where: (ov?.where ?? where).trim(),
+        ...(reqFields.length ? { fields: reqFields } : {}),
+        maxRows: reqLimit,
+      };
+      const opts = {
+        signal: cur.signal,
         timeoutMs: 120_000,
         caller: { surface: "editor" as const, contributionId: "sap-table" as const, workspaceId },
       };
-      const result =
-        snapshot.viewId && !effectiveProfileId && requestedEnv === "DEV"
-          ? await client.request(
-              "sap.view.queryTable",
-              {
-                viewId: snapshot.viewId,
-                where: requestedWhere,
-                ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
-                maxRows: requestedLimit,
-              },
-              requestOptions,
-            )
+      const res =
+        snapshot.viewId && !effProf && reqEnv === "DEV"
+          ? await client.request("sap.view.queryTable", { viewId: snapshot.viewId, ...base }, opts)
           : await client.request(
               "sap.table.data",
               {
                 workspaceId,
                 name: snapshot.tableName,
-                where: requestedWhere,
-                ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
-                maxRows: requestedLimit,
-                ...(effectiveProfileId ? { profileId: effectiveProfileId } : {}),
-                ...(requestedEnv !== "DEV" ? { targetEnv: requestedEnv } : {}),
+                ...base,
+                ...(effProf ? { profileId: effProf } : {}),
+                ...(reqEnv !== "DEV" ? { targetEnv: reqEnv } : {}),
               },
-              requestOptions,
+              opts,
             );
-      if (current.signal.aborted) return;
-      const merged = mergeQueryResult(snapshot, result, requestedColumns);
-      setSnapshot(merged.snapshot);
-      setColumns(merged.columns);
-      setLimit(requestedLimit);
+      if (cur.signal.aborted) return;
+      const m = mergeQueryResult(snapshot, res, reqCols);
+      setSnapshot(m.snapshot);
+      setColumns(m.columns);
+      setLimit(reqLimit);
       setSelected(null);
-    } catch (cause) {
-      if (current.signal.aborted) return;
-      setError(
-        errorText(cause, requestedEnv),
-        `${workspaceId}\0${document.tableName}\0${requestedEnv}`,
-      );
+    } catch (e) {
+      if (!cur.signal.aborted)
+        errB.set(
+          formatSapLandscapeError(e, reqEnv, "Не удалось загрузить таблицу SAP."),
+          `${workspaceId}\0${document.tableName}\0${reqEnv}`,
+        );
     } finally {
-      if (controller.current === current) {
-        controller.current = null;
-        pendingSourceRef.current = null;
+      if (ctrlRef.current === cur) {
+        ctrlRef.current = null;
         setPending(false);
-        setPendingSource(null);
       }
     }
   }
 
-  function applyRowWhereFilter(clause: string) {
-    const trimmed = where.trim();
-    const nextWhere = !trimmed
-      ? clause
-      : trimmed.toUpperCase().includes(clause.toUpperCase())
-        ? trimmed
-        : `${trimmed} AND ${clause}`;
-    setWhere(nextWhere);
-    void runQuery({ where: nextWhere });
-  }
-
-  function toggleColumn(name: string, checked: boolean) {
-    const normalized = name.toUpperCase();
-    let next: readonly string[];
-    if (checked) {
-      next = columns.includes(name) ? columns : [...columns, name];
-    } else {
-      if (columns.length <= 1) return;
-      next = columns.filter((column) => column !== name);
-    }
-    setColumns(next);
-    const fetched = new Set(returnedFields(snapshot).map((field) => field.fieldname.toUpperCase()));
-    if (checked && !fetched.has(normalized)) void runQuery({ columns: next });
-  }
-
-  function toggleStructureColumn(id: string, checked: boolean) {
-    const colId = id as StructureColumnId;
-    if (colId === "fieldname") return;
-    setStructureColumns((prev) =>
-      checked
-        ? prev.includes(colId)
-          ? prev
-          : [...prev, colId]
-        : prev.filter((item) => item !== colId),
+  const exportAs = (fmt: "csv" | "json") => {
+    const s = effMode === "struct";
+    const sf = s ? structureFields(snapshot, filter) : [];
+    downloadTextFile(
+      fmt === "csv"
+        ? {
+            filename: `${snapshot.tableName}${s ? "-structure" : ""}.csv`,
+            mime: "text/csv;charset=utf-8",
+            text: s
+              ? csvText(
+                  ["Поле", "Тип", "Домен", "Описание"],
+                  sf.map((f) => ({
+                    Поле: f.fieldname,
+                    Тип: typedField(f),
+                    Домен: f.domname || "",
+                    Описание: f.description || "",
+                  })),
+                )
+              : csvText(columns, sortedRows),
+          }
+        : {
+            filename: `${snapshot.tableName}.json`,
+            mime: "application/json;charset=utf-8",
+            text: `${JSON.stringify(s ? sf.map((f) => ({ fieldname: f.fieldname, type: typedField(f), domain: f.domname ?? "", description: f.description ?? "" })) : sortedRows, null, 2)}\n`,
+          },
     );
-  }
-
-  function keysOnly() {
-    if (controller.current) return;
-    const keys = keyFieldNames(snapshot).slice(0, 8);
-    if (keys.length === 0) {
-      setNotice("У таблицы нет ключевых полей.");
-      return;
-    }
-    setColumns(keys);
-    void runQuery({ columns: keys, maxRows: 50, source: "keys" });
-  }
-
-  const exportCsvAction = useAsyncAction(async () => {
-    if (effectiveMode === "struct") {
-      const names = ["Поле", "Тип", "Домен", "Описание"];
-      const structureRows = structureFields(snapshot, filter).map((field) => ({
-        Поле: field.fieldname,
-        Тип: typedField(field),
-        Домен: field.domname || "",
-        Описание: field.description || "",
-      }));
-      downloadTextFile({
-        filename: `${snapshot.tableName}-structure.csv`,
-        mime: "text/csv;charset=utf-8",
-        text: csvText(names, structureRows),
-      });
-      return;
-    }
-    downloadTextFile({
-      filename: `${snapshot.tableName}.csv`,
-      mime: "text/csv;charset=utf-8",
-      text: csvText(columns, sortedRows),
-    });
-  });
-
-  const exportJsonAction = useAsyncAction(async () => {
-    const value =
-      effectiveMode === "struct"
-        ? structureFields(snapshot, filter).map((field) => ({
-            fieldname: field.fieldname,
-            type: typedField(field),
-            domain: field.domname ?? "",
-            description: field.description ?? "",
-          }))
-        : sortedRows;
-    downloadTextFile({
-      filename: `${snapshot.tableName}.json`,
-      mime: "application/json;charset=utf-8",
-      text: `${JSON.stringify(value, null, 2)}\n`,
-    });
-  });
-
-  const tableModeItems = structureOnly
-    ? [{ id: "struct", label: "Структура" }]
-    : [
-        { id: "data", label: "Данные" },
-        { id: "struct", label: "Структура" },
-      ];
+  };
 
   const hasRows = (snapshot.data?.rows?.length ?? 0) > 0;
-  const showInitialSkeleton = pending && !hasRows;
-  const showRefetchSkeleton = showDelayedSkeleton && hasRows;
-  const showHistoryControls = Boolean(nav.navigateHistoryBack && nav.navigateHistoryForward);
+  const showHistory = Boolean(nav.navigateHistoryBack && nav.navigateHistoryForward);
+  const title = hideTitle
+    ? snapshot.description?.trim() ||
+      (snapshot.title && snapshot.title !== snapshot.tableName
+        ? snapshot.title
+        : snapshot.tableName)
+    : snapshot.title || snapshot.tableName;
 
   return (
     <div
       className="@container/table-toolbar flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-slot="sap-table-pane"
     >
-      <div
-        className={cn(
-          SAP_SURFACE_SUBHEADER_CLASS,
-          "h-auto min-h-10 flex-col items-stretch gap-0 p-0 in-data-[preview-panel-mode=inline]:mb-0 in-data-[preview-panel-mode=inline]:h-auto in-data-[preview-panel-mode=inline]:min-h-10 in-data-[preview-panel-mode=inline]:border-b-border/60",
-        )}
-        data-slot="sap-table-header"
-        data-surface-subheader
-      >
+      <div className={HDR_CLS} data-slot="sap-table-header" data-surface-subheader>
         <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1">
           <div
             className={cn(
               "flex max-w-full min-w-0 shrink grow items-center gap-1.5 overflow-hidden",
-              showHistoryControls ? "basis-40" : "basis-24",
+              showHistory ? "basis-40" : "basis-24",
             )}
           >
-            {showHistoryControls ? (
+            {showHistory ? (
               <>
                 <SapNavigationHistoryControls
                   backLabel={nav.backHistoryLabel}
@@ -469,14 +316,9 @@ function TableSession({
                 <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
               </>
             ) : null}
-            <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
+            <SapObjectIcon type={structOnly ? "STRU" : "TABL"} />
             <span className="max-w-52 min-w-0 truncate font-semibold font-mono text-foreground text-xs">
-              {hideTitle
-                ? snapshot.description?.trim() ||
-                  (snapshot.title && snapshot.title !== snapshot.tableName
-                    ? snapshot.title
-                    : snapshot.tableName)
-                : snapshot.title || snapshot.tableName}
+              {title}
             </span>
             {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
               <SapBadge
@@ -488,63 +330,45 @@ function TableSession({
               </SapBadge>
             ) : null}
           </div>
-
           <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
             <SapEnvSwitcher
               ariaLabel="Контур чтения таблицы SE16"
               capability="se16Read"
               disabled={pending}
-              environments={landscapeEnvs}
+              environments={envs}
               includeDevData
-              onChange={(nextEnv) => {
-                setSelectedEnv(nextEnv);
-                setReadProfileId(null);
-                void runQuery({ targetEnv: nextEnv, profileId: null });
+              onChange={(e) => {
+                setSelEnv(e);
+                setReadProfId(null);
+                void runQuery({ targetEnv: e, profileId: null });
               }}
               value={targetEnv}
             />
             <SapReadProfileSwitcher
-              boundProfile={boundProfile}
+              boundProfile={bound}
               disabled={pending}
-              onChange={(nextProfileId) => {
-                setReadProfileId(nextProfileId);
-                void runQuery({ profileId: nextProfileId });
+              onChange={(id) => {
+                setReadProfId(id);
+                void runQuery({ profileId: id });
               }}
-              profiles={availableProfiles}
-              readProfileId={readProfileId}
+              profiles={profiles}
+              readProfileId={readProfId}
             />
-            <SapButton
-              actionStatus={exportCsvAction.status}
-              onClick={() => void exportCsvAction.run()}
-              pending={exportCsvAction.pending}
-              pendingLabel="CSV…"
-              size="xs"
-              successLabel="CSV"
-              variant="ghost"
-            >
+            <SapButton onClick={() => exportAs("csv")} size="xs" variant="ghost">
               CSV
             </SapButton>
-            <SapButton
-              actionStatus={exportJsonAction.status}
-              onClick={() => void exportJsonAction.run()}
-              pending={exportJsonAction.pending}
-              pendingLabel="JSON…"
-              size="xs"
-              successLabel="JSON"
-              variant="ghost"
-            >
+            <SapButton onClick={() => exportAs("json")} size="xs" variant="ghost">
               JSON
             </SapButton>
-            {effectiveMode === "struct" ? null : (
+            {effMode !== "struct" ? (
               <SapIconButton
                 disabled={pending}
                 icon={RefreshCwIcon}
                 label="Обновить выборку"
-                onClick={() => void runQuery({ source: "refresh" })}
-                pending={pending && pendingSource === "refresh"}
+                onClick={() => void runQuery()}
                 size="icon-xs"
               />
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -555,64 +379,78 @@ function TableSession({
           <SapTabs
             ariaLabel="Режим таблицы SAP"
             className="shrink-0"
-            items={tableModeItems}
+            items={
+              structOnly
+                ? [{ id: "struct", label: "Структура" }]
+                : [
+                    { id: "data", label: "Данные" },
+                    { id: "struct", label: "Структура" },
+                  ]
+            }
             onValueChange={(id) => {
               setMode(id as TableMode);
               setSelected(null);
             }}
             size="sm"
-            value={effectiveMode}
+            value={effMode}
           />
-
           <div className="ml-auto flex max-w-full min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
-            {effectiveMode === "data" ? (
-              <>
-                <SapSearchInput
-                  aria-label="Фильтр строк"
-                  className="h-6 rounded-md text-xs"
-                  onChange={(event) => setFilter(event.currentTarget.value)}
-                  placeholder="Поиск по строкам…"
-                  size="compact"
-                  value={filter}
-                  wrapperClassName="min-w-28 flex-1 @min-[760px]/table-toolbar:max-w-52"
-                />
-                <ColumnsPopover
-                  columns={columns}
-                  fields={fields}
-                  onOpenChange={setColumnsOpen}
-                  onToggle={toggleColumn}
-                  open={columnsOpen}
-                />
-              </>
+            <SapSearchInput
+              aria-label={effMode === "data" ? "Фильтр строк" : "Фильтр полей"}
+              className="h-6 rounded-md text-xs"
+              onChange={(e) => setFilter(e.currentTarget.value)}
+              placeholder={effMode === "data" ? "Поиск по строкам…" : "Поиск по полям…"}
+              size="compact"
+              value={filter}
+              wrapperClassName="min-w-28 flex-1 @min-[760px]/table-toolbar:max-w-52"
+            />
+            {effMode === "data" ? (
+              <ColumnsPopover
+                columns={columns}
+                fields={fields}
+                onOpenChange={setColsOpen}
+                onToggle={(name, chk) => {
+                  const next = chk
+                    ? columns.includes(name)
+                      ? columns
+                      : [...columns, name]
+                    : columns.length <= 1
+                      ? columns
+                      : columns.filter((c) => c !== name);
+                  if (next === columns) return;
+                  setColumns(next);
+                  if (
+                    chk &&
+                    !returnedFields(snapshot).some(
+                      (f) => f.fieldname.toUpperCase() === name.toUpperCase(),
+                    )
+                  )
+                    void runQuery({ columns: next });
+                }}
+                open={colsOpen}
+              />
             ) : (
-              <>
-                <SapSearchInput
-                  aria-label="Фильтр полей"
-                  className="h-6 rounded-md text-xs"
-                  onChange={(event) => setFilter(event.currentTarget.value)}
-                  placeholder="Поиск по полям…"
-                  size="compact"
-                  value={filter}
-                  wrapperClassName="min-w-28 flex-1 @min-[760px]/table-toolbar:max-w-56"
-                />
-                <ColumnVisibilityPopover
-                  items={STRUCTURE_COLUMN_ITEMS}
-                  onOpenChange={setColumnsOpen}
-                  onToggle={toggleStructureColumn}
-                  open={columnsOpen}
-                  title="Колонки таблицы"
-                  triggerAriaLabel={`Колонки (${structureColumns.length})`}
-                  triggerLabel="Колонки"
-                  visibleIds={structureColumns}
-                />
-              </>
+              <ColumnVisibilityPopover
+                items={STRUCTURE_COLUMN_ITEMS}
+                onOpenChange={setColsOpen}
+                onToggle={(id, chk) => {
+                  const cid = id as StructureColumnId;
+                  if (cid !== "fieldname")
+                    setStructCols((p) =>
+                      chk ? (p.includes(cid) ? p : [...p, cid]) : p.filter((c) => c !== cid),
+                    );
+                }}
+                open={colsOpen}
+                triggerAriaLabel={`Колонки (${structCols.length})`}
+                visibleIds={structCols}
+              />
             )}
           </div>
         </div>
 
-        {effectiveMode === "data" ? (
+        {effMode === "data" ? (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-border/50 border-t px-2.5 py-1">
-            <div className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring dark:bg-input/32 @min-[520px]/table-toolbar:w-auto @min-[520px]/table-toolbar:min-w-28 @min-[520px]/table-toolbar:flex-1">
+            <div className={WHERE_BOX}>
               <span
                 aria-hidden
                 className="sap-cap-trim shrink-0 font-medium font-mono text-3xs leading-none text-brand-accent select-none"
@@ -622,11 +460,12 @@ function TableSession({
               <SapInput
                 aria-label="WHERE условие"
                 className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 font-mono text-2xs shadow-none focus-visible:ring-0 sm:h-full dark:bg-transparent"
-                onChange={(event) => setWhere(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  void runQuery({ source: "query" });
+                onChange={(e) => setWhere(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void runQuery();
+                  }
                 }}
                 placeholder="например LGNUM = '010'"
                 size="compact"
@@ -637,21 +476,26 @@ function TableSession({
               ariaLabel="Лимит строк"
               className="w-24 shrink-0"
               disabled={pending}
-              onValueChange={(value) => {
-                const next = Number(value);
-                setLimit(next);
-                void runQuery({ maxRows: next });
+              onValueChange={(v) => {
+                setLimit(Number(v));
+                void runQuery({ maxRows: Number(v) });
               }}
-              options={limitOptions()}
+              options={LIMIT_OPTS}
               size="compact"
               value={String(limit)}
             />
             <SapButton
               className="hidden @min-[760px]/table-toolbar:inline-flex"
               disabled={pending}
-              onClick={keysOnly}
-              pending={pending && pendingSource === "keys"}
-              pendingLabel="Ключи…"
+              onClick={() => {
+                const keys = keyFieldNames(snapshot).slice(0, 8);
+                if (!keys.length) {
+                  noteB.set("У таблицы нет ключевых полей.");
+                  return;
+                }
+                setColumns(keys);
+                void runQuery({ columns: keys, maxRows: 50 });
+              }}
               size="xs"
               variant="ghost"
             >
@@ -660,8 +504,8 @@ function TableSession({
             <SapButton
               className="shrink-0"
               disabled={pending}
-              onClick={() => void runQuery({ source: "query" })}
-              pending={pending && pendingSource === "query"}
+              onClick={() => void runQuery()}
+              pending={pending}
               pendingLabel="Выполняем…"
               size="compact"
               variant="default"
@@ -683,97 +527,101 @@ function TableSession({
           data-sap-env-status={targetEnv}
           data-slot="sap-table-env-status"
         >
-          <span className="font-medium">{targetEnv === "PRD" ? "PRD" : "TEST"}</span>
+          <span className="font-medium">{targetEnv}</span>
           <span>{targetEnv === "PRD" ? "Ограниченный доступ" : "Только чтение"}</span>
-          <span className="text-muted-foreground">{rowCountRu(sortedRows.length)}</span>
+          <span className="text-muted-foreground">
+            {sortedRows.length} {pluralizeRu(sortedRows.length, "строка", "строки", "строк")}
+          </span>
           {targetEnv === "TEST" &&
-          !evaluateSapEnvAvailability({
-            env: "PRD",
-            environments: landscapeEnvs,
-            capability: "se16Read",
-          }).available ? (
+          !evaluateSapEnvAvailability({ env: "PRD", environments: envs, capability: "se16Read" })
+            .available ? (
             <span className="text-muted-foreground">SE16 в PRD отключён</span>
           ) : null}
         </div>
       ) : null}
 
-      {tooLargeHint(snapshot) || notice || error || showInitialSkeleton || showRefetchSkeleton ? (
+      {tooLargeHint(snapshot) ||
+      noteB.value ||
+      errB.value ||
+      (pending && !hasRows) ||
+      (delayedSkel && hasRows) ? (
         <div className="flex shrink-0 flex-col gap-2 px-3 pt-2">
           {tooLargeHint(snapshot) ? (
             <SapAlert size="compact" title="Выборка ограничена" tone="warning">
               Ответ SAP слишком велик. Ограничьте список столбцов или лимит строк.
             </SapAlert>
           ) : null}
-
-          {notice ? (
+          {noteB.value ? (
             <SapAlert
               autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
-              dismissKey={noticeBanner.seq}
-              onDismiss={noticeBanner.clear}
+              dismissKey={noteB.seq}
+              onDismiss={noteB.clear}
               size="compact"
               title="Внимание"
               tone="warning"
             >
-              {notice}
+              {noteB.value}
             </SapAlert>
           ) : null}
-
-          {error ? (
+          {errB.value ? (
             <SapAlert
               action={
                 <SapButton
                   disabled={pending}
-                  onClick={() => void runQuery({ source: "retry" })}
-                  pending={pending && pendingSource === "retry"}
-                  pendingLabel="Повторяем…"
+                  onClick={() => void runQuery()}
                   size="xs"
                   variant="outline"
                 >
                   Повторить
                 </SapButton>
               }
-              onDismiss={errorBanner.clear}
+              onDismiss={errB.clear}
               size="compact"
               title="Не удалось загрузить таблицу"
               tone="danger"
             >
-              {error}
+              {errB.value}
             </SapAlert>
           ) : null}
-
-          {showInitialSkeleton || showRefetchSkeleton ? (
-            <SapTableGridSkeleton
-              count={showInitialSkeleton ? 5 : 3}
-              label="Загружаем выборку SAP"
-            />
+          {(pending && !hasRows) || (delayedSkel && hasRows) ? (
+            <SapTableGridSkeleton count={hasRows ? 3 : 5} label="Загружаем выборку SAP" />
           ) : null}
         </div>
       ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {effectiveMode === "struct" ? (
-          <TableStructureGrid
-            filter={filter}
-            snapshot={snapshot}
-            visibleColumns={structureColumns}
-          />
-        ) : (
-          <TableDataGrid
-            columns={columns}
-            filter={filter}
-            onSelect={(row) => setSelected(selected === row ? null : row)}
-            onSort={(column) => setSort((current) => sortToggle(current, column))}
-            rows={sortedRows}
-            selected={selected}
-            snapshot={snapshot}
-            sort={sort}
-          />
-        )}
-        {selected && effectiveMode === "data" ? (
+        <TableGrid
+          columns={columns}
+          filter={filter}
+          mode={effMode}
+          onSelect={(r) => setSelected(selected === r ? null : r)}
+          onSort={(c) =>
+            setSort((cur) =>
+              cur?.column === c
+                ? { column: c, direction: -cur.direction }
+                : { column: c, direction: 1 },
+            )
+          }
+          rows={sortedRows}
+          selected={selected}
+          snapshot={snapshot}
+          sort={sort}
+          structureColumns={structCols}
+        />
+        {selected && effMode === "data" ? (
           <TableRowDrawer
             key={sortedRows.indexOf(selected)}
             onClose={() => setSelected(null)}
-            onFilterWhere={applyRowWhereFilter}
+            onFilterWhere={(clause) => {
+              const t = where.trim();
+              const next = !t
+                ? clause
+                : t.toUpperCase().includes(clause.toUpperCase())
+                  ? t
+                  : `${t} AND ${clause}`;
+              setWhere(next);
+              void runQuery({ where: next });
+            }}
             pending={pending}
             row={selected}
             snapshot={snapshot}

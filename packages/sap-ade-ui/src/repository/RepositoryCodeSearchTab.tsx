@@ -3,10 +3,14 @@ import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
 import { readSapWorkspaceSlice, useSapStore } from "../core/sapStore";
 import type { SapSourceSkippedItem } from "../core/sapRpcTypes";
-import { groupSourceMatches, normalizeSapWarnings, objectTypeCode } from "../core/models";
-import type { Checkout, SourceGroup } from "../core/models";
+import {
+  groupSourceMatches,
+  normalizeSapWarnings,
+  objectTypeCode,
+  type Checkout,
+  type SourceGroup,
+} from "../core/models";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
-import { useScopedBanner, useScopedRecord } from "../core/ui/useScopedBanner";
 import { SapButton } from "../core/ui/SapButton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
@@ -16,6 +20,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
+import { useScopedBanner, useScopedRecord } from "../core/ui/useScopedBanner";
 
 const matchLimits = [
   { value: "50", label: "50 совпадений" },
@@ -58,48 +63,45 @@ export interface RepositoryCodeSearchTabProps {
   readonly onOpenSourceInEditor: (group: SourceGroup, line?: number | undefined) => void;
 }
 
-function formatSkippedObject(item: SapSourceSkippedItem): string {
-  if (typeof item === "string") return item.trim();
-  if (!item || typeof item !== "object") return "";
-  const type = typeof item.objectType === "string" ? item.objectType.trim() : "";
-  const name = typeof item.objectName === "string" ? item.objectName.trim() : "";
-  return [type, name].filter(Boolean).join(" ");
-}
+const formatSkipped = (item: SapSourceSkippedItem) =>
+  typeof item === "string"
+    ? item.trim()
+    : [
+        typeof item?.objectType === "string" ? item.objectType.trim() : "",
+        typeof item?.objectName === "string" ? item.objectName.trim() : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
 
-function errorText(cause: unknown): string {
-  return cause instanceof Error && cause.message
+const errorText = (cause: unknown) =>
+  cause instanceof Error && cause.message
     ? cause.message
     : "Поиск по исходному коду SAP не выполнен.";
-}
 
-function checkoutSummary(checkout: Checkout): string {
-  return checkout.status === "ready"
-    ? checkout.created
-      ? "Объект добавлен в worktree."
-      : "Объект уже есть в worktree."
-    : checkout.message;
-}
+const normalizePkgs = (items?: readonly string[]) =>
+  Array.from(new Set((items ?? []).map((s) => s.trim().toUpperCase()).filter(Boolean))).slice(
+    0,
+    10,
+  );
 
 export function resolveInitialCodeSearchPackages(
   cached:
-    | {
-        readonly packages: readonly string[];
-        readonly userEditedPackages?: boolean | undefined;
-      }
+    | { readonly packages: readonly string[]; readonly userEditedPackages?: boolean | undefined }
     | undefined,
   defaultPackages: readonly string[] | undefined,
 ): readonly string[] {
-  if (cached && (cached.packages.length > 0 || cached.userEditedPackages)) {
-    return cached.packages;
-  }
-  return Array.from(
-    new Set(
-      (defaultPackages ?? [])
-        .map((item) => item.trim().toUpperCase())
-        .filter((item) => item.length > 0),
-    ),
-  ).slice(0, 10);
+  return cached && (cached.packages.length > 0 || cached.userEditedPackages)
+    ? cached.packages
+    : normalizePkgs(defaultPackages);
 }
+
+const matchLine = (m?: {
+  readonly lineNumber?: number | undefined;
+  readonly line?: number | undefined;
+}) =>
+  m
+    ? (m.lineNumber ?? (Number.isSafeInteger(m.line) ? (m.line as number) + 1 : undefined))
+    : undefined;
 
 export function RepositoryCodeSearchTab({
   workspaceId,
@@ -142,51 +144,33 @@ export function RepositoryCodeSearchTab({
     readonly objectName: string;
     readonly outcome: Checkout;
   }>(workspaceId);
-  const checkout = checkoutBanner.value;
-  const setCheckout = checkoutBanner.set;
   const actionErrorBanner = useScopedBanner(workspaceId);
-  const actionError = actionErrorBanner.value;
-  const setActionError = actionErrorBanner.set;
   const controllers = useRef(new Map<string, AbortController>());
 
-  const persistCodeSearch = (
-    patch: Partial<{
-      readonly query: string;
-      readonly packages: readonly string[];
-      readonly userEditedPackages: boolean;
-      readonly regex: boolean;
-      readonly limit: string;
-      readonly searchedQuery: string;
-      readonly matches: CodeSearchState["matches"];
-      readonly skipped: readonly string[];
-      readonly truncated: boolean;
-    }>,
+  const persist = (
+    patch: Parameters<
+      ReturnType<typeof useSapStore.getState>["patchRepositoryState"]
+    >[1]["codeSearch"],
   ) => {
-    useSapStore.getState().patchRepositoryState(workspaceId, { codeSearch: patch });
+    if (patch) useSapStore.getState().patchRepositoryState(workspaceId, { codeSearch: patch });
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- seeds code search with current worktree packages once loaded unless user edited the list
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates default worktree packages once from async RPC
   useEffect(() => {
     if (userEditedPackages || packages.length > 0) return;
-    const normalized = Array.from(
-      new Set(
-        (defaultPackages ?? [])
-          .map((item) => item.trim().toUpperCase())
-          .filter((item) => item.length > 0),
-      ),
-    ).slice(0, 10);
+    const normalized = normalizePkgs(defaultPackages);
     if (normalized.length === 0) return;
     // oxlint-disable-next-line react/set-state-in-effect -- hydrates default worktree packages once from async RPC
     setPackages(normalized);
-    useSapStore.getState().patchRepositoryState(workspaceId, {
-      codeSearch: { packages: normalized },
-    });
+    useSapStore
+      .getState()
+      .patchRepositoryState(workspaceId, { codeSearch: { packages: normalized } });
   }, [defaultPackages, packages.length, userEditedPackages, workspaceId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP code searches and checkouts when the tab unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight code search/checkout requests on unmount
   useEffect(
     () => () => {
-      for (const controller of controllers.current.values()) controller.abort();
+      for (const c of controllers.current.values()) c.abort();
       controllers.current.clear();
     },
     [],
@@ -199,14 +183,14 @@ export function RepositoryCodeSearchTab({
     const next = [...packages, name];
     setPackages(next);
     setUserEditedPackages(true);
-    persistCodeSearch({ packages: next, userEditedPackages: true });
+    persist({ packages: next, userEditedPackages: true });
   };
 
   const removePackage = (name: string) => {
     const next = packages.filter((item) => item !== name);
     setPackages(next);
     setUserEditedPackages(true);
-    persistCodeSearch({ packages: next, userEditedPackages: true });
+    persist({ packages: next, userEditedPackages: true });
   };
 
   async function find() {
@@ -215,9 +199,9 @@ export function RepositoryCodeSearchTab({
     const controller = new AbortController();
     controllers.current.get("search")?.abort();
     controllers.current.set("search", controller);
-    setResult((previous) => ({ ...previous, pending: true, error: null }));
+    setResult((prev) => ({ ...prev, pending: true, error: null }));
     setSelectedKey("");
-    setCheckout(null);
+    checkoutBanner.set(null);
     try {
       const data = await client.request(
         "sap.sourceSearch",
@@ -237,19 +221,12 @@ export function RepositoryCodeSearchTab({
       );
       if (controller.signal.aborted) return;
       const skipped = Array.isArray(data.skippedObjects)
-        ? [...new Set(data.skippedObjects.map(formatSkippedObject).filter(Boolean))]
+        ? [...new Set(data.skippedObjects.map(formatSkipped).filter(Boolean))]
         : [];
       const matches = Array.isArray(data.matches) ? data.matches : [];
       const truncated = data.truncated === true;
-      setResult({
-        matches,
-        skipped,
-        truncated,
-        pending: false,
-        error: null,
-        query: text,
-      });
-      persistCodeSearch({
+      setResult({ matches, skipped, truncated, pending: false, error: null, query: text });
+      persist({
         query: text,
         packages,
         regex,
@@ -260,15 +237,8 @@ export function RepositoryCodeSearchTab({
         truncated,
       });
     } catch (cause) {
-      if (controller.signal.aborted) return;
-      setResult({
-        matches: [],
-        skipped: [],
-        truncated: false,
-        pending: false,
-        error: errorText(cause),
-        query: text,
-      });
+      if (!controller.signal.aborted)
+        setResult({ ...emptyResult, error: errorText(cause), query: text });
     } finally {
       if (controllers.current.get("search") === controller) controllers.current.delete("search");
     }
@@ -277,10 +247,9 @@ export function RepositoryCodeSearchTab({
   async function checkoutGroup(group: SourceGroup) {
     if (checkingOut || controllers.current.has("checkout")) return;
     const controller = new AbortController();
-    controllers.current.get("checkout")?.abort();
     controllers.current.set("checkout", controller);
-    setActionError("");
-    setCheckout(null);
+    actionErrorBanner.set("");
+    checkoutBanner.set(null);
     setCheckingOut(group.key);
     try {
       const outcome = await client.request(
@@ -292,20 +261,17 @@ export function RepositoryCodeSearchTab({
           caller: { surface: "panel", contributionId: "repository", workspaceId },
         },
       );
-      if (controller.signal.aborted) return;
-      setCheckout({ objectName: group.objectName, outcome });
+      if (!controller.signal.aborted) checkoutBanner.set({ objectName: group.objectName, outcome });
     } catch (cause) {
-      if (controller.signal.aborted) return;
-      const message = errorText(cause);
-      if (nav?.notify) {
-        nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
-      } else {
-        setActionError(message);
+      if (!controller.signal.aborted) {
+        const message = errorText(cause);
+        if (nav?.notify)
+          nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
+        else actionErrorBanner.set(message);
       }
     } finally {
-      if (controllers.current.get("checkout") === controller) {
+      if (controllers.current.get("checkout") === controller)
         controllers.current.delete("checkout");
-      }
       if (!controller.signal.aborted) setCheckingOut("");
     }
   }
@@ -314,13 +280,15 @@ export function RepositoryCodeSearchTab({
   const quick = suggestedPackages
     .filter((name) => name && !packages.includes(name.toUpperCase()))
     .slice(0, 6);
+  const checkout = checkoutBanner.value;
+  const warnings = checkout ? normalizeSapWarnings(checkout.outcome.warnings) : [];
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
       <form
         className="flex min-w-0 items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
+        onSubmit={(e) => {
+          e.preventDefault();
           void find();
         }}
       >
@@ -328,10 +296,9 @@ export function RepositoryCodeSearchTab({
           aria-label="Строка в исходниках SAP"
           className="h-8 min-w-0 flex-1 rounded-md text-xs sm:h-8"
           maxLength={512}
-          onChange={(event) => {
-            const nextQuery = event.currentTarget.value;
-            setQuery(nextQuery);
-            persistCodeSearch({ query: nextQuery });
+          onChange={(e) => {
+            setQuery(e.currentTarget.value);
+            persist({ query: e.currentTarget.value });
           }}
           placeholder="Строка или выражение в исходниках SAP"
           value={query}
@@ -347,14 +314,13 @@ export function RepositoryCodeSearchTab({
           Найти
         </SapButton>
       </form>
-
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <SapSwitch
           checked={regex}
           label="RegEx"
           onCheckedChange={(next) => {
             setRegex(next);
-            persistCodeSearch({ regex: next });
+            persist({ regex: next });
           }}
         />
         <SapSelect
@@ -362,33 +328,35 @@ export function RepositoryCodeSearchTab({
           className="w-36"
           onValueChange={(next) => {
             setLimit(next);
-            persistCodeSearch({ limit: next });
+            persist({ limit: next });
           }}
           options={matchLimits}
           value={limit}
         />
       </div>
-
       {packages.length > 0 ? (
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {packages.map((name) => (
-            <SapButton key={name} onClick={() => removePackage(name)} size="xs" variant="outline">
-              {`${name} ×`}
-            </SapButton>
+            <SapButton
+              key={name}
+              onClick={() => removePackage(name)}
+              size="xs"
+              variant="outline"
+            >{`${name} ×`}</SapButton>
           ))}
         </div>
       ) : null}
-
       <div className="flex min-w-0 items-center gap-2">
         <SapInput
           aria-label="Пакет SAP"
           className="h-8 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-8"
           maxLength={30}
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            addPackage(draft);
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              addPackage(draft);
+            }
           }}
           placeholder="Добавить пакет"
           value={draft}
@@ -411,11 +379,9 @@ export function RepositoryCodeSearchTab({
           ))}
         </div>
       ) : null}
-
       {(result.pending && groups.length === 0) || (showDelayedSkeleton && groups.length > 0) ? (
         <SapInspectorTabSkeleton count={groups.length > 0 ? 3 : 5} label="Ищем по исходникам SAP" />
       ) : null}
-
       {result.error ? (
         <SapAlert
           action={
@@ -437,8 +403,7 @@ export function RepositoryCodeSearchTab({
           {result.error}
         </SapAlert>
       ) : null}
-
-      {actionError ? (
+      {actionErrorBanner.value ? (
         <SapAlert
           dismissLabel="Скрыть уведомление"
           onDismiss={actionErrorBanner.clear}
@@ -446,10 +411,9 @@ export function RepositoryCodeSearchTab({
           title="Действие не выполнено"
           tone="danger"
         >
-          {actionError}
+          {actionErrorBanner.value}
         </SapAlert>
       ) : null}
-
       {checkout ? (
         <SapAlert
           autoDismissMs={
@@ -457,46 +421,32 @@ export function RepositoryCodeSearchTab({
           }
           dismissKey={checkoutBanner.seq}
           dismissLabel="Скрыть уведомление"
-          onDismiss={() => setCheckout(null)}
+          onDismiss={() => checkoutBanner.set(null)}
           size="compact"
-          title={
-            checkout.outcome.status === "ready"
-              ? `Выгрузка в worktree · ${checkout.objectName}`
-              : `Выгрузка недоступна · ${checkout.objectName}`
-          }
+          title={`${checkout.outcome.status === "ready" ? "Выгрузка в worktree" : "Выгрузка недоступна"} · ${checkout.objectName}`}
           tone={checkout.outcome.status === "ready" ? "success" : "warning"}
         >
-          {checkoutSummary(checkout.outcome)}
-          {(() => {
-            const warnings = normalizeSapWarnings(checkout.outcome.warnings);
-            return warnings.length > 0 ? (
-              <span className="mt-1 block">{warnings.join(" · ")}</span>
-            ) : null;
-          })()}
+          {checkout.outcome.status === "ready"
+            ? checkout.outcome.created
+              ? "Объект добавлен в worktree."
+              : "Объект уже есть в worktree."
+            : checkout.outcome.message}
+          {warnings.length > 0 ? <span className="mt-1 block">{warnings.join(" · ")}</span> : null}
         </SapAlert>
       ) : null}
-
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
         {!result.pending && result.query && result.matches.length === 0 && !result.error ? (
           <SapEmptyState compact title="Нет совпадений" />
         ) : null}
-
         {groups.length > 0 ? (
           <div className="divide-y divide-border/50 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40">
             {groups.map((group) => {
-              const isSelected = group.key === selectedKey;
-              const firstMatch = group.matches[0];
-              const firstLine = firstMatch
-                ? (firstMatch.lineNumber ??
-                  (Number.isSafeInteger(firstMatch.line)
-                    ? (firstMatch.line as number) + 1
-                    : undefined))
-                : undefined;
+              const firstLine = matchLine(group.matches[0]);
               return (
                 <div
                   className={[
                     "min-w-0 p-2.5 transition-colors",
-                    isSelected ? "bg-accent/50" : "hover:bg-accent/25",
+                    group.key === selectedKey ? "bg-accent/50" : "hover:bg-accent/25",
                   ].join(" ")}
                   key={group.key}
                 >
@@ -508,7 +458,7 @@ export function RepositoryCodeSearchTab({
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       onClick={() => {
                         setSelectedKey(group.key);
-                        setActionError("");
+                        actionErrorBanner.set("");
                       }}
                       type="button"
                     >
@@ -516,20 +466,17 @@ export function RepositoryCodeSearchTab({
                       <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
                         {group.objectName}
                       </span>
-                      <span className="shrink-0 text-muted-foreground text-2xs tabular-nums">
-                        {group.matches.length > 1 ? `· ${group.matches.length} совп.` : "· 1 совп."}
-                      </span>
+                      <span className="shrink-0 text-muted-foreground text-2xs tabular-nums">{`· ${group.matches.length} совп.`}</span>
                     </button>
-
                     <div className="flex shrink-0 items-center gap-1">
                       {!isReadOnlyOverride ? (
                         <SapButton
                           disabled={Boolean(checkingOut)}
-                          onClick={(event) => {
-                            event.stopPropagation();
+                          onClick={(e) => {
+                            e.stopPropagation();
                             void checkoutGroup(group);
                           }}
-                          onDoubleClick={(event) => event.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
                           pending={checkingOut === group.key}
                           pendingLabel="Добавляем…"
                           size="xs"
@@ -540,11 +487,11 @@ export function RepositoryCodeSearchTab({
                       ) : null}
                       <SapButton
                         disabled={Boolean(openingSourceKey)}
-                        onClick={(event) => {
-                          event.stopPropagation();
+                        onClick={(e) => {
+                          e.stopPropagation();
                           onOpenSourceInEditor(group, firstLine);
                         }}
-                        onDoubleClick={(event) => event.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
                         pending={openingSourceKey === group.key}
                         pendingLabel="Открываем…"
                         size="xs"
@@ -554,12 +501,9 @@ export function RepositoryCodeSearchTab({
                       </SapButton>
                     </div>
                   </div>
-
                   <div className="mt-2 flex min-w-0 flex-col gap-0.5 rounded-lg bg-code p-2">
                     {group.matches.slice(0, 10).map((match) => {
-                      const line =
-                        match.lineNumber ??
-                        (Number.isSafeInteger(match.line) ? (match.line as number) + 1 : undefined);
+                      const line = matchLine(match);
                       return (
                         <button
                           aria-busy={openingSourceKey === group.key || undefined}
@@ -580,9 +524,7 @@ export function RepositoryCodeSearchTab({
                       );
                     })}
                     {group.matches.length > 10 ? (
-                      <span className="pl-10 text-muted-foreground text-2xs tabular-nums">
-                        {`Ещё ${group.matches.length - 10} совпадений`}
-                      </span>
+                      <span className="pl-10 text-muted-foreground text-2xs tabular-nums">{`Ещё ${group.matches.length - 10} совпадений`}</span>
                     ) : null}
                   </div>
                 </div>
@@ -590,29 +532,24 @@ export function RepositoryCodeSearchTab({
             })}
           </div>
         ) : null}
-
         {result.skipped.length > 0 ? (
           <SapCollapsible className="mt-2.5" title={`Пропущено объектов: ${result.skipped.length}`}>
             <div className="flex min-w-0 flex-col gap-0.5 py-1">
-              {result.skipped.map((object) => (
-                <span className="truncate font-mono text-2xs" key={object}>
-                  {object}
+              {result.skipped.map((obj) => (
+                <span className="truncate font-mono text-2xs" key={obj}>
+                  {obj}
                 </span>
               ))}
             </div>
           </SapCollapsible>
         ) : null}
-
         {result.truncated ? (
           <p className="mt-2 text-muted-foreground text-2xs">
             Достигнут лимит выдачи. Сузьте строку или увеличьте лимит совпадений.
           </p>
         ) : null}
-
         {groups.length > 0 ? (
-          <p className="mt-2 text-muted-foreground text-2xs">
-            {`${result.matches.length} совпадений в ${groups.length} объектах`}
-          </p>
+          <p className="mt-2 text-muted-foreground text-2xs">{`${result.matches.length} совпадений в ${groups.length} объектах`}</p>
         ) : null}
       </div>
     </div>

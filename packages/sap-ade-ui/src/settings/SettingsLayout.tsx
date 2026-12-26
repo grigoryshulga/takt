@@ -1,6 +1,33 @@
 import { ChevronRightIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../core/ui/cn";
+
+export const settingsErrorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error && error.message ? error.message : fallback;
+
+export function useOutsideDismiss<T extends HTMLElement = HTMLDivElement>(
+  open: boolean,
+  onClose: () => void,
+) {
+  const ref = useRef<T | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses popover/menu on outside click or Escape
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, onClose]);
+  return ref;
+}
 
 export interface SapSettingsGroupProps {
   readonly divided?: boolean | undefined;
@@ -140,7 +167,7 @@ export function SapFoldedSettingsSection({
             aria-expanded={open}
             className="flex min-h-11 min-w-0 flex-1 basis-40 cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             data-slot="sap-folded-settings-trigger"
-            onClick={() => setOpen((current) => !current)}
+            onClick={() => setOpen((c) => !c)}
             type="button"
           >
             <ChevronRightIcon

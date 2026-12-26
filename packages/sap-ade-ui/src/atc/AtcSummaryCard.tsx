@@ -8,31 +8,26 @@ import {
   SparklesIcon,
 } from "lucide-react";
 import { useState } from "react";
+import type { SapLaneNavigation } from "../core/laneContracts";
 import type { TargetProfile } from "../core/models";
+import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
   SapAtcCheckResult,
   SapAtcFinding,
   SapAtcPriority,
+  SapAtcSummary,
+  SapPostAtcBlocker,
   SapPostAtcResult,
+  SapPullRequest,
 } from "../core/sapRpcTypes";
+import { useSapStore } from "../core/sapStore";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapLiveStatus } from "../core/ui/SapLiveStatus";
 import { cn } from "../core/ui/cn";
-import {
-  formatAtcDisplayEnv,
-  formatAtcFindingLocation,
-  formatAtcTargetLabel,
-  formatPostAtcBelowThresholdHint,
-  formatPostAtcErrorMessage,
-  isPostAtcSkippedWithoutTargets,
-  normalizePostAtcSummary,
-  postAtcToCheckResult,
-  resolvePostAtcTargetLabel,
-  selectPostAtcActionableFindings,
-  sortAtcFindings,
-  summarizeAtcFindings,
-} from "./atcModel";
+import { useOptionalSapHost } from "../host/SapHostContext";
+import * as m from "./atcModel";
 
 export interface AtcSummaryCardProps {
   readonly result?: SapAtcCheckResult | undefined;
@@ -50,179 +45,159 @@ export interface AtcSummaryCardProps {
   readonly showEmpty?: boolean | undefined;
 }
 
-const EMPTY_RESULT: SapAtcCheckResult = {
-  summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+export interface PostAtcSummaryCardProps {
+  readonly postAtc?: SapPostAtcResult | null | undefined;
+  readonly profile?: TargetProfile | undefined;
+  readonly className?: string | undefined;
+  readonly source?: "pr" | "publication" | "embedded" | undefined;
+  readonly pr?:
+    | Pick<
+        SapPullRequest,
+        "id" | "number" | "workspaceId" | "profileId" | "resolvedTransport" | "transport"
+      >
+    | undefined;
+  readonly entryId?: string | undefined;
+  readonly environmentId?: string | null | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly client?: Pick<SapApiClient, "request"> | undefined;
+  readonly nav?: SapLaneNavigation | undefined;
+  readonly showEmptyRow?: boolean | undefined;
+  readonly onPostAtcUpdated?:
+    | ((postAtc: SapPostAtcResult, pr?: SapPullRequest) => void)
+    | undefined;
+  readonly onRetryExternal?:
+    | ((
+        variant?: string,
+      ) =>
+        | Promise<{ readonly pr?: SapPullRequest; readonly postAtc?: SapPostAtcResult } | void>
+        | { readonly pr?: SapPullRequest; readonly postAtc?: SapPostAtcResult }
+        | void)
+    | undefined;
+  readonly onFixWithAgent?:
+    | ((findings: readonly SapAtcFinding[], postAtc: SapPostAtcResult) => Promise<void> | void)
+    | undefined;
+  readonly onOpenFinding?: ((finding: SapAtcFinding) => void) | undefined;
+  readonly onOpenAll?: ((postAtc: SapPostAtcResult, transport: string) => void) | undefined;
+}
+
+const ZERO: SapAtcSummary = { p1: 0, p2: 0, p3: 0, total: 0 };
+const EMPTY_RES: SapAtcCheckResult = {
+  summary: ZERO,
   variant: "DEFAULT",
   scope: { kind: "object" },
   env: "DEV",
   findings: [],
 };
+const PRIO_VAR: Record<SapAtcPriority, "error" | "warning" | "secondary"> = {
+  P1: "error",
+  P2: "warning",
+  P3: "secondary",
+};
+const ENV_CLS = {
+  PRD: "text-error-foreground",
+  TEST: "text-warning-foreground",
+  DEV: "text-success-foreground",
+} as const;
+const DEFAULT_ERR = "Не удалось выполнить ATC после публикации.";
 
-function priorityBadgeVariant(priority: SapAtcPriority): "error" | "warning" | "secondary" {
-  if (priority === "P1") return "error";
-  if (priority === "P2") return "warning";
-  return "secondary";
-}
+const STATUS_META = {
+  pending: [
+    LoaderCircleIcon,
+    "sap-spinner text-muted-foreground",
+    "Проверяем ATC после публикации…",
+    "font-medium text-muted-foreground",
+  ],
+  running: [
+    LoaderCircleIcon,
+    "sap-spinner text-muted-foreground",
+    "Проверяем ATC после публикации…",
+    "font-medium text-muted-foreground",
+  ],
+  passed: [ShieldCheckIcon, "text-success-foreground", "ATC пройдена", "text-success-foreground"],
+  warning: [
+    AlertTriangleIcon,
+    "text-warning-foreground",
+    "ATC: есть замечания",
+    "text-warning-foreground",
+  ],
+  action_required: [
+    ShieldAlertIcon,
+    "text-error-foreground",
+    "Требует исправления ATC",
+    "font-medium text-error-foreground",
+  ],
+  error: [
+    AlertTriangleIcon,
+    "text-warning-foreground",
+    "Не удалось выполнить ATC после публикации",
+    "text-warning-foreground",
+  ],
+  skipped: [
+    ShieldCheckIcon,
+    "text-muted-foreground",
+    "ATC не запускалась",
+    "text-muted-foreground",
+  ],
+  default: [ShieldCheckIcon, "text-muted-foreground", "ATC", "text-foreground"],
+} as const;
 
-function envTextClass(env: "DEV" | "TEST" | "PRD"): string {
-  if (env === "PRD") return "text-error-foreground";
-  if (env === "TEST") return "text-warning-foreground";
-  return "text-success-foreground";
-}
+export function AtcSummaryCard(p: AtcSummaryCardProps) {
+  const { postAtc, retrying = false, fixBusy = false, maxFindings = 3 } = p;
+  const [expanded, setExpanded] = useState(false);
+  if (postAtc && m.isPostAtcSkippedWithoutTargets(postAtc)) return null;
 
-function formatCountLabel(count: number, priority: SapAtcPriority): string {
-  return `${count} ${priority}`;
-}
-
-export function AtcSummaryCard({
-  result,
-  profile,
-  targetLabel,
-  maxFindings = 3,
-  className,
-  onOpenAll,
-  onOpenFinding,
-  postAtc,
-  retrying = false,
-  onRetry,
-  onFixWithAgent,
-  fixBusy = false,
-  showEmpty = false,
-}: AtcSummaryCardProps) {
-  const [inlineExpanded, setInlineExpanded] = useState(false);
-  const effectiveResult = result ?? (postAtc ? postAtcToCheckResult(postAtc) : EMPTY_RESULT);
-  const sorted = sortAtcFindings(effectiveResult.findings);
-  const summary = postAtc
-    ? summarizeAtcFindings(sorted, postAtc.summary)
-    : summarizeAtcFindings(sorted, effectiveResult.summary);
-  const resolvedTarget = postAtc
-    ? resolvePostAtcTargetLabel(postAtc)
-    : targetLabel?.trim() || formatAtcTargetLabel(effectiveResult.scope);
-  const displayEnv = formatAtcDisplayEnv(postAtc?.env ?? effectiveResult.env, profile);
-
-  const status = postAtc?.status;
-  if (postAtc && isPostAtcSkippedWithoutTargets(postAtc)) return null;
-  const isQuietEmpty = postAtc ? status === "skipped" : showEmpty;
-  const isPending = status === "pending" || status === "running";
-  const isError = status === "error";
-  const isActionRequired = status === "action_required";
-  const isWarning = status === "warning";
-  const isPassed = status === "passed";
-  const showCounters = !isQuietEmpty && !isPending && !isError;
+  const effective = p.result ?? (postAtc ? m.postAtcToCheckResult(postAtc) : EMPTY_RES);
+  const sorted = m.sortAtcFindings(effective.findings);
+  const summary = m.summarizeAtcFindings(sorted, postAtc?.summary ?? effective.summary);
+  const target = postAtc
+    ? m.resolvePostAtcTargetLabel(postAtc)
+    : p.targetLabel?.trim() || m.formatAtcTargetLabel(effective.scope);
+  const env = m.formatAtcDisplayEnv(postAtc?.env ?? effective.env, p.profile);
+  const st = postAtc?.status;
+  const quiet = postAtc ? st === "skipped" : Boolean(p.showEmpty);
+  const pending = st === "pending" || st === "running";
+  const isErr = st === "error";
+  const isAction = st === "action_required";
+  const isWarn = st === "warning";
   const showRetry =
-    isQuietEmpty ||
-    (Boolean(onRetry) && (isPassed || isWarning || isActionRequired || isError || !postAtc));
-  const retryLabel = isQuietEmpty || !postAtc ? "Проверить ATC" : "Повторить ATC";
-  const retryVariant = isQuietEmpty || !postAtc ? "outline" : "ghost";
-  const countersNeutral = !(isWarning || isActionRequired);
-  const postAtcSummary = postAtc ? normalizePostAtcSummary(postAtc.summary) : summary;
-  const displayFindings =
-    isWarning || isActionRequired || (!postAtc && sorted.length > 0) ? sorted : [];
-  const visibleFindings = inlineExpanded ? displayFindings : displayFindings.slice(0, maxFindings);
-  const totalForAll = postAtc
-    ? Math.max(postAtc.summary?.total ?? 0, displayFindings.length)
-    : summary.total;
-  const actionFindings = postAtc ? selectPostAtcActionableFindings(postAtc) : sorted;
+    quiet || (Boolean(p.onRetry) && (st === "passed" || isWarn || isAction || isErr || !postAtc));
+  const counts = postAtc ? m.normalizePostAtcSummary(postAtc.summary) : summary;
+  const display = isWarn || isAction || (!postAtc && sorted.length > 0) ? sorted : [];
+  const visible = expanded ? display : display.slice(0, maxFindings);
+  const totalAll = postAtc ? Math.max(postAtc.summary?.total ?? 0, display.length) : summary.total;
+  const actionList = postAtc ? m.selectPostAtcActionableFindings(postAtc) : sorted;
   const fixCount = postAtc
-    ? Math.max(0, Math.trunc(postAtc.violatingCount ?? 0)) || actionFindings.length
-    : actionFindings.length;
-  const fixLabel = fixCount === 1 ? "Исправить с агентом" : `Исправить с агентом (${fixCount})`;
-  const canFix = Boolean(onFixWithAgent) && fixCount > 0 && (isWarning || isActionRequired);
-  const hasInlineOverflow = displayFindings.length > maxFindings;
+    ? Math.max(0, Math.trunc(postAtc.violatingCount ?? 0)) || actionList.length
+    : actionList.length;
+  const canFix = Boolean(p.onFixWithAgent) && fixCount > 0 && (isWarn || isAction);
   const canOpenAll = postAtc
-    ? (isWarning || isActionRequired) && (onOpenAll ? totalForAll > 0 : hasInlineOverflow)
-    : Boolean(onOpenAll) && totalForAll > 0;
-
-  const statusHeading = (() => {
-    if (!postAtc) {
-      return {
-        icon: <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />,
-        text: "ATC",
-        toneClass: "text-foreground",
-      };
-    }
-    switch (postAtc.status) {
-      case "pending":
-      case "running":
-        return {
-          icon: (
-            <LoaderCircleIcon
-              aria-hidden
-              className="size-3.5 shrink-0 sap-spinner text-muted-foreground"
-            />
-          ),
-          text: "Проверяем ATC после публикации…",
-          toneClass: "font-medium text-muted-foreground",
-        };
-      case "passed":
-        return {
-          icon: (
-            <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
-          ),
-          text: "ATC пройдена",
-          toneClass: "text-success-foreground",
-        };
-      case "warning":
-        return {
-          icon: (
-            <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
-          ),
-          text: "ATC: есть замечания",
-          toneClass: "text-warning-foreground",
-        };
-      case "action_required":
-        return {
-          icon: <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />,
-          text: "Требует исправления ATC",
-          toneClass: "font-medium text-error-foreground",
-        };
-      case "error":
-        return {
-          icon: (
-            <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
-          ),
-          text: "Не удалось выполнить ATC после публикации",
-          toneClass: "text-warning-foreground",
-        };
-      case "skipped":
-      default:
-        return {
-          icon: <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />,
-          text: "ATC не запускалась",
-          toneClass: "text-muted-foreground",
-        };
-    }
-  })();
-  const errorInfo = isError && postAtc ? formatPostAtcErrorMessage(postAtc) : null;
-  const belowThresholdHint =
-    isPassed && postAtc ? formatPostAtcBelowThresholdHint(postAtc) : undefined;
-  const liveMessage = isQuietEmpty
+    ? (isWarn || isAction) && (p.onOpenAll ? totalAll > 0 : display.length > maxFindings)
+    : Boolean(p.onOpenAll) && totalAll > 0;
+  const [Icon, iconCls, headingText, headingCls] =
+    STATUS_META[postAtc ? (st ?? "skipped") : "default"];
+  const errInfo = isErr && postAtc ? m.formatPostAtcErrorMessage(postAtc) : null;
+  const belowHint =
+    st === "passed" && postAtc ? m.formatPostAtcBelowThresholdHint(postAtc) : undefined;
+  const live = quiet
     ? "ATC не запускалась"
-    : isPending
-      ? "Проверяем ATC после публикации…"
-      : isPassed
-        ? "ATC пройдена"
-        : isWarning
-          ? "ATC: есть замечания"
-          : isActionRequired
-            ? "Требует исправления ATC"
-            : isError
-              ? `Не удалось выполнить ATC после публикации${errorInfo ? `: ${errorInfo.reason}` : ""}`
-              : "";
+    : postAtc
+      ? `${headingText}${errInfo ? `: ${errInfo.reason}` : ""}`
+      : "";
 
-  if (isQuietEmpty) {
+  if (quiet) {
     return (
       <div
-        className={cn("flex min-w-0 flex-wrap items-center justify-between gap-2", className)}
+        className={cn("flex min-w-0 flex-wrap items-center justify-between gap-2", p.className)}
         data-slot="sap-atc-summary-empty"
       >
-        <SapLiveStatus message={liveMessage} />
+        <SapLiveStatus message={live} />
         <span className="text-muted-foreground text-xs">ATC не запускалась</span>
-        {showRetry ? (
+        {showRetry && (
           <SapButton
             data-slot="sap-atc-summary-retry"
-            disabled={retrying || !onRetry}
-            onClick={onRetry}
+            disabled={retrying || !p.onRetry}
+            onClick={p.onRetry}
             pending={retrying}
             pendingLabel="Проверяем…"
             size="xs"
@@ -230,215 +205,407 @@ export function AtcSummaryCard({
           >
             Проверить ATC
           </SapButton>
-        ) : null}
+        )}
       </div>
     );
   }
 
+  const neutral = !(isWarn || isAction);
   return (
     <div
-      aria-busy={retrying || isPending || undefined}
-      className={cn("flex min-w-0 flex-col gap-1.5", className)}
-      data-atc-post-status={postAtc?.status}
+      aria-busy={retrying || pending || undefined}
+      className={cn("flex min-w-0 flex-col gap-1.5", p.className)}
+      data-atc-post-status={st}
       data-slot="sap-atc-summary-card"
     >
-      <SapLiveStatus message={liveMessage} />
+      <SapLiveStatus message={live} />
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
-          {statusHeading.icon}
-          <span className={cn("font-semibold text-xs", statusHeading.toneClass)}>
-            {statusHeading.text}
-          </span>
-          {!isPending && !isError ? (
+          <Icon aria-hidden className={cn("size-3.5 shrink-0", iconCls)} />
+          <span className={cn("font-semibold text-xs", headingCls)}>{headingText}</span>
+          {!pending && !isErr && (
             <>
               <span className="min-w-0 max-w-full truncate font-mono text-xs text-foreground">
-                {resolvedTarget}
+                {target}
               </span>
               <span
                 className={cn(
                   "shrink-0 font-sans font-medium text-3xs tracking-tight",
-                  envTextClass(displayEnv),
+                  ENV_CLS[env],
                 )}
                 data-slot="sap-atc-summary-env"
               >
-                {displayEnv}
+                {env}
               </span>
             </>
-          ) : null}
+          )}
         </div>
-
         <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
-          {showCounters ? (
+          {!pending && !isErr && (
             <span
               className="inline-flex items-center gap-1 font-mono text-2xs tabular-nums"
               data-slot="sap-atc-summary-counts"
             >
               <span
-                className={cn(
-                  countersNeutral
-                    ? "text-muted-foreground"
-                    : postAtcSummary.p1 > 0
-                      ? "text-error-foreground"
-                      : "text-muted-foreground",
-                )}
+                className={
+                  !neutral && counts.p1 > 0 ? "text-error-foreground" : "text-muted-foreground"
+                }
               >
-                {formatCountLabel(postAtcSummary.p1, "P1")}
+                {counts.p1} P1
               </span>
               <span aria-hidden className="text-muted-foreground/60">
                 ·
               </span>
               <span
-                className={cn(
-                  countersNeutral
-                    ? "text-muted-foreground"
-                    : postAtcSummary.p2 > 0
-                      ? "text-warning-foreground"
-                      : "text-muted-foreground",
-                )}
+                className={
+                  !neutral && counts.p2 > 0 ? "text-warning-foreground" : "text-muted-foreground"
+                }
               >
-                {formatCountLabel(postAtcSummary.p2, "P2")}
+                {counts.p2} P2
               </span>
               <span aria-hidden className="text-muted-foreground/60">
                 ·
               </span>
-              <span className="text-muted-foreground">
-                {formatCountLabel(postAtcSummary.p3, "P3")}
-              </span>
+              <span className="text-muted-foreground">{counts.p3} P3</span>
             </span>
-          ) : null}
-          {showRetry ? (
+          )}
+          {showRetry && (
             <SapButton
               data-slot="sap-atc-summary-retry"
-              disabled={retrying || !onRetry}
-              onClick={onRetry}
+              disabled={retrying || !p.onRetry}
+              onClick={p.onRetry}
               pending={retrying}
               pendingLabel="Проверяем…"
               size="xs"
-              variant={retryVariant}
+              variant={postAtc ? "ghost" : "outline"}
             >
-              {retryVariant === "ghost" ? <RefreshCwIcon aria-hidden className="size-3" /> : null}
-              <span>{retryLabel}</span>
+              {postAtc && <RefreshCwIcon aria-hidden className="size-3" />}
+              <span>{postAtc ? "Повторить ATC" : "Проверить ATC"}</span>
             </SapButton>
-          ) : null}
+          )}
         </div>
       </div>
-
-      {isError && errorInfo ? (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="line-clamp-2 break-words text-2xs text-warning-foreground">
-            {errorInfo.reason}
-          </span>
-          <span className="text-2xs text-muted-foreground">
+      {errInfo && (
+        <div className="flex min-w-0 flex-col gap-0.5 text-2xs">
+          <span className="line-clamp-2 break-words text-warning-foreground">{errInfo.reason}</span>
+          <span className="text-muted-foreground">
             Публикация завершена, проверку можно повторить.
           </span>
         </div>
-      ) : null}
-
-      {isPassed && belowThresholdHint ? (
-        <div className="text-2xs text-muted-foreground">{belowThresholdHint}</div>
-      ) : null}
-
-      {visibleFindings.length > 0 ? (
+      )}
+      {belowHint && <div className="text-2xs text-muted-foreground">{belowHint}</div>}
+      {visible.length > 0 && (
         <ul
           className="flex min-w-0 flex-col divide-y divide-border/40"
           data-slot="sap-atc-summary-list"
         >
-          {visibleFindings.map((finding) => {
-            const location = formatAtcFindingLocation(finding);
+          {visible.map((f) => {
+            const loc = m.formatAtcFindingLocation(f);
             return (
               <li
                 className="flex min-w-0 flex-col gap-0.5 py-1.5 text-2xs"
-                data-atc-priority={finding.priority}
+                data-atc-priority={f.priority}
                 data-slot="sap-atc-summary-row"
-                key={`${finding.priority}:${finding.objectType}:${finding.objectName}:${finding.line}:${finding.column}:${finding.checkTitle}:${finding.message}`}
+                key={`${f.priority}:${f.objectType}:${f.objectName}:${f.line}:${f.column}:${f.checkTitle}:${f.message}`}
               >
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <SapBadge
-                    className="shrink-0 font-mono"
-                    size="sm"
-                    variant={priorityBadgeVariant(finding.priority)}
-                  >
-                    {finding.priority}
+                  <SapBadge className="shrink-0 font-mono" size="sm" variant={PRIO_VAR[f.priority]}>
+                    {f.priority}
                   </SapBadge>
-                  {onOpenFinding ? (
+                  {p.onOpenFinding ? (
                     <button
                       className="min-w-0 cursor-pointer truncate font-mono font-medium text-2xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => onOpenFinding(finding)}
+                      onClick={() => p.onOpenFinding?.(f)}
                       type="button"
                     >
-                      {location}
+                      {loc}
                     </button>
                   ) : (
                     <span className="min-w-0 truncate font-mono font-medium text-2xs text-foreground">
-                      {location}
+                      {loc}
                     </span>
                   )}
                 </div>
                 <p className="line-clamp-2 break-words text-2xs text-muted-foreground">
-                  {finding.message}
+                  {f.message}
                 </p>
               </li>
             );
           })}
         </ul>
-      ) : null}
-
-      {isWarning ? (
+      )}
+      {isWarn && (
         <div className="text-2xs text-muted-foreground">Не блокирует дальнейшую работу</div>
-      ) : null}
-
-      {isActionRequired ? (
+      )}
+      {isAction && (
         <div className="text-2xs text-muted-foreground">
           {
             // oxlint-disable-next-line t3code/no-em-dash-copy -- exact UX spec copy note_808379 requires an em dash
             "Код уже в SAP. Исправьте замечания и опубликуйте снова в этот же PR — до этого дочерние PR и новые публикации по этим объектам заблокированы."
           }
         </div>
-      ) : null}
-
-      {canOpenAll || canFix ? (
+      )}
+      {(canOpenAll || canFix) && (
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-border/50 border-t pt-2">
           {canOpenAll ? (
             <button
               className="inline-flex cursor-pointer items-center gap-1 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               data-slot="sap-atc-summary-open-all"
-              onClick={() => {
-                if (onOpenAll) {
-                  onOpenAll();
-                  return;
-                }
-                setInlineExpanded((current) => !current);
-              }}
+              onClick={() => (p.onOpenAll ? p.onOpenAll() : setExpanded((c) => !c))}
               type="button"
             >
-              <span>
-                {!onOpenAll && inlineExpanded ? "Свернуть" : `Открыть все ${totalForAll}`}
-              </span>
-              {!onOpenAll && inlineExpanded ? null : (
+              <span>{!p.onOpenAll && expanded ? "Свернуть" : `Открыть все ${totalAll}`}</span>
+              {!(!p.onOpenAll && expanded) && (
                 <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
               )}
             </button>
           ) : (
             <span />
           )}
-
-          {canFix ? (
+          {canFix && (
             <SapButton
               className="max-w-full"
               data-slot="sap-atc-summary-fix"
               disabled={fixBusy}
-              onClick={() => onFixWithAgent?.(actionFindings)}
+              onClick={() => p.onFixWithAgent?.(actionList)}
               pending={fixBusy}
               pendingLabel="Передаём агенту…"
               size="xs"
-              variant={isActionRequired ? "default" : "outline"}
+              variant={isAction ? "default" : "outline"}
             >
               <SparklesIcon aria-hidden className="size-3" />
-              <span>{fixLabel}</span>
+              <span>
+                {fixCount === 1 ? "Исправить с агентом" : `Исправить с агентом (${fixCount})`}
+              </span>
             </SapButton>
-          ) : null}
+          )}
         </div>
-      ) : null}
+      )}
     </div>
+  );
+}
+
+export function PostAtcBlockedNotice({
+  blocker,
+  onOpenPr,
+  className,
+  id,
+}: {
+  readonly blocker: SapPostAtcBlocker;
+  readonly onOpenPr?: ((prNumber: number) => void) | undefined;
+  readonly className?: string | undefined;
+  readonly id?: string | undefined;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-error/8 px-2 py-1.5 text-2xs text-error-foreground dark:bg-error/16",
+        className,
+      )}
+      data-pr-number={blocker.prNumber}
+      data-slot="sap-post-atc-blocked-notice"
+      id={id}
+    >
+      <span className="min-w-0 break-words">
+        {m.formatBlockedByPostAtcMessage(blocker, "pending")}
+      </span>
+      {onOpenPr && (
+        <SapButton
+          className="shrink-0"
+          data-slot="sap-post-atc-open-pr"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenPr(blocker.prNumber);
+          }}
+          size="xs"
+          variant="outline"
+        >
+          {`Открыть PR #${blocker.prNumber}`}
+        </SapButton>
+      )}
+    </div>
+  );
+}
+
+const parseFailure = (cause: unknown): { code?: string; message: string } =>
+  cause instanceof SapRpcError
+    ? { code: cause.code, message: cause.message.trim() || DEFAULT_ERR }
+    : cause && typeof cause === "object"
+      ? {
+          ...("code" in cause && typeof cause.code === "string" ? { code: cause.code } : {}),
+          message:
+            "message" in cause && typeof cause.message === "string" && cause.message.trim()
+              ? cause.message.trim()
+              : DEFAULT_ERR,
+        }
+      : { message: typeof cause === "string" && cause.trim() ? cause.trim() : DEFAULT_ERR };
+
+const withStatus = (
+  base: SapPostAtcResult | undefined,
+  patch: Partial<SapPostAtcResult> & { status: SapPostAtcResult["status"] },
+): SapPostAtcResult => ({
+  summary: ZERO,
+  violatingSummary: ZERO,
+  violatingCount: 0,
+  variant: "",
+  scope: { kind: "object" },
+  env: "DEV",
+  findings: [],
+  ...base,
+  ...patch,
+});
+
+export function PostAtcSummaryCard(p: PostAtcSummaryCardProps) {
+  const { source = "embedded", pr, entryId, client, nav, showEmptyRow = false } = p;
+  const host = useOptionalSapHost();
+  const envId =
+    p.environmentId ??
+    host?.environment.environmentId ??
+    (client && "environmentId" in client && typeof client.environmentId === "string"
+      ? client.environmentId
+      : undefined);
+  const base = p.postAtc ?? undefined;
+  const [override, setOverride] = useState<{
+    base: SapPostAtcResult | undefined;
+    value: SapPostAtcResult;
+  } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [errState, setErrState] = useState<{
+    base: SapPostAtcResult | undefined;
+    error: { code?: string; message: string };
+  } | null>(null);
+  const [fixBusy, setFixBusy] = useState(false);
+
+  const retryErr = errState && errState.base === base ? errState.error : null;
+  const effective = override && override.base === base ? override.value : base;
+  if (effective && m.isPostAtcSkippedWithoutTargets(effective)) return null;
+  if (!effective && !showEmptyRow && !retrying && !retryErr) return null;
+
+  const rendered = retryErr
+    ? withStatus(effective, { status: "error", error: retryErr.message, errorCode: retryErr.code })
+    : retrying && !effective
+      ? withStatus(undefined, { status: "pending" })
+      : effective;
+  const wsId = p.workspaceId ?? pr?.workspaceId ?? "";
+  const variant = effective?.variant?.trim() || undefined;
+  const hasRetry =
+    Boolean(p.onRetryExternal) ||
+    (Boolean(client) &&
+      ((source === "publication" && Boolean(entryId)) || (source === "pr" && Boolean(pr))));
+
+  const apply = (next?: SapPostAtcResult, nextPr?: SapPullRequest) => {
+    if (nextPr)
+      useSapStore.getState().hydratePrs([nextPr], envId ? { environmentId: envId } : undefined);
+    if (next) {
+      setOverride({ base, value: next });
+      p.onPostAtcUpdated?.(next, nextPr);
+    }
+  };
+
+  const handleRetry = async () => {
+    if (retrying || !hasRetry) return;
+    setRetrying(true);
+    setErrState(null);
+    try {
+      if (p.onRetryExternal) {
+        const out = await p.onRetryExternal(variant);
+        if (out && typeof out === "object") apply(out.postAtc ?? out.pr?.postAtc, out.pr);
+      } else if (client && source === "publication" && entryId) {
+        apply(
+          (
+            await client.request("sap.publications.postAtcRerun", {
+              workspaceId: wsId || undefined,
+              entryId,
+              variant,
+            })
+          )?.postAtc,
+        );
+      } else if (client && source === "pr" && pr) {
+        const res = await client.request("sap.pr.postAtcRerun", {
+          prId: pr.id || undefined,
+          prNumber: pr.number,
+          workspaceId: wsId || undefined,
+          variant,
+        });
+        const nextPr = res?.pullRequest ?? res?.pr;
+        apply(nextPr?.postAtc, nextPr);
+      }
+    } catch (cause) {
+      setErrState({ base, error: parseFailure(cause) });
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const handleFix = async (findings: readonly SapAtcFinding[]) => {
+    if (fixBusy || !rendered || !findings.length) return;
+    setFixBusy(true);
+    try {
+      if (p.onFixWithAgent) return void (await p.onFixWithAgent(findings, rendered));
+      if (!nav) return;
+      const event = m.buildAtcFixActionEvent({
+        scope: rendered.scope,
+        findings,
+        variant: rendered.variant || undefined,
+        environment: normalizeSapLandscapeEnv(rendered.env, p.profile),
+      });
+      const out = await dispatchSapAgentActionViaNav(
+        nav,
+        event,
+        useSapStore.getState().agentDeliveryMode,
+      );
+      if (out.status === "sent")
+        nav.notify?.({
+          title: "Замечания ATC переданы агенту",
+          body: `Отправлено замечаний: ${findings.length}`,
+          tone: "success",
+        });
+    } finally {
+      setFixBusy(false);
+    }
+  };
+
+  const transport = m.resolvePostAtcTransport(rendered);
+  return (
+    <AtcSummaryCard
+      className={p.className}
+      fixBusy={fixBusy}
+      onFixWithAgent={
+        p.onFixWithAgent || (source === "publication" && nav) ? (f) => void handleFix(f) : undefined
+      }
+      onOpenAll={
+        transport && rendered && (p.onOpenAll || wsId)
+          ? () =>
+              p.onOpenAll
+                ? p.onOpenAll(rendered, transport)
+                : m.openAtcView(wsId, nav ?? {}, {
+                    scopeKind: "transport",
+                    trkorr: transport,
+                    variant: rendered.variant,
+                    initialResult: m.postAtcToCheckResult(rendered),
+                    autoRun: false,
+                  })
+          : undefined
+      }
+      onOpenFinding={
+        p.onOpenFinding || (client && nav && wsId)
+          ? (finding) =>
+              p.onOpenFinding
+                ? p.onOpenFinding(finding)
+                : void m.openAtcFindingSource({
+                    client: client!,
+                    nav: nav!,
+                    workspaceId: wsId,
+                    profileId: p.profileId ?? pr?.profileId,
+                    finding,
+                  })
+          : undefined
+      }
+      onRetry={hasRetry ? () => void handleRetry() : undefined}
+      postAtc={rendered}
+      profile={p.profile}
+      retrying={retrying}
+      showEmpty={showEmptyRow}
+    />
   );
 }

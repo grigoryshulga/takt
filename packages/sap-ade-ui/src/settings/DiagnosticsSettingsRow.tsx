@@ -1,27 +1,136 @@
+// oxlint-disable effecttsgo/global-timers -- The "Скопировано" auto-reset timer lives in the browser renderer.
 import { AlertCircleIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapDiagnosticsCollectResult } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
-import {
-  createDiagnosticsCopyController,
-  INITIAL_DIAGNOSTICS_COPY_STATE,
-  type DiagnosticsCopyController,
-  type DiagnosticsCopyState,
-} from "./diagnosticsCopyController";
 import { SapSettingsRow } from "./SettingsLayout";
 
-const DIAGNOSTICS_ROW_TITLE = "Диагностика для баг-репорта";
-const DIAGNOSTICS_ROW_DESCRIPTION =
-  "Версия Takt, ОС, версия ядра и последние ошибки без секретов, токенов, доменов и мандантов.";
+export type DiagnosticsCopyStatus = "idle" | "pending" | "copied" | "error";
+export interface DiagnosticsCopyState {
+  readonly status: DiagnosticsCopyStatus;
+  readonly expanded: boolean;
+  readonly markdown: string | null;
+  readonly errorMessage: string | null;
+}
 
-interface DiagnosticsSettingsRowViewProps {
-  readonly state: DiagnosticsCopyState;
-  readonly disabled?: boolean | undefined;
-  readonly onCopy: () => void;
-  readonly onToggleExpanded: () => void;
-  readonly onRetry: () => void;
-  readonly onDismissError: () => void;
+export const DIAGNOSTICS_COPIED_RESET_MS = 3_000;
+export const DIAGNOSTICS_COPY_ERROR = "Не удалось скопировать диагностику";
+export const DIAGNOSTICS_COLLECT_ERROR = "Не удалось собрать диагностику";
+export const INITIAL_DIAGNOSTICS_COPY_STATE: DiagnosticsCopyState = {
+  status: "idle",
+  expanded: false,
+  markdown: null,
+  errorMessage: null,
+};
+
+export interface DiagnosticsCopyController {
+  readonly getState: () => DiagnosticsCopyState;
+  readonly copy: () => Promise<void>;
+  readonly toggleExpanded: () => Promise<void>;
+  readonly retry: () => Promise<void>;
+  readonly dismissError: () => void;
+  readonly dispose: () => void;
+}
+
+export function createDiagnosticsCopyController(deps: {
+  readonly collect: () => Promise<{ readonly markdown: string }>;
+  readonly writeClipboard: (text: string) => Promise<void>;
+  readonly onChange: (state: DiagnosticsCopyState) => void;
+  readonly resetDelayMs?: number | undefined;
+}): DiagnosticsCopyController {
+  const resetDelayMs = deps.resetDelayMs ?? DIAGNOSTICS_COPIED_RESET_MS;
+  let state = INITIAL_DIAGNOSTICS_COPY_STATE;
+  let inFlight = false;
+  let disposed = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastAction: "copy" | "expand" = "copy";
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const update = (patch: Partial<DiagnosticsCopyState>) => {
+    if (disposed) return;
+    state = { ...state, ...patch };
+    deps.onChange(state);
+  };
+  const collectMd = async () => {
+    const res = await deps.collect();
+    if (typeof res?.markdown !== "string" || !res.markdown) throw new Error("empty diagnostics");
+    return res.markdown;
+  };
+
+  const copy = async () => {
+    if (inFlight || disposed) return;
+    inFlight = true;
+    lastAction = "copy";
+    clearTimer();
+    update({ status: "pending", errorMessage: null });
+    try {
+      let markdown: string;
+      try {
+        markdown = await collectMd();
+      } catch {
+        update({ status: "error", errorMessage: DIAGNOSTICS_COLLECT_ERROR });
+        return;
+      }
+      try {
+        await deps.writeClipboard(markdown);
+      } catch {
+        update({ status: "error", errorMessage: DIAGNOSTICS_COPY_ERROR, markdown });
+        return;
+      }
+      update({ status: "copied", markdown });
+      if (!disposed) {
+        timer = setTimeout(() => {
+          timer = null;
+          if (state.status === "copied") update({ status: "idle" });
+        }, resetDelayMs);
+      }
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  const toggleExpanded = async () => {
+    if (inFlight || disposed) return;
+    if (state.expanded) {
+      update({ expanded: false });
+      return;
+    }
+    if (state.markdown !== null) {
+      update({ expanded: true });
+      return;
+    }
+    inFlight = true;
+    lastAction = "expand";
+    clearTimer();
+    update({ status: "pending", errorMessage: null });
+    try {
+      update({ status: "idle", expanded: true, markdown: await collectMd() });
+    } catch {
+      update({ status: "error", errorMessage: DIAGNOSTICS_COLLECT_ERROR });
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  return {
+    getState: () => state,
+    copy,
+    toggleExpanded,
+    retry: () => (lastAction === "expand" ? toggleExpanded() : copy()),
+    dismissError: () => {
+      if (state.status === "error") update({ status: "idle", errorMessage: null });
+    },
+    dispose: () => {
+      disposed = true;
+      clearTimer();
+    },
+  };
 }
 
 export function DiagnosticsSettingsRowView({
@@ -31,7 +140,14 @@ export function DiagnosticsSettingsRowView({
   onToggleExpanded,
   onRetry,
   onDismissError,
-}: DiagnosticsSettingsRowViewProps) {
+}: {
+  readonly state: DiagnosticsCopyState;
+  readonly disabled?: boolean | undefined;
+  readonly onCopy: () => void;
+  readonly onToggleExpanded: () => void;
+  readonly onRetry: () => void;
+  readonly onDismissError: () => void;
+}) {
   const pending = state.status === "pending";
   return (
     <div data-slot="sap-diagnostics-row" data-state={state.status}>
@@ -62,8 +178,8 @@ export function DiagnosticsSettingsRowView({
             </SapButton>
           </div>
         }
-        description={DIAGNOSTICS_ROW_DESCRIPTION}
-        title={DIAGNOSTICS_ROW_TITLE}
+        description="Версия Takt, ОС, версия ядра и последние ошибки без секретов, токенов, доменов и мандантов."
+        title="Диагностика для баг-репорта"
       >
         {state.status === "error" || (state.expanded && state.markdown !== null) ? (
           <div className="flex flex-col gap-2.5">
@@ -106,47 +222,40 @@ export interface DiagnosticsSettingsRowProps {
   readonly writeClipboard?: ((text: string) => Promise<void>) | undefined;
 }
 
-const writeToSystemClipboard = async (text: string): Promise<void> => {
-  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-    throw new Error("Clipboard API is unavailable.");
-  }
-  await navigator.clipboard.writeText(text);
-};
-
 export function DiagnosticsSettingsRow({ collect, writeClipboard }: DiagnosticsSettingsRowProps) {
   const [state, setState] = useState<DiagnosticsCopyState>(INITIAL_DIAGNOSTICS_COPY_STATE);
-  const controllerRef = useRef<DiagnosticsCopyController | null>(null);
+  const ctrlRef = useRef<DiagnosticsCopyController | null>(null);
   const depsRef = useRef({ collect, writeClipboard });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the latest collect/clipboard callbacks without recreating the controller
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest callbacks without recreating controller
   useEffect(() => {
     depsRef.current = { collect, writeClipboard };
   }, [collect, writeClipboard]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the copy controller's auto-reset timer and disposes it on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns copy controller timer lifecycle
   useEffect(() => {
-    const controller = createDiagnosticsCopyController({
-      collect: () => {
-        const current = depsRef.current.collect;
-        return current ? current() : Promise.reject(new Error("SAP client is unavailable."));
+    const ctrl = createDiagnosticsCopyController({
+      collect: () =>
+        depsRef.current.collect?.() ?? Promise.reject(new Error("SAP client is unavailable.")),
+      writeClipboard: async (text) => {
+        if (depsRef.current.writeClipboard) return depsRef.current.writeClipboard(text);
+        if (typeof navigator === "undefined" || !navigator.clipboard?.writeText)
+          throw new Error("Clipboard API is unavailable.");
+        await navigator.clipboard.writeText(text);
       },
-      writeClipboard: (text) => (depsRef.current.writeClipboard ?? writeToSystemClipboard)(text),
       onChange: setState,
     });
-    controllerRef.current = controller;
+    ctrlRef.current = ctrl;
     return () => {
-      controller.dispose();
-      if (controllerRef.current === controller) controllerRef.current = null;
+      ctrl.dispose();
+      if (ctrlRef.current === ctrl) ctrlRef.current = null;
     };
   }, []);
-
   return (
     <DiagnosticsSettingsRowView
       disabled={collect === null}
-      onCopy={() => void controllerRef.current?.copy()}
-      onDismissError={() => controllerRef.current?.dismissError()}
-      onRetry={() => void controllerRef.current?.retry()}
-      onToggleExpanded={() => void controllerRef.current?.toggleExpanded()}
+      onCopy={() => void ctrlRef.current?.copy()}
+      onDismissError={() => ctrlRef.current?.dismissError()}
+      onRetry={() => void ctrlRef.current?.retry()}
+      onToggleExpanded={() => void ctrlRef.current?.toggleExpanded()}
       state={state}
     />
   );

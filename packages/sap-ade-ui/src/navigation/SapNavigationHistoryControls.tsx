@@ -13,6 +13,9 @@ export interface SapNavigationHistoryControlsProps {
   readonly className?: string | undefined;
 }
 
+const BTN_CLS =
+  "inline-flex h-full w-6 cursor-pointer items-center justify-center text-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:cursor-default disabled:text-muted-foreground/45";
+
 export function SapNavigationHistoryControls({
   canBack,
   canForward,
@@ -23,8 +26,8 @@ export function SapNavigationHistoryControls({
   showShortcutHint = false,
   className,
 }: SapNavigationHistoryControlsProps) {
-  const backTooltip = backLabel ? `Назад: ${backLabel} (Alt+←)` : "Назад (Alt+←)";
-  const forwardTooltip = forwardLabel ? `Вперёд: ${forwardLabel} (Alt+→)` : "Вперёд (Alt+→)";
+  const backTip = backLabel ? `Назад: ${backLabel} (Alt+←)` : "Назад (Alt+←)";
+  const fwdTip = forwardLabel ? `Вперёд: ${forwardLabel} (Alt+→)` : "Вперёд (Alt+→)";
 
   return (
     <div
@@ -36,10 +39,10 @@ export function SapNavigationHistoryControls({
         className="inline-flex h-6 shrink-0 items-center overflow-hidden rounded-md border border-border bg-card/85 shadow-xs/5"
         role="group"
       >
-        <SapTooltip label={backTooltip}>
+        <SapTooltip label={backTip}>
           <button
-            aria-label={backTooltip}
-            className="inline-flex h-full w-6 cursor-pointer items-center justify-center text-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:cursor-default disabled:text-muted-foreground/45"
+            aria-label={backTip}
+            className={BTN_CLS}
             data-slot="sap-nav-history-back"
             disabled={!canBack}
             onClick={onBack}
@@ -49,10 +52,10 @@ export function SapNavigationHistoryControls({
           </button>
         </SapTooltip>
         <span aria-hidden className="h-3.5 w-px shrink-0 bg-border/80" />
-        <SapTooltip label={forwardTooltip}>
+        <SapTooltip label={fwdTip}>
           <button
-            aria-label={forwardTooltip}
-            className="inline-flex h-full w-6 cursor-pointer items-center justify-center text-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:cursor-default disabled:text-muted-foreground/45"
+            aria-label={fwdTip}
+            className={BTN_CLS}
             data-slot="sap-nav-history-forward"
             disabled={!canForward}
             onClick={onForward}
@@ -62,7 +65,7 @@ export function SapNavigationHistoryControls({
           </button>
         </SapTooltip>
       </div>
-      {showShortcutHint ? (
+      {showShortcutHint && (
         <span
           aria-hidden="true"
           className="hidden shrink-0 select-none font-mono text-3xs text-muted-foreground/75 @[540px]:inline"
@@ -70,7 +73,7 @@ export function SapNavigationHistoryControls({
         >
           Alt+←/→
         </span>
-      ) : null}
+      )}
     </div>
   );
 }

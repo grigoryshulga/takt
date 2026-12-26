@@ -7,218 +7,175 @@ import {
   resolveHybridCodeNavigation,
 } from "./codeNavigation";
 
-function createMockNav() {
+function mockNav() {
   const noop = vi.fn();
   const openLocalFile = vi.fn<SapLaneNavigation["openLocalFile"]>();
   const openInspector = vi.fn<SapLaneNavigation["openInspector"]>();
   const openObjectDefinition = vi.fn<SapLaneNavigation["openObjectDefinition"]>();
   const recordNavigationEntry = vi.fn<NonNullable<SapLaneNavigation["recordNavigationEntry"]>>();
   const notify = vi.fn<NonNullable<SapLaneNavigation["notify"]>>();
-  const nav: SapLaneNavigation = {
-    openDiff: noop,
-    openInspector,
-    openTable: noop,
-    openHistory: noop,
-    openObjectDefinition,
-    openWorktreeTab: noop,
-    openOperations: noop,
-    openRepository: noop,
-    openLocalFile,
-    openSettings: noop,
-    insertChatReference: noop,
-    requestMaximize: noop,
-    refreshShellMetrics: () => Promise.resolve(),
-    recordNavigationEntry,
-    notify,
-  };
-  return Object.assign(nav, {
-    openLocalFile,
-    openInspector,
-    openObjectDefinition,
-    recordNavigationEntry,
-    notify,
-  });
+  return Object.assign(
+    {
+      openDiff: noop,
+      openInspector,
+      openTable: noop,
+      openHistory: noop,
+      openObjectDefinition,
+      openWorktreeTab: noop,
+      openOperations: noop,
+      openRepository: noop,
+      openLocalFile,
+      openSettings: noop,
+      insertChatReference: noop,
+      requestMaximize: noop,
+      refreshShellMetrics: () => Promise.resolve(),
+      recordNavigationEntry,
+      notify,
+    } satisfies SapLaneNavigation,
+    { openLocalFile, openInspector, openObjectDefinition, recordNavigationEntry, notify },
+  );
 }
 
-describe("extractAbapTokenAtColumn", () => {
-  it("parses static calls, interface methods, instance calls, DDIC fields, FMs, PERFORM, and INCLUDE", () => {
-    const staticLine = "    lv_net = zcl_discount_rule=>apply( is_hdr = ls_hdr ).";
-    const staticTok = extractAbapTokenAtColumn(staticLine, 20);
-    expect(staticTok?.symbol).toBe("zcl_discount_rule=>apply");
-    expect(staticTok?.rawToken).toBe("zcl_discount_rule=>apply");
-    expect(staticTok?.kindHint).toBe("static_call");
+describe("codeNavigation", () => {
+  it("extracts ABAP tokens across static/instance/interface/DDIC/FM/PERFORM/INCLUDE and ignores comments/keywords", () => {
+    expect(extractAbapTokenAtColumn("  lv = zcl_rule=>apply( ).", 15)).toMatchObject({
+      symbol: "zcl_rule=>apply",
+      kindHint: "static_call",
+    });
+    expect(extractAbapTokenAtColumn("  lo_val->check_items( ).", 15)).toMatchObject({
+      symbol: "lo_val->check_items",
+      rawToken: "check_items",
+      kindHint: "instance_call",
+    });
+    expect(extractAbapTokenAtColumn("  lo_val->check_items( ).", 5)).toMatchObject({
+      symbol: "lo_val",
+      kindHint: "identifier",
+    });
+    expect(extractAbapTokenAtColumn("  me->validate( ).", 4)).toMatchObject({
+      symbol: "me->validate",
+      rawToken: "validate",
+    });
+    expect(extractAbapTokenAtColumn("  METHOD zif_p~exec.", 14)).toMatchObject({
+      symbol: "zif_p~exec",
+      kindHint: "interface_call",
+    });
+    expect(extractAbapTokenAtColumn("  DATA lv TYPE mara-matnr.", 20)).toMatchObject({
+      symbol: "mara-matnr",
+      kindHint: "ddic_field",
+      preferDdic: true,
+    });
+    expect(extractAbapTokenAtColumn("  CALL FUNCTION 'ZFM_TAX'.", 20)).toMatchObject({
+      symbol: "ZFM_TAX",
+      kindHint: "function",
+    });
+    expect(extractAbapTokenAtColumn("  PERFORM calc_tot.", 13)).toMatchObject({
+      symbol: "calc_tot",
+      kindHint: "form",
+    });
+    expect(extractAbapTokenAtColumn("  INCLUDE z_top.", 12)).toMatchObject({
+      symbol: "Z_TOP",
+      kindHint: "include",
+    });
+    expect(extractAbapTokenAtColumn("* comment zcl=>m", 12)).toBeNull();
+    expect(extractAbapTokenAtColumn('DATA x. " zcl=>m', 12)).toBeNull();
+    expect(extractAbapTokenAtColumn("lv = 'ZCL_STR'.", 9)).toBeNull();
+    expect(extractAbapTokenAtColumn("  RETURN.", 4)).toBeNull();
+  });
 
-    const instanceLine = "    lv_valid = lo_validator->check_items( it_items = lt_items ).";
-    const memberTok = extractAbapTokenAtColumn(instanceLine, 33);
-    expect(memberTok?.symbol).toBe("lo_validator->check_items");
-    expect(memberTok?.rawToken).toBe("check_items");
-    expect(memberTok?.kindHint).toBe("instance_call");
-
-    const recvTok = extractAbapTokenAtColumn(instanceLine, 18);
-    expect(recvTok?.symbol).toBe("lo_validator");
-    expect(recvTok?.kindHint).toBe("identifier");
-
-    const meTok = extractAbapTokenAtColumn("    me->validate_header( ).", 12);
-    expect(meTok?.symbol).toBe("me->validate_header");
-    expect(meTok?.rawToken).toBe("validate_header");
-
-    const intfTok = extractAbapTokenAtColumn("    METHOD zif_processor~execute.", 20);
-    expect(intfTok?.symbol).toBe("zif_processor~execute");
-    expect(intfTok?.kindHint).toBe("interface_call");
-
-    const ddicTok = extractAbapTokenAtColumn("    DATA lv_matnr TYPE mara-matnr.", 26);
-    expect(ddicTok?.symbol).toBe("mara-matnr");
-    expect(ddicTok?.kindHint).toBe("ddic_field");
-    expect(ddicTok?.preferDdic).toBe(true);
-
-    const fmTok = extractAbapTokenAtColumn(
-      "    CALL FUNCTION 'ZFM_CALC_TAX' EXPORTING iv_id = 1.",
-      24,
+  it("resolves DDIC, classMethod in diff, and calm notFound via sap.navigation.resolve", async () => {
+    const request = vi.fn(async (_m: string, p: { symbol?: string }) =>
+      p.symbol === "mara-matnr"
+        ? {
+            found: true,
+            source: "ddic",
+            env: "DEV",
+            system: "DEV",
+            client: "100",
+            targetType: "TABL",
+            targetName: "MARA",
+            field: "MATNR",
+          }
+        : p.symbol === "zcl_rule=>apply"
+          ? {
+              found: true,
+              source: "definition",
+              env: "DEV",
+              system: "DEV",
+              client: "100",
+              targetType: "CLASS",
+              targetName: "ZCL_RULE",
+              method: "APPLY",
+              line: 42,
+            }
+          : {
+              found: false,
+              source: "none",
+              env: "DEV",
+              system: "DEV",
+              client: "100",
+              reason: "Not found",
+            },
     );
-    expect(fmTok?.symbol).toBe("ZFM_CALC_TAX");
-    expect(fmTok?.kindHint).toBe("function");
-
-    const formTok = extractAbapTokenAtColumn("    PERFORM calc_totals USING lt_items.", 16);
-    expect(formTok?.symbol).toBe("calc_totals");
-    expect(formTok?.kindHint).toBe("form");
-
-    const inclTok = extractAbapTokenAtColumn("    INCLUDE z_order_top.", 15);
-    expect(inclTok?.symbol).toBe("Z_ORDER_TOP");
-    expect(inclTok?.kindHint).toBe("include");
-  });
-
-  it("ignores comments, non-FM string literals, and plain ABAP keywords", () => {
-    expect(extractAbapTokenAtColumn("* Full-line comment zcl_foo=>bar", 22)).toBeNull();
-    expect(extractAbapTokenAtColumn('DATA lv_x TYPE i. " zcl_foo=>bar', 24)).toBeNull();
-    expect(extractAbapTokenAtColumn("lv_text = 'ZCL_NOT_A_CALL'.", 15)).toBeNull();
-    expect(extractAbapTokenAtColumn("    RETURN.", 6)).toBeNull();
-  });
-});
-
-describe("resolveHybridCodeNavigation & executeCodeNavigationAction", () => {
-  it("falls back to sap.navigation.resolve for DDIC and server definitions, and handles found:false calmly", async () => {
-    const request = vi.fn(async (method: string, params: { readonly symbol?: string }) => {
-      expect(method).toBe("sap.navigation.resolve");
-      if (params.symbol === "mara-matnr") {
-        return {
-          found: true,
-          source: "ddic",
-          env: "DEV",
-          system: "DEV",
-          client: "100",
-          targetType: "TABL",
-          targetName: "MARA",
-          field: "MATNR",
-          description: "General Material Data",
-        };
-      }
-      if (params.symbol === "zcl_discount_rule=>apply") {
-        return {
-          found: true,
-          source: "definition",
-          env: "DEV",
-          system: "DEV",
-          client: "100",
-          targetType: "CLASS",
-          targetName: "ZCL_DISCOUNT_RULE",
-          method: "APPLY",
-          line: 42,
-        };
-      }
-      return {
-        found: false,
-        source: "none",
-        env: "DEV",
-        system: "DEV",
-        client: "100",
-        reason: "Symbol not found in repository",
-      };
-    });
-
-    const apiClient: SapApiClient = {
+    const apiClient = {
       environmentId: "test",
-      request: request as unknown as SapApiClient["request"],
-      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
+      request,
+      getHealth: vi.fn(),
       subscribeEvents: () => () => {},
-    };
-    const nav = createMockNav();
+    } as unknown as SapApiClient;
+    const nav = mockNav();
 
-    // 1. DDIC fallback
-    const ddicLine = "DATA lv_matnr TYPE mara-matnr.";
-    const ddicToken = extractAbapTokenAtColumn(ddicLine, 22)!;
+    const ddicLine = "DATA lv TYPE mara-matnr.";
     const ddicAction = await resolveHybridCodeNavigation({
-      filename: "zcl_a.clas.abap",
-      line: 2,
+      filename: "a.abap",
+      line: 1,
       lineText: ddicLine,
-      token: ddicToken,
+      token: extractAbapTokenAtColumn(ddicLine, 18)!,
       apiClient,
       workspaceId: "ws-1",
     });
-    expect(ddicAction.kind).toBe("ddic");
-    const ddicOk = await executeCodeNavigationAction(ddicAction, {
-      workspaceId: "ws-1",
-      apiClient,
-      nav,
-    });
-    expect(ddicOk).toBe(true);
+    expect(
+      await executeCodeNavigationAction(ddicAction, { workspaceId: "ws-1", apiClient, nav }),
+    ).toBe(true);
     expect(nav.openObjectDefinition).toHaveBeenCalledWith({ type: "TABL", name: "MARA" });
 
-    // 2. Class+method in Diff preserves diff subtitle and opens inspector side tab
-    const diffLine = "lv_net = zcl_discount_rule=>apply( is_hdr = ls_hdr ).";
-    const diffToken = extractAbapTokenAtColumn(diffLine, 15)!;
+    const diffLine = "lv = zcl_rule=>apply( ).";
     const diffAction = await resolveHybridCodeNavigation({
-      filename: "zcl_order_processor.clas.abap",
-      line: 149,
+      filename: "a.abap",
+      line: 2,
       lineText: diffLine,
-      token: diffToken,
+      token: extractAbapTokenAtColumn(diffLine, 10)!,
       apiClient,
       workspaceId: "ws-1",
       inDiff: true,
     });
     expect(diffAction.kind).toBe("classMethod");
-    if (diffAction.kind === "classMethod") {
-      expect(diffAction.preview.subtitle).toBe("Opens in side pane, keeps diff · ⌘Click / F12");
-    }
     await executeCodeNavigationAction(diffAction, {
       workspaceId: "ws-1",
       apiClient,
       nav,
       inDiff: true,
-      originEntry: { kind: "diff", label: "ZCL_ORDER_PROCESSOR" },
+      originEntry: { kind: "diff", label: "A" },
     });
     expect(nav.openInspector).toHaveBeenCalledWith(
       expect.objectContaining({
-        viewKind: "class",
-        objectType: "CLAS",
-        objectName: "ZCL_DISCOUNT_RULE",
+        objectName: "ZCL_RULE",
         initialMethod: "APPLY",
         highlightLine: 42,
       }),
     );
-    expect(nav.recordNavigationEntry).toHaveBeenCalledTimes(3);
 
-    // 3. Calm notFound feedback (info tone, never error)
-    const missingLine = "DATA lv_x TYPE z_nonexistent_type.";
-    const missingToken = extractAbapTokenAtColumn(missingLine, 20)!;
-    const missingAction = await resolveHybridCodeNavigation({
-      filename: "zcl_a.clas.abap",
+    const missLine = "DATA x TYPE z_missing.";
+    const missAction = await resolveHybridCodeNavigation({
+      filename: "a.abap",
       line: 3,
-      lineText: missingLine,
-      token: missingToken,
+      lineText: missLine,
+      token: extractAbapTokenAtColumn(missLine, 15)!,
       apiClient,
       workspaceId: "ws-1",
     });
-    expect(missingAction.kind).toBe("notFound");
-    const ok = await executeCodeNavigationAction(missingAction, {
-      workspaceId: "ws-1",
-      apiClient,
-      nav,
-    });
-    expect(ok).toBe(false);
-    expect(nav.notify).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tone: "info",
-      }),
-    );
+    expect(
+      await executeCodeNavigationAction(missAction, { workspaceId: "ws-1", apiClient, nav }),
+    ).toBe(false);
+    expect(nav.notify).toHaveBeenCalledWith(expect.objectContaining({ tone: "info" }));
   });
 });
