@@ -160,7 +160,7 @@ export function WorktreeObjectsTab({
       className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5"
       data-slot="sap-worktree-objects-tab"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2" data-slot="worktree-objects-toolbar">
         <div className="flex items-center gap-1.5 font-mono text-2xs text-muted-foreground tabular-nums">
           <span>{`Объектов: ${counts.totalObjects}`}</span>
           {counts.changedObjects > 0 ? (
