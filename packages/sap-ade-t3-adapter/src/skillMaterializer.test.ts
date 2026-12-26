@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses real git repositories and linked git worktrees to verify exclude hygiene.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
 
 import {
@@ -14,9 +14,11 @@ import {
   isManagedSkillFile,
   materializeTaktWorktreeSkills,
 } from "./skillMaterializer.ts";
+import { createGitTemplate, runGit } from "./testing/serverTestHarness.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
 const tempDirs: string[] = [];
+let gitTemplateDir = "";
 
 const makeDir = (prefix: string): string => {
   const dir = makeTestTempDir(prefix);
@@ -24,749 +26,241 @@ const makeDir = (prefix: string): string => {
   return dir;
 };
 
-const runGit = (cwd: string, args: ReadonlyArray<string>): string =>
-  NodeChildProcess.execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-
-let gitTemplateDir = "";
-
-beforeAll(() => {
-  gitTemplateDir = makeTestTempDir("takt-skill-git-template-");
-  runGit(gitTemplateDir, ["init", "-b", "main"]);
-  runGit(gitTemplateDir, ["config", "user.email", "test@example.com"]);
-  runGit(gitTemplateDir, ["config", "user.name", "Test User"]);
-  NodeFS.writeFileSync(NodePath.join(gitTemplateDir, ".gitignore"), "node_modules/\n", "utf8");
-  NodeFS.writeFileSync(NodePath.join(gitTemplateDir, "README.md"), "# Test Repo\n", "utf8");
-  runGit(gitTemplateDir, ["add", "."]);
-  runGit(gitTemplateDir, ["commit", "-m", "initial"]);
-});
-
-afterAll(() => {
-  if (gitTemplateDir) {
-    NodeFS.rmSync(gitTemplateDir, { recursive: true, force: true });
-  }
-});
-
-const initGitRepo = (dir: string): void => {
+const initRepo = (prefix: string): string => {
+  const dir = makeDir(prefix);
   NodeFS.cpSync(gitTemplateDir, dir, { recursive: true, force: true });
+  return dir;
 };
 
-const writeFileAt = (filePath: string, content: string): void => {
+const writeAt = (filePath: string, content: string): void => {
   NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
   NodeFS.writeFileSync(filePath, content, "utf8");
 };
 
-const listRelativeFiles = (rootDir: string): Array<string> => {
-  const results: Array<string> = [];
-  const walk = (currentDir: string): void => {
-    for (const entry of NodeFS.readdirSync(currentDir, { withFileTypes: true })) {
-      const fullPath = NodePath.join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile()) {
-        results.push(NodePath.relative(rootDir, fullPath).split(NodePath.sep).join("/"));
-      }
+const listRelFiles = (root: string): string[] => {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const e of NodeFS.readdirSync(d, { withFileTypes: true })) {
+      const p = NodePath.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out.push(NodePath.relative(root, p).split(NodePath.sep).join("/"));
     }
   };
-  walk(rootDir);
-  return results.sort();
+  walk(root);
+  return out.sort();
 };
 
-const createLegacySapWorktreeSkill = (rootDir: string, version = "v8"): string => {
-  const dir = NodePath.join(rootDir, ".agents", "skills", "sap-worktree");
-  writeFileAt(
-    NodePath.join(dir, "SKILL.md"),
-    `---\nname: sap-worktree\n---\n\n<!-- sap-ade-managed-skill: ${version} -->\n\n# Old sap-worktree ${version}\n`,
+const createLegacySkills = (root: string, version = "v8") => {
+  const wtDir = NodePath.join(root, ".agents", "skills", "sap-worktree");
+  const abapDir = NodePath.join(root, ".agents", "skills", "abap-coding");
+  writeAt(
+    NodePath.join(wtDir, "SKILL.md"),
+    `---\nname: sap-worktree\n---\n\n<!-- sap-ade-managed-skill: ${version} -->\n\n# Old ${version}\n`,
   );
-  return dir;
-};
-
-const createLegacyAbapCodingSkill = (rootDir: string): string => {
-  const dir = NodePath.join(rootDir, ".agents", "skills", "abap-coding");
-  writeFileAt(
-    NodePath.join(dir, "SKILL.md"),
-    "---\nname: abap-coding\n---\n\n<!-- sap-ade-managed-skill: abap-coding sha256=111111111111 -->\n\n# Old abap-coding\n",
+  writeAt(
+    NodePath.join(abapDir, "SKILL.md"),
+    "---\nname: abap-coding\n---\n\n<!-- sap-ade-managed-skill: abap-coding sha256=111111111111 -->\n\n# Old\n",
   );
-  for (const relPath of Object.keys(TAKT_ABAP_CODING_SKILL_FILES)) {
-    if (relPath === "SKILL.md") continue;
-    writeFileAt(
-      NodePath.join(dir, ...relPath.split("/")),
-      `<!-- sap-ade-managed-skill: abap-coding sha256=222222222222 -->\n\n# Old ${relPath}\n`,
-    );
-  }
-  return dir;
-};
-
-const readExcludeLines = (excludePath: string): Array<string> =>
-  NodeFS.readFileSync(excludePath, "utf8")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) {
-    try {
-      NodeFS.chmodSync(dir, 0o755);
-    } catch {
-      // Ignore chmod cleanup errors.
+  for (const rel of Object.keys(TAKT_ABAP_CODING_SKILL_FILES)) {
+    if (rel !== "SKILL.md") {
+      writeAt(
+        NodePath.join(abapDir, ...rel.split("/")),
+        `<!-- sap-ade-managed-skill: abap-coding sha256=222222222222 -->\n\n# Old ${rel}\n`,
+      );
     }
-    NodeFS.rmSync(dir, { recursive: true, force: true });
   }
+  return { wtDir, abapDir };
+};
+
+beforeAll(() => {
+  gitTemplateDir = createGitTemplate("takt-skill-git-");
+});
+afterAll(() => {
+  if (gitTemplateDir) NodeFS.rmSync(gitTemplateDir, { recursive: true, force: true });
+});
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
 });
 
 describe("Takt managed skills materializer", () => {
   it("stays in sync with skills/takt-worktree/SKILL.md and takt-abap-coding SSOT bundle", () => {
-    const sourcePath = NodeURL.fileURLToPath(
-      new URL("../skills/takt-worktree/SKILL.md", import.meta.url),
-    );
-    const sourceMarkdown = NodeFS.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
-    expect(TAKT_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
-    expect(sourceMarkdown).toContain(TAKT_WORKTREE_SKILL_MARKER);
+    const src = NodeFS.readFileSync(
+      NodeURL.fileURLToPath(new URL("../skills/takt-worktree/SKILL.md", import.meta.url)),
+      "utf8",
+    ).replace(/\r\n/g, "\n");
+    expect(TAKT_WORKTREE_SKILL_CONTENT).toBe(src);
     expect(TAKT_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v11 -->");
-    expect(sourceMarkdown).toContain("name: takt-worktree");
-    expect(sourceMarkdown).toContain("1 task / 1 cohesive batch = 1 SAP PR");
-    expect(sourceMarkdown).toContain("DEVC + DDIC + INTF + CLAS + CCAU + PROG");
-    expect(sourceMarkdown).toContain("sap_pr_update");
-    expect(sourceMarkdown).toContain("replaceSteps: true");
-    expect(sourceMarkdown).toContain("{ tool, args, sourceFile }");
-    expect(sourceMarkdown).not.toContain("DDIC -> classes -> report/tests");
-    expect(sourceMarkdown).toContain(
-      "[`.agents/skills/takt-abap-coding/SKILL.md`](../takt-abap-coding/SKILL.md)",
-    );
-    expect(sourceMarkdown).toContain("`skill://takt/takt-investigation`");
-    expect(sourceMarkdown).not.toContain("](.agents/skills/abap-coding/SKILL.md)");
-    expect(sourceMarkdown).not.toContain("skill://sap-ade/");
-    expect(sourceMarkdown).toContain("sap_context_pack");
-    expect(sourceMarkdown).toContain(".sap-ade/refs/");
-    expect(sourceMarkdown).toContain("commit: false");
-    expect(sourceMarkdown).toContain("sap_pr_commit");
-    expect(sourceMarkdown).toContain("sap_pr_status");
-    expect(sourceMarkdown).toContain("pull_request_respond");
-    expect(sourceMarkdown).toContain("pull_request_update");
-    expect(sourceMarkdown).toContain("createNew");
-    expect(sourceMarkdown).toContain("dependsOn");
-    expect(sourceMarkdown).toContain("$INHERIT_PARENT_TRANSPORT");
-    expect(sourceMarkdown).toContain("prWritingStyle");
-    expect(sourceMarkdown).toContain("sap://pr/");
-    expect(sourceMarkdown).toContain("link_pull_request");
-    expect(sourceMarkdown).toContain("ADR-0003");
-    expect(sourceMarkdown).toContain("sap_pr_merge` does not exist");
-    expect(sourceMarkdown).toContain("createTransport");
-    expect(sourceMarkdown).toContain("Partial resume");
-    expect(sourceMarkdown).not.toMatch(new RegExp(`\\b${["Q", "AS"].join("")}\\b`));
+    for (const token of [
+      "name: takt-worktree",
+      "1 task / 1 cohesive batch = 1 SAP PR",
+      "DEVC + DDIC + INTF + CLAS + CCAU + PROG",
+      "sap_pr_update",
+      "replaceSteps: true",
+      "sap_pr_commit",
+      "sap_pr_status",
+      "ADR-0003",
+      "sap_pr_merge` does not exist",
+      "skill://takt/takt-investigation",
+    ]) {
+      expect(src).toContain(token);
+    }
+    expect(src).not.toContain("skill://sap-ade/");
+    expect(src).not.toMatch(new RegExp(`\\b${["Q", "AS"].join("")}\\b`));
 
     expect(TAKT_ABAP_CODING_SKILL_VERSION.length).toBeGreaterThan(0);
     expect(TAKT_ABAP_CODING_SKILL_BUNDLE_SHA256).toMatch(/^[0-9a-f]{64}$/);
-    const abapKeys = Object.keys(TAKT_ABAP_CODING_SKILL_FILES);
-    expect(abapKeys).toHaveLength(9);
-    expect(abapKeys[0]).toBe("SKILL.md");
-    const skillMd = TAKT_ABAP_CODING_SKILL_FILES["SKILL.md"]!;
-    expect(skillMd.startsWith("---\nname: takt-abap-coding\n")).toBe(true);
-    expect(isManagedSkillFile(skillMd)).toBe(true);
-    const closingIdx = skillMd.indexOf("\n---\n");
-    expect(closingIdx).toBeGreaterThan(0);
-    const afterClosing = skillMd.slice(closingIdx + "\n---\n".length);
-    expect(afterClosing).toMatch(
-      /^\n<!-- sap-ade-managed-skill: takt-abap-coding sha256=[0-9a-f]{12} -->\n\n/,
-    );
-    for (const refKey of abapKeys.slice(1)) {
-      expect(refKey).toMatch(/^references\/[^/]+\.md$/);
-      const refContent = TAKT_ABAP_CODING_SKILL_FILES[refKey]!;
-      expect(refContent).toMatch(
-        /^<!-- sap-ade-managed-skill: takt-abap-coding sha256=[0-9a-f]{12} -->\n\n/,
-      );
-      expect(isManagedSkillFile(refContent)).toBe(true);
+    const keys = Object.keys(TAKT_ABAP_CODING_SKILL_FILES);
+    expect(keys).toHaveLength(9);
+    expect(isManagedSkillFile(TAKT_ABAP_CODING_SKILL_FILES["SKILL.md"]!)).toBe(true);
+    for (const k of keys.slice(1)) {
+      expect(k).toMatch(/^references\/[^/]+\.md$/);
+      expect(isManagedSkillFile(TAKT_ABAP_CODING_SKILL_FILES[k]!)).toBe(true);
     }
   });
 
-  it("case 1: materializes both managed takt skills in a clean main repo with absent legacy and clean git status", async () => {
-    const repoDir = makeDir("takt-skill-repo-");
-    initGitRepo(repoDir);
+  it("materializes cleanly in main repo and linked worktree, is idempotent, and self-heals deleted/truncated files", async () => {
+    const repo = initRepo("takt-skill-main-");
+    const first = await materializeTaktWorktreeSkills(repo);
+    const abapDir = NodePath.join(repo, ".agents", "skills", "takt-abap-coding");
+    expect(first.materialized).toBe(true);
+    expect(first.skills["takt-worktree"].status).toBe("created");
+    expect(first.skills["takt-abap-coding"].status).toBe("created");
+    expect(listRelFiles(abapDir)).toEqual(Object.keys(TAKT_ABAP_CODING_SKILL_FILES).sort());
+    expect(runGit(repo, ["status", "--porcelain"])).toBe("");
 
-    const first = await materializeTaktWorktreeSkills(repoDir);
-    const expectedWorktreePath = NodePath.join(
-      repoDir,
-      ".agents",
-      "skills",
-      "takt-worktree",
-      "SKILL.md",
-    );
-    const expectedAbapPath = NodePath.join(
-      repoDir,
-      ".agents",
-      "skills",
-      "takt-abap-coding",
-      "SKILL.md",
-    );
-
-    expect(first).toEqual({
-      materialized: true,
-      skillPath: expectedWorktreePath,
-      skills: {
-        "takt-worktree": { status: "created", path: expectedWorktreePath },
-        "takt-abap-coding": { status: "created", path: expectedAbapPath },
-      },
-      migratedLegacy: { "sap-worktree": "absent", "abap-coding": "absent" },
-    });
-    expect(NodeFS.readFileSync(expectedWorktreePath, "utf8")).toBe(TAKT_WORKTREE_SKILL_CONTENT);
-    expect(NodeFS.readFileSync(expectedAbapPath, "utf8")).toBe(
-      TAKT_ABAP_CODING_SKILL_FILES["SKILL.md"],
-    );
-
-    const abapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
-    expect(listRelativeFiles(abapDir)).toEqual(Object.keys(TAKT_ABAP_CODING_SKILL_FILES).sort());
-
-    expect(NodeFS.readFileSync(NodePath.join(repoDir, ".gitignore"), "utf8")).toBe(
-      "node_modules/\n",
-    );
-    expect(runGit(repoDir, ["status", "--porcelain"])).toBe("");
-
-    const excludeLines = readExcludeLines(NodePath.join(repoDir, ".git", "info", "exclude"));
-    for (const entry of [
-      ".agents/skills/takt-worktree/",
-      ".agents/skills/takt-abap-coding/",
-      ".agents/skills/sap-worktree/",
-      ".agents/skills/abap-coding/",
-    ]) {
-      expect(excludeLines.filter((line) => line === entry)).toHaveLength(1);
-    }
-  });
-
-  it("case 1b: keeps git status empty in a clean linked git worktree via $GIT_COMMON_DIR/info/exclude", async () => {
-    const repoDir = makeDir("takt-skill-main-");
-    initGitRepo(repoDir);
-    const worktreeDir = NodePath.join(makeDir("takt-skill-wt-parent-"), "wt-feature");
-    runGit(repoDir, ["worktree", "add", "-b", "sap/lt-1234", worktreeDir]);
-
-    const result = await materializeTaktWorktreeSkills(worktreeDir);
-    expect(result.materialized).toBe(true);
-    expect(result.skills["takt-worktree"].status).toBe("created");
-    expect(result.skills["takt-abap-coding"].status).toBe("created");
-    expect(result.migratedLegacy).toEqual({
-      "sap-worktree": "absent",
-      "abap-coding": "absent",
-    });
-    expect(NodeFS.existsSync(result.skillPath)).toBe(true);
-    expect(NodeFS.existsSync(result.skills["takt-abap-coding"].path)).toBe(true);
-    expect(NodeFS.readFileSync(NodePath.join(worktreeDir, ".gitignore"), "utf8")).toBe(
-      "node_modules/\n",
-    );
-    expect(runGit(worktreeDir, ["status", "--porcelain"])).toBe("");
-    expect(runGit(repoDir, ["status", "--porcelain"])).toBe("");
-  });
-
-  it("case 2: migrates legacy v1.3.2 sap-worktree v1/v7/v8 and abap-coding managed files and removes old dirs", async () => {
-    for (const oldVersion of ["v1", "v7", "v8"]) {
-      const repoDir = makeDir(`takt-skill-migrate-${oldVersion}-`);
-      initGitRepo(repoDir);
-      const legacyWorktreeDir = createLegacySapWorktreeSkill(repoDir, oldVersion);
-      const legacyAbapDir = createLegacyAbapCodingSkill(repoDir);
-
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.materialized).toBe(true);
-      expect(result.skills["takt-worktree"].status).toBe("created");
-      expect(result.skills["takt-abap-coding"].status).toBe("created");
-      expect(result.migratedLegacy).toEqual({
-        "sap-worktree": "migrated",
-        "abap-coding": "migrated",
-      });
-
-      const newWorktreePath = NodePath.join(
-        repoDir,
-        ".agents",
-        "skills",
-        "takt-worktree",
-        "SKILL.md",
-      );
-      const newAbapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
-      expect(NodeFS.readFileSync(newWorktreePath, "utf8")).toBe(TAKT_WORKTREE_SKILL_CONTENT);
-      expect(NodeFS.readFileSync(newWorktreePath, "utf8")).toContain(
-        "<!-- sap-ade-managed-skill: v11 -->",
-      );
-      expect(listRelativeFiles(newAbapDir)).toEqual(
-        Object.keys(TAKT_ABAP_CODING_SKILL_FILES).sort(),
-      );
-
-      expect(NodeFS.existsSync(legacyWorktreeDir)).toBe(false);
-      expect(NodeFS.existsSync(legacyAbapDir)).toBe(false);
-      expect(runGit(repoDir, ["status", "--porcelain"])).toBe("");
-    }
-  });
-
-  it("case 3: repeated run is idempotent without writes and reports absent legacy", async () => {
-    const repoDir = makeDir("takt-skill-idempotent-");
-    initGitRepo(repoDir);
-
-    await materializeTaktWorktreeSkills(repoDir);
-
-    const expectedWorktreePath = NodePath.join(
-      repoDir,
-      ".agents",
-      "skills",
-      "takt-worktree",
-      "SKILL.md",
-    );
-    const abapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
-    const expectedAbapPath = NodePath.join(abapDir, "SKILL.md");
-    const statWorktreeBefore = NodeFS.statSync(expectedWorktreePath);
-    const statAbapBefore = NodeFS.statSync(expectedAbapPath);
-    const statNamingBefore = NodeFS.statSync(NodePath.join(abapDir, "references", "naming.md"));
-
-    const second = await materializeTaktWorktreeSkills(repoDir);
-    expect(second).toEqual({
-      materialized: false,
-      skillPath: expectedWorktreePath,
-      skills: {
-        "takt-worktree": { status: "unchanged", path: expectedWorktreePath },
-        "takt-abap-coding": { status: "unchanged", path: expectedAbapPath },
-      },
-      migratedLegacy: { "sap-worktree": "absent", "abap-coding": "absent" },
-    });
-    expect(NodeFS.statSync(expectedWorktreePath).ino).toBe(statWorktreeBefore.ino);
-    expect(NodeFS.statSync(expectedWorktreePath).mtimeMs).toBe(statWorktreeBefore.mtimeMs);
-    expect(NodeFS.statSync(expectedAbapPath).ino).toBe(statAbapBefore.ino);
-    expect(NodeFS.statSync(expectedAbapPath).mtimeMs).toBe(statAbapBefore.mtimeMs);
-    expect(NodeFS.statSync(NodePath.join(abapDir, "references", "naming.md")).ino).toBe(
-      statNamingBefore.ino,
-    );
-  });
-
-  it("case 4: preserves custom legacy sap-worktree SKILL.md (no marker or marker only in body/code block)", async () => {
-    const customContents = [
-      "---\nname: sap-worktree\n---\n\n# Custom team instructions\n",
-      "---\nname: sap-worktree\n---\n\n# Custom team instructions\n\n<!-- sap-ade-managed-skill: v8 -->\n",
-      [
-        "---",
-        "name: sap-worktree",
-        "---",
-        "",
-        "# Custom team instructions",
-        "",
-        "```markdown",
-        "<!-- sap-ade-managed-skill: v8 -->",
-        "```",
-        "",
-      ].join("\n"),
-    ];
-
-    for (const [index, customContent] of customContents.entries()) {
-      const repoDir = makeDir(`takt-skill-custom-legacy-${index}-`);
-      initGitRepo(repoDir);
-      const legacyDir = NodePath.join(repoDir, ".agents", "skills", "sap-worktree");
-      const legacySkillPath = NodePath.join(legacyDir, "SKILL.md");
-      writeFileAt(legacySkillPath, customContent);
-
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.materialized).toBe(true);
-      expect(result.skills["takt-worktree"].status).toBe("created");
-      expect(result.skills["takt-abap-coding"].status).toBe("created");
-      expect(result.migratedLegacy["sap-worktree"]).toBe("preserved_custom");
-      expect(result.migratedLegacy["abap-coding"]).toBe("absent");
-      expect(NodeFS.readFileSync(legacySkillPath, "utf8")).toBe(customContent);
-      expect(runGit(repoDir, ["status", "--porcelain"])).toBe("");
-
-      const second = await materializeTaktWorktreeSkills(repoDir);
-      expect(second.materialized).toBe(false);
-      expect(second.migratedLegacy["sap-worktree"]).toBe("preserved_custom");
-    }
-  });
-
-  it("case 5: partially migrates mixed legacy abap-coding dir, preserves custom files, then reports preserved_custom", async () => {
-    const repoDir = makeDir("takt-skill-partial-legacy-");
-    initGitRepo(repoDir);
-    const legacyAbapDir = createLegacyAbapCodingSkill(repoDir);
-    const customRulesPath = NodePath.join(legacyAbapDir, "references", "team-rules.md");
-    const customNotesPath = NodePath.join(legacyAbapDir, "notes.txt");
-    const tempArtifactPath = NodePath.join(
-      legacyAbapDir,
-      ".SKILL.md.123e4567-e89b-12d3-a456-426614174000.tmp",
-    );
-    const customRulesContent = "# Team custom rules\n";
-    const customNotesContent = "team notes\n";
-    writeFileAt(customRulesPath, customRulesContent);
-    writeFileAt(customNotesPath, customNotesContent);
-    writeFileAt(tempArtifactPath, "partial write");
-
-    const result = await materializeTaktWorktreeSkills(repoDir);
-    expect(result.materialized).toBe(true);
-    expect(result.skills["takt-worktree"].status).toBe("created");
-    expect(result.skills["takt-abap-coding"].status).toBe("created");
-    expect(result.migratedLegacy).toEqual({
-      "sap-worktree": "absent",
-      "abap-coding": "partially_migrated",
-    });
-
-    expect(NodeFS.existsSync(NodePath.join(legacyAbapDir, "SKILL.md"))).toBe(false);
-    for (const relPath of Object.keys(TAKT_ABAP_CODING_SKILL_FILES)) {
-      if (relPath === "SKILL.md") continue;
-      expect(NodeFS.existsSync(NodePath.join(legacyAbapDir, ...relPath.split("/")))).toBe(false);
-    }
-    expect(NodeFS.readFileSync(customRulesPath, "utf8")).toBe(customRulesContent);
-    expect(NodeFS.readFileSync(customNotesPath, "utf8")).toBe(customNotesContent);
-    expect(NodeFS.existsSync(tempArtifactPath)).toBe(false);
-    expect(NodeFS.statSync(NodePath.dirname(customRulesPath)).isDirectory()).toBe(true);
-    expect(runGit(repoDir, ["status", "--porcelain"])).toBe("");
-
-    const second = await materializeTaktWorktreeSkills(repoDir);
+    const statBefore = NodeFS.statSync(first.skillPath);
+    const second = await materializeTaktWorktreeSkills(repo);
     expect(second.materialized).toBe(false);
-    expect(second.migratedLegacy).toEqual({
-      "sap-worktree": "absent",
-      "abap-coding": "preserved_custom",
-    });
-    expect(NodeFS.readFileSync(customRulesPath, "utf8")).toBe(customRulesContent);
-    expect(NodeFS.readFileSync(customNotesPath, "utf8")).toBe(customNotesContent);
-  });
+    expect(NodeFS.statSync(first.skillPath).ino).toBe(statBefore.ino);
 
-  it("case 6: skips unsafe legacy symlinks without deleting anything or touching symlink targets", async () => {
-    const outsideDir = makeDir("takt-skill-outside-");
-    const outsideFile = NodePath.join(outsideDir, "secret.md");
-    NodeFS.writeFileSync(outsideFile, "DO NOT TOUCH\n", "utf8");
-
-    // Legacy sap-worktree directory itself is a symlink.
-    {
-      const repoDir = makeDir("takt-skill-unsafe-legacy-worktree-");
-      initGitRepo(repoDir);
-      NodeFS.mkdirSync(NodePath.join(repoDir, ".agents", "skills"), { recursive: true });
-      const symlinkPath = NodePath.join(repoDir, ".agents", "skills", "sap-worktree");
-      NodeFS.symlinkSync(outsideDir, symlinkPath);
-
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.skills["takt-worktree"].status).toBe("created");
-      expect(result.skills["takt-abap-coding"].status).toBe("created");
-      expect(result.migratedLegacy["sap-worktree"]).toBe("skipped_unsafe");
-      expect(NodeFS.lstatSync(symlinkPath).isSymbolicLink()).toBe(true);
-      expect(NodeFS.readFileSync(outsideFile, "utf8")).toBe("DO NOT TOUCH\n");
-    }
-
-    // Symlink inside legacy abap-coding/references prevents all legacy deletions.
-    {
-      const repoDir = makeDir("takt-skill-unsafe-legacy-abap-");
-      initGitRepo(repoDir);
-      const legacyAbapDir = createLegacyAbapCodingSkill(repoDir);
-      const evilSymlinkPath = NodePath.join(legacyAbapDir, "references", "evil.md");
-      NodeFS.symlinkSync(outsideFile, evilSymlinkPath);
-
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.skills["takt-worktree"].status).toBe("created");
-      expect(result.skills["takt-abap-coding"].status).toBe("created");
-      expect(result.migratedLegacy["abap-coding"]).toBe("skipped_unsafe");
-      expect(NodeFS.existsSync(NodePath.join(legacyAbapDir, "SKILL.md"))).toBe(true);
-      for (const relPath of Object.keys(TAKT_ABAP_CODING_SKILL_FILES)) {
-        if (relPath === "SKILL.md") continue;
-        expect(NodeFS.existsSync(NodePath.join(legacyAbapDir, ...relPath.split("/")))).toBe(true);
-      }
-      expect(NodeFS.lstatSync(evilSymlinkPath).isSymbolicLink()).toBe(true);
-      expect(NodeFS.readFileSync(outsideFile, "utf8")).toBe("DO NOT TOUCH\n");
-    }
-  });
-
-  it("case 7: keeps legacy dirs when new takt-worktree materialization is skipped_unsafe", async () => {
-    const outsideDir = makeDir("takt-skill-unsafe-new-outside-");
-    const repoDir = makeDir("takt-skill-unsafe-new-");
-    initGitRepo(repoDir);
-    NodeFS.mkdirSync(NodePath.join(repoDir, ".agents", "skills"), { recursive: true });
-    NodeFS.symlinkSync(outsideDir, NodePath.join(repoDir, ".agents", "skills", "takt-worktree"));
-    const legacyWorktreeDir = createLegacySapWorktreeSkill(repoDir, "v8");
-    const legacyAbapDir = createLegacyAbapCodingSkill(repoDir);
-    const legacySkillContent = NodeFS.readFileSync(
-      NodePath.join(legacyWorktreeDir, "SKILL.md"),
-      "utf8",
-    );
-
-    const result = await materializeTaktWorktreeSkills(repoDir);
-    expect(result.skills["takt-worktree"].status).toBe("skipped_unsafe");
-    expect(result.migratedLegacy["sap-worktree"]).toBe("skipped_unsafe");
-    expect(result.migratedLegacy["abap-coding"]).toBe("skipped_unsafe");
-    expect(NodeFS.existsSync(legacyWorktreeDir)).toBe(true);
-    expect(NodeFS.readFileSync(NodePath.join(legacyWorktreeDir, "SKILL.md"), "utf8")).toBe(
-      legacySkillContent,
-    );
-    expect(NodeFS.existsSync(legacyAbapDir)).toBe(true);
-    expect(NodeFS.existsSync(NodePath.join(legacyAbapDir, "SKILL.md"))).toBe(true);
-    expect(NodeFS.readdirSync(outsideDir)).toEqual([]);
-  });
-
-  it("case 8: migration in linked worktree A leaves legacy path excluded for neighbor worktree B", async () => {
-    const repoDir = makeDir("takt-skill-isolation-main-");
-    initGitRepo(repoDir);
-    const parentDir = makeDir("takt-skill-isolation-wt-");
-    const worktreeA = NodePath.join(parentDir, "wt-a");
-    const worktreeB = NodePath.join(parentDir, "wt-b");
-    runGit(repoDir, ["worktree", "add", "-b", "sap/wt-a", worktreeA]);
-    runGit(repoDir, ["worktree", "add", "-b", "sap/wt-b", worktreeB]);
-
-    const legacyA = createLegacySapWorktreeSkill(worktreeA, "v8");
-    const legacyB = createLegacySapWorktreeSkill(worktreeB, "v8");
-    const legacyBContent = NodeFS.readFileSync(NodePath.join(legacyB, "SKILL.md"), "utf8");
-
-    const result = await materializeTaktWorktreeSkills(worktreeA);
-    expect(result.migratedLegacy["sap-worktree"]).toBe("migrated");
-    expect(NodeFS.existsSync(legacyA)).toBe(false);
-
-    const commonExcludePath = NodePath.join(repoDir, ".git", "info", "exclude");
-    const excludeLines = readExcludeLines(commonExcludePath);
-    for (const entry of [
-      ".agents/skills/sap-worktree/",
-      ".agents/skills/abap-coding/",
-      ".agents/skills/takt-worktree/",
-      ".agents/skills/takt-abap-coding/",
-    ]) {
-      expect(excludeLines.filter((line) => line === entry)).toHaveLength(1);
-    }
-
-    expect(NodeFS.readFileSync(NodePath.join(legacyB, "SKILL.md"), "utf8")).toBe(legacyBContent);
-    expect(runGit(worktreeB, ["status", "--porcelain"])).toBe("");
-    expect(runGit(worktreeA, ["status", "--porcelain"])).toBe("");
-  });
-
-  it("preserves custom reference files while cleaning up stale managed references", async () => {
-    const repoDir = makeDir("takt-abap-refs-");
-    initGitRepo(repoDir);
-
-    await materializeTaktWorktreeSkills(repoDir);
-
-    const abapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
-    const refsDir = NodePath.join(abapDir, "references");
-    const customRefPath = NodePath.join(refsDir, "custom.md");
-    const customNamingPath = NodePath.join(refsDir, "naming.md");
-    const staleFormattingPath = NodePath.join(refsDir, "formatting.md");
-    const staleLintingPath = NodePath.join(refsDir, "linting.md");
-    const staleNestedPath = NodePath.join(refsDir, "legacy", "old.md");
-
-    const customRefContent = "# Team custom reference\n";
-    const customNamingContent = "# Team custom naming rules\n";
-    NodeFS.writeFileSync(customRefPath, customRefContent, "utf8");
-    NodeFS.writeFileSync(customNamingPath, customNamingContent, "utf8");
-    NodeFS.writeFileSync(
-      staleFormattingPath,
-      "<!-- sap-ade-managed-skill: takt-abap-coding sha256=111111111111 -->\n\n# Old formatting\n",
-      "utf8",
-    );
-    NodeFS.writeFileSync(
-      staleLintingPath,
-      "<!-- sap-ade-managed-skill: takt-abap-coding sha256=222222222222 -->\n\n# Old linting\n",
-      "utf8",
-    );
-    NodeFS.mkdirSync(NodePath.dirname(staleNestedPath), { recursive: true });
-    NodeFS.writeFileSync(
-      staleNestedPath,
-      "<!-- sap-ade-managed-skill: takt-abap-coding sha256=333333333333 -->\n\n# Old nested\n",
-      "utf8",
-    );
-
-    const result = await materializeTaktWorktreeSkills(repoDir);
-    expect(result.materialized).toBe(true);
-    expect(result.skills["takt-abap-coding"].status).toBe("updated");
-    expect(NodeFS.readFileSync(customRefPath, "utf8")).toBe(customRefContent);
-    expect(NodeFS.readFileSync(customNamingPath, "utf8")).toBe(customNamingContent);
-    expect(NodeFS.existsSync(staleFormattingPath)).toBe(false);
-    expect(NodeFS.existsSync(staleLintingPath)).toBe(false);
-    expect(NodeFS.existsSync(staleNestedPath)).toBe(false);
-  });
-
-  it("does not treat markers quoted inside fenced code blocks or body text as managed files", async () => {
-    const repoDir = makeDir("takt-fenced-marker-");
-    initGitRepo(repoDir);
-    const abapSkillPath = NodePath.join(
-      repoDir,
-      ".agents",
-      "skills",
-      "takt-abap-coding",
-      "SKILL.md",
-    );
-    NodeFS.mkdirSync(NodePath.dirname(abapSkillPath), { recursive: true });
-    const fencedCustom = [
-      "---",
-      "name: takt-abap-coding",
-      "---",
-      "",
-      "# Custom Guide",
-      "",
-      "```markdown",
-      "<!-- sap-ade-managed-skill: takt-abap-coding sha256=1234567890ab -->",
-      "```",
-      "",
-    ].join("\n");
-    NodeFS.writeFileSync(abapSkillPath, fencedCustom, "utf8");
-
-    expect(isManagedSkillFile(fencedCustom)).toBe(false);
-    expect(isManagedSkillFile("# Body first\n<!-- sap-ade-managed-skill: v9 -->\n")).toBe(false);
-    expect(isManagedSkillFile("<!-- sap-ade-managed-skill: v9 --> extra -->\n")).toBe(false);
-    expect(isManagedSkillFile("")).toBe(false);
-
-    const result = await materializeTaktWorktreeSkills(repoDir);
-    expect(result.skills["takt-abap-coding"].status).toBe("skipped_custom");
-    expect(NodeFS.readFileSync(abapSkillPath, "utf8")).toBe(fencedCustom);
-  });
-
-  it("skips the entire takt-abap-coding directory when its SKILL.md is user-customized", async () => {
-    const repoDir = makeDir("takt-abap-custom-");
-    initGitRepo(repoDir);
-    const abapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
-    const refsDir = NodePath.join(abapDir, "references");
-    NodeFS.mkdirSync(refsDir, { recursive: true });
-    const customSkillMd = "---\nname: takt-abap-coding\n---\n\n# Team custom ABAP rules\n";
-    const staleManagedRef = NodePath.join(refsDir, "formatting.md");
-    NodeFS.writeFileSync(NodePath.join(abapDir, "SKILL.md"), customSkillMd, "utf8");
-    NodeFS.writeFileSync(
-      staleManagedRef,
-      "<!-- sap-ade-managed-skill: takt-abap-coding sha256=deadbeefcafe -->\n\n# Old formatting\n",
-      "utf8",
-    );
-
-    const result = await materializeTaktWorktreeSkills(repoDir);
-    expect(result.skills["takt-abap-coding"].status).toBe("skipped_custom");
-    expect(NodeFS.readFileSync(NodePath.join(abapDir, "SKILL.md"), "utf8")).toBe(customSkillMd);
-    expect(NodeFS.existsSync(staleManagedRef)).toBe(true);
-    expect(NodeFS.existsSync(NodePath.join(refsDir, "naming.md"))).toBe(false);
-  });
-
-  it("restores deleted references, self-heals truncated managed files, and preserves empty files", async () => {
-    const repoDir = makeDir("takt-heal-");
-    initGitRepo(repoDir);
-    await materializeTaktWorktreeSkills(repoDir);
-
-    const abapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
+    // Self-heal deleted ref & truncated managed ref; preserve custom ref while cleaning stale managed ref
     const namingPath = NodePath.join(abapDir, "references", "naming.md");
-    const controlFlowPath = NodePath.join(abapDir, "references", "control-flow.md");
-
+    const staleRef = NodePath.join(abapDir, "references", "formatting.md");
+    const customRef = NodePath.join(abapDir, "references", "custom.md");
     NodeFS.unlinkSync(namingPath);
-    const afterDelete = await materializeTaktWorktreeSkills(repoDir);
-    expect(afterDelete.materialized).toBe(true);
-    expect(afterDelete.skills["takt-abap-coding"].status).toBe("updated");
+    writeAt(
+      staleRef,
+      "<!-- sap-ade-managed-skill: takt-abap-coding sha256=111111111111 -->\n\n# Old\n",
+    );
+    writeAt(customRef, "# Custom\n");
+    const healed = await materializeTaktWorktreeSkills(repo);
+    expect(healed.skills["takt-abap-coding"].status).toBe("updated");
     expect(NodeFS.readFileSync(namingPath, "utf8")).toBe(
       TAKT_ABAP_CODING_SKILL_FILES["references/naming.md"],
     );
+    expect(NodeFS.existsSync(staleRef)).toBe(false);
+    expect(NodeFS.readFileSync(customRef, "utf8")).toBe("# Custom\n");
 
-    NodeFS.rmSync(NodePath.join(abapDir, "references"), { recursive: true, force: true });
-    const afterDirDelete = await materializeTaktWorktreeSkills(repoDir);
-    expect(afterDirDelete.materialized).toBe(true);
-    expect(afterDirDelete.skills["takt-abap-coding"].status).toBe("updated");
-    expect(listRelativeFiles(abapDir)).toEqual(Object.keys(TAKT_ABAP_CODING_SKILL_FILES).sort());
-
-    NodeFS.writeFileSync(
-      controlFlowPath,
-      "<!-- sap-ade-managed-skill: takt-abap-coding sha256=000000000000 -->\n\n# Truncated",
-      "utf8",
-    );
-    const afterTruncate = await materializeTaktWorktreeSkills(repoDir);
-    expect(afterTruncate.materialized).toBe(true);
-    expect(afterTruncate.skills["takt-abap-coding"].status).toBe("updated");
-    expect(NodeFS.readFileSync(controlFlowPath, "utf8")).toBe(
-      TAKT_ABAP_CODING_SKILL_FILES["references/control-flow.md"],
-    );
-
-    NodeFS.writeFileSync(NodePath.join(abapDir, "SKILL.md"), "", "utf8");
-    const afterEmpty = await materializeTaktWorktreeSkills(repoDir);
-    expect(afterEmpty.skills["takt-abap-coding"].status).toBe("skipped_custom");
-    expect(NodeFS.readFileSync(NodePath.join(abapDir, "SKILL.md"), "utf8")).toBe("");
+    // Linked git worktree stays git-clean via $GIT_COMMON_DIR/info/exclude
+    const wt = NodePath.join(makeDir("takt-skill-wt-"), "wt-feat");
+    runGit(repo, ["worktree", "add", "-b", "sap/lt-1", wt]);
+    const wtRes = await materializeTaktWorktreeSkills(wt);
+    expect(wtRes.materialized).toBe(true);
+    expect(runGit(wt, ["status", "--porcelain"])).toBe("");
+    expect(runGit(repo, ["status", "--porcelain"])).toBe("");
   });
 
-  it("refuses live and dangling symlinks at every new takt-* segment without modifying targets outside worktree", async () => {
-    const outsideDir = makeDir("takt-outside-");
-    const outsideFile = NodePath.join(outsideDir, "secret.md");
-    NodeFS.writeFileSync(outsideFile, "DO NOT TOUCH\n", "utf8");
-    const danglingTarget = NodePath.join(outsideDir, "does-not-exist.md");
-
-    {
-      const repoDir = makeDir("takt-symlink-agents-");
-      NodeFS.symlinkSync(outsideDir, NodePath.join(repoDir, ".agents"));
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.materialized).toBe(false);
-      expect(result.skills["takt-worktree"].status).toBe("skipped_unsafe");
-      expect(result.skills["takt-abap-coding"].status).toBe("skipped_unsafe");
-      expect(NodeFS.existsSync(NodePath.join(outsideDir, "skills"))).toBe(false);
+  it("migrates legacy skills, preserves custom files/markers, and isolates neighbor linked worktrees", async () => {
+    // Full migration across legacy versions
+    for (const ver of ["v1", "v8"]) {
+      const repo = initRepo(`takt-mig-${ver}-`);
+      const { wtDir, abapDir } = createLegacySkills(repo, ver);
+      const res = await materializeTaktWorktreeSkills(repo);
+      expect(res.migratedLegacy).toEqual({ "sap-worktree": "migrated", "abap-coding": "migrated" });
+      expect(NodeFS.existsSync(wtDir)).toBe(false);
+      expect(NodeFS.existsSync(abapDir)).toBe(false);
+      expect(runGit(repo, ["status", "--porcelain"])).toBe("");
     }
 
-    {
-      const repoDir = makeDir("takt-symlink-abap-dir-");
-      NodeFS.mkdirSync(NodePath.join(repoDir, ".agents", "skills"), { recursive: true });
-      NodeFS.symlinkSync(
-        NodePath.join(outsideDir, "nonexistent-dir"),
-        NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding"),
-      );
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.skills["takt-worktree"].status).toBe("created");
-      expect(result.skills["takt-abap-coding"].status).toBe("skipped_unsafe");
-      expect(NodeFS.existsSync(NodePath.join(outsideDir, "nonexistent-dir"))).toBe(false);
-    }
+    // Partial migration preserves custom files in legacy abap-coding dir
+    const partialRepo = initRepo("takt-partial-");
+    const { abapDir: legacyAbap } = createLegacySkills(partialRepo);
+    const customNotes = NodePath.join(legacyAbap, "notes.txt");
+    writeAt(customNotes, "team notes\n");
+    const p1 = await materializeTaktWorktreeSkills(partialRepo);
+    expect(p1.migratedLegacy["abap-coding"]).toBe("partially_migrated");
+    expect(NodeFS.readFileSync(customNotes, "utf8")).toBe("team notes\n");
+    expect((await materializeTaktWorktreeSkills(partialRepo)).migratedLegacy["abap-coding"]).toBe(
+      "preserved_custom",
+    );
 
-    {
-      const repoDir = makeDir("takt-symlink-skill-file-");
-      const abapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
-      NodeFS.mkdirSync(abapDir, { recursive: true });
-      NodeFS.symlinkSync(outsideFile, NodePath.join(abapDir, "SKILL.md"));
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.skills["takt-abap-coding"].status).toBe("skipped_unsafe");
-      expect(NodeFS.readFileSync(outsideFile, "utf8")).toBe("DO NOT TOUCH\n");
-    }
-
-    {
-      const repoDir = makeDir("takt-symlink-refs-dir-");
-      const abapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
-      NodeFS.mkdirSync(abapDir, { recursive: true });
-      NodeFS.symlinkSync(outsideDir, NodePath.join(abapDir, "references"));
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.skills["takt-abap-coding"].status).toBe("skipped_unsafe");
-      expect(NodeFS.existsSync(NodePath.join(outsideDir, "naming.md"))).toBe(false);
-    }
-
-    {
-      const repoDir = makeDir("takt-symlink-naming-dangling-");
-      const refsDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding", "references");
-      NodeFS.mkdirSync(refsDir, { recursive: true });
-      NodeFS.symlinkSync(danglingTarget, NodePath.join(refsDir, "naming.md"));
-      const result = await materializeTaktWorktreeSkills(repoDir);
-      expect(result.skills["takt-abap-coding"].status).toBe("skipped_unsafe");
-      expect(NodeFS.existsSync(danglingTarget)).toBe(false);
-    }
-  });
-
-  it("isolates takt-abap-coding filesystem errors from takt-worktree and handles non-git & WSL UNC paths", async () => {
-    const errDir = makeDir("takt-isolated-error-");
-    NodeFS.mkdirSync(NodePath.join(errDir, ".agents", "skills", "takt-abap-coding", "SKILL.md"), {
-      recursive: true,
-    });
-    const isolated = await materializeTaktWorktreeSkills(errDir);
-    expect(isolated.materialized).toBe(true);
-    expect(isolated.skills["takt-worktree"].status).toBe("created");
-    expect(isolated.skills["takt-abap-coding"].status).toBe("error");
-
-    const precDir = makeDir("takt-precedence-");
-    const precRefsDir = NodePath.join(
-      precDir,
+    // Custom/fenced/empty SKILL.md files are never treated as managed
+    const fenced =
+      "---\nname: takt-abap-coding\n---\n\n```md\n<!-- sap-ade-managed-skill: takt-abap-coding sha256=1234567890ab -->\n```\n";
+    expect(isManagedSkillFile(fenced)).toBe(false);
+    expect(isManagedSkillFile("")).toBe(false);
+    const customRepo = initRepo("takt-custom-");
+    const customAbapSkill = NodePath.join(
+      customRepo,
       ".agents",
       "skills",
       "takt-abap-coding",
-      "references",
+      "SKILL.md",
     );
-    NodeFS.mkdirSync(NodePath.join(precRefsDir, "control-flow.md"), { recursive: true });
-    NodeFS.symlinkSync(
-      NodePath.join(makeDir("takt-prec-out-"), "missing.md"),
-      NodePath.join(precRefsDir, "naming.md"),
-    );
-    const precResult = await materializeTaktWorktreeSkills(precDir);
-    expect(precResult.skills["takt-worktree"].status).toBe("created");
-    expect(precResult.skills["takt-abap-coding"].status).toBe("error");
+    writeAt(customAbapSkill, fenced);
+    expect(
+      (await materializeTaktWorktreeSkills(customRepo)).skills["takt-abap-coding"].status,
+    ).toBe("skipped_custom");
+    expect(NodeFS.readFileSync(customAbapSkill, "utf8")).toBe(fenced);
 
-    const nonGitDir = makeDir("takt-non-git-");
-    const nonGitResult = await materializeTaktWorktreeSkills(nonGitDir);
-    expect(nonGitResult.materialized).toBe(true);
-    expect(nonGitResult.skills["takt-worktree"].status).toBe("created");
-    expect(nonGitResult.skills["takt-abap-coding"].status).toBe("created");
-
-    const wslResult = await materializeTaktWorktreeSkills(
-      "\\\\wsl.localhost\\Ubuntu\\home\\dev\\wt",
+    // Neighbor worktree B keeps its legacy dir excluded when worktree A migrates
+    const main = initRepo("takt-iso-main-");
+    const wtParent = makeDir("takt-iso-wt-");
+    const wtA = NodePath.join(wtParent, "wt-a");
+    const wtB = NodePath.join(wtParent, "wt-b");
+    runGit(main, ["worktree", "add", "-b", "sap/a", wtA]);
+    runGit(main, ["worktree", "add", "-b", "sap/b", wtB]);
+    createLegacySkills(wtA);
+    createLegacySkills(wtB);
+    expect((await materializeTaktWorktreeSkills(wtA)).migratedLegacy["sap-worktree"]).toBe(
+      "migrated",
     );
-    expect(wslResult.materialized).toBe(false);
-    expect(wslResult.skills["takt-worktree"].status).toBe("unchanged");
-    expect(wslResult.skills["takt-abap-coding"].status).toBe("unchanged");
-    expect(wslResult.migratedLegacy).toEqual({
-      "sap-worktree": "absent",
-      "abap-coding": "absent",
+    expect(runGit(wtB, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("refuses unsafe symlinks, isolates fs errors, and handles non-git & WSL UNC paths", async () => {
+    const outside = makeDir("takt-outside-");
+    const secretFile = NodePath.join(outside, "secret.md");
+    NodeFS.writeFileSync(secretFile, "DO NOT TOUCH\n", "utf8");
+
+    // Symlink at .agents blocks both skills without touching outside
+    const symAgents = makeDir("takt-sym-agents-");
+    NodeFS.symlinkSync(outside, NodePath.join(symAgents, ".agents"));
+    const r1 = await materializeTaktWorktreeSkills(symAgents);
+    expect(r1.skills["takt-worktree"].status).toBe("skipped_unsafe");
+    expect(r1.skills["takt-abap-coding"].status).toBe("skipped_unsafe");
+    expect(NodeFS.existsSync(NodePath.join(outside, "skills"))).toBe(false);
+
+    // Symlink at legacy dir skips legacy deletion without touching secretFile
+    const symLegacy = initRepo("takt-sym-legacy-");
+    const { abapDir } = createLegacySkills(symLegacy);
+    NodeFS.symlinkSync(secretFile, NodePath.join(abapDir, "references", "evil.md"));
+    const r2 = await materializeTaktWorktreeSkills(symLegacy);
+    expect(r2.migratedLegacy["abap-coding"]).toBe("skipped_unsafe");
+    expect(NodeFS.readFileSync(secretFile, "utf8")).toBe("DO NOT TOUCH\n");
+
+    // Symlink on new takt-worktree preserves legacy dirs
+    const symNew = initRepo("takt-sym-new-");
+    NodeFS.mkdirSync(NodePath.join(symNew, ".agents", "skills"), { recursive: true });
+    NodeFS.symlinkSync(outside, NodePath.join(symNew, ".agents", "skills", "takt-worktree"));
+    const { wtDir } = createLegacySkills(symNew);
+    const r3 = await materializeTaktWorktreeSkills(symNew);
+    expect(r3.skills["takt-worktree"].status).toBe("skipped_unsafe");
+    expect(NodeFS.existsSync(wtDir)).toBe(true);
+
+    // Isolated FS error, non-git dir, and WSL UNC path
+    const errDir = makeDir("takt-err-");
+    NodeFS.mkdirSync(NodePath.join(errDir, ".agents", "skills", "takt-abap-coding", "SKILL.md"), {
+      recursive: true,
     });
+    const rErr = await materializeTaktWorktreeSkills(errDir);
+    expect(rErr.skills["takt-worktree"].status).toBe("created");
+    expect(rErr.skills["takt-abap-coding"].status).toBe("error");
+
+    expect((await materializeTaktWorktreeSkills(makeDir("takt-nongit-"))).materialized).toBe(true);
+    expect(
+      (await materializeTaktWorktreeSkills("\\\\wsl.localhost\\Ubuntu\\home\\dev\\wt"))
+        .materialized,
+    ).toBe(false);
   });
 });

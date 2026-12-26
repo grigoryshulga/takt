@@ -42,3 +42,12 @@ Reject any MR that introduces any of the following:
 - **Personal SAP Accountability:** Every user authenticates to SAP under personal credentials — never a shared service account.
 - **Read-Only Staging Gate:** Live Layer B QA runs only in an isolated staging home against a read-only `DEV` profile — never mutating SAP and never touching the working T3 Code database.
 - **Strict Public Anonymization:** Zero corporate domains, user logins, SAP SIDs, numeric client IDs, legacy test-tier aliases, or internal ticket keys in public docs, screenshots, issues, or user-facing release notes.
+
+## 4. Takt v2.0.0 Architectural Decisions (Level B, `ADR-V2-01`..`ADR-V2-06`)
+
+- **ADR-V2-01 — 100% SAP PR-Only Mutations:** Every change in SAP—even a single-step edit—goes exclusively through a SAP PR. **Forbids:** `OperationsJournal`, direct UI mutations, and parallel non-PR write paths.
+- **ADR-V2-02 — 100% Native React MCP Apps:** T3 Code is the sole host with `0` HTML iframes. All MCP Apps render natively in React over a single typed `SapAppResult` contract, including native React HITL confirmation for `sap_code_execute` (`#136`).
+- **ADR-V2-03 — Go→TS Contract Codegen SSOT:** Generate TypeScript RPC and wire contracts from Go via `cmd/gen-ts-rpc` as the single source of truth. **Forbids:** hand-maintained DTO copies and ad-hoc custom wire parsers.
+- **ADR-V2-04 — Go-Only ABAP Parsing & ATC/Skills Architecture:** Parse ABAP exclusively in Go (`gotreesitter`) and enforce architecture/quality checks through SAP ATC and skills. **Forbids:** browser `@abaplint/core` bundles and a built-in `domain/architecture` engine.
+- **ADR-V2-05 — Thin Node Host + Thin SAP Transport Issue Tracker:** Keep `t3-adapter` thin (`~3K` LOC), owning only auth/keychain, Go sidecar supervision, and PR / Transport Tracker bridges while preserving thin `issue-tracker-sap-transport`. Go owns the SAP domain, settings, sync, and profile pool.
+- **ADR-V2-06 — Single Canonical Go `fakesaptest`:** Maintain one canonical Go `fakesaptest` simulator as the single source of SAP behavior across Go tests, E2E, and QA. **Forbids:** parallel JS/TS mock SAP servers.
