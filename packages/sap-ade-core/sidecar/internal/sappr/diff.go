@@ -2,12 +2,46 @@ package sappr
 
 import (
 	"context"
+	"crypto/sha256"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/pmezard/go-difflib/difflib"
 )
+
+const maxDiffStatsCacheEntries = 512
+
+type (
+	prDiffStatsCacheKey struct {
+		prID            string
+		headOID         string
+		updatedAt       string
+		baseLen         int
+		baseFingerprint [32]byte
+	}
+	prDiffStats struct {
+		additions    int
+		deletions    int
+		changedFiles int
+	}
+)
+
+func baseBaselineFingerprint(base map[string]string) [32]byte {
+	if len(base) == 0 {
+		return [32]byte{}
+	}
+	h := sha256.New()
+	for _, k := range slices.Sorted(maps.Keys(base)) {
+		h.Write([]byte(k))
+		h.Write([]byte{0})
+		h.Write([]byte(base[k]))
+		h.Write([]byte{0})
+	}
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum
+}
 
 type (
 	FileDiff struct {

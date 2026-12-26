@@ -524,6 +524,7 @@ func (e *Engine) buildPRRecord(ctx context.Context, pr *sappr.SapPullRequest, al
 	var stack *sappr.PullRequestStack
 	var mem *sappr.PullRequestStackMembership
 	if pr != nil && e.prMgr != nil {
+		rec.Additions, rec.Deletions, rec.ChangedFiles = e.prMgr.DiffPRStats(ctx, pr)
 		if depID := strings.TrimSpace(pr.DependsOn); depID != "" {
 			if allByID != nil {
 				if parent := allByID[depID]; parent != nil {
