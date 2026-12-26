@@ -2,11 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { type AnyRouter, useNavigate } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, type ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
-import { createSapApiClient, loadDiffSnapshotPayload } from "@sap-ade/ui/api-client";
-import type { DiffSnapshotPayload } from "@sap-ade/ui/models";
 import { useSapStore } from "@sap-ade/ui/store";
 import { SapLogoIcon } from "@sap-ade/ui/ui";
-import { applySapViewOpenedEvent } from "@sap-ade/ui/views";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -114,24 +111,18 @@ export async function isSapAdeHealthResponse(response: Response | null): Promise
 }
 
 export function selectSapEnvironment(input: SapEnvironmentSelectionInput): SapEnvironmentSelection {
-  const candidates: EnvironmentId[] = [];
-  const seen = new Set<EnvironmentId>();
-  const addCandidate = (environmentId: EnvironmentId | null) => {
-    if (environmentId === null || seen.has(environmentId)) return;
-    seen.add(environmentId);
-    candidates.push(environmentId);
-  };
-  addCandidate(input.explicitEnvironmentId);
-  for (const environmentId of input.preferredEnvironmentIds) {
-    addCandidate(environmentId);
-  }
-  const availabilityOf = (environmentId: EnvironmentId): SapAdeAvailability =>
-    input.availabilityByEnvironmentId.get(environmentId) ?? "disabled";
-  const enabledEnvironmentIds = candidates.filter((id) => availabilityOf(id) === "enabled");
-
+  const candidates = Array.from(
+    new Set([
+      ...(input.explicitEnvironmentId ? [input.explicitEnvironmentId] : []),
+      ...input.preferredEnvironmentIds,
+    ]),
+  );
+  const avail = (id: EnvironmentId): SapAdeAvailability =>
+    input.availabilityByEnvironmentId.get(id) ?? "disabled";
+  const enabledEnvironmentIds = candidates.filter((id) => avail(id) === "enabled");
   if (input.explicitEnvironmentId !== null) {
-    const explicitAvailability = availabilityOf(input.explicitEnvironmentId);
-    if (explicitAvailability === "enabled") {
+    const exp = avail(input.explicitEnvironmentId);
+    if (exp === "enabled") {
       return {
         environmentId: input.explicitEnvironmentId,
         availability: "enabled",
@@ -145,16 +136,15 @@ export function selectSapEnvironment(input: SapEnvironmentSelectionInput): SapEn
         enabledEnvironmentIds,
       };
     }
-    const anyChecking =
-      explicitAvailability === "checking" ||
-      candidates.some((id) => availabilityOf(id) === "checking");
     return {
       environmentId: input.explicitEnvironmentId,
-      availability: anyChecking ? "checking" : "disabled",
+      availability:
+        exp === "checking" || candidates.some((id) => avail(id) === "checking")
+          ? "checking"
+          : "disabled",
       enabledEnvironmentIds,
     };
   }
-
   if (enabledEnvironmentIds.length > 0) {
     return {
       environmentId: enabledEnvironmentIds[0]!,
@@ -162,17 +152,10 @@ export function selectSapEnvironment(input: SapEnvironmentSelectionInput): SapEn
       enabledEnvironmentIds,
     };
   }
-  const checkingEnvironmentId = candidates.find((id) => availabilityOf(id) === "checking") ?? null;
-  if (checkingEnvironmentId !== null) {
-    return {
-      environmentId: checkingEnvironmentId,
-      availability: "checking",
-      enabledEnvironmentIds,
-    };
-  }
+  const checking = candidates.find((id) => avail(id) === "checking") ?? null;
   return {
-    environmentId: candidates[0] ?? null,
-    availability: "disabled",
+    environmentId: checking ?? candidates[0] ?? null,
+    availability: checking ? "checking" : "disabled",
     enabledEnvironmentIds,
   };
 }
@@ -572,102 +555,22 @@ function useSapSurfaceAction(
       return;
     }
     return subscribeSapSurfaceEventsShared(environmentId, connection, selectionScope, (event) => {
-      if (
-        event.topic !== "sap.panel.open" &&
-        event.topic !== "sap.navigation" &&
-        event.topic !== "sap.view.opened"
-      ) {
-        return;
-      }
+      if (event.topic !== "sap.panel.open" && event.topic !== "sap.navigation") return;
       const targetThreadId =
         typeof event.payload.threadId === "string" ? event.payload.threadId : undefined;
       const targetWorkspaceId =
         typeof event.payload.workspaceId === "string" ? event.payload.workspaceId : undefined;
       const activeWorkspaceId = readSapActiveWorkspaceId(environmentId);
-      const boundWorkspaceId = readSapBoundWorkspaceId(scopedRef);
-      const expectedWorkspaceId = activeWorkspaceId ?? boundWorkspaceId;
+      const expectedWorkspaceId = activeWorkspaceId ?? readSapBoundWorkspaceId(scopedRef);
       if (targetThreadId && targetThreadId !== scopedRef.threadId) return;
-      if (!targetThreadId && targetWorkspaceId) {
-        if (!expectedWorkspaceId || targetWorkspaceId !== expectedWorkspaceId) {
-          return;
-        }
-      }
-      const resolvedWorkspaceId = targetWorkspaceId ?? activeWorkspaceId;
-      if (event.topic === "sap.view.opened") {
-        if (!resolvedWorkspaceId) return;
-        bindSapWorkspaceThread(resolvedWorkspaceId, scopedRef);
-        const viewKind = typeof event.payload.viewKind === "string" ? event.payload.viewKind : "";
-        const viewId =
-          typeof event.payload.viewId === "string" && event.payload.viewId.length > 0
-            ? event.payload.viewId
-            : undefined;
-        const document = event.payload.document;
-        const store = useSapStore.getState();
-        if (viewKind === "diff") {
-          useRightPanelStore.getState().open(scopedRef, "sap");
-          const token =
-            typeof event.payload.token === "string" && event.payload.token.length > 0
-              ? event.payload.token
-              : undefined;
-          if (document && typeof document === "object") {
-            const payload = document as DiffSnapshotPayload;
-            store.openDiff(resolvedWorkspaceId, {
-              ...payload,
-              ...(token ? { token } : {}),
-            });
-          } else {
-            store.clearDiff(resolvedWorkspaceId);
-            if (token) {
-              const client = createSapApiClient(connection);
-              void store.runGuarded(resolvedWorkspaceId, "diff", async ({ isCurrent, signal }) => {
-                const loaded = await loadDiffSnapshotPayload(
-                  client,
-                  resolvedWorkspaceId,
-                  { token },
-                  { signal },
-                ).catch(() => null);
-                if (!isCurrent() || !loaded) return;
-                useSapStore.getState().openDiff(resolvedWorkspaceId, {
-                  ...loaded,
-                  state: loaded.state ?? "confirmed",
-                });
-              });
-            }
-          }
-          return;
-        }
-        if (!document || typeof document !== "object") return;
-        if (viewKind === "history") {
-          const record = document as Readonly<Record<string, unknown>>;
-          const rawName =
-            typeof record.objectName === "string"
-              ? record.objectName
-              : typeof record.name === "string"
-                ? record.name
-                : "";
-          const rawType =
-            typeof record.objectType === "string"
-              ? record.objectType
-              : typeof record.type === "string"
-                ? record.type
-                : "";
-          if (rawName.trim() && rawType.trim()) {
-            store.setHistoryTarget(resolvedWorkspaceId, {
-              type: rawType.trim(),
-              name: rawName.trim(),
-            });
-          }
-          return;
-        }
-        if (viewKind === "inspector" || viewKind === "table") {
-          applySapViewOpenedEvent(store, resolvedWorkspaceId, {
-            viewKind,
-            viewId,
-            document: document as Readonly<Record<string, unknown>>,
-          });
-        }
+      if (
+        !targetThreadId &&
+        targetWorkspaceId &&
+        (!expectedWorkspaceId || targetWorkspaceId !== expectedWorkspaceId)
+      ) {
         return;
       }
+      const resolvedWorkspaceId = targetWorkspaceId ?? activeWorkspaceId;
       useRightPanelStore.getState().open(scopedRef, "sap");
       const panel = event.payload.panel;
       if (resolvedWorkspaceId) {
@@ -720,7 +623,6 @@ export function renderSapLink(
     >
       <SapMarkdownLinkChip
         href={href}
-        parsed={parsed}
         context={createSapLinkDispatchContext({ environmentId, threadRef, cwd })}
       >
         {children}

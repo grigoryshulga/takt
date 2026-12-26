@@ -1,6 +1,4 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   createSapApiClient,
   extractSapPrList,
@@ -25,6 +23,8 @@ import type {
 } from "@sap-ade/ui/rpc-types";
 import { useSapStore } from "@sap-ade/ui/store";
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
 import { toastManager } from "../components/ui/toast";
@@ -38,6 +38,7 @@ import {
   playNotificationSound,
   setNotificationBadge,
 } from "../threadNotifications";
+import { handleSapStmsAutoSettleEvent, undoSapAutoSettle } from "./sapAutoSettleHost";
 import {
   findSapBindingByWorkspaceId,
   formatSapRoute,
@@ -47,7 +48,6 @@ import {
   subscribeSapEnvironmentEvents,
   type SapRawWsEvent,
 } from "./sapBindingsStore";
-import { handleSapStmsAutoSettleEvent, undoSapAutoSettle } from "./sapAutoSettleHost";
 
 export interface SapNotificationAdapter {
   readonly readConnection: (environmentId: EnvironmentId) => SapConnectionConfig | null;
@@ -61,16 +61,13 @@ export interface SapNotificationAdapter {
     onChange: () => void,
   ) => () => void;
   readonly fetchBugReports?: (
-    environmentId: EnvironmentId,
-    connection: SapConnectionConfig,
+    envId: EnvironmentId,
+    conn: SapConnectionConfig,
   ) => Promise<SapBugReportListResult>;
-  readonly fetchPrs?: (
-    environmentId: EnvironmentId,
-    connection: SapConnectionConfig,
-  ) => Promise<SapPrListResult>;
+  readonly fetchPrs?: (envId: EnvironmentId, conn: SapConnectionConfig) => Promise<SapPrListResult>;
   readonly fetchJobs?: (
-    environmentId: EnvironmentId,
-    connection: SapConnectionConfig,
+    envId: EnvironmentId,
+    conn: SapConnectionConfig,
   ) => Promise<SapJobsListResult>;
 }
 
@@ -86,25 +83,20 @@ export interface SapNotificationPayload {
   readonly actionLabel?: string | undefined;
 }
 
-function isOnActiveThreadRoute(
-  router: AnyRouter,
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
-): boolean {
-  if (threadId === null) return false;
-  const params = (router.state.matches.at(-1)?.params ?? {}) as {
-    readonly environmentId?: EnvironmentId;
-    readonly threadId?: ThreadId;
+export const SAP_HYDRATE_PR_LIST_LIMIT = 100;
+export const SAP_HYDRATE_JOBS_LIST_LIMIT = 100;
+
+const asStr = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const asNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+function activeRouteParams(router: AnyRouter): {
+  readonly environmentId?: EnvironmentId;
+  readonly threadId?: ThreadId;
+} {
+  return (router.state.matches.at(-1)?.params ?? {}) as {
+    environmentId?: EnvironmentId;
+    threadId?: ThreadId;
   };
-  return params.environmentId === environmentId && params.threadId === threadId;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function resolveThreadIdForWorkspace(
@@ -113,87 +105,41 @@ function resolveThreadIdForWorkspace(
   workspaceId: string | undefined,
   worktreePath: string | undefined,
 ): ThreadId | null {
-  const binding = workspaceId ? findSapBindingByWorkspaceId(environmentId, workspaceId) : null;
-  const targetPath = worktreePath ?? binding?.worktreePath;
+  const targetPath =
+    worktreePath ??
+    (workspaceId
+      ? findSapBindingByWorkspaceId(environmentId, workspaceId)?.worktreePath
+      : undefined);
   if (!targetPath) return null;
-  const normalizedTarget = normalizeWorktreePath(targetPath);
-  const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
-  for (const thread of threads) {
-    if (thread.worktreePath && normalizeWorktreePath(thread.worktreePath) === normalizedTarget) {
-      return thread.id;
-    }
-  }
-  return null;
+  const norm = normalizeWorktreePath(targetPath);
+  return (
+    registry
+      .get(environmentThreadShells.environmentThreadsAtom(environmentId))
+      .find((t) => t.worktreePath && normalizeWorktreePath(t.worktreePath) === norm)?.id ?? null
+  );
 }
 
-function isApprovalNotification(input: SapNotificationPayload): boolean {
-  if (input.kind === "approval") return true;
-  if (input.kind === "general") return false;
-  return /подтверждени|публикаци|approval/i.test(`${input.title} ${input.body}`);
-}
-
-function isSapPanelOpenOnActiveRoute(
-  router: AnyRouter,
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
-): boolean {
-  if (threadId === null) return false;
-  const params = (router.state.matches.at(-1)?.params ?? {}) as {
-    readonly environmentId?: EnvironmentId;
-    readonly threadId?: ThreadId;
-  };
-  if (params.environmentId !== environmentId || params.threadId !== threadId) return false;
-  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
-  const panel = useRightPanelStore.getState().byThreadKey[key];
-  return panel?.isOpen === true && panel.activeSurfaceId === "sap";
-}
-
-function isSapApprovalsOpenOnActiveRoute(
-  router: AnyRouter,
-  _environmentId: EnvironmentId,
-  _threadId: ThreadId | null,
-  _workspaceId: string | undefined,
-): boolean {
-  return router.state.location?.pathname === "/pull-requests";
-}
-
-function openApprovalsForTarget(
-  router: AnyRouter,
-  _environmentId: EnvironmentId,
-  _threadId: ThreadId | null,
-  workspaceId: string | undefined,
-): void {
-  if (workspaceId) {
-    useSapStore.getState().setActiveWorkspace(workspaceId);
-  }
+function openApprovals(router: AnyRouter, workspaceId?: string) {
+  if (workspaceId) useSapStore.getState().setActiveWorkspace(workspaceId);
   void router.navigate({
     to: "/pull-requests",
-    search: {
-      involvement: "all",
-      state: "open",
-      host: "sap-pr.local",
-    },
+    search: { involvement: "all", state: "open", host: "sap-pr.local" },
   });
 }
-
-export const SAP_HYDRATE_PR_LIST_LIMIT = 100;
-export const SAP_HYDRATE_JOBS_LIST_LIMIT = 100;
 
 export function createSapNotificationPresenter(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ) {
-  const pendingNotifications = new Map<string, Notification>();
-
+  const pending = new Map<string, Notification>();
   const clearPending = () => {
-    for (const notification of pendingNotifications.values()) notification.close();
-    pendingNotifications.clear();
+    for (const n of pending.values()) n.close();
+    pending.clear();
     setNotificationBadge(0);
   };
 
   const present = (input: SapNotificationPayload): void => {
-    const settings = getClientSettings();
-    const { notificationMode: mode, inAppNotificationsEnabled } = settings;
+    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const threadId =
       input.threadId ??
       resolveThreadIdForWorkspace(
@@ -205,14 +151,27 @@ export function createSapNotificationPresenter(
     const focused = document.visibilityState === "visible" && document.hasFocus();
 
     if (focused) {
-      if (input.tone === "info" || input.tone === "success") return;
-      const approvalNotification = isApprovalNotification(input);
-      if (input.tone !== "error" && !approvalNotification) return;
-      const suppressed = approvalNotification
-        ? isSapApprovalsOpenOnActiveRoute(router, input.environmentId, threadId, input.workspaceId)
-        : isSapPanelOpenOnActiveRoute(router, input.environmentId, threadId);
-      if (suppressed) return;
-      if (!inAppNotificationsEnabled) return;
+      const isApproval =
+        input.kind === "approval" ||
+        (input.kind !== "general" &&
+          /подтверждени|публикаци|approval/i.test(`${input.title} ${input.body}`));
+      if ((input.tone !== "error" && !isApproval) || !inAppNotificationsEnabled) return;
+      const params = activeRouteParams(router);
+      const onRoute =
+        threadId !== null &&
+        params.environmentId === input.environmentId &&
+        params.threadId === threadId;
+      const panel = threadId
+        ? useRightPanelStore.getState().byThreadKey[
+            scopedThreadKey(scopeThreadRef(input.environmentId, threadId))
+          ]
+        : undefined;
+      if (
+        isApproval
+          ? router.state.location?.pathname === "/pull-requests"
+          : onRoute && panel?.isOpen && panel.activeSurfaceId === "sap"
+      )
+        return;
       const toastId = toastManager.add({
         title: input.title,
         description: input.body,
@@ -223,7 +182,7 @@ export function createSapNotificationPresenter(
                 children: input.actionLabel ?? "Открыть публикацию",
                 onClick: () => {
                   toastManager.close(toastId);
-                  openApprovalsForTarget(router, input.environmentId, threadId, input.workspaceId);
+                  openApprovals(router, input.workspaceId);
                 },
               },
             }
@@ -232,40 +191,33 @@ export function createSapNotificationPresenter(
       return;
     }
 
-    if (hasNotificationSound(mode)) {
+    if (hasNotificationSound(mode))
       void playNotificationSound("input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
-    }
-
     if (
       !hasDesktopNotifications(mode) ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
-    ) {
+    )
       return;
-    }
 
     const tag = `sap-ade:${input.environmentId}:${input.workspaceId ?? "global"}`;
     try {
-      pendingNotifications.get(tag)?.close();
-      const notification = new Notification(input.title, {
-        body: input.body,
-        tag,
-        silent: true,
-      });
-      pendingNotifications.set(tag, notification);
-      setNotificationBadge(pendingNotifications.size);
+      pending.get(tag)?.close();
+      const notification = new Notification(input.title, { body: input.body, tag, silent: true });
+      pending.set(tag, notification);
+      setNotificationBadge(pending.size);
       notification.onclick = () => {
         notification.close();
-        pendingNotifications.delete(tag);
-        setNotificationBadge(pendingNotifications.size);
+        pending.delete(tag);
+        setNotificationBadge(pending.size);
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        openApprovalsForTarget(router, input.environmentId, threadId, input.workspaceId);
+        openApprovals(router, input.workspaceId);
       };
     } catch {
-      // Browser rejected desktop Notification construction.
+      // Desktop Notification rejected by browser.
     }
   };
 
@@ -280,131 +232,146 @@ export function startSapNotificationsWithAdapter(
   const presenter = createSapNotificationPresenter(registry, router);
   const envWatchers = new Map<EnvironmentId, () => void>();
   const healthWatchers = new Map<EnvironmentId, () => void>();
-  const knownPendingByWorkspace = new Map<string, number>();
+  const knownPending = new Map<string, number>();
+  const hydratedPrEnvs = new Set<EnvironmentId>();
 
-  const seedApprovalCounts = (environmentId: EnvironmentId) => {
-    const summary = readSapBindingsSummary(environmentId);
-    for (const item of Object.values(summary)) {
-      if (!item || typeof item.workspaceId !== "string") continue;
-      const key = `${environmentId}\n${item.workspaceId}`;
-      const previous = knownPendingByWorkspace.get(key);
-      knownPendingByWorkspace.set(key, item.pendingApprovals);
-      if (previous !== undefined && item.pendingApprovals > previous) {
-        presenter.present({
-          environmentId,
-          workspaceId: item.workspaceId,
-          worktreePath: item.worktreePath,
-          title: "SAP ADE · Публикация",
-          body: `${item.profileLabel} (${formatSapRoute(item)}): ожидает публикаций: ${item.pendingApprovals}`,
-          tone: "warning",
-          kind: "approval",
-        });
-      }
+  const notifyPendingIncrease = (
+    environmentId: EnvironmentId,
+    workspaceId: string,
+    next: number,
+    label: string,
+    worktreePath?: string,
+  ) => {
+    const key = `${environmentId}\n${workspaceId}`;
+    const prev = knownPending.get(key);
+    knownPending.set(key, next);
+    if (prev !== undefined && next > prev) {
+      presenter.present({
+        environmentId,
+        workspaceId,
+        worktreePath,
+        title: "SAP ADE · Публикация",
+        body: `${label}: ожидает публикаций: ${next}`,
+        tone: "warning",
+        kind: "approval",
+      });
     }
   };
 
-  const hydrateBugReports = (environmentId: EnvironmentId, connection: SapConnectionConfig) => {
-    const loader = adapter.fetchBugReports
-      ? adapter.fetchBugReports(environmentId, connection)
-      : createSapApiClient(connection).request("sap.bugReports.list", {});
-    void loader
-      .then((result) => {
-        if (result && Array.isArray(result.reports)) {
-          useSapBugReportStore.getState().hydrate(environmentId, result);
-        }
+  const hydrateBugReports = (envId: EnvironmentId, conn: SapConnectionConfig) => {
+    void (
+      adapter.fetchBugReports
+        ? adapter.fetchBugReports(envId, conn)
+        : createSapApiClient(conn).request("sap.bugReports.list", {})
+    )
+      .then((res) => {
+        if (res && Array.isArray(res.reports)) useSapBugReportStore.getState().hydrate(envId, res);
       })
-      .catch(() => {
-        // Ignore when sidecar does not support bugReports.list yet or is offline.
-      });
+      .catch(() => undefined);
+  };
+
+  const hydratePrsAndJobs = (envId: EnvironmentId, conn: SapConnectionConfig) => {
+    const fetchPrs =
+      adapter.fetchPrs ??
+      ((_, c) =>
+        createSapApiClient(c).request("sap.pr.list", {
+          includeClosed: true,
+          limit: SAP_HYDRATE_PR_LIST_LIMIT,
+        }));
+    const fetchJobs =
+      adapter.fetchJobs ??
+      ((_, c) =>
+        createSapApiClient(c).request("sap.jobs.list", {
+          includeFinished: true,
+          limit: SAP_HYDRATE_JOBS_LIST_LIMIT,
+        }));
+    void Promise.all([fetchPrs(envId, conn), fetchJobs(envId, conn)])
+      .then(([prsRes, jobsRes]) => {
+        hydratedPrEnvs.add(envId);
+        const prs = extractSapPrList(prsRes);
+        if (prs.length > 0) useSapStore.getState().hydratePrs(prs, { environmentId: envId });
+        if (Array.isArray(jobsRes?.jobs) && jobsRes.jobs.length > 0)
+          useSapStore.getState().hydrateJobs(jobsRes.jobs, { environmentId: envId });
+      })
+      .catch(() => undefined);
   };
 
   const handleWsEvent = (environmentId: EnvironmentId, event: SapRawWsEvent) => {
+    const p = event.payload;
     if (
       event.topic === "sap.bugReport.pending" ||
       event.topic === "sap.bugReport.updated" ||
       event.topic === "sap.bugReport.submitted"
     ) {
-      const parsed = parseSapBugReportEvent(event.topic, event.payload);
+      const parsed = parseSapBugReportEvent(event.topic, p);
       if (!parsed) return;
       const record = useSapBugReportStore.getState().upsertFromEvent(environmentId, parsed);
       const envConfig = useSapBugReportStore.getState().byEnvironmentId[environmentId]?.config;
-
-      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
-      let targetThread = parsed.threadId
-        ? threads.find((thread) => thread.id === parsed.threadId)
-        : undefined;
-      if (!targetThread && parsed.workspaceId) {
-        const fallbackThreadId = resolveThreadIdForWorkspace(
-          registry,
-          environmentId,
-          parsed.workspaceId,
-          undefined,
+      if (
+        event.topic === "sap.bugReport.submitted" &&
+        parsed.mode === "auto" &&
+        getClientSettings().inAppNotificationsEnabled
+      ) {
+        const safeUrl = validateSafeIssueUrl(record.issueUrl);
+        const issueLabel = formatBugReportIssueLabel(
+          record.issueIid,
+          envConfig?.gitlabProject,
+          safeUrl,
         );
-        if (fallbackThreadId !== null) {
-          targetThread = threads.find((thread) => thread.id === fallbackThreadId);
-        }
-      }
-
-      if (event.topic === "sap.bugReport.submitted" && parsed.mode === "auto") {
-        const settings = getClientSettings();
-        if (settings.inAppNotificationsEnabled) {
-          const safeUrl = validateSafeIssueUrl(record.issueUrl);
-          const issueLabel = formatBugReportIssueLabel(
-            record.issueIid,
-            envConfig?.gitlabProject,
-            safeUrl,
-          );
-          const componentLabel = localizeBugReportComponent(record.draft.component);
-          const description = record.draft.title
+        const componentLabel = localizeBugReportComponent(record.draft.component);
+        const toastId = toastManager.add({
+          type: "success",
+          title: "Отчёт об ошибке отправлен автоматически",
+          description: record.draft.title
             ? `${componentLabel}, ${record.draft.title}`
-            : componentLabel;
-          const toastId = toastManager.add({
-            type: "success",
-            title: "Отчёт об ошибке отправлен автоматически",
-            description,
-            actionProps: {
-              children: "Настройки",
-              onClick: () => {
-                toastManager.close(toastId);
-                void router.navigate({ to: "/settings/sap/reporting" });
-              },
+            : componentLabel,
+          actionProps: {
+            children: "Настройки",
+            onClick: () => {
+              toastManager.close(toastId);
+              void router.navigate({ to: "/settings/sap/reporting" });
             },
-            data: {
-              actionLayout: "stacked-end",
-              actionVariant: "outline",
-              ...(safeUrl
-                ? {
-                    secondaryActionProps: {
-                      children: `${issueLabel} ↗`,
-                      className:
-                        "border-success/32 bg-success/8 font-mono text-success-foreground hover:bg-success/16 dark:bg-success/16 dark:hover:bg-success/24",
-                      onClick: () => {
-                        toastManager.close(toastId);
-                        window.open(safeUrl, "_blank", "noopener,noreferrer");
-                      },
+          },
+          data: {
+            actionLayout: "stacked-end",
+            actionVariant: "outline",
+            ...(safeUrl
+              ? {
+                  secondaryActionProps: {
+                    children: `${issueLabel} ↗`,
+                    onClick: () => {
+                      toastManager.close(toastId);
+                      window.open(safeUrl, "_blank", "noopener,noreferrer");
                     },
-                    secondaryActionVariant: "outline",
-                  }
-                : {}),
-            },
-          });
-        }
+                  },
+                  secondaryActionVariant: "outline",
+                }
+              : {}),
+          },
+        });
         return;
       }
-
       if (event.topic === "sap.bugReport.pending" && parsed.mode === "consent") {
-        const targetThreadId = targetThread?.id ?? null;
+        const tid =
+          parsed.threadId ??
+          (parsed.workspaceId
+            ? resolveThreadIdForWorkspace(registry, environmentId, parsed.workspaceId, undefined)
+            : null);
+        const params = activeRouteParams(router);
         const focused =
           typeof document !== "undefined" &&
           document.visibilityState === "visible" &&
           document.hasFocus();
-        const alreadyViewingThread =
-          focused && isOnActiveThreadRoute(router, environmentId, targetThreadId);
-        if (!alreadyViewingThread) {
+        if (!(
+          focused &&
+          tid !== null &&
+          params.environmentId === environmentId &&
+          params.threadId === tid
+        )) {
           presenter.present({
             environmentId,
             workspaceId: parsed.workspaceId,
-            ...(targetThreadId ? { threadId: targetThreadId } : {}),
+            ...(tid ? { threadId: tid as ThreadId } : {}),
             title: "Отчёт об ошибке SAP ADE",
             body: record.draft.title || "Ожидает подтверждения отправки отчёта об ошибке",
             tone: "warning",
@@ -417,143 +384,111 @@ export function startSapNotificationsWithAdapter(
     }
 
     if (event.topic === "sap.settings.changed") {
-      const connection = adapter.readConnection(environmentId);
-      if (connection) {
-        hydrateBugReports(environmentId, connection);
-      }
+      const conn = adapter.readConnection(environmentId);
+      if (conn) hydrateBugReports(environmentId, conn);
       return;
     }
-
     if (event.topic === "sap.ws.ready") {
-      if (event.payload.reconnected === true || !hydratedPrEnvs.has(environmentId)) {
-        const connection = adapter.readConnection(environmentId);
-        if (connection) {
-          hydratePrsAndJobs(environmentId, connection);
-        }
+      if (p.reconnected === true || !hydratedPrEnvs.has(environmentId)) {
+        const conn = adapter.readConnection(environmentId);
+        if (conn) hydratePrsAndJobs(environmentId, conn);
       }
       return;
     }
-
-    if (event.topic === "sap.job.changed") {
-      const rawJob = event.payload.job;
-      if (rawJob && typeof rawJob === "object" && !Array.isArray(rawJob)) {
-        const job = rawJob as SapBackgroundJob;
-        if (typeof job.id === "string" && job.id.length > 0) {
-          useSapStore.getState().applyJobEvent({
-            environmentId,
-            job,
-            workspaceId: asString(event.payload.workspaceId) ?? job.workspaceId,
-            prId: asString(event.payload.prId) ?? job.prId,
-            prNumber: asNumber(event.payload.prNumber) ?? job.prNumber,
-          });
-        }
+    if (
+      event.topic === "sap.job.changed" &&
+      p.job &&
+      typeof p.job === "object" &&
+      !Array.isArray(p.job)
+    ) {
+      const job = p.job as SapBackgroundJob;
+      if (job.id) {
+        useSapStore.getState().applyJobEvent({
+          environmentId,
+          job,
+          workspaceId: asStr(p.workspaceId) ?? job.workspaceId,
+          prId: asStr(p.prId) ?? job.prId,
+          prNumber: asNum(p.prNumber) ?? job.prNumber,
+        });
       }
       return;
     }
-
     if (event.topic === "sap.pr.mergeProgress") {
-      const jobId = asString(event.payload.jobId);
-      const prId = asString(event.payload.prId);
-      const state = asString(event.payload.state);
-      const progress = event.payload.progress;
-      if (
-        jobId &&
-        prId &&
-        state &&
-        progress &&
-        typeof progress === "object" &&
-        !Array.isArray(progress)
-      ) {
-        const record = progress as Record<string, unknown>;
+      const jobId = asStr(p.jobId);
+      const prId = asStr(p.prId);
+      const state = asStr(p.state);
+      const prog =
+        p.progress && typeof p.progress === "object" && !Array.isArray(p.progress)
+          ? (p.progress as Record<string, unknown>)
+          : null;
+      if (jobId && prId && state && prog) {
         useSapStore.getState().applyMergeProgressEvent({
           environmentId,
           jobId,
           prId,
-          prNumber: asNumber(event.payload.prNumber),
-          workspaceId: asString(event.payload.workspaceId),
+          prNumber: asNum(p.prNumber),
+          workspaceId: asStr(p.workspaceId),
           state: state as SapBackgroundJob["state"],
           progress: {
-            phase: asString(record.phase) ?? "executing",
-            completedSteps: asNumber(record.completedSteps) ?? 0,
-            totalSteps: asNumber(record.totalSteps) ?? 0,
-            label: asString(record.label) ?? "",
-            pct: asNumber(record.pct) ?? 0,
-            ...(Array.isArray(record.stepStates)
-              ? {
-                  stepStates: record.stepStates.filter(
-                    (item): item is string => typeof item === "string",
-                  ),
-                }
+            phase: asStr(prog.phase) ?? "executing",
+            completedSteps: asNum(prog.completedSteps) ?? 0,
+            totalSteps: asNum(prog.totalSteps) ?? 0,
+            label: asStr(prog.label) ?? "",
+            pct: asNum(prog.pct) ?? 0,
+            ...(Array.isArray(prog.stepStates)
+              ? { stepStates: prog.stepStates.filter((x): x is string => typeof x === "string") }
               : {}),
           },
         });
       }
       return;
     }
-
     if (event.topic === "sap.pr.changed") {
-      const rawPr =
-        event.payload.pr && typeof event.payload.pr === "object" && !Array.isArray(event.payload.pr)
-          ? (event.payload.pr as SapPullRequest)
+      const pr =
+        p.pr && typeof p.pr === "object" && !Array.isArray(p.pr)
+          ? (p.pr as SapPullRequest)
           : undefined;
-      const prId = asString(event.payload.prId) ?? rawPr?.id;
+      const prId = asStr(p.prId) ?? pr?.id;
       if (!prId) return;
-      const prNumber = asNumber(event.payload.prNumber) ?? rawPr?.number;
-      const workspaceId = asString(event.payload.workspaceId) ?? rawPr?.workspaceId;
-      const nextState = (asString(event.payload.state) ?? rawPr?.state) as
-        | SapPullRequest["state"]
-        | undefined;
-      const reason = asString(event.payload.reason);
-
       useSapStore.getState().applyPrEvent({
         environmentId,
         prId,
-        ...(rawPr ? { pr: rawPr } : {}),
-        ...(prNumber !== undefined ? { prNumber } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(nextState ? { state: nextState } : {}),
-        ...(reason ? { reason } : {}),
+        ...(pr ? { pr } : {}),
+        ...((asNum(p.prNumber) ?? pr?.number) ? { prNumber: asNum(p.prNumber) ?? pr?.number } : {}),
+        ...((asStr(p.workspaceId) ?? pr?.workspaceId)
+          ? { workspaceId: asStr(p.workspaceId) ?? pr?.workspaceId }
+          : {}),
+        ...((asStr(p.state) ?? pr?.state)
+          ? { state: (asStr(p.state) ?? pr?.state) as SapPullRequest["state"] }
+          : {}),
+        ...(asStr(p.reason) ? { reason: asStr(p.reason) } : {}),
       });
       return;
     }
-
-    if (
-      event.topic === "sap.pr.reviewSubmitted" ||
-      event.topic === "sap.collision.ownershipChanged"
-    ) {
-      // Agent wakes for background SAP WS events are owned exclusively by the server reactor.
-      return;
-    }
-
     if (event.topic === "sap.notification") {
-      const body = asString(event.payload.message) ?? asString(event.payload.body);
+      const body = asStr(p.message) ?? asStr(p.body);
       if (!body) return;
-      const title = asString(event.payload.title) ?? "SAP ADE";
-      const workspaceId = asString(event.payload.workspaceId);
-      const worktreePath = asString(event.payload.worktreePath);
-      const rawTone = event.payload.tone;
       const tone =
-        rawTone === "info" || rawTone === "success" || rawTone === "warning" || rawTone === "error"
-          ? rawTone
-          : "info";
-      presenter.present({ environmentId, workspaceId, worktreePath, title, body, tone });
+        p.tone === "success" || p.tone === "warning" || p.tone === "error" ? p.tone : "info";
+      presenter.present({
+        environmentId,
+        workspaceId: asStr(p.workspaceId),
+        worktreePath: asStr(p.worktreePath),
+        title: asStr(p.title) ?? "SAP ADE",
+        body,
+        tone,
+      });
       return;
     }
-
     if (event.topic === "sap.stms.updated") {
-      const workspaceId = asString(event.payload.workspaceId);
-      const rawRoute = Array.isArray(event.payload.route) ? event.payload.route : null;
-      if (!workspaceId || !rawRoute) return;
+      const workspaceId = asStr(p.workspaceId);
+      if (!workspaceId || !Array.isArray(p.route)) return;
       const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
-      const targetPath = binding?.worktreePath;
-      if (!targetPath) return;
-      const normalizedTarget = normalizeWorktreePath(targetPath);
-      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
-      const matchingThreads = threads.filter(
-        (thread) =>
-          thread.worktreePath !== null &&
-          normalizeWorktreePath(thread.worktreePath) === normalizedTarget,
-      );
+      if (!binding?.worktreePath) return;
+      const norm = normalizeWorktreePath(binding.worktreePath);
+      const matchingThreads = registry
+        .get(environmentThreadShells.environmentThreadsAtom(environmentId))
+        .filter((t) => t.worktreePath && normalizeWorktreePath(t.worktreePath) === norm);
       if (matchingThreads.length === 0) return;
       const slice = useSapStore.getState().byWorkspaceId[workspaceId];
       const pendingApprovals = Math.max(
@@ -561,28 +496,26 @@ export function startSapNotificationsWithAdapter(
         slice?.reportedPendingApprovals ?? 0,
         slice?.unresolvedPlans.length ?? 0,
       );
-      const dirtyWorktree = (slice?.newFileCount ?? 0) > 0 || event.payload.dirtyWorktree === true;
-      const route = rawRoute
+      const dirtyWorktree = (slice?.newFileCount ?? 0) > 0 || p.dirtyWorktree === true;
+      const route = p.route
         .map((item) => {
           if (!item || typeof item !== "object") return null;
-          const record = item as Record<string, unknown>;
-          const rawEnv = typeof record.env === "string" ? record.env.toUpperCase() : "";
+          const r = item as Record<string, unknown>;
+          const rawEnv = typeof r.env === "string" ? r.env.toUpperCase() : "";
           const env =
             rawEnv === "DEV" || rawEnv === "TEST" || rawEnv === "PRD"
-              ? (rawEnv as "DEV" | "TEST" | "PRD")
+              ? rawEnv
               : rawEnv === "PROD"
-                ? ("PRD" as const)
+                ? "PRD"
                 : null;
           if (!env) return null;
-          const rc = typeof record.rc === "number" && Number.isFinite(record.rc) ? record.rc : null;
-          const importedAt = typeof record.importedAt === "string" ? record.importedAt : null;
-          const rawState = typeof record.state === "string" ? record.state : "";
+          const rc = asNum(r.rc) ?? null;
           const state: "ok" | "warning" | "error" | "pending" =
-            rawState === "ok" ||
-            rawState === "warning" ||
-            rawState === "error" ||
-            rawState === "pending"
-              ? rawState
+            r.state === "ok" ||
+            r.state === "warning" ||
+            r.state === "error" ||
+            r.state === "pending"
+              ? r.state
               : rc === null
                 ? "pending"
                 : rc === 0
@@ -590,171 +523,133 @@ export function startSapNotificationsWithAdapter(
                   : rc <= 4
                     ? "warning"
                     : "error";
-          return { env, state, rc, importedAt };
+          return {
+            env: env as "DEV" | "TEST" | "PRD",
+            state,
+            rc,
+            importedAt: asStr(r.importedAt) ?? null,
+          };
         })
-        .filter((stage): stage is NonNullable<typeof stage> => stage !== null);
+        .filter((s): s is NonNullable<typeof s> => s !== null);
       if (route.length === 0) return;
       void handleSapStmsAutoSettleEvent({
-        threads: matchingThreads.map((thread) => ({
-          threadId: thread.id,
+        threads: matchingThreads.map((t) => ({
+          threadId: t.id,
           agentState:
-            thread.status === "running"
+            t.status === "running"
               ? "running"
-              : thread.status === "starting" ||
-                  thread.status === "preparing" ||
-                  thread.status === "queued"
+              : t.status === "starting" || t.status === "preparing" || t.status === "queued"
                 ? "starting"
                 : "idle",
           pendingApprovals,
           dirtyWorktree,
-          worktreePath: thread.worktreePath,
-          status: thread.archivedAt !== null ? "archived" : "open",
+          worktreePath: t.worktreePath,
+          status: t.archivedAt !== null ? "archived" : "open",
         })),
         route,
         apply: () => {},
-      }).then((result) => {
-        if (!result.executed) return;
-        const undoToken = result.record.token;
+      }).then((res) => {
+        if (!res.executed) return;
         const toastId = toastManager.add({
           type: "info",
           title: "SAP ADE · Автозавершение ветки",
-          description: `CTS перенесён в ${result.record.targetEnv} (RC ${result.record.rc}).`,
+          description: `CTS перенесён в ${res.record.targetEnv} (RC ${res.record.rc}).`,
           actionProps: {
             children: "Отменить",
             onClick: () => {
               toastManager.close(toastId);
-              void undoSapAutoSettle(undoToken, () => {});
+              void undoSapAutoSettle(res.record.token, () => {});
             },
           },
         });
       });
       return;
     }
-
     if (event.topic === "sap.agent.changed" || event.topic === "sap.status.changed") {
-      const workspaceId = asString(event.payload.workspaceId);
-      const nextCount = asNumber(event.payload.pendingApprovals);
+      const workspaceId = asStr(p.workspaceId);
+      const nextCount = asNum(p.pendingApprovals);
       if (!workspaceId || nextCount === undefined) return;
-      const key = `${environmentId}\n${workspaceId}`;
-      const previous = knownPendingByWorkspace.get(key) ?? 0;
-      knownPendingByWorkspace.set(key, nextCount);
-      if (nextCount > previous) {
-        const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
-        const label = binding ? `${binding.profileLabel} (${formatSapRoute(binding)})` : "SAP";
-        presenter.present({
-          environmentId,
-          workspaceId,
-          worktreePath: binding?.worktreePath,
-          title: "SAP ADE · Публикация",
-          body: `${label}: ожидает публикаций: ${nextCount}`,
-          tone: "warning",
-          kind: "approval",
-        });
-      }
+      const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
+      notifyPendingIncrease(
+        environmentId,
+        workspaceId,
+        nextCount,
+        binding ? `${binding.profileLabel} (${formatSapRoute(binding)})` : "SAP",
+        binding?.worktreePath,
+      );
     }
   };
 
-  const hydratedPrEnvs = new Set<EnvironmentId>();
-
-  const hydratePrsAndJobs = (environmentId: EnvironmentId, connection: SapConnectionConfig) => {
-    const fetchPrs =
-      adapter.fetchPrs ??
-      ((_envId: EnvironmentId, conn: SapConnectionConfig) =>
-        createSapApiClient(conn).request("sap.pr.list", {
-          includeClosed: true,
-          limit: SAP_HYDRATE_PR_LIST_LIMIT,
-        }));
-    const fetchJobs =
-      adapter.fetchJobs ??
-      ((_envId: EnvironmentId, conn: SapConnectionConfig) =>
-        createSapApiClient(conn).request("sap.jobs.list", {
-          includeFinished: true,
-          limit: SAP_HYDRATE_JOBS_LIST_LIMIT,
-        }));
-
-    void Promise.all([fetchPrs(environmentId, connection), fetchJobs(environmentId, connection)])
-      .then(([prsRes, jobsRes]) => {
-        hydratedPrEnvs.add(environmentId);
-        const prs = extractSapPrList(prsRes);
-        if (prs.length > 0) {
-          useSapStore.getState().hydratePrs(prs, { environmentId });
-        }
-        if (Array.isArray(jobsRes?.jobs) && jobsRes.jobs.length > 0) {
-          useSapStore.getState().hydrateJobs(jobsRes.jobs, { environmentId });
-        }
-      })
-      .catch(() => {
-        // Best-effort startup/reconnect hydration; retried on WS ready.
-      });
-  };
-
-  const syncEnvironmentWatcher = (environmentId: EnvironmentId) => {
-    const enabled = adapter.isEnabled(registry, environmentId);
-    const connection = enabled ? adapter.readConnection(environmentId) : null;
-    if (!enabled || !connection) {
-      envWatchers.get(environmentId)?.();
-      envWatchers.delete(environmentId);
+  const syncEnv = (envId: EnvironmentId) => {
+    const conn = adapter.isEnabled(registry, envId) ? adapter.readConnection(envId) : null;
+    if (!conn) {
+      envWatchers.get(envId)?.();
+      envWatchers.delete(envId);
       return;
     }
-    if (envWatchers.has(environmentId)) return;
-    hydrateBugReports(environmentId, connection);
-    hydratePrsAndJobs(environmentId, connection);
-    const unsubEvents = subscribeSapEnvironmentEvents(environmentId, connection, (event) =>
-      handleWsEvent(environmentId, event),
+    if (envWatchers.has(envId)) return;
+    hydrateBugReports(envId, conn);
+    hydratePrsAndJobs(envId, conn);
+    const unsubEvents = subscribeSapEnvironmentEvents(envId, conn, (ev) =>
+      handleWsEvent(envId, ev),
     );
-    const unsubSummary = subscribeSapBindingsSummary(environmentId, connection, () =>
-      seedApprovalCounts(environmentId),
-    );
-    envWatchers.set(environmentId, () => {
+    const unsubSummary = subscribeSapBindingsSummary(envId, conn, () => {
+      for (const item of Object.values(readSapBindingsSummary(envId))) {
+        if (item && typeof item.workspaceId === "string") {
+          notifyPendingIncrease(
+            envId,
+            item.workspaceId,
+            item.pendingApprovals,
+            `${item.profileLabel} (${formatSapRoute(item)})`,
+            item.worktreePath,
+          );
+        }
+      }
+    });
+    envWatchers.set(envId, () => {
       unsubEvents();
       unsubSummary();
     });
   };
 
-  const syncAllEnvironments = () => {
+  const syncAll = () => {
     const envIds = registry.get(environmentSummaries.environmentIdsAtom);
-    const activeSet = new Set(envIds);
-
+    const active = new Set(envIds);
     for (const [envId, stop] of healthWatchers) {
-      if (activeSet.has(envId)) continue;
+      if (active.has(envId)) continue;
       stop();
       healthWatchers.delete(envId);
       envWatchers.get(envId)?.();
       envWatchers.delete(envId);
       useSapBugReportStore.getState().clearEnvironment(envId);
     }
-
     for (const envId of envIds) {
-      if (!healthWatchers.has(envId)) {
+      if (!healthWatchers.has(envId))
         healthWatchers.set(
           envId,
-          adapter.subscribeEnabled(registry, envId, () => syncEnvironmentWatcher(envId)),
+          adapter.subscribeEnabled(registry, envId, () => syncEnv(envId)),
         );
-      }
-      syncEnvironmentWatcher(envId);
+      syncEnv(envId);
     }
   };
 
-  const unregisterBugReportSettingsOpener = registerBugReportSettingsOpener(() => {
-    void router.navigate({ to: "/settings/sap/reporting" });
-  });
-  const onWindowFocus = () => presenter.clearPending();
-  window.addEventListener("focus", onWindowFocus);
-  const unsubSettings = subscribeClientSettings(syncAllEnvironments);
-  const unsubEnvs = registry.subscribe(
-    environmentSummaries.environmentIdsAtom,
-    syncAllEnvironments,
+  const unregSettings = registerBugReportSettingsOpener(
+    () => void router.navigate({ to: "/settings/sap/reporting" }),
   );
-  syncAllEnvironments();
+  const onFocus = () => presenter.clearPending();
+  window.addEventListener("focus", onFocus);
+  const unsubSettings = subscribeClientSettings(syncAll);
+  const unsubEnvs = registry.subscribe(environmentSummaries.environmentIdsAtom, syncAll);
+  syncAll();
 
   return () => {
-    unregisterBugReportSettingsOpener();
-    window.removeEventListener("focus", onWindowFocus);
+    unregSettings();
+    window.removeEventListener("focus", onFocus);
     unsubSettings();
     unsubEnvs();
     for (const stop of healthWatchers.values()) stop();
-    healthWatchers.clear();
     for (const stop of envWatchers.values()) stop();
+    healthWatchers.clear();
     envWatchers.clear();
     presenter.clearPending();
   };
