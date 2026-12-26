@@ -29,7 +29,6 @@ type SapAuthRequest = {
   readonly url: string;
   readonly rejectedAccessToken?: string | undefined;
 };
-
 type SapHeaderInput = {
   readonly prepared: NonNullable<ReturnType<typeof readPreparedConnection>>;
   readonly method: "GET" | "POST";
@@ -37,7 +36,6 @@ type SapHeaderInput = {
   readonly rejectedAccessToken?: string | undefined;
   readonly rebaseRelayUrl?: boolean | undefined;
 };
-
 type SapResolvedAuthRequest = {
   readonly url: string;
   readonly httpBaseUrl: string;
@@ -47,22 +45,69 @@ type SapResolvedAuthRequest = {
 export function extractDpopAccessToken(
   headers: Readonly<Record<string, string>>,
 ): string | undefined {
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() !== "authorization") continue;
-    const match = /^DPoP\s+(\S+)$/i.exec(value.trim());
-    if (match?.[1]) return match[1];
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() !== "authorization") continue;
+    const m = /^DPoP\s+(\S+)$/i.exec(v.trim());
+    if (m?.[1]) return m[1];
   }
   return undefined;
 }
 
-function rebaseRequestUrl(rawUrl: string, previousBaseUrl: string, nextBaseUrl: string): string {
-  const prevBase = previousBaseUrl.replace(/\/+$/, "");
-  const nextBase = nextBaseUrl.replace(/\/+$/, "");
-  if (!prevBase || !nextBase || prevBase === nextBase) return rawUrl;
-  if (!rawUrl.startsWith(prevBase)) return rawUrl;
-  const rest = rawUrl.slice(prevBase.length);
-  if (rest !== "" && !/^[/?#]/.test(rest)) return rawUrl;
-  return `${nextBase}${rest}`;
+export async function postSapRpcJson(
+  connection: SapConnectionConfig,
+  method: string,
+  payload: unknown,
+  opts?: { readonly fetchImpl?: typeof fetch; readonly signal?: AbortSignal },
+): Promise<unknown> {
+  const fetchImpl = opts?.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const url = `${connection.httpBaseUrl.replace(/\/+$/, "")}/api/sap-ade/rpc/${method}`;
+  const body = JSON.stringify(payload);
+  let headers: Record<string, string> = {};
+  try {
+    headers = (await connection.getAuthHeaders?.({ method: "POST", url })) ?? {};
+  } catch {
+    return null;
+  }
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      res = await fetchImpl(url, {
+        method: "POST",
+        credentials:
+          connection.credentials ?? (Object.keys(headers).length > 0 ? "omit" : "include"),
+        headers: { "content-type": "application/json", accept: "application/json", ...headers },
+        body,
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      });
+    } catch {
+      return null;
+    }
+    if (res.status === 401 && attempt === 0 && !opts?.signal?.aborted) {
+      const rejectedAccessToken = extractDpopAccessToken(headers);
+      if (rejectedAccessToken !== undefined) {
+        try {
+          const refreshed =
+            (await connection.getAuthHeaders?.({ method: "POST", url, rejectedAccessToken })) ?? {};
+          const nextToken = extractDpopAccessToken(refreshed);
+          if (nextToken !== undefined && nextToken !== rejectedAccessToken) {
+            headers = refreshed;
+            continue;
+          }
+        } catch {
+          return null;
+        }
+      }
+    }
+    break;
+  }
+  return res?.ok ? res.json().catch(() => null) : null;
+}
+
+function rebaseRequestUrl(rawUrl: string, prevBaseUrl: string, nextBaseUrl: string): string {
+  const [prev, next] = [prevBaseUrl.replace(/\/+$/, ""), nextBaseUrl.replace(/\/+$/, "")];
+  if (!prev || !next || prev === next || !rawUrl.startsWith(prev)) return rawUrl;
+  const rest = rawUrl.slice(prev.length);
+  return rest === "" || /^[/?#]/.test(rest) ? `${next}${rest}` : rawUrl;
 }
 
 export const declaredAuthRequest = Effect.fn("sapAde.authRequest")(function* (
@@ -89,25 +134,20 @@ export const resolveSapAuthRequest = Effect.fn("sapAde.resolveAuthRequest")(func
 ) {
   let httpBaseUrl = input.prepared.httpBaseUrl;
   let authorization = input.prepared.httpAuthorization;
-  if (authorization === null) {
+  if (authorization === null)
     return { url: input.url, httpBaseUrl, headers: {} } satisfies SapResolvedAuthRequest;
-  }
-  if (authorization._tag === "Bearer") {
+  if (authorization._tag === "Bearer")
     return {
       url: input.url,
       httpBaseUrl,
       headers: { Authorization: `Bearer ${authorization.token}` },
     } satisfies SapResolvedAuthRequest;
-  }
   if (remote) {
-    const direct = authorization.directConnection;
-    if (direct !== undefined) {
+    if (authorization.directConnection !== undefined) {
       const refreshed = yield* remote
-        .authorizeDirectDpopHttp(direct, input.rejectedAccessToken)
+        .authorizeDirectDpopHttp(authorization.directConnection, input.rejectedAccessToken)
         .pipe(Effect.option);
-      if (Option.isSome(refreshed)) {
-        authorization = refreshed.value;
-      }
+      if (Option.isSome(refreshed)) authorization = refreshed.value;
     } else {
       const refreshed = yield* remote
         .authorizeDpopHttp({
@@ -118,9 +158,8 @@ export const resolveSapAuthRequest = Effect.fn("sapAde.resolveAuthRequest")(func
         })
         .pipe(Effect.option);
       if (Option.isSome(refreshed)) {
-        if (input.prepared.target._tag === "RelayConnectionTarget") {
+        if (input.prepared.target._tag === "RelayConnectionTarget")
           httpBaseUrl = refreshed.value.httpBaseUrl;
-        }
         authorization = refreshed.value.httpAuthorization;
       }
     }
@@ -130,9 +169,8 @@ export const resolveSapAuthRequest = Effect.fn("sapAde.resolveAuthRequest")(func
       ? input.url
       : rebaseRequestUrl(input.url, input.prepared.httpBaseUrl, httpBaseUrl);
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-  if (Option.isNone(signer)) {
+  if (Option.isNone(signer))
     return { url: effectiveUrl, httpBaseUrl, headers: {} } satisfies SapResolvedAuthRequest;
-  }
   const proof = yield* signer.value.createProof({
     method: input.method,
     url: effectiveUrl,
@@ -181,13 +219,13 @@ const sapAdeWsUrlCommand = createRuntimeCommand(connectionAtomRuntime, {
   }),
 });
 
-async function requestAuthHeaders(
+const requestAuthHeaders = async (
   environmentId: EnvironmentId,
   method: "GET" | "POST",
   url: string,
   rejectedAccessToken?: string,
-): Promise<Record<string, string>> {
-  const result = await runAtomCommand(
+): Promise<Record<string, string>> => {
+  const r = await runAtomCommand(
     appAtomRegistry,
     sapAdeHeadersCommand,
     {
@@ -198,20 +236,21 @@ async function requestAuthHeaders(
     },
     { reportFailure: false, reportDefect: false },
   );
-  return result._tag === "Success" ? result.value : {};
-}
+  return r._tag === "Success" ? r.value : {};
+};
 
-async function requestSapAdeWsUrl(
+const requestSapAdeWsUrl = async (
   environmentId: EnvironmentId,
   httpBaseUrl: string,
-): Promise<string> {
-  const result = await runAtomCommand(appAtomRegistry, sapAdeWsUrlCommand, environmentId, {
+): Promise<string> => {
+  const r = await runAtomCommand(appAtomRegistry, sapAdeWsUrlCommand, environmentId, {
     reportFailure: false,
     reportDefect: false,
   });
-  if (result._tag === "Success" && result.value !== null) return result.value;
-  return `${httpBaseUrl.replace(/^http/i, "ws")}/ws/sap-ade`;
-}
+  return r._tag === "Success" && r.value !== null
+    ? r.value
+    : `${httpBaseUrl.replace(/^http/i, "ws")}/ws/sap-ade`;
+};
 
 const sapActiveWorkspaceAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make<string | null>(null).pipe(
@@ -219,16 +258,13 @@ const sapActiveWorkspaceAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.withLabel(`sap-ade-active-workspace:${environmentId}`),
   ),
 );
-
 const sapActiveThreadAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make<string | null>(null).pipe(
     Atom.keepAlive,
     Atom.withLabel(`sap-ade-active-thread:${environmentId}`),
   ),
 );
-
 const EMPTY_ACTIVE_WORKSPACE_ATOM = Atom.make<string | null>(null);
-
 const activeWorkspaceMountCounts = new Map<string, number>();
 
 export function retainSapActiveWorkspace(
@@ -243,12 +279,9 @@ export function retainSapActiveWorkspace(
     const next = (activeWorkspaceMountCounts.get(key) ?? 1) - 1;
     if (next <= 0) {
       activeWorkspaceMountCounts.delete(key);
-      if (readSapActiveWorkspaceId(environmentId) === workspaceId) {
+      if (readSapActiveWorkspaceId(environmentId) === workspaceId)
         recordSapActiveWorkspace(environmentId, null);
-      }
-    } else {
-      activeWorkspaceMountCounts.set(key, next);
-    }
+    } else activeWorkspaceMountCounts.set(key, next);
   };
 }
 
@@ -259,22 +292,16 @@ export function recordSapActiveWorkspace(
 ): void {
   appAtomRegistry.set(sapActiveWorkspaceAtom(environmentId), workspaceId);
   appAtomRegistry.set(sapActiveThreadAtom(environmentId), workspaceId === null ? null : threadId);
-  if (workspaceId !== null && threadId !== null && threadId.length > 0) {
+  if (workspaceId !== null && threadId)
     bindSapWorkspaceThread(workspaceId, scopeThreadRef(environmentId, ThreadId.make(threadId)));
-  }
 }
 
-export function readSapActiveWorkspaceId(environmentId: EnvironmentId): string | null {
-  return appAtomRegistry.get(sapActiveWorkspaceAtom(environmentId));
-}
-
-export function readSapActiveThreadId(environmentId: EnvironmentId): string | null {
-  return appAtomRegistry.get(sapActiveThreadAtom(environmentId));
-}
-
-export function readSapAdeConnection(environmentId: EnvironmentId): SapConnectionConfig | null {
-  return appAtomRegistry.get(sapAdeConnectionAtom(environmentId));
-}
+export const readSapActiveWorkspaceId = (environmentId: EnvironmentId): string | null =>
+  appAtomRegistry.get(sapActiveWorkspaceAtom(environmentId));
+export const readSapActiveThreadId = (environmentId: EnvironmentId): string | null =>
+  appAtomRegistry.get(sapActiveThreadAtom(environmentId));
+export const readSapAdeConnection = (environmentId: EnvironmentId): SapConnectionConfig | null =>
+  appAtomRegistry.get(sapAdeConnectionAtom(environmentId));
 
 const sapAdeConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): SapConnectionConfig | null => {
@@ -287,49 +314,40 @@ const sapAdeConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
       environmentId,
       httpBaseUrl,
       credentials: prepared.httpAuthorization === null ? "include" : "omit",
-      getAuthHeaders: (request) =>
-        requestAuthHeaders(environmentId, request.method, request.url, request.rejectedAccessToken),
+      getAuthHeaders: (req) =>
+        requestAuthHeaders(environmentId, req.method, req.url, req.rejectedAccessToken),
       getWsUrl: () => requestSapAdeWsUrl(environmentId, httpBaseUrl),
       getFocusedWorkspaceId: () => readSapActiveWorkspaceId(environmentId),
       getFocusedThreadId: () => readSapActiveThreadId(environmentId),
     };
   }).pipe(Atom.withLabel(`sap-ade-connection:${environmentId}`)),
 );
-
 const sapAdeConnectionListAtom = environmentAtomList(
   "sap-ade-connection-list",
   sapAdeConnectionAtom,
 );
-
 const EMPTY_CONNECTION_ATOM = Atom.make<SapConnectionConfig | null>(null);
 
-export function useSapActiveWorkspaceId(environmentId: EnvironmentId | null): string | null {
-  return useAtomValue(
+export const useSapActiveWorkspaceId = (environmentId: EnvironmentId | null): string | null =>
+  useAtomValue(
     environmentId === null ? EMPTY_ACTIVE_WORKSPACE_ATOM : sapActiveWorkspaceAtom(environmentId),
   );
-}
-
-export function useSapAdeConnection(
+export const useSapAdeConnection = (
   environmentId: EnvironmentId | null,
-): SapConnectionConfig | null {
-  return useAtomValue(
+): SapConnectionConfig | null =>
+  useAtomValue(
     environmentId === null ? EMPTY_CONNECTION_ATOM : sapAdeConnectionAtom(environmentId),
   );
-}
 
 export function useSapAdeConnections(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): ReadonlyMap<EnvironmentId, SapConnectionConfig> {
   const results = useAtomValue(sapAdeConnectionListAtom(environmentIdsKey(environmentIds)));
-  const connections = new Map<EnvironmentId, SapConnectionConfig>();
-  for (let index = 0; index < environmentIds.length; index += 1) {
-    const id = environmentIds[index]!;
-    const value = results[index];
-    if (value !== null && value !== undefined) {
-      connections.set(id, value);
-    }
-  }
-  return connections;
+  const map = new Map<EnvironmentId, SapConnectionConfig>();
+  environmentIds.forEach((id, i) => {
+    if (results[i]) map.set(id, results[i]!);
+  });
+  return map;
 }
 
 export function notifySap(notification: SapUiNotification): void {
@@ -344,8 +362,8 @@ export function notifySap(notification: SapUiNotification): void {
 const workspaceIdRequests = new Map<string, Promise<string | null>>();
 
 export function invalidateSapWorkspaceIdCache(
-  environmentId?: EnvironmentId | undefined,
-  workspaceRoot?: string | undefined,
+  environmentId?: EnvironmentId,
+  workspaceRoot?: string,
 ): void {
   if (environmentId === undefined) {
     workspaceIdRequests.clear();
@@ -353,40 +371,20 @@ export function invalidateSapWorkspaceIdCache(
   }
   const prefix =
     workspaceRoot !== undefined ? `${environmentId}\n${workspaceRoot}\n` : `${environmentId}\n`;
-  for (const key of workspaceIdRequests.keys()) {
-    if (key.startsWith(prefix)) {
-      workspaceIdRequests.delete(key);
-    }
-  }
+  for (const key of workspaceIdRequests.keys())
+    if (key.startsWith(prefix)) workspaceIdRequests.delete(key);
 }
 
 export function readSapWorkspaceId(
   connection: SapConnectionConfig,
   workspaceRoot: string,
   threadId: string | undefined,
-  projectId?: string | undefined,
+  projectId?: string,
 ): Promise<string | null> {
   const key = `${connection.environmentId}\n${workspaceRoot}\n${threadId ?? ""}\n${projectId ?? ""}`;
   const cached = workspaceIdRequests.get(key);
   if (cached !== undefined) return cached;
-  const pending = resolveSapWorkspaceId(connection, workspaceRoot, threadId, projectId).then(
-    (workspaceId) => {
-      if (workspaceId === null) workspaceIdRequests.delete(key);
-      return workspaceId;
-    },
-  );
-  workspaceIdRequests.set(key, pending);
-  return pending;
-}
-
-async function resolveSapWorkspaceId(
-  connection: SapConnectionConfig,
-  workspaceRoot: string,
-  threadId: string | undefined,
-  projectId?: string | undefined,
-): Promise<string | null> {
-  const url = `${connection.httpBaseUrl}/api/sap-ade/rpc/sap.context`;
-  const body = JSON.stringify({
+  const pending = postSapRpcJson(connection, "sap.context", {
     params: {
       workspaceRoot,
       ...(threadId ? { threadId } : {}),
@@ -398,62 +396,31 @@ async function resolveSapWorkspaceId(
       workspaceId: workspaceRoot,
       ...(threadId ? { threadId } : {}),
     },
-  });
-  let headers = (await connection.getAuthHeaders?.({ method: "POST", url })) ?? {};
-  let response = await fetch(url, {
-    method: "POST",
-    ...(connection.credentials === undefined ? {} : { credentials: connection.credentials }),
-    headers: { "content-type": "application/json", accept: "application/json", ...headers },
-    body,
-  }).catch(() => null);
-  if (response?.status === 401) {
-    const rejectedAccessToken = extractDpopAccessToken(headers);
-    if (rejectedAccessToken !== undefined) {
-      const refreshed =
-        (await connection.getAuthHeaders?.({
-          method: "POST",
-          url,
-          rejectedAccessToken,
-        })) ?? {};
-      const refreshedToken = extractDpopAccessToken(refreshed);
-      if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
-        headers = refreshed;
-        response = await fetch(url, {
-          method: "POST",
-          ...(connection.credentials === undefined ? {} : { credentials: connection.credentials }),
-          headers: { "content-type": "application/json", accept: "application/json", ...headers },
-          body,
-        }).catch(() => null);
-      }
-    }
-  }
-  if (response?.ok !== true) return null;
-  const envelope = (await response.json().catch(() => null)) as {
-    readonly ok?: boolean;
-    readonly data?: {
-      readonly workspaceId?: string;
-      readonly workspace?: { readonly workspaceId?: string; readonly id?: string } | null;
-      readonly attachable?: { readonly workspaceId?: string } | null;
+  }).then((env) => {
+    const e = env as {
+      ok?: boolean;
+      data?: {
+        workspaceId?: string;
+        workspace?: { workspaceId?: string; id?: string } | null;
+        attachable?: { workspaceId?: string } | null;
+      } | null;
     } | null;
-  } | null;
-  const data = envelope?.ok === true ? envelope.data : null;
-  const candidate =
-    data?.workspaceId ??
-    data?.workspace?.workspaceId ??
-    data?.workspace?.id ??
-    data?.attachable?.workspaceId;
-  return typeof candidate === "string" && candidate.length > 0 ? candidate : null;
+    const d = e?.ok === true ? e.data : null;
+    const cand =
+      d?.workspaceId ?? d?.workspace?.workspaceId ?? d?.workspace?.id ?? d?.attachable?.workspaceId;
+    const id = typeof cand === "string" && cand.length > 0 ? cand : null;
+    if (id === null) workspaceIdRequests.delete(key);
+    return id;
+  });
+  workspaceIdRequests.set(key, pending);
+  return pending;
 }
 
 let registeredSapRouter: AnyRouter | null = null;
-
-export function setRegisteredSapRouter(router: AnyRouter | null): void {
+export const setRegisteredSapRouter = (router: AnyRouter | null): void => {
   registeredSapRouter = router;
-}
-
-export function readRegisteredSapRouter(): AnyRouter | null {
-  return registeredSapRouter;
-}
+};
+export const readRegisteredSapRouter = (): AnyRouter | null => registeredSapRouter;
 
 export function createSapLinkDispatchContext(input: {
   readonly environmentId: EnvironmentId | null | undefined;
@@ -461,17 +428,13 @@ export function createSapLinkDispatchContext(input: {
   readonly cwd: string | undefined;
 }): SapLinkDispatchContext {
   return {
-    environmentId: input.environmentId,
-    threadRef: input.threadRef,
-    cwd: input.cwd,
+    ...input,
     readConnection: readSapAdeConnection,
     readActiveWorkspaceId: readSapActiveWorkspaceId,
     readWorkspaceId: readSapWorkspaceId,
     notify: notifySap,
     openPullRequests: (filter) => {
-      const router = readRegisteredSapRouter();
-      if (!router) return;
-      void router.navigate({
+      void registeredSapRouter?.navigate({
         to: "/pull-requests",
         search: {
           involvement: "all",

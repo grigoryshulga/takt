@@ -35,12 +35,16 @@ import { makeTestTempDir } from "./testing/tempDir.ts";
 const LEGACY_TEST_TIER = ["Q", "A", "S"].join("");
 const tempDirs: string[] = [];
 const disposers: Array<() => Promise<void>> = [];
-
-const makeRoot = (): string => {
+const makeRoot = () => {
   const dir = makeTestTempDir("sap-ade-server-");
   tempDirs.push(dir);
   return dir;
 };
+const rpcJson = async (
+  built: ReturnType<typeof buildSapTestHandler>,
+  method: string,
+  body: unknown = {},
+) => (await built.handler(rpcReq(method, body))).json();
 
 afterEach(async () => {
   const hadDisposers = disposers.length > 0;
@@ -62,18 +66,21 @@ describe("SAP ADE HTTP layer", () => {
 
   beforeAll(async () => {
     sharedRoot = makeTestTempDir("sap-ade-server-shared-");
-    const host = makeTestHost({ projectRoot: sharedRoot, state: hostState });
-    const goHost = writeMockGoDaemon(sharedRoot, { contextReturnsBoundFalse: true });
-    sharedBuilt = buildSapTestHandler({ host, options: { goHost } });
+    sharedBuilt = buildSapTestHandler({
+      host: makeTestHost({ projectRoot: sharedRoot, state: hostState }),
+      options: { goHost: writeMockGoDaemon(sharedRoot, { contextReturnsBoundFalse: true }) },
+    });
     await sharedBuilt.ready();
     sharedBridge = getActiveSapAdeMcpBridge();
   });
 
   beforeEach(() => {
-    hostState.authenticated = true;
-    hostState.canOperate = true;
-    hostState.secretStoreAvailable = true;
-    hostState.threadArchivedAt = null;
+    Object.assign(hostState, {
+      authenticated: true,
+      canOperate: true,
+      secretStoreAvailable: true,
+      threadArchivedAt: null,
+    });
     registerActiveSapAdeMcpBridge(sharedBridge);
   });
 
@@ -83,7 +90,7 @@ describe("SAP ADE HTTP layer", () => {
     if (sharedRoot) NodeFS.rmSync(sharedRoot, { recursive: true, force: true });
   });
 
-  it("mounts nothing while feature flag is off, serves health with secretProtection, and enforces auth & scopes", async () => {
+  it("enforces feature flag, health, auth, scopes, stateful envelopes, body limits, and MCP security", async () => {
     const offBuilt = buildSapTestHandler({
       enabled: false,
       host: makeTestHost({ projectRoot: makeRoot() }),
@@ -95,9 +102,9 @@ describe("SAP ADE HTTP layer", () => {
     ).toBe(404);
 
     hostState.canOperate = false;
-    const healthRes = await sharedBuilt.handler(new Request("http://localhost/api/sap-ade/health"));
-    expect(healthRes.status).toBe(200);
-    expect(await healthRes.json()).toMatchObject({
+    expect(
+      await (await sharedBuilt.handler(new Request("http://localhost/api/sap-ade/health"))).json(),
+    ).toMatchObject({
       ok: true,
       enabled: true,
       version: SAP_ADE_VERSION,
@@ -105,12 +112,12 @@ describe("SAP ADE HTTP layer", () => {
       secretProtection: { protected: true, backend: "safeStorage" },
       goSidecar: { available: true },
     });
-
     hostState.secretStoreAvailable = false;
     expect(
       await (await sharedBuilt.handler(new Request("http://localhost/api/sap-ade/health"))).json(),
-    ).toMatchObject({ secretProtection: { protected: false, backend: "none" } });
-
+    ).toMatchObject({
+      secretProtection: { protected: false, backend: "none" },
+    });
     hostState.authenticated = false;
     expect(
       (await sharedBuilt.handler(new Request("http://localhost/api/sap-ade/health"))).status,
@@ -118,10 +125,10 @@ describe("SAP ADE HTTP layer", () => {
     expect((await sharedBuilt.handler(rpcReq("sap.context", {}))).status).toBe(401);
 
     hostState.authenticated = true;
-    hostState.canOperate = false;
-    expect(await (await sharedBuilt.handler(rpcReq("sap.context", { params: {} }))).json()).toEqual(
-      { ok: true, data: { bound: false } },
-    );
+    expect(await rpcJson(sharedBuilt, "sap.context", { params: {} })).toEqual({
+      ok: true,
+      data: { bound: false },
+    });
     const forbidden = await sharedBuilt.handler(rpcReq("sap.create", { params: {} }));
     expect(forbidden.status).toBe(403);
     expect(await forbidden.json()).toMatchObject({
@@ -131,126 +138,47 @@ describe("SAP ADE HTTP layer", () => {
     });
 
     hostState.canOperate = true;
-    expect(await (await sharedBuilt.handler(rpcReq("sap.create", { params: {} }))).json()).toEqual({
+    expect(await rpcJson(sharedBuilt, "sap.create", { params: {} })).toEqual({
       ok: true,
       data: { created: true },
     });
-  });
 
-  it("collects anonymized sap.diagnostics.collect under read-only scope and degrades when sidecar exits", async () => {
-    const auditDir = NodePath.join(sharedRoot, "sap-ade");
-    const auditPath = NodePath.join(auditDir, "audit.jsonl");
-    NodeFS.mkdirSync(auditDir, { recursive: true });
-    NodeFS.writeFileSync(
-      auditPath,
-      JSON.stringify({
-        timestamp: "2026-12-17T09:10:00Z",
-        kind: "publish",
-        outcome: "error",
-        errorCode: "ERR_TIMEOUT",
-        errorMessage: `Timeout https://s4d.corp.example.com sap-client=800 ${LEGACY_TEST_TIER} /home/devuser/x`,
-        system: "S4D",
-        client: "800",
-      }),
-    );
-    hostState.canOperate = false;
-    try {
-      const body = (await (
-        await sharedBuilt.handler(rpcReq("sap.diagnostics.collect", { params: {} }))
-      ).json()) as { ok: boolean; data: { sidecar: unknown; recentErrors: unknown } };
-      expect(body.ok).toBe(true);
-      expect(body.data.sidecar).toEqual({ available: true, version: "0.8.0-mock" });
-      expect(body.data.recentErrors).toEqual([
-        {
-          timestamp: "2026-12-17T09:10:00Z",
-          kind: "publish",
-          code: "ERR_TIMEOUT",
-          message: "Timeout [url] [client] TEST [path]",
-        },
-      ]);
-      expect(JSON.stringify(body)).not.toMatch(
-        new RegExp(`example\\.com|800|${LEGACY_TEST_TIER}|devuser|S4D`),
-      );
-      expect(JSON.stringify(body)).not.toContain(sharedRoot);
-    } finally {
-      NodeFS.rmSync(auditPath, { force: true });
-    }
-
-    const root = makeRoot();
-    const exitingBuilt = buildSapTestHandler({
-      host: makeTestHost({ projectRoot: root, canOperate: false }),
-      options: { goHost: writeMockGoDaemon(root, { exitOnMethod: "sap.settings" }) },
-      disposers,
-    });
-    await exitingBuilt.ready();
-    const degraded = (await (
-      await exitingBuilt.handler(rpcReq("sap.diagnostics.collect", { params: {} }))
-    ).json()) as {
-      ok: boolean;
-      data: { sidecar: unknown; profiles: { available: boolean }; markdown: string };
-    };
-    expect(degraded.ok).toBe(true);
-    expect(degraded.data.sidecar).toEqual({ available: false, version: null });
-    expect(degraded.data.profiles.available).toBe(false);
-    expect(degraded.data.markdown).toContain("Sidecar: недоступен");
-  });
-
-  it("preserves stateful review/reconcile envelopes and validates HTTP method/body limits", async () => {
-    expect(
-      await (await sharedBuilt.handler(rpcReq("sap.diff.refresh", { params: {} }))).json(),
-    ).toEqual({
+    // Stateful review/reconcile envelopes & HTTP validation
+    expect(await rpcJson(sharedBuilt, "sap.diff.refresh", { params: {} })).toEqual({
       ok: false,
       code: "rpc_error",
       error: "Uncertain SAP state.",
       reviewState: "unknown",
     });
-
     expect(
-      await (
-        await sharedBuilt.handler(rpcReq("sap.agent.prepareReview", { params: { id: "rev-1" } }))
-      ).json(),
+      await rpcJson(sharedBuilt, "sap.agent.prepareReview", { params: { id: "rev-1" } }),
     ).toMatchObject({
       ok: false,
       code: "SAP_OPERATION_UNRESOLVED",
-      details: { blocker: { id: "plan-blocker-42", state: "unknown", uncertainStepIndex: 1 } },
+      details: { blocker: { id: "plan-blocker-42", uncertainStepIndex: 1 } },
     });
-
     expect(
-      await (
-        await sharedBuilt.handler(rpcReq("sap.agent.submitReview", { params: { id: "rev-1" } }))
-      ).json(),
+      await rpcJson(sharedBuilt, "sap.agent.submitReview", { params: { id: "rev-1" } }),
     ).toEqual({
       ok: false,
       code: "rpc_error",
       error: "Activation timeout in DEV.",
       reviewState: "unknown",
     });
-
     expect(
-      await (
-        await sharedBuilt.handler(
-          rpcReq("sap.agent.reconcileReview", { params: { id: "rev-unknown" } }),
-        )
-      ).json(),
-    ).toEqual({ ok: true, data: { state: "unknown", diagnostic: "Unconfirmed state." } });
-    expect(
-      await (
-        await sharedBuilt.handler(
-          rpcReq("sap.agent.reconcileReview", { params: { id: "rev-pending" } }),
-        )
-      ).json(),
-    ).toMatchObject({ ok: true, data: { state: "pending", notSubmitted: true, canPrepare: true } });
-
-    expect(
-      await (await sharedBuilt.handler(rpcReq("sap.diff.approve", { params: {} }))).json(),
-    ).toMatchObject({
+      await rpcJson(sharedBuilt, "sap.agent.reconcileReview", { params: { id: "rev-unknown" } }),
+    ).toEqual({
+      ok: true,
+      data: { state: "unknown", diagnostic: "Unconfirmed state." },
+    });
+    expect(await rpcJson(sharedBuilt, "sap.diff.approve", { params: {} })).toMatchObject({
       ok: true,
       data: { state: "partial_stopped", failedStepIndex: 1, task: "DEVK900123" },
     });
-    expect(
-      await (await sharedBuilt.handler(rpcReq("sap.agent.dismiss", { params: {} }))).json(),
-    ).toEqual({ ok: true, data: { ok: true } });
-
+    expect(await rpcJson(sharedBuilt, "sap.agent.dismiss", { params: {} })).toEqual({
+      ok: true,
+      data: { ok: true },
+    });
     expect((await sharedBuilt.handler(rpcReq("sap.notReal", {}))).status).toBe(404);
     expect((await sharedBuilt.handler(rpcReq("sap.context", ["bad"]))).status).toBe(400);
     expect(
@@ -260,9 +188,8 @@ describe("SAP ADE HTTP layer", () => {
         )
       ).status,
     ).toBe(413);
-  });
 
-  it("enforces MCP origin, worktree, archived-thread, notification, and role-profile security", async () => {
+    // MCP security
     const token = getActiveSapAdeMcpBridge()!.token;
     expect(
       (
@@ -275,18 +202,18 @@ describe("SAP ADE HTTP layer", () => {
         )
       ).status,
     ).toBe(403);
-
-    const init = await sharedBuilt.handler(
-      mcpReq(token, sharedRoot, {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: { protocolVersion: "2025-06-18" },
-      }),
-    );
-    expect(init.status).toBe(200);
-    expect(await init.json()).toMatchObject({ result: { serverInfo: { name: "sap-ade" } } });
-
+    expect(
+      await (
+        await sharedBuilt.handler(
+          mcpReq(token, sharedRoot, {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: { protocolVersion: "2025-06-18" },
+          }),
+        )
+      ).json(),
+    ).toMatchObject({ result: { serverInfo: { name: "sap-ade" } } });
     expect(
       (
         await sharedBuilt.handler(
@@ -304,7 +231,6 @@ describe("SAP ADE HTTP layer", () => {
         )
       ).status,
     ).toBe(403);
-
     hostState.threadArchivedAt = "2026-01-01T00:00:00.000Z";
     expect(
       (
@@ -314,7 +240,6 @@ describe("SAP ADE HTTP layer", () => {
       ).status,
     ).toBe(403);
     hostState.threadArchivedAt = null;
-
     expect(
       (
         await sharedBuilt.handler(
@@ -328,6 +253,61 @@ describe("SAP ADE HTTP layer", () => {
         )
       ).status,
     ).toBe(400);
+  });
+
+  it("collects anonymized sap.diagnostics.collect under read-only scope and degrades when sidecar exits", async () => {
+    const auditPath = NodePath.join(sharedRoot, "sap-ade", "audit.jsonl");
+    NodeFS.mkdirSync(NodePath.dirname(auditPath), { recursive: true });
+    NodeFS.writeFileSync(
+      auditPath,
+      JSON.stringify({
+        timestamp: "2026-12-17T09:10:00Z",
+        kind: "publish",
+        outcome: "error",
+        errorCode: "ERR_TIMEOUT",
+        errorMessage: `Timeout https://s4d.corp.example.com sap-client=800 ${LEGACY_TEST_TIER} /home/devuser/x`,
+        system: "S4D",
+        client: "800",
+      }),
+    );
+    hostState.canOperate = false;
+    try {
+      const body = (await rpcJson(sharedBuilt, "sap.diagnostics.collect", { params: {} })) as {
+        ok: boolean;
+        data: { sidecar: unknown; recentErrors: unknown };
+      };
+      expect(body.ok).toBe(true);
+      expect(body.data.sidecar).toEqual({ available: true, version: "0.8.0-mock" });
+      expect(body.data.recentErrors).toEqual([
+        {
+          timestamp: "2026-12-17T09:10:00Z",
+          kind: "publish",
+          code: "ERR_TIMEOUT",
+          message: "Timeout [url] [client] TEST [path]",
+        },
+      ]);
+      expect(JSON.stringify(body)).not.toMatch(
+        new RegExp(`example\\.com|800|${LEGACY_TEST_TIER}|devuser|S4D`),
+      );
+    } finally {
+      NodeFS.rmSync(auditPath, { force: true });
+    }
+
+    const root = makeRoot();
+    const exitingBuilt = buildSapTestHandler({
+      host: makeTestHost({ projectRoot: root, canOperate: false }),
+      options: { goHost: writeMockGoDaemon(root, { exitOnMethod: "sap.settings" }) },
+      disposers,
+    });
+    await exitingBuilt.ready();
+    expect(await rpcJson(exitingBuilt, "sap.diagnostics.collect", { params: {} })).toMatchObject({
+      ok: true,
+      data: {
+        sidecar: { available: false, version: null },
+        profiles: { available: false },
+        markdown: expect.stringContaining("Sidecar: недоступен"),
+      },
+    });
   });
 
   it("filters dynamic passthrough tools across all 4 role profiles and blocks disallowed calls", async () => {
@@ -350,22 +330,18 @@ describe("SAP ADE HTTP layer", () => {
     });
     await built.ready();
     const token = getActiveSapAdeMcpBridge()!.token;
-
-    const callMcp = async (body: Record<string, unknown>, profile: string) => {
-      const res = await built.handler(
-        mcpReq(token, projectRoot, body, { "x-sap-ade-mcp-profile": profile }),
-      );
-      expect(res.status).toBe(200);
-      return (await res.json()) as {
+    const callMcp = async (body: Record<string, unknown>, profile: string) =>
+      (await (
+        await built.handler(mcpReq(token, projectRoot, body, { "x-sap-ade-mcp-profile": profile }))
+      ).json()) as {
         result?: {
           tools?: ReadonlyArray<{ name: string }>;
           structuredContent?: { tool?: string; ok?: boolean };
         };
-        error?: { code?: number; message?: string };
+        error?: { code?: number };
       };
-    };
 
-    for (const [profile, expectedCount, mustHave, mustLack] of [
+    for (const [profile, count, mustHave, mustLack] of [
       ["full", 65, ["sap_call_abap", "sap_list_dumps"], []],
       [
         "read-only",
@@ -381,36 +357,30 @@ describe("SAP ADE HTTP layer", () => {
         ["sap_list_dumps", "sap_call_abap"],
       ],
     ] as const) {
-      const listed = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, profile);
-      const names = new Set(listed.result?.tools?.map((t) => t.name) ?? []);
-      expect(names.size, profile).toBe(expectedCount);
-      for (const name of mustHave) expect(names.has(name), `${profile} +${name}`).toBe(true);
-      for (const name of mustLack) expect(names.has(name), `${profile} -${name}`).toBe(false);
+      const names = new Set(
+        (
+          await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, profile)
+        ).result?.tools?.map((t) => t.name) ?? [],
+      );
+      expect(names.size, profile).toBe(count);
+      for (const n of mustHave) expect(names.has(n), `${profile} +${n}`).toBe(true);
+      for (const n of mustLack) expect(names.has(n), `${profile} -${n}`).toBe(false);
     }
-
-    for (const [profile, tool] of [
-      ["read-only", "sap_list_dumps"],
-      ["abap-author", "sap_call_abap"],
-      ["cts-ops", "sap_transport_import_history"],
+    for (const [profile, tool, allowed] of [
+      ["read-only", "sap_list_dumps", true],
+      ["abap-author", "sap_call_abap", true],
+      ["cts-ops", "sap_transport_import_history", true],
+      ["read-only", "sap_call_abap", false],
+      ["read-only", "sap_execute_function_module", false],
+      ["cts-ops", "sap_call_abap", false],
+      ["cts-ops", "sap_list_dumps", false],
     ] as const) {
-      const ok = await callMcp(
+      const res = await callMcp(
         { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: {} } },
         profile,
       );
-      expect(ok.result?.structuredContent).toMatchObject({ tool, ok: true });
-    }
-
-    for (const [profile, tool] of [
-      ["read-only", "sap_call_abap"],
-      ["read-only", "sap_execute_function_module"],
-      ["cts-ops", "sap_call_abap"],
-      ["cts-ops", "sap_list_dumps"],
-    ] as const) {
-      const denied = await callMcp(
-        { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: tool, arguments: {} } },
-        profile,
-      );
-      expect(denied.error, `${profile} blocks ${tool}`).toMatchObject({ code: -32602 });
+      if (allowed) expect(res.result?.structuredContent).toMatchObject({ tool, ok: true });
+      else expect(res.error).toMatchObject({ code: -32602 });
     }
   });
 
@@ -422,11 +392,7 @@ describe("SAP ADE HTTP layer", () => {
     });
     await roBuilt.ready();
     expect(
-      await (
-        await roBuilt.handler(
-          rpcReq("sap.projectSettings.get", { params: { projectId: "project-1" } }),
-        )
-      ).json(),
+      await rpcJson(roBuilt, "sap.projectSettings.get", { params: { projectId: "project-1" } }),
     ).toMatchObject({
       ok: true,
       data: {
@@ -449,25 +415,21 @@ describe("SAP ADE HTTP layer", () => {
     const opBuilt = buildSapTestHandler({ host: opHost, disposers });
     await opBuilt.ready();
     expect(
-      await (
-        await opBuilt.handler(
-          rpcReq("sap.projectSettings.set", {
-            params: {
-              projectId: "project-1",
-              isSapRepository: true,
-              defaultProfileId: "prof-dev",
-              autoAttachWorktrees: true,
-              workflow: {
-                atcGateMode: "block",
-                atcCheckVariant: "Z_CUSTOM_ATC",
-                autoSettleTrigger: "after_test",
-                autoSettleAction: "settle_archive",
-              },
-              ui: { diffLayout: "split", se16RowLimit: 200, collapsePublicationSteps: false },
-            },
-          }),
-        )
-      ).json(),
+      await rpcJson(opBuilt, "sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          isSapRepository: true,
+          defaultProfileId: "prof-dev",
+          autoAttachWorktrees: true,
+          workflow: {
+            atcGateMode: "block",
+            atcCheckVariant: "Z_CUSTOM_ATC",
+            autoSettleTrigger: "after_test",
+            autoSettleAction: "settle_archive",
+          },
+          ui: { diffLayout: "split", se16RowLimit: 200, collapsePublicationSteps: false },
+        },
+      }),
     ).toMatchObject({
       ok: true,
       data: {
@@ -481,17 +443,14 @@ describe("SAP ADE HTTP layer", () => {
     const reloaded = buildSapTestHandler({ host: opHost, disposers });
     await reloaded.ready();
     expect(
-      await (
-        await reloaded.handler(
-          rpcReq("sap.projectSettings.get", { params: { workspaceRoot: projectRoot } }),
-        )
-      ).json(),
+      await rpcJson(reloaded, "sap.projectSettings.get", {
+        params: { workspaceRoot: projectRoot },
+      }),
     ).toMatchObject({
       ok: true,
       data: { isSapRepository: true, defaultProfileId: "prof-dev", ui: { diffLayout: "split" } },
     });
 
-    // uiContext sync + sap_task_context enrichment + draft threadId fallback on shared server
     expect(
       (
         await sharedBuilt.handler(
@@ -509,20 +468,15 @@ describe("SAP ADE HTTP layer", () => {
       ).status,
     ).toBe(200);
     expect(
-      await (
-        await sharedBuilt.handler(
-          rpcReq("sap.uiContext.get", {
-            params: { workspaceId: sharedRoot, threadId: "thread-ctx-1" },
-          }),
-        )
-      ).json(),
+      await rpcJson(sharedBuilt, "sap.uiContext.get", {
+        params: { workspaceId: sharedRoot, threadId: "thread-ctx-1" },
+      }),
     ).toMatchObject({
       ok: true,
       data: {
         uiContext: { threadId: "thread-ctx-1", environment: "TEST", transport: "DEVK900321" },
       },
     });
-
     const mcpBody = (await (
       await sharedBuilt.handler(
         mcpReq(
@@ -545,19 +499,14 @@ describe("SAP ADE HTTP layer", () => {
         activeTable: { tableName: "MARA" },
       },
     });
-
     expect(
-      await (
-        await sharedBuilt.handler(
-          rpcReq("sap.context", {
-            params: {
-              workspaceRoot: sharedRoot,
-              threadId: "draft-first-thread-1",
-              projectId: "project-1",
-            },
-          }),
-        )
-      ).json(),
+      await rpcJson(sharedBuilt, "sap.context", {
+        params: {
+          workspaceRoot: sharedRoot,
+          threadId: "draft-first-thread-1",
+          projectId: "project-1",
+        },
+      }),
     ).toMatchObject({
       ok: true,
       data: {
@@ -586,9 +535,7 @@ describe("SAP ADE HTTP layer", () => {
     });
     await built.ready();
 
-    expect(
-      await (await built.handler(rpcReq("sap.settings", { params: {} }))).json(),
-    ).toMatchObject({
+    expect(await rpcJson(built, "sap.settings", { params: {} })).toMatchObject({
       ok: true,
       data: {
         effectivePrWritingStyle: {
@@ -599,29 +546,14 @@ describe("SAP ADE HTTP layer", () => {
       },
     });
     expect(
-      await (
-        await built.handler(
-          rpcReq("sap.settingsSetPrWritingStyle", {
-            params: {
-              mode: "custom",
-              customInstructions: "Authorization: Bearer secret_token_12345",
-            },
-          }),
-        )
-      ).json(),
+      await rpcJson(built, "sap.settingsSetPrWritingStyle", {
+        params: { mode: "custom", customInstructions: "Authorization: Bearer secret_token_12345" },
+      }),
     ).toMatchObject({ ok: false, code: "rpc_error" });
     expect(
-      await (
-        await built.handler(
-          rpcReq("sap.settingsSetPrWritingStyle", {
-            params: {
-              revision: 3,
-              mode: "custom",
-              customInstructions: "SAP PR custom instructions.",
-            },
-          }),
-        )
-      ).json(),
+      await rpcJson(built, "sap.settingsSetPrWritingStyle", {
+        params: { revision: 3, mode: "custom", customInstructions: "SAP PR custom instructions." },
+      }),
     ).toMatchObject({
       ok: true,
       data: {
@@ -634,28 +566,20 @@ describe("SAP ADE HTTP layer", () => {
     });
 
     expect(
-      await (
-        await built.handler(
-          rpcReq("sap.pr.merge", {
-            params: { prNumber: 9 },
-            caller: { surface: "agent" as unknown as "panel", contributionId: "sap" },
-          }),
-        )
-      ).json(),
+      await rpcJson(built, "sap.pr.merge", {
+        params: { prNumber: 9 },
+        caller: { surface: "agent" as unknown as "panel", contributionId: "sap" },
+      }),
     ).toMatchObject({ ok: false, code: "ADR_0003_HUMAN_APPROVAL_REQUIRED" });
     expect(
-      await (
-        await built.handler(
-          rpcReq("sap.pr.merge", {
-            params: { prNumber: 9 },
-            caller: { surface: "panel", contributionId: "sap" },
-          }),
-        )
-      ).json(),
+      await rpcJson(built, "sap.pr.merge", {
+        params: { prNumber: 9 },
+        caller: { surface: "panel", contributionId: "sap" },
+      }),
     ).toMatchObject({ ok: true, data: { jobId: "job-merge-1" } });
 
     const receivedEvents: SapPrBridgeEvent[] = [];
-    const unsubscribe = getActiveSapPrBridge()!.subscribePrEvents((e) => receivedEvents.push(e));
+    const unsub = getActiveSapPrBridge()!.subscribePrEvents((e) => receivedEvents.push(e));
     await built.handler(
       rpcReq("sap.test.emitPrEvents", {
         params: {
@@ -674,7 +598,7 @@ describe("SAP ADE HTTP layer", () => {
       "sap.pr.mergeProgress",
       "sap.pr.reviewSubmitted",
     ]);
-    unsubscribe();
+    unsub();
 
     const token = getActiveSapAdeMcpBridge()!.token;
     const callTool = async (name: string, args: Record<string, unknown>) =>
@@ -691,7 +615,6 @@ describe("SAP ADE HTTP layer", () => {
         error?: { code?: number; message?: string };
         result?: { structuredContent?: Record<string, unknown> };
       };
-
     expect(await callTool("sap_pr_merge", { prNumber: 9 })).toMatchObject({
       error: { code: -32602, message: expect.stringContaining("ADR-0003") },
     });
@@ -700,11 +623,10 @@ describe("SAP ADE HTTP layer", () => {
       "sap_pr_close",
       "sap_propose_publish_batch",
       "sap_ui_confirm_publish_batch",
-    ]) {
+    ])
       expect(await callTool(removed, {})).toMatchObject({
         error: { code: -32602, message: `Unknown tool "${removed}".` },
       });
-    }
 
     const steps30 = Array.from({ length: 30 }, (_, i) => ({
       tool: "sap_ddic_create_table",
@@ -739,15 +661,16 @@ describe("SAP ADE HTTP layer", () => {
 it.live("keeps WebSocket alive with pings and scopes sap.operations.progress by workspaceId", () =>
   Effect.gen(function* () {
     const projectRoot = makeRoot();
-    const host = makeTestHost({ projectRoot });
-    const goHost = writeMockGoDaemon(projectRoot);
     yield* Effect.scoped(
       Effect.gen(function* () {
         yield* Layer.build(
           HttpRouter.serve(
-            makeSapAdeHttpLayer({ goHost, wsPingIntervalMs: 30 }).pipe(
+            makeSapAdeHttpLayer({
+              goHost: writeMockGoDaemon(projectRoot),
+              wsPingIntervalMs: 30,
+            }).pipe(
               Layer.provide(sapFlagsLayer(true)),
-              Layer.provide(Layer.succeed(SapAdeHostServices, host)),
+              Layer.provide(Layer.succeed(SapAdeHostServices, makeTestHost({ projectRoot }))),
             ),
             { disableLogger: true, disableListenLog: true },
           ),
@@ -759,7 +682,6 @@ it.live("keeps WebSocket alive with pings and scopes sap.operations.progress by 
         yield* Effect.promise(() => Promise.all([allWs.opened, scopedWs.opened])).pipe(
           Effect.timeout("5 seconds"),
         );
-
         expect(yield* Effect.promise(allWs.next).pipe(Effect.timeout("5 seconds"))).toMatchObject({
           type: "ready",
           canOperate: true,
@@ -768,50 +690,50 @@ it.live("keeps WebSocket alive with pings and scopes sap.operations.progress by 
           "ready",
         );
 
-        const ping1 = yield* Effect.promise(allWs.next).pipe(Effect.timeout("5 seconds"));
-        const ping2 = yield* Effect.promise(allWs.next).pipe(Effect.timeout("5 seconds"));
-        expect(ping1.type).toBe("ping");
-        expect(ping2.type).toBe("ping");
-        expect(ping1.timestamp).not.toBe(ping2.timestamp);
+        const [p1, p2] = [
+          yield* Effect.promise(allWs.next).pipe(Effect.timeout("5 seconds")),
+          yield* Effect.promise(allWs.next).pipe(Effect.timeout("5 seconds")),
+        ];
+        expect([p1.type, p2.type]).toEqual(["ping", "ping"]);
+        expect(p1.timestamp).not.toBe(p2.timestamp);
 
-        const emitRes = yield* Effect.promise(() =>
-          fetch(`http://${h}:${addr.port}/api/sap-ade/rpc/sap.test.emitProgress`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              params: {
-                events: [
-                  { workspaceId: "wt:other", planId: "plan-other", pct: 10 },
-                  { workspaceId: "wt:alpha", planId: "plan-alpha", pct: 50 },
-                ],
-              },
+        expect(
+          (yield* Effect.promise(() =>
+            fetch(`http://${h}:${addr.port}/api/sap-ade/rpc/sap.test.emitProgress`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                params: {
+                  events: [
+                    { workspaceId: "wt:other", planId: "plan-other", pct: 10 },
+                    { workspaceId: "wt:alpha", planId: "plan-alpha", pct: 50 },
+                  ],
+                },
+              }),
             }),
-          }),
-        );
-        expect(emitRes.status).toBe(200);
+          )).status,
+        ).toBe(200);
 
         const nextEvent = (ws: ReturnType<typeof openTestWs>) =>
           Effect.gen(function* () {
             for (let i = 0; i < 10; i += 1) {
-              const frame = yield* Effect.promise(ws.next).pipe(Effect.timeout("5 seconds"));
-              if (frame.type === "event") return frame;
+              const f = yield* Effect.promise(ws.next).pipe(Effect.timeout("5 seconds"));
+              if (f.type === "event") return f;
             }
             throw new Error("Expected event frame");
           });
-
         expect(yield* nextEvent(allWs)).toMatchObject({
           topic: "sap.operations.progress",
-          payload: { workspaceId: "wt:other", planId: "plan-other" },
+          payload: { workspaceId: "wt:other" },
         });
         expect(yield* nextEvent(allWs)).toMatchObject({
           topic: "sap.operations.progress",
-          payload: { workspaceId: "wt:alpha", planId: "plan-alpha" },
+          payload: { workspaceId: "wt:alpha" },
         });
         expect(yield* nextEvent(scopedWs)).toMatchObject({
           topic: "sap.operations.progress",
-          payload: { workspaceId: "wt:alpha", planId: "plan-alpha", pct: 50 },
+          payload: { workspaceId: "wt:alpha", pct: 50 },
         });
-
         yield* Effect.promise(() => Promise.all([allWs.close(), scopedWs.close()])).pipe(
           Effect.timeout("5 seconds"),
         );

@@ -1,58 +1,14 @@
 // oxlint-disable effecttsgo/extends-native-error -- Plain Node RPC bridge error surfaced at the host boundary.
-import type {
-  RpcCaller,
-  SapBackgroundJob,
-  SapJobChangedEvent,
-  SapJobsListParams,
-  SapJobsListResult,
-  SapPrAcceptSapStateParams,
-  SapPrAcceptSapStateResult,
-  SapPrActivityParams,
-  SapPrActivityResult,
-  SapPrChangedEvent,
-  SapPrCloseParams,
-  SapPrCloseResult,
-  SapPrCommentParams,
-  SapPrCommentResult,
-  SapPrDiffFileContentsParams,
-  SapPrDiffFileContentsResult,
-  SapPrDiffParams,
-  SapPrDiffResult,
-  SapPrGetParams,
-  SapPrGetResult,
-  SapPrListParams,
-  SapPrListResult,
-  SapPrMergeParams,
-  SapPrMergeProgressEvent,
-  SapPrMergeResult,
-  SapPrRecheckParams,
-  SapPrRecheckResult,
-  SapPrReconcileParams,
-  SapPrReconcileResult,
-  SapPrReplyThreadParams,
-  SapPrReplyThreadResult,
-  SapPrResolveThreadParams,
-  SapPrResolveThreadResult,
-  SapPrResumeMergeParams,
-  SapPrResumeMergeResult,
-  SapPrReviewSubmittedEvent,
-  SapPrSubmitReviewParams,
-  SapPrSubmitReviewResult,
-  SapPrUpdateParams,
-  SapPrUpdateResult,
-} from "@sap-ade/core/ports";
+import type * as Ports from "@sap-ade/core/ports";
 import * as Effect from "effect/Effect";
 
 import type { SapAdeGoHostClient } from "./goHostClient.ts";
 import type { SapAdeHostServicesShape } from "./hostServices.ts";
-import {
-  canonicalWorkspacePath,
-  workspaceIdForPath,
-  type SapAdeWorkspacePort,
-} from "./ports/workspaceT3.ts";
+import { canonicalWorkspacePath, type SapAdeWorkspacePort } from "./ports/workspaceT3.ts";
 import type { SapAdeProjectSettingsStore } from "./projectSettings.ts";
 import type { SapAdePushTopic, SapAdeRpcErrorCode } from "./protocol.ts";
 import { isAgentCallerSurface } from "./rpcPolicy.ts";
+import { collectProjectWorkspaceMatchers, isRec, str } from "./utils.ts";
 
 export const SAP_PR_EVENT_TOPICS = [
   "sap.pr.changed",
@@ -65,52 +21,51 @@ export type SapPrEventTopic = (typeof SAP_PR_EVENT_TOPICS)[number];
 export type SapPrBridgeEvent =
   | {
       readonly topic: "sap.pr.changed";
-      readonly payload: SapPrChangedEvent & Readonly<Record<string, unknown>>;
+      readonly payload: Ports.SapPrChangedEvent & Readonly<Record<string, unknown>>;
     }
   | {
       readonly topic: "sap.job.changed";
-      readonly payload: SapJobChangedEvent & Readonly<Record<string, unknown>>;
+      readonly payload: Ports.SapJobChangedEvent & Readonly<Record<string, unknown>>;
     }
   | {
       readonly topic: "sap.pr.mergeProgress";
-      readonly payload: SapPrMergeProgressEvent & Readonly<Record<string, unknown>>;
+      readonly payload: Ports.SapPrMergeProgressEvent & Readonly<Record<string, unknown>>;
     }
   | {
       readonly topic: "sap.pr.reviewSubmitted";
-      readonly payload: SapPrReviewSubmittedEvent & Readonly<Record<string, unknown>>;
+      readonly payload: Ports.SapPrReviewSubmittedEvent & Readonly<Record<string, unknown>>;
     };
 
 export interface SapPrBridgeCallOptions {
-  readonly caller?: RpcCaller | undefined;
+  readonly caller?: Ports.RpcCaller | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 export interface SapPrWorkspaceProfileRef {
   readonly profileId: string;
 }
+type TopicSub = (
+  listener: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void,
+) => () => void;
+type ProfileResolver = (input: {
+  readonly projectId?: string | undefined;
+  readonly workspaceRoot: string;
+}) => Promise<ReadonlyArray<SapPrWorkspaceProfileRef>>;
+type RpcFn<P, R> = (params: P, options?: SapPrBridgeCallOptions) => Promise<R>;
+type OptRpcFn<P, R> = (params?: P, options?: SapPrBridgeCallOptions) => Promise<R>;
 
 export interface SapPrWorkspaceProfileResolverDeps {
   readonly goHost: Pick<SapAdeGoHostClient, "rpcCall">;
   readonly projectSettings: SapAdeProjectSettingsStore;
   readonly workspace: SapAdeWorkspacePort;
   readonly host: SapAdeHostServicesShape;
-  readonly subscribeTopic?:
-    | ((listener: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void) => () => void)
-    | undefined;
+  readonly subscribeTopic?: TopicSub | undefined;
 }
-
 export interface SapPrBridgeDeps {
   readonly goHost: Pick<SapAdeGoHostClient, "rpcCall">;
-  readonly subscribeTopic: (
-    listener: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void,
-  ) => () => void;
-  readonly defaultCaller?: RpcCaller | undefined;
+  readonly subscribeTopic: TopicSub;
+  readonly defaultCaller?: Ports.RpcCaller | undefined;
   readonly isAgentCaller?: (() => boolean) | undefined;
-  readonly resolveProfilesForWorkspace?:
-    | ((input: {
-        readonly projectId?: string | undefined;
-        readonly workspaceRoot: string;
-      }) => Promise<ReadonlyArray<SapPrWorkspaceProfileRef>>)
-    | undefined;
+  readonly resolveProfilesForWorkspace?: ProfileResolver | undefined;
 }
 
 export class SapPrBridgeError extends Error {
@@ -134,96 +89,47 @@ export class SapPrBridgeError extends Error {
 }
 
 export interface SapPrBridge {
-  listPrs(params?: SapPrListParams, options?: SapPrBridgeCallOptions): Promise<SapPrListResult>;
-  getPr(params: SapPrGetParams, options?: SapPrBridgeCallOptions): Promise<SapPrGetResult>;
-  getActivity(
-    params: SapPrActivityParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrActivityResult>;
-  getDiff(params: SapPrDiffParams, options?: SapPrBridgeCallOptions): Promise<SapPrDiffResult>;
-  getDiffFileContents(
-    params: SapPrDiffFileContentsParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrDiffFileContentsResult>;
-  listJobs(
-    params?: SapJobsListParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapJobsListResult>;
-  recheck(
-    params: SapPrRecheckParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrRecheckResult>;
-  updatePr(params: SapPrUpdateParams, options?: SapPrBridgeCallOptions): Promise<SapPrUpdateResult>;
-  comment(
-    params: SapPrCommentParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrCommentResult>;
-  submitReview(
-    params: SapPrSubmitReviewParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrSubmitReviewResult>;
-  replyThread(
-    params: SapPrReplyThreadParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrReplyThreadResult>;
-  resolveThread(
-    params: SapPrResolveThreadParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrResolveThreadResult>;
-  close(params: SapPrCloseParams, options?: SapPrBridgeCallOptions): Promise<SapPrCloseResult>;
-  merge(params: SapPrMergeParams, options?: SapPrBridgeCallOptions): Promise<SapPrMergeResult>;
-  reconcile(
-    params: SapPrReconcileParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrReconcileResult>;
-  resumeMerge(
-    params: SapPrResumeMergeParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrResumeMergeResult>;
-  acceptSapState(
-    params: SapPrAcceptSapStateParams,
-    options?: SapPrBridgeCallOptions,
-  ): Promise<SapPrAcceptSapStateResult>;
+  listPrs: OptRpcFn<Ports.SapPrListParams, Ports.SapPrListResult>;
+  getPr: RpcFn<Ports.SapPrGetParams, Ports.SapPrGetResult>;
+  getActivity: RpcFn<Ports.SapPrActivityParams, Ports.SapPrActivityResult>;
+  getDiff: RpcFn<Ports.SapPrDiffParams, Ports.SapPrDiffResult>;
+  getDiffFileContents: RpcFn<Ports.SapPrDiffFileContentsParams, Ports.SapPrDiffFileContentsResult>;
+  listJobs: OptRpcFn<Ports.SapJobsListParams, Ports.SapJobsListResult>;
+  recheck: RpcFn<Ports.SapPrRecheckParams, Ports.SapPrRecheckResult>;
+  updatePr: RpcFn<Ports.SapPrUpdateParams, Ports.SapPrUpdateResult>;
+  comment: RpcFn<Ports.SapPrCommentParams, Ports.SapPrCommentResult>;
+  submitReview: RpcFn<Ports.SapPrSubmitReviewParams, Ports.SapPrSubmitReviewResult>;
+  replyThread: RpcFn<Ports.SapPrReplyThreadParams, Ports.SapPrReplyThreadResult>;
+  resolveThread: RpcFn<Ports.SapPrResolveThreadParams, Ports.SapPrResolveThreadResult>;
+  close: RpcFn<Ports.SapPrCloseParams, Ports.SapPrCloseResult>;
+  merge: RpcFn<Ports.SapPrMergeParams, Ports.SapPrMergeResult>;
+  reconcile: RpcFn<Ports.SapPrReconcileParams, Ports.SapPrReconcileResult>;
+  resumeMerge: RpcFn<Ports.SapPrResumeMergeParams, Ports.SapPrResumeMergeResult>;
+  acceptSapState: RpcFn<Ports.SapPrAcceptSapStateParams, Ports.SapPrAcceptSapStateResult>;
   subscribePrEvents(listener: (event: SapPrBridgeEvent) => void): () => void;
-  readonly resolveProfilesForWorkspace?:
-    | ((input: {
-        readonly projectId?: string | undefined;
-        readonly workspaceRoot: string;
-      }) => Promise<ReadonlyArray<SapPrWorkspaceProfileRef>>)
-    | undefined;
+  readonly resolveProfilesForWorkspace?: ProfileResolver | undefined;
 }
 
-const DEFAULT_PANEL_CALLER: RpcCaller = { surface: "panel", contributionId: "sap" };
+const DEFAULT_PANEL_CALLER: Ports.RpcCaller = { surface: "panel", contributionId: "sap" };
 const PR_TOPIC_SET: ReadonlySet<string> = new Set(SAP_PR_EVENT_TOPICS);
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 const extractActiveProfileIds = (data: unknown): Map<string, string> | null => {
   if (!isRec(data)) return null;
   const raw = data.profiles;
+  if (!Array.isArray(raw) && !isRec(raw)) return null;
   const ids = new Map<string, string>();
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      const id = isRec(item) ? str(item.id) || str(item.profileId) : "";
-      if (id) ids.set(id.toLowerCase(), id);
-    }
-    return ids;
+  const entries = Array.isArray(raw) ? raw.map((item) => ["", item] as const) : Object.entries(raw);
+  for (const [key, item] of entries) {
+    const id = (isRec(item) ? str(item.id) || str(item.profileId) : "") || key.trim();
+    if (id) ids.set(id.toLowerCase(), id);
   }
-  if (isRec(raw)) {
-    for (const [key, item] of Object.entries(raw)) {
-      const id = (isRec(item) ? str(item.id) || str(item.profileId) : "") || key.trim();
-      if (id) ids.set(id.toLowerCase(), id);
-    }
-    return ids;
-  }
-  return null;
+  return ids;
 };
 
 export function createSapPrWorkspaceProfileResolver(
   deps: SapPrWorkspaceProfileResolverDeps,
-): NonNullable<SapPrBridge["resolveProfilesForWorkspace"]> {
-  let inFlight: Promise<{
+): ProfileResolver {
+  type Snap = {
     readonly activeIds: ReadonlyMap<string, string> | null;
     readonly workspaces: ReadonlyArray<{
       readonly id: string;
@@ -238,18 +144,14 @@ export function createSapPrWorkspaceProfileResolver(
       readonly worktreePath: string | null;
     }>;
     readonly summary: Readonly<Record<string, unknown>> | null;
-  }> | null = null;
-
-  deps.subscribeTopic?.((topic) => {
-    if (
-      topic === "sap.settings.changed" ||
-      topic === "sap.binding.changed" ||
-      topic === "sap.pr.changed"
-    )
+  };
+  let inFlight: Promise<Snap> | null = null;
+  deps.subscribeTopic?.((t) => {
+    if (t === "sap.settings.changed" || t === "sap.binding.changed" || t === "sap.pr.changed")
       inFlight = null;
   });
 
-  const readSnapshot = () => {
+  const readSnapshot = (): Promise<Snap> => {
     if (inFlight) return inFlight;
     const promise = Promise.all([
       deps.goHost.rpcCall("sap.settings", {}, DEFAULT_PANEL_CALLER).catch(() => null),
@@ -259,17 +161,16 @@ export function createSapPrWorkspaceProfileResolver(
       ),
       deps.goHost.rpcCall("sap.bindings.summary", {}, DEFAULT_PANEL_CALLER).catch(() => null),
     ])
-      .then(([settingsRes, wsRes, threads, summaryRes]) => ({
-        activeIds: settingsRes?.ok ? extractActiveProfileIds(settingsRes.data) : null,
+      .then(([sRes, wsRes, threads, sumRes]) => ({
+        activeIds: sRes?.ok ? extractActiveProfileIds(sRes.data) : null,
         workspaces: wsRes.workspaces,
         threads,
-        summary: summaryRes?.ok && isRec(summaryRes.data) ? summaryRes.data : null,
+        summary: sumRes?.ok && isRec(sumRes.data) ? sumRes.data : null,
       }))
       .finally(() => {
         if (inFlight === promise) inFlight = null;
       });
-    inFlight = promise;
-    return promise;
+    return (inFlight = promise);
   };
 
   return async (input) => {
@@ -281,9 +182,10 @@ export function createSapPrWorkspaceProfileResolver(
       if (!id) return;
       const key = id.toLowerCase();
       const canonical = snap.activeIds ? snap.activeIds.get(key) : id;
-      if (!canonical || seen.has(key)) return;
-      seen.add(key);
-      resolved.push({ profileId: canonical });
+      if (canonical && !seen.has(key)) {
+        seen.add(key);
+        resolved.push({ profileId: canonical });
+      }
     };
     add(
       deps.projectSettings.get({ projectId: input.projectId, workspaceRoot: input.workspaceRoot })
@@ -292,38 +194,23 @@ export function createSapPrWorkspaceProfileResolver(
 
     let matchedSummary = false;
     if (snap.summary) {
-      const paths = new Set<string>();
-      const wsIds = new Set<string>();
-      const addPath = (p?: string | null) => {
-        const t = str(p);
-        if (!t) return;
-        const c = canonicalWorkspacePath(t);
-        paths.add(c);
-        wsIds.add(workspaceIdForPath(c));
-      };
-      addPath(input.workspaceRoot);
-      if (input.projectId !== undefined) {
-        for (const ws of snap.workspaces)
-          if (ws.projectId === input.projectId) {
-            if (ws.id.trim()) wsIds.add(ws.id);
-            addPath(ws.path);
-          }
-        for (const t of snap.threads)
-          if (t.projectId === input.projectId && !t.deletedAt && !t.archivedAt)
-            addPath(t.worktreePath);
-      }
+      const { paths, wsIds } = collectProjectWorkspaceMatchers(
+        input.projectId,
+        input.workspaceRoot,
+        snap.workspaces,
+        snap.threads,
+      );
       for (const [k, raw] of Object.entries(snap.summary)) {
-        if (!isRec(raw)) continue;
         if (
-          (k.trim() && paths.has(canonicalWorkspacePath(k))) ||
-          (str(raw.workspaceId) && wsIds.has(str(raw.workspaceId)))
+          isRec(raw) &&
+          ((k.trim() && paths.has(canonicalWorkspacePath(k))) ||
+            (str(raw.workspaceId) && wsIds.has(str(raw.workspaceId))))
         ) {
           matchedSummary = true;
           add(str(raw.profileId));
         }
       }
     }
-
     if (!matchedSummary && input.projectId !== undefined) {
       const threadIds = [
         ...new Set(
@@ -358,7 +245,6 @@ export function createSapPrWorkspaceProfileResolver(
   };
 }
 
-/** Deep facade over GoHostClient for SAP Pull Requests. Enforces ADR-0003 human-only guards. */
 export function createSapPrBridge(deps: SapPrBridgeDeps): SapPrBridge {
   const defaultCaller = deps.defaultCaller ?? DEFAULT_PANEL_CALLER;
   const invoke = async <TResult>(
@@ -368,42 +254,40 @@ export function createSapPrBridge(deps: SapPrBridgeDeps): SapPrBridge {
     humanOnly = false,
   ): Promise<TResult> => {
     const caller = options?.caller ?? defaultCaller;
-    if (humanOnly && (isAgentCallerSurface(caller) || deps.isAgentCaller?.() === true)) {
+    if (humanOnly && (isAgentCallerSurface(caller) || deps.isAgentCaller?.() === true))
       throw new SapPrBridgeError(
         "ADR_0003_HUMAN_APPROVAL_REQUIRED",
         `ADR-0003: "${method}" requires direct human confirmation and cannot be invoked by an agent caller.`,
         { details: { method, surface: caller.surface } },
       );
-    }
-    const response = await deps.goHost.rpcCall(
+    const res = await deps.goHost.rpcCall(
       method,
       params as Record<string, unknown>,
       caller,
       options?.signal,
     );
-    if (!response.ok)
-      throw new SapPrBridgeError(response.code, response.error, { details: response.details });
-    return response.data as TResult;
+    if (!res.ok) throw new SapPrBridgeError(res.code, res.error, { details: res.details });
+    return res.data as TResult;
   };
 
   return {
-    listPrs: (params = {}, o) => invoke("sap.pr.list", params, o),
-    getPr: (params, o) => invoke("sap.pr.get", params, o),
-    getActivity: (params, o) => invoke("sap.pr.activity", params, o),
-    getDiff: (params, o) => invoke("sap.pr.diff", params, o),
-    getDiffFileContents: (params, o) => invoke("sap.pr.diffFileContents", params, o),
-    listJobs: (params = {}, o) => invoke("sap.jobs.list", params, o),
-    recheck: (params, o) => invoke("sap.pr.recheck", params, o),
-    updatePr: (params, o) => invoke("sap.pr.update", params, o),
-    comment: (params, o) => invoke("sap.pr.comment", params, o),
-    submitReview: (params, o) => invoke("sap.pr.submitReview", params, o),
-    replyThread: (params, o) => invoke("sap.pr.replyThread", params, o),
-    resolveThread: (params, o) => invoke("sap.pr.resolveThread", params, o),
-    close: (params, o) => invoke("sap.pr.close", params, o),
-    merge: (params, o) => invoke("sap.pr.merge", params, o, true),
-    reconcile: (params, o) => invoke("sap.pr.reconcile", params, o, true),
-    resumeMerge: (params, o) => invoke("sap.pr.resumeMerge", params, o, true),
-    acceptSapState: (params, o) => invoke("sap.pr.acceptSapState", params, o, true),
+    listPrs: (p = {}, o) => invoke("sap.pr.list", p, o),
+    getPr: (p, o) => invoke("sap.pr.get", p, o),
+    getActivity: (p, o) => invoke("sap.pr.activity", p, o),
+    getDiff: (p, o) => invoke("sap.pr.diff", p, o),
+    getDiffFileContents: (p, o) => invoke("sap.pr.diffFileContents", p, o),
+    listJobs: (p = {}, o) => invoke("sap.jobs.list", p, o),
+    recheck: (p, o) => invoke("sap.pr.recheck", p, o),
+    updatePr: (p, o) => invoke("sap.pr.update", p, o),
+    comment: (p, o) => invoke("sap.pr.comment", p, o),
+    submitReview: (p, o) => invoke("sap.pr.submitReview", p, o),
+    replyThread: (p, o) => invoke("sap.pr.replyThread", p, o),
+    resolveThread: (p, o) => invoke("sap.pr.resolveThread", p, o),
+    close: (p, o) => invoke("sap.pr.close", p, o),
+    merge: (p, o) => invoke("sap.pr.merge", p, o, true),
+    reconcile: (p, o) => invoke("sap.pr.reconcile", p, o, true),
+    resumeMerge: (p, o) => invoke("sap.pr.resumeMerge", p, o, true),
+    acceptSapState: (p, o) => invoke("sap.pr.acceptSapState", p, o, true),
     ...(deps.resolveProfilesForWorkspace
       ? { resolveProfilesForWorkspace: deps.resolveProfilesForWorkspace }
       : {}),
@@ -430,4 +314,4 @@ export const registerActiveSapPrBridge = (bridge: SapPrBridge | null): void => {
   activeSapPrBridge = bridge;
 };
 export const getActiveSapPrBridge = (): SapPrBridge | null => activeSapPrBridge;
-export type { SapBackgroundJob };
+export type SapBackgroundJob = Ports.SapBackgroundJob;

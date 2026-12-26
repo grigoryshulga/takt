@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
@@ -30,6 +30,7 @@ import {
   type SapCodeExecPayload,
   type SapEnhancementsPayload,
   type SapLocksQueuePayload,
+  type SapMcpAppKind,
   type SapMcpTablePayload,
   type SapSt22DumpPayload,
   type SapTransportStatusBatchPayload,
@@ -43,7 +44,7 @@ export type SapAppToolCaller = (
   args: Record<string, unknown>,
 ) => Promise<McpAppCallToolResult>;
 
-interface CommonWidgetProps {
+export interface CommonWidgetProps {
   readonly summary: SapMcpAppSummary;
   readonly state: "loading" | "ready" | "empty" | "error";
   readonly expanded: boolean;
@@ -55,22 +56,118 @@ interface CommonWidgetProps {
   readonly errorMessage?: string | undefined;
 }
 
+interface ListRow {
+  readonly key: string;
+  readonly searchText?: string | undefined;
+  readonly badge?:
+    | { readonly text: string; readonly variant?: "secondary" | "outline" | "error" }
+    | undefined;
+  readonly title: string;
+  readonly titleHref?: string | undefined;
+  readonly titleTone?: "error" | undefined;
+  readonly inlineMeta?: string | undefined;
+  readonly subtext?: string | undefined;
+  readonly subtextTone?: "error" | undefined;
+  readonly right?: ReactNode;
+}
+
+function SapDeclarativeListWidget(
+  props: CommonWidgetProps & {
+    readonly kind: SapMcpAppKind;
+    readonly emptyMessage: string;
+    readonly rows: readonly ListRow[];
+    readonly filterPlaceholder?: string | undefined;
+    readonly headerStrip?: ReactNode;
+    readonly limit?: number | undefined;
+  },
+) {
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const visible = (
+    q
+      ? props.rows.filter((r) =>
+          (r.searchText ?? `${r.title} ${r.inlineMeta ?? ""} ${r.subtext ?? ""}`)
+            .toLowerCase()
+            .includes(q),
+        )
+      : props.rows
+  ).slice(0, props.limit ?? 100);
+  return (
+    <SapChatWidgetCard
+      emptyMessage={props.emptyMessage}
+      errorMessage={props.errorMessage}
+      expanded={props.expanded}
+      filterPlaceholder={props.filterPlaceholder}
+      filterValue={filter}
+      kind={props.kind}
+      notice={props.notice}
+      onFilterChange={props.filterPlaceholder && props.rows.length > 0 ? setFilter : undefined}
+      onToggle={props.onToggle}
+      state={props.state}
+      summary={props.summary}
+    >
+      {props.headerStrip}
+      <div className="max-h-72 divide-y divide-border/50 overflow-auto text-2xs">
+        {visible.map((r) => (
+          <div className="flex flex-wrap items-start justify-between gap-2 py-1" key={r.key}>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {r.badge ? (
+                  <SapBadge
+                    className="h-4 shrink-0 px-1 text-3xs"
+                    variant={r.badge.variant ?? "secondary"}
+                  >
+                    {r.badge.text}
+                  </SapBadge>
+                ) : null}
+                {r.titleHref ? (
+                  <button
+                    className={cn(
+                      "truncate font-mono font-medium underline-offset-2 hover:underline",
+                      r.titleTone === "error" ? "text-error-foreground" : "text-foreground",
+                    )}
+                    onClick={() => props.onOpenLink(r.titleHref!)}
+                    type="button"
+                  >
+                    {r.title}
+                  </button>
+                ) : (
+                  <span className="truncate font-mono font-medium">{r.title}</span>
+                )}
+                {r.inlineMeta ? (
+                  <span className="truncate font-mono text-muted-foreground">{r.inlineMeta}</span>
+                ) : null}
+              </div>
+              {r.subtext ? (
+                <div
+                  className={cn(
+                    "truncate",
+                    r.subtextTone === "error"
+                      ? "text-error-foreground"
+                      : "font-mono text-muted-foreground",
+                  )}
+                >
+                  {r.subtext}
+                </div>
+              ) : null}
+            </div>
+            {r.right ? <div className="flex shrink-0 items-center gap-2">{r.right}</div> : null}
+          </div>
+        ))}
+      </div>
+    </SapChatWidgetCard>
+  );
+}
+
 export function SapAtcReportWidget(
   props: CommonWidgetProps & { readonly payload: SapAtcReportPayload | null },
 ) {
   const [priority, setPriority] = useState<AtcPriorityFilter>("all");
   const [fixBusy, setFixBusy] = useState(false);
-
   const result = props.payload?.result;
-  const filteredFindings = result ? filterAtcFindings(result.findings, priority) : [];
-  const filteredResult = result ? { ...result, findings: filteredFindings } : undefined;
-
-  const handleOpenFinding = (finding: SapAtcFinding) => {
-    const linePart = finding.line ? `#L${finding.line}` : "";
-    props.onOpenLink(
-      `sap://object/${encodeURIComponent(finding.objectType)}/${encodeURIComponent(finding.objectName)}${linePart}`,
-    );
-  };
+  const filteredResult = result
+    ? { ...result, findings: filterAtcFindings(result.findings, priority) }
+    : undefined;
 
   const handleFixWithAgent = async (findings: readonly SapAtcFinding[]) => {
     if (!props.onSendMessage || findings.length === 0) return;
@@ -117,7 +214,11 @@ export function SapAtcReportWidget(
             fixBusy={fixBusy}
             maxFindings={10}
             onFixWithAgent={props.onSendMessage ? (f) => void handleFixWithAgent(f) : undefined}
-            onOpenFinding={handleOpenFinding}
+            onOpenFinding={(f) =>
+              props.onOpenLink(
+                `sap://object/${encodeURIComponent(f.objectType)}/${encodeURIComponent(f.objectName)}${f.line ? `#L${f.line}` : ""}`,
+              )
+            }
             result={filteredResult}
             targetLabel={props.payload?.targetLabel}
           />
@@ -245,58 +346,47 @@ export function SapCodeExecHitlWidget(
   const effectiveStatus = localStatus ?? payload?.status ?? "pending_confirmation";
   const canAct =
     effectiveStatus === "pending_confirmation" &&
-    Boolean(payload?.executionId && payload?.confirmationToken && payload?.effectiveCodeDigest) &&
-    Boolean(props.callAppTool);
+    Boolean(
+      payload?.executionId &&
+      payload?.confirmationToken &&
+      payload?.effectiveCodeDigest &&
+      props.callAppTool,
+    );
   const confirmDisabled =
     !canAct || busyAction !== null || (Boolean(payload?.commit) && !acknowledgeDbCommit);
 
-  const handleConfirm = async () => {
+  const runAction = async (kind: "confirm" | "dismiss") => {
     if (!props.callAppTool || !payload?.executionId || !payload.confirmationToken) return;
-    setBusyAction("confirm");
+    setBusyAction(kind);
     setActionError(null);
     try {
-      const args: Record<string, unknown> = {
-        executionId: payload.executionId,
-        effectiveCodeDigest: payload.effectiveCodeDigest,
-        confirmationToken: payload.confirmationToken,
-        ...(payload.commit ? { acknowledgeDbCommit: true } : { grantObjectAllowance }),
-      };
-      const res = await props.callAppTool("sap_ui_confirm_code_execute", args);
+      const tool =
+        kind === "confirm" ? "sap_ui_confirm_code_execute" : "sap_ui_dismiss_code_execute";
+      const args =
+        kind === "confirm"
+          ? {
+              executionId: payload.executionId,
+              effectiveCodeDigest: payload.effectiveCodeDigest,
+              confirmationToken: payload.confirmationToken,
+              ...(payload.commit ? { acknowledgeDbCommit: true } : { grantObjectAllowance }),
+            }
+          : { executionId: payload.executionId, confirmationToken: payload.confirmationToken };
+      const res = await props.callAppTool(tool, args);
       const rec = extractSapToolResultRecord(res);
-      if (res.isError) {
+      if (res.isError)
         setActionError(
-          typeof rec?.message === "string" ? rec.message : "Ошибка выполнения ABAP в DEV.",
+          typeof rec?.message === "string"
+            ? rec.message
+            : kind === "confirm"
+              ? "Ошибка выполнения ABAP в DEV."
+              : "Не удалось отклонить запуск.",
         );
-      } else {
-        setLocalStatus("executed");
-        setExecOutput(rec?.result ?? rec?.output ?? rec);
+      else {
+        setLocalStatus(kind === "confirm" ? "executed" : "dismissed");
+        if (kind === "confirm") setExecOutput(rec?.result ?? rec?.output ?? rec);
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Ошибка подтверждения запуска.");
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleDismiss = async () => {
-    if (!props.callAppTool || !payload?.executionId || !payload.confirmationToken) return;
-    setBusyAction("dismiss");
-    setActionError(null);
-    try {
-      const res = await props.callAppTool("sap_ui_dismiss_code_execute", {
-        executionId: payload.executionId,
-        confirmationToken: payload.confirmationToken,
-      });
-      if (res.isError) {
-        const rec = extractSapToolResultRecord(res);
-        setActionError(
-          typeof rec?.message === "string" ? rec.message : "Не удалось отклонить запуск.",
-        );
-      } else {
-        setLocalStatus("dismissed");
-      }
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Ошибка отклонения запуска.");
+      setActionError(err instanceof Error ? err.message : "Ошибка выполнения действия.");
     } finally {
       setBusyAction(null);
     }
@@ -342,9 +432,7 @@ export function SapCodeExecHitlWidget(
               <span className="font-mono font-medium text-foreground">{payload.functionName}</span>
             ) : null}
           </div>
-
           <p className="text-xs text-foreground">{payload.purpose}</p>
-
           {payload.codeFragment ? (
             <pre className="max-h-36 overflow-auto rounded-md border border-border/60 bg-muted/30 p-2 font-mono text-2xs">
               {payload.codeFragment}
@@ -359,7 +447,6 @@ export function SapCodeExecHitlWidget(
               ))}
             </ol>
           ) : null}
-
           {payload.effectiveCodeDigest ? (
             <div className="flex items-center gap-1.5 text-muted-foreground">
               <span>Digest:</span>
@@ -368,22 +455,17 @@ export function SapCodeExecHitlWidget(
               </code>
             </div>
           ) : null}
-
           {payload.commit && effectiveStatus === "pending_confirmation" ? (
-            <div className="rounded-md border border-error/40 bg-error-surface px-2.5 py-2 text-error-foreground">
-              <div className="flex items-center gap-1.5 font-medium">
-                <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
-                <span>Внимание: изменения будут зафиксированы в БД DEV (DB COMMIT).</span>
-              </div>
+            <div className="flex items-center gap-1.5 rounded-md border border-error/40 bg-error-surface px-2.5 py-2 font-medium text-error-foreground">
+              <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
+              <span>Внимание: изменения будут зафиксированы в БД DEV (DB COMMIT).</span>
             </div>
           ) : null}
-
           {actionError ? (
             <div className="rounded-md border border-error/40 bg-error-surface px-2.5 py-1.5 text-error-foreground">
               {actionError}
             </div>
           ) : null}
-
           {effectiveStatus === "pending_confirmation" ? (
             <div className="space-y-2 border-border/60 border-t pt-2">
               {!payload.commit ? (
@@ -407,12 +489,11 @@ export function SapCodeExecHitlWidget(
                   <span>Подтверждаю запись в БД DEV (acknowledgeDbCommit)</span>
                 </label>
               )}
-
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   data-slot="sap-code-exec-confirm"
                   disabled={confirmDisabled}
-                  onClick={() => void handleConfirm()}
+                  onClick={() => void runAction("confirm")}
                   size="xs"
                   variant={payload.commit ? "destructive" : "default"}
                 >
@@ -426,7 +507,7 @@ export function SapCodeExecHitlWidget(
                 <Button
                   data-slot="sap-code-exec-dismiss"
                   disabled={!canAct || busyAction !== null}
-                  onClick={() => void handleDismiss()}
+                  onClick={() => void runAction("dismiss")}
                   size="xs"
                   variant="outline"
                 >
@@ -471,16 +552,15 @@ export function SapTablePreviewWidget(
   const [filter, setFilter] = useState("");
   const payload = props.payload;
   const q = filter.trim().toLowerCase();
-  const rows = (payload?.rows ?? []).filter((r) =>
-    q.length === 0
-      ? true
-      : Object.values(r).some((v) =>
-          String(v ?? "")
-            .toLowerCase()
-            .includes(q),
-        ),
+  const rows = (payload?.rows ?? []).filter(
+    (r) =>
+      !q ||
+      Object.values(r).some((v) =>
+        String(v ?? "")
+          .toLowerCase()
+          .includes(q),
+      ),
   );
-
   return (
     <SapChatWidgetCard
       emptyMessage="Таблица пуста."
@@ -554,379 +634,196 @@ export function SapTablePreviewWidget(
   );
 }
 
-export function SapTransportStatusWidget(
+export const SapTransportStatusWidget = (
   props: CommonWidgetProps & { readonly payload: SapTransportStatusBatchPayload | null },
-) {
-  return (
-    <SapChatWidgetCard
-      emptyMessage="Нет данных о переносах."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      kind="transport-status"
-      notice={props.notice}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      <div className="divide-y divide-border/50 text-2xs">
-        {(props.payload?.items ?? []).map((item) => (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 py-1.5"
-            key={item.trkorr}
-          >
-            <div className="min-w-0 flex-1">
-              <button
-                className="font-mono font-medium text-foreground underline-offset-2 hover:underline"
-                onClick={() =>
-                  props.onOpenLink(`sap://transport/${encodeURIComponent(item.trkorr)}`)
-                }
-                type="button"
-              >
-                {item.trkorr}
-              </button>
-              {item.description ? (
-                <span className="ml-2 truncate text-muted-foreground">{item.description}</span>
-              ) : null}
-            </div>
-            <SapStmsStagePills stages={item.stages} />
-          </div>
-        ))}
-      </div>
-    </SapChatWidgetCard>
-  );
-}
+) => (
+  <SapDeclarativeListWidget
+    {...props}
+    emptyMessage="Нет данных о переносах."
+    kind="transport-status"
+    rows={(props.payload?.items ?? []).map((it) => ({
+      key: it.trkorr,
+      title: it.trkorr,
+      titleHref: `sap://transport/${encodeURIComponent(it.trkorr)}`,
+      inlineMeta: it.description || undefined,
+      right: <SapStmsStagePills stages={it.stages} />,
+    }))}
+  />
+);
 
-export function SapAbapUnitWidget(
+export const SapAbapUnitWidget = (
   props: CommonWidgetProps & { readonly payload: SapAbapUnitPayload | null },
-) {
-  const payload = props.payload;
-  return (
-    <SapChatWidgetCard
-      emptyMessage="Тесты ABAP Unit не найдены."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      kind="abap-unit"
-      notice={props.notice}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      {payload ? (
-        <div className="space-y-1.5 text-2xs">
-          <div className="flex flex-wrap items-center gap-2 tabular-nums text-muted-foreground">
-            <span className="text-success-foreground">Пройдено: {payload.passed}</span>
-            <span className={payload.failed > 0 ? "font-medium text-error-foreground" : undefined}>
-              Упало: {payload.failed}
-            </span>
-            {payload.skipped > 0 ? <span>Пропущено: {payload.skipped}</span> : null}
-          </div>
-          <div className="divide-y divide-border/50">
-            {payload.entries.slice(0, 50).map((e) => (
-              <div
-                className="flex items-start justify-between gap-2 py-1"
-                key={`${e.className}-${e.methodName}-${e.status}`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono">
-                    {e.className ? `${e.className}=>` : ""}
-                    {e.methodName}
-                  </div>
-                  {e.message ? <div className="text-error-foreground">{e.message}</div> : null}
-                </div>
-                <SapBadge
-                  className="h-4 shrink-0 px-1 text-3xs"
-                  variant={e.status === "failed" ? "error" : "secondary"}
-                >
-                  {e.status}
-                </SapBadge>
-              </div>
-            ))}
-          </div>
+) => (
+  <SapDeclarativeListWidget
+    {...props}
+    emptyMessage="Тесты ABAP Unit не найдены."
+    headerStrip={
+      props.payload ? (
+        <div className="flex flex-wrap items-center gap-2 text-2xs tabular-nums text-muted-foreground">
+          <span className="text-success-foreground">Пройдено: {props.payload.passed}</span>
+          <span
+            className={props.payload.failed > 0 ? "font-medium text-error-foreground" : undefined}
+          >
+            Упало: {props.payload.failed}
+          </span>
+          {props.payload.skipped > 0 ? <span>Пропущено: {props.payload.skipped}</span> : null}
         </div>
-      ) : null}
-    </SapChatWidgetCard>
-  );
-}
+      ) : null
+    }
+    kind="abap-unit"
+    limit={50}
+    rows={(props.payload?.entries ?? []).map((e) => ({
+      key: `${e.className}-${e.methodName}-${e.status}`,
+      title: `${e.className ? `${e.className}=>` : ""}${e.methodName}`,
+      subtext: e.message,
+      subtextTone: "error",
+      right: (
+        <SapBadge
+          className="h-4 shrink-0 px-1 text-3xs"
+          variant={e.status === "failed" ? "error" : "secondary"}
+        >
+          {e.status}
+        </SapBadge>
+      ),
+    }))}
+  />
+);
 
-export function SapSt22DumpWidget(
+export const SapSt22DumpWidget = (
   props: CommonWidgetProps & { readonly payload: SapSt22DumpPayload | null },
-) {
-  return (
-    <SapChatWidgetCard
-      emptyMessage="Дампы ST22 не найдены."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      kind="st22-dump"
-      notice={props.notice}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      <div className="divide-y divide-border/50 text-2xs">
-        {(props.payload?.entries ?? []).slice(0, 30).map((d) => (
-          <div className="flex flex-wrap items-center justify-between gap-2 py-1.5" key={d.id}>
-            <div className="min-w-0 flex-1">
-              <button
-                className="font-mono font-medium text-error-foreground underline-offset-2 hover:underline"
-                onClick={() =>
-                  props.onOpenLink(d.sapUri ?? `sap://dump/${encodeURIComponent(d.id)}`)
-                }
-                type="button"
-              >
-                {d.errorId}
-              </button>
-              {d.program ? (
-                <span className="ml-2 font-mono text-muted-foreground">{d.program}</span>
-              ) : null}
-              {d.shortText ? (
-                <div className="truncate text-muted-foreground">{d.shortText}</div>
-              ) : null}
-            </div>
-            {d.timestamp ? (
-              <span className="shrink-0 font-mono text-muted-foreground">{d.timestamp}</span>
-            ) : null}
-          </div>
-        ))}
-      </div>
-    </SapChatWidgetCard>
-  );
-}
+) => (
+  <SapDeclarativeListWidget
+    {...props}
+    emptyMessage="Дампы ST22 не найдены."
+    kind="st22-dump"
+    limit={30}
+    rows={(props.payload?.entries ?? []).map((d) => ({
+      key: d.id,
+      title: d.errorId,
+      titleHref: d.sapUri ?? `sap://dump/${encodeURIComponent(d.id)}`,
+      titleTone: "error",
+      inlineMeta: d.program,
+      subtext: d.shortText,
+      right: d.timestamp ? (
+        <span className="font-mono text-muted-foreground">{d.timestamp}</span>
+      ) : null,
+    }))}
+  />
+);
 
-export function SapWhereUsedWidget(
+export const SapWhereUsedWidget = (
   props: CommonWidgetProps & { readonly payload: SapWhereUsedPayload | null },
-) {
-  const [filter, setFilter] = useState("");
-  const q = filter.trim().toLowerCase();
-  const items = (props.payload?.items ?? []).filter((it) =>
-    q.length === 0
-      ? true
-      : it.objectName.toLowerCase().includes(q) ||
-        it.objectType.toLowerCase().includes(q) ||
-        (it.snippet?.toLowerCase().includes(q) ?? false),
-  );
+) => (
+  <SapDeclarativeListWidget
+    {...props}
+    emptyMessage="Использования не найдены."
+    filterPlaceholder="Фильтр объектов…"
+    kind="where-used"
+    rows={(props.payload?.items ?? []).map((it) => ({
+      key: `${it.objectType}-${it.objectName}-${it.line ?? 0}`,
+      badge: { text: it.objectType },
+      title: `${it.objectName}${it.line ? `:${it.line}` : ""}`,
+      titleHref: it.sapUri,
+      subtext: it.snippet,
+      searchText: `${it.objectType} ${it.objectName} ${it.snippet ?? ""}`,
+      right: it.packageName ? (
+        <span className="font-mono text-muted-foreground">{it.packageName}</span>
+      ) : null,
+    }))}
+  />
+);
 
-  return (
-    <SapChatWidgetCard
-      emptyMessage="Использования не найдены."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      filterPlaceholder="Фильтр объектов…"
-      filterValue={filter}
-      kind="where-used"
-      notice={props.notice}
-      onFilterChange={(props.payload?.items.length ?? 0) > 0 ? setFilter : undefined}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      <div className="max-h-72 divide-y divide-border/50 overflow-auto text-2xs">
-        {items.slice(0, 100).map((it) => (
-          <div
-            className="flex items-start justify-between gap-2 py-1"
-            key={`${it.objectType}-${it.objectName}-${it.line ?? 0}`}
-          >
-            <div className="min-w-0 flex-1">
-              <button
-                className="inline-flex items-center gap-1.5 font-mono font-medium text-foreground underline-offset-2 hover:underline"
-                onClick={() => props.onOpenLink(it.sapUri)}
-                type="button"
-              >
-                <SapBadge className="h-4 px-1 text-3xs" variant="secondary">
-                  {it.objectType}
-                </SapBadge>
-                <span className="truncate">{it.objectName}</span>
-                {it.line ? <span className="text-muted-foreground">:{it.line}</span> : null}
-              </button>
-              {it.snippet ? (
-                <div className="truncate font-mono text-muted-foreground">{it.snippet}</div>
-              ) : null}
-            </div>
-            {it.packageName ? (
-              <span className="shrink-0 font-mono text-muted-foreground">{it.packageName}</span>
-            ) : null}
-          </div>
-        ))}
-      </div>
-    </SapChatWidgetCard>
-  );
-}
-
-export function SapEnhancementsWidget(
+export const SapEnhancementsWidget = (
   props: CommonWidgetProps & { readonly payload: SapEnhancementsPayload | null },
-) {
-  const [filter, setFilter] = useState("");
-  const q = filter.trim().toLowerCase();
-  const items = (props.payload?.items ?? []).filter((it) =>
-    q.length === 0
-      ? true
-      : it.name.toLowerCase().includes(q) || (it.className?.toLowerCase().includes(q) ?? false),
-  );
+) => (
+  <SapDeclarativeListWidget
+    {...props}
+    emptyMessage="Реализации расширений не найдены."
+    filterPlaceholder="Фильтр реализаций…"
+    kind="enhancements"
+    rows={(props.payload?.items ?? []).map((it) => ({
+      key: it.name,
+      title: it.name,
+      titleHref: it.sapUri,
+      inlineMeta: it.className,
+      searchText: `${it.name} ${it.className ?? ""}`,
+      right: (
+        <SapBadge
+          className="h-4 shrink-0 px-1 text-3xs"
+          variant={it.active ? "secondary" : "outline"}
+        >
+          {it.active ? "активна" : "неактивна"}
+        </SapBadge>
+      ),
+    }))}
+  />
+);
 
-  return (
-    <SapChatWidgetCard
-      emptyMessage="Реализации расширений не найдены."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      filterPlaceholder="Фильтр реализаций…"
-      filterValue={filter}
-      kind="enhancements"
-      notice={props.notice}
-      onFilterChange={(props.payload?.items.length ?? 0) > 0 ? setFilter : undefined}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      <div className="max-h-72 divide-y divide-border/50 overflow-auto text-2xs">
-        {items.slice(0, 100).map((it) => (
-          <div className="flex items-center justify-between gap-2 py-1" key={it.name}>
-            <div className="min-w-0 flex-1">
-              {it.sapUri ? (
-                <button
-                  className="truncate font-mono font-medium underline-offset-2 hover:underline"
-                  onClick={() => props.onOpenLink(it.sapUri!)}
-                  type="button"
-                >
-                  {it.name}
-                </button>
-              ) : (
-                <span className="truncate font-mono font-medium">{it.name}</span>
-              )}
-              {it.className ? (
-                <span className="ml-2 font-mono text-muted-foreground">{it.className}</span>
-              ) : null}
-            </div>
-            <SapBadge
-              className="h-4 shrink-0 px-1 text-3xs"
-              variant={it.active ? "secondary" : "outline"}
-            >
-              {it.active ? "активна" : "неактивна"}
-            </SapBadge>
-          </div>
-        ))}
-      </div>
-    </SapChatWidgetCard>
-  );
-}
-
-export function SapVersionTimelineWidget(
+export const SapVersionTimelineWidget = (
   props: CommonWidgetProps & { readonly payload: SapVersionTimelinePayload | null },
-) {
-  return (
-    <SapChatWidgetCard
-      emptyMessage="История версий пуста."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      kind="version-timeline"
-      notice={props.notice}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      <div className="max-h-72 divide-y divide-border/50 overflow-auto text-2xs">
-        {(props.payload?.versions ?? []).map((v) => (
-          <div className="flex flex-wrap items-center justify-between gap-2 py-1" key={v.version}>
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="font-mono font-medium">v{v.version}</span>
-              <SapBadge
-                className="h-4 px-1 text-3xs"
-                variant={v.status === "active" ? "secondary" : "outline"}
-              >
-                {v.status}
-              </SapBadge>
-              {v.trkorr ? (
-                <button
-                  className="font-mono text-muted-foreground underline-offset-2 hover:underline"
-                  onClick={() =>
-                    props.onOpenLink(`sap://transport/${encodeURIComponent(v.trkorr!)}`)
-                  }
-                  type="button"
-                >
-                  {v.trkorr}
-                </button>
-              ) : null}
-              {v.description ? (
-                <span className="truncate text-muted-foreground">{v.description}</span>
-              ) : null}
-            </div>
-            <span className="shrink-0 font-mono text-muted-foreground">
-              {[v.author, v.date].filter(Boolean).join(" ")}
-            </span>
-          </div>
-        ))}
-      </div>
-    </SapChatWidgetCard>
-  );
-}
+) => (
+  <SapDeclarativeListWidget
+    {...props}
+    emptyMessage="История версий пуста."
+    kind="version-timeline"
+    rows={(props.payload?.versions ?? []).map((v) => ({
+      key: v.version,
+      badge: { text: v.status, variant: v.status === "active" ? "secondary" : "outline" },
+      title: v.trkorr ? `v${v.version} ${v.trkorr}` : `v${v.version}`,
+      titleHref: v.trkorr ? `sap://transport/${encodeURIComponent(v.trkorr)}` : undefined,
+      inlineMeta: v.description,
+      right: (
+        <span className="font-mono text-muted-foreground">
+          {[v.author, v.date].filter(Boolean).join(" ")}
+        </span>
+      ),
+    }))}
+  />
+);
 
-export function SapLocksQueueWidget(
+export const SapLocksQueueWidget = (
   props: CommonWidgetProps & { readonly payload: SapLocksQueuePayload | null },
-) {
-  return (
-    <SapChatWidgetCard
-      emptyMessage="Активных блокировок нет."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      kind="locks-queue"
-      notice={props.notice}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      <div className="max-h-72 divide-y divide-border/50 overflow-auto text-2xs">
-        {(props.payload?.items ?? []).map((it) => (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 py-1.5"
-            key={`${it.trkorr}-${it.objectName ?? ""}-${it.lockedBy ?? ""}`}
-          >
-            <div className="min-w-0 flex-1">
-              {it.trkorr ? (
-                <button
-                  className="font-mono font-medium underline-offset-2 hover:underline"
-                  onClick={() =>
-                    props.onOpenLink(`sap://transport/${encodeURIComponent(it.trkorr)}`)
-                  }
-                  type="button"
-                >
-                  {it.trkorr}
-                </button>
-              ) : null}
-              {it.objectName ? <span className="ml-2 font-mono">{it.objectName}</span> : null}
-              {it.description ? (
-                <span className="ml-2 truncate text-muted-foreground">{it.description}</span>
-              ) : null}
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {(it.lockedBy ?? it.owner) ? (
-                <span className="font-mono text-muted-foreground">{it.lockedBy ?? it.owner}</span>
-              ) : null}
-              {it.stages.length > 0 ? <SapStmsStagePills stages={it.stages} /> : null}
-            </div>
-          </div>
-        ))}
-      </div>
-    </SapChatWidgetCard>
-  );
-}
+) => (
+  <SapDeclarativeListWidget
+    {...props}
+    emptyMessage="Активных блокировок нет."
+    kind="locks-queue"
+    rows={(props.payload?.items ?? []).map((it) => ({
+      key: `${it.trkorr}-${it.objectName ?? ""}-${it.lockedBy ?? ""}`,
+      title: it.trkorr || it.objectName || "",
+      titleHref: it.trkorr ? `sap://transport/${encodeURIComponent(it.trkorr)}` : undefined,
+      inlineMeta:
+        [it.trkorr ? it.objectName : undefined, it.description].filter(Boolean).join(" ") ||
+        undefined,
+      right: (
+        <>
+          {(it.lockedBy ?? it.owner) ? (
+            <span className="font-mono text-muted-foreground">{it.lockedBy ?? it.owner}</span>
+          ) : null}
+          {it.stages.length > 0 ? <SapStmsStagePills stages={it.stages} /> : null}
+        </>
+      ),
+    }))}
+  />
+);
 
-export function SapGenericWidget(
+export const SapGenericWidget = (
   props: CommonWidgetProps & { readonly payload: Record<string, unknown> | null },
-) {
-  return (
-    <SapChatWidgetCard
-      emptyMessage="Нет данных для отображения."
-      errorMessage={props.errorMessage}
-      expanded={props.expanded}
-      kind="generic"
-      notice={props.notice}
-      onToggle={props.onToggle}
-      state={props.state}
-      summary={props.summary}
-    >
-      {props.payload ? (
-        <pre className="max-h-60 overflow-auto rounded-md border border-border/60 bg-muted/20 p-2 font-mono text-2xs">
-          {JSON.stringify(props.payload, null, 2)}
-        </pre>
-      ) : null}
-    </SapChatWidgetCard>
-  );
-}
+) => (
+  <SapChatWidgetCard
+    emptyMessage="Нет данных для отображения."
+    errorMessage={props.errorMessage}
+    expanded={props.expanded}
+    kind="generic"
+    notice={props.notice}
+    onToggle={props.onToggle}
+    state={props.state}
+    summary={props.summary}
+  >
+    {props.payload ? (
+      <pre className="max-h-60 overflow-auto rounded-md border border-border/60 bg-muted/20 p-2 font-mono text-2xs">
+        {JSON.stringify(props.payload, null, 2)}
+      </pre>
+    ) : null}
+  </SapChatWidgetCard>
+);

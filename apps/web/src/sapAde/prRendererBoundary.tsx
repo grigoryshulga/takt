@@ -27,89 +27,67 @@ export const SAP_PR_HOST = "sap-pr.local";
 export const SAP_PR_REPOSITORY_PREFIX = "sap-pr/";
 export const SAP_PR_WORKSPACE_STORAGE_KEY = "takt.sapPrWorkspace.enabled";
 
-export function isSapPrRepository(repository: string | null | undefined): boolean {
-  if (typeof repository !== "string") return false;
-  const normalized = repository.trim().toLowerCase();
-  return (
-    normalized.startsWith(SAP_PR_REPOSITORY_PREFIX) &&
-    normalized.length > SAP_PR_REPOSITORY_PREFIX.length
-  );
-}
-
-export function isSapPrProvider(provider: string | null | undefined): boolean {
-  return typeof provider === "string" && provider.trim().toLowerCase() === SAP_PR_PROVIDER;
-}
-
-export function normalizeOptionalHost(host: string | null | undefined): string | undefined {
-  if (typeof host !== "string") return undefined;
-  const trimmed = host.trim().toLowerCase();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-export function isSapPrHost(host: string | null | undefined): boolean {
-  return normalizeOptionalHost(host) === SAP_PR_HOST;
-}
-
-export function isSapPrUrl(url: string | null | undefined): boolean {
+export const isSapPrRepository = (repo: string | null | undefined): boolean =>
+  typeof repo === "string" &&
+  repo.trim().toLowerCase().startsWith(SAP_PR_REPOSITORY_PREFIX) &&
+  repo.trim().length > SAP_PR_REPOSITORY_PREFIX.length;
+export const isSapPrProvider = (provider: string | null | undefined): boolean =>
+  typeof provider === "string" && provider.trim().toLowerCase() === SAP_PR_PROVIDER;
+export const normalizeOptionalHost = (host: string | null | undefined): string | undefined =>
+  typeof host === "string" && host.trim() ? host.trim().toLowerCase() : undefined;
+export const isSapPrHost = (host: string | null | undefined): boolean =>
+  normalizeOptionalHost(host) === SAP_PR_HOST;
+export const isSapPrUrl = (url: string | null | undefined): boolean => {
   if (typeof url !== "string") return false;
   try {
-    const parsed = new URL(url.trim());
+    const u = new URL(url.trim());
     return (
-      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
-      parsed.hostname.toLowerCase() === SAP_PR_HOST
+      (u.protocol === "https:" || u.protocol === "http:") &&
+      u.hostname.toLowerCase() === SAP_PR_HOST
     );
   } catch {
     return false;
   }
-}
+};
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
 const flagListeners = new Set<() => void>();
 const rendererListeners = new Set<() => void>();
-const registeredWorkspaceRenderers = new Map<symbol, SapPrWorkspaceRenderer | null>();
+const registeredRenderers = new Map<symbol, SapPrWorkspaceRenderer | null>();
 
-function handleStorageEvent(event: StorageEvent): void {
-  if (event.key !== null && event.key !== SAP_PR_WORKSPACE_STORAGE_KEY) return;
-  for (const listener of flagListeners) listener();
-}
-
-function subscribeSapPrWorkspaceFlag(listener: () => void): () => void {
-  flagListeners.add(listener);
-  if (flagListeners.size === 1 && typeof window !== "undefined") {
+const handleStorageEvent = (e: StorageEvent) => {
+  if (e.key === null || e.key === SAP_PR_WORKSPACE_STORAGE_KEY) for (const l of flagListeners) l();
+};
+const subscribeFlag = (l: () => void) => {
+  flagListeners.add(l);
+  if (flagListeners.size === 1 && typeof window !== "undefined")
     window.addEventListener("storage", handleStorageEvent);
-  }
   return () => {
-    flagListeners.delete(listener);
-    if (flagListeners.size === 0 && typeof window !== "undefined") {
+    flagListeners.delete(l);
+    if (flagListeners.size === 0 && typeof window !== "undefined")
       window.removeEventListener("storage", handleStorageEvent);
-    }
   };
-}
-
-function subscribeSapPrWorkspaceRenderer(listener: () => void): () => void {
-  rendererListeners.add(listener);
+};
+const subscribeRenderer = (l: () => void) => {
+  rendererListeners.add(l);
   return () => {
-    rendererListeners.delete(listener);
+    rendererListeners.delete(l);
   };
-}
-
-function defaultStorage(): StorageLike | null {
+};
+const defaultStorage = (): StorageLike | null => {
   try {
     return typeof globalThis.localStorage === "undefined" ? null : globalThis.localStorage;
   } catch {
     return null;
   }
-}
+};
 
 export function isSapPrWorkspaceEnabled(storage?: StorageLike | null): boolean {
   const target = storage === undefined ? defaultStorage() : storage;
-  if (target === null) return true;
+  if (!target) return true;
   try {
     const raw = target.getItem(SAP_PR_WORKSPACE_STORAGE_KEY);
-    if (typeof raw !== "string") return true;
-    const normalized = raw.trim().toLowerCase();
-    return normalized !== "0" && normalized !== "false";
+    return typeof raw !== "string" || !["0", "false"].includes(raw.trim().toLowerCase());
   } catch {
     return true;
   }
@@ -117,56 +95,38 @@ export function isSapPrWorkspaceEnabled(storage?: StorageLike | null): boolean {
 
 export function setSapPrWorkspaceEnabled(enabled: boolean, storage?: StorageLike | null): void {
   const target = storage === undefined ? defaultStorage() : storage;
-  if (target !== null) {
+  if (target)
     try {
       target.setItem(SAP_PR_WORKSPACE_STORAGE_KEY, enabled ? "1" : "0");
-    } catch {
-      // Ignore storage write errors so callers remain non-fatal in restricted contexts.
-    }
-  }
-  if (storage === undefined || target === defaultStorage()) {
-    for (const listener of flagListeners) listener();
-  }
+    } catch {}
+  if (storage === undefined || target === defaultStorage()) for (const l of flagListeners) l();
 }
 
-export function useSapPrWorkspaceEnabled(): boolean {
-  return useSyncExternalStore(
-    subscribeSapPrWorkspaceFlag,
+export const useSapPrWorkspaceEnabled = (): boolean =>
+  useSyncExternalStore(
+    subscribeFlag,
     () => isSapPrWorkspaceEnabled(),
     () => true,
   );
-}
 
 export function registerSapPrWorkspaceRenderer(
   renderer: SapPrWorkspaceRenderer | null,
 ): () => void {
   const token = Symbol("sap-pr-workspace-renderer");
-  registeredWorkspaceRenderers.set(token, renderer);
-  for (const listener of rendererListeners) listener();
+  registeredRenderers.set(token, renderer);
+  for (const l of rendererListeners) l();
   return () => {
-    if (!registeredWorkspaceRenderers.delete(token)) return;
-    for (const listener of rendererListeners) listener();
+    if (registeredRenderers.delete(token)) for (const l of rendererListeners) l();
   };
 }
 
-export function getRegisteredSapPrWorkspaceRenderer(): SapPrWorkspaceRenderer | null {
+export const getRegisteredSapPrWorkspaceRenderer = (): SapPrWorkspaceRenderer | null => {
   let active: SapPrWorkspaceRenderer | null = null;
-  for (const renderer of registeredWorkspaceRenderers.values()) {
-    active = renderer;
-  }
+  for (const r of registeredRenderers.values()) active = r;
   return active;
-}
-
-function useRegisteredSapPrWorkspaceRenderer(): SapPrWorkspaceRenderer | null {
-  return useSyncExternalStore(
-    subscribeSapPrWorkspaceRenderer,
-    getRegisteredSapPrWorkspaceRenderer,
-    () => null,
-  );
-}
+};
 
 export type PullRequestRendererMode = "upstream" | "sap-workspace";
-
 export type PullRequestRendererDecisionReason =
   | "flag-disabled"
   | "reference-host"
@@ -185,13 +145,11 @@ export type PullRequestRendererDecisionReason =
   | "project-provider"
   | "non-sap-project-provider"
   | "unresolved";
-
 export interface PullRequestRendererDecision {
   readonly renderer: PullRequestRendererMode;
   readonly isSap: boolean;
   readonly reason: PullRequestRendererDecisionReason;
 }
-
 export interface PullRequestRendererClassificationInput {
   readonly workspaceEnabled: boolean;
   readonly reference: PullRequestRef;
@@ -215,41 +173,24 @@ export interface PullRequestRendererClassificationInput {
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
 }
 
-function normalizeRepository(repository: string): string {
-  return repository.trim().toLowerCase();
-}
-
-function doesCandidateMatchReference(
-  candidate: {
-    readonly projectId: string;
-    readonly repository: string;
-    readonly number: number;
-  },
-  reference: PullRequestRef,
-): boolean {
-  return (
-    candidate.projectId === reference.projectId &&
-    candidate.number === reference.number &&
-    normalizeRepository(candidate.repository) === normalizeRepository(reference.repository)
-  );
-}
-
-function classifyProviderOrUrl(candidate: {
-  readonly provider?: string | null | undefined;
-  readonly url?: string | null | undefined;
-}): "sap" | "non-sap" | "unknown" {
-  if (isSapPrProvider(candidate.provider) || isSapPrUrl(candidate.url)) return "sap";
-  if (typeof candidate.provider === "string" && candidate.provider.trim().length > 0) {
-    return "non-sap";
-  }
-  if (
-    typeof candidate.url === "string" &&
-    sourceControlClients.parseChangeRequestUrl(candidate.url) !== null
-  ) {
-    return "non-sap";
-  }
-  return "unknown";
-}
+const normRepo = (r: string) => r.trim().toLowerCase();
+const matchesRef = (
+  c: { readonly projectId: string; readonly repository: string; readonly number: number },
+  ref: PullRequestRef,
+) =>
+  c.projectId === ref.projectId &&
+  c.number === ref.number &&
+  normRepo(c.repository) === normRepo(ref.repository);
+const classifyProvUrl = (c: {
+  readonly provider?: string | null;
+  readonly url?: string | null;
+}): "sap" | "non-sap" | "unknown" =>
+  isSapPrProvider(c.provider) || isSapPrUrl(c.url)
+    ? "sap"
+    : (typeof c.provider === "string" && c.provider.trim()) ||
+        (typeof c.url === "string" && sourceControlClients.parseChangeRequestUrl(c.url) !== null)
+      ? "non-sap"
+      : "unknown";
 
 function classifySapPullRequest(
   input: Omit<PullRequestRendererClassificationInput, "workspaceEnabled">,
@@ -257,99 +198,74 @@ function classifySapPullRequest(
   readonly isSap: boolean;
   readonly reason: Exclude<PullRequestRendererDecisionReason, "flag-disabled">;
 } {
-  const referenceHost = normalizeOptionalHost(input.reference.host);
-  if (referenceHost !== undefined) {
-    return referenceHost === SAP_PR_HOST
+  const refHost = normalizeOptionalHost(input.reference.host);
+  if (refHost !== undefined)
+    return refHost === SAP_PR_HOST
       ? { isSap: true, reason: "reference-host" }
       : { isSap: false, reason: "non-sap-reference-host" };
+  if (input.listEntry != null && matchesRef(input.listEntry, input.reference)) {
+    const lh = normalizeOptionalHost(input.listEntry.host);
+    if (lh === SAP_PR_HOST) return { isSap: true, reason: "list-entry" };
+    const v = classifyProvUrl(input.listEntry);
+    if (v === "sap") return { isSap: true, reason: "list-entry" };
+    if (v === "non-sap" || lh !== undefined) return { isSap: false, reason: "non-sap-list-entry" };
   }
-
-  if (input.listEntry != null && doesCandidateMatchReference(input.listEntry, input.reference)) {
-    const listHost = normalizeOptionalHost(input.listEntry.host);
-    if (listHost === SAP_PR_HOST) return { isSap: true, reason: "list-entry" };
-    const verdict = classifyProviderOrUrl(input.listEntry);
-    if (verdict === "sap") return { isSap: true, reason: "list-entry" };
-    if (verdict === "non-sap" || listHost !== undefined) {
-      return { isSap: false, reason: "non-sap-list-entry" };
-    }
-  }
-
-  if (typeof input.revealUrl === "string" && input.revealUrl.trim().length > 0) {
+  if (input.revealUrl?.trim()) {
     if (isSapPrUrl(input.revealUrl)) return { isSap: true, reason: "reveal-url" };
-    if (sourceControlClients.parseChangeRequestUrl(input.revealUrl) !== null) {
+    if (sourceControlClients.parseChangeRequestUrl(input.revealUrl) !== null)
       return { isSap: false, reason: "non-sap-reveal-url" };
-    }
   }
-
-  if (input.detail != null) {
-    const verdict = classifyProviderOrUrl(input.detail);
-    if (verdict === "sap") return { isSap: true, reason: "detail" };
-    if (verdict === "non-sap") return { isSap: false, reason: "non-sap-detail" };
+  for (const [cand, sapR, nonR] of [
+    [input.detail, "detail", "non-sap-detail"],
+    [
+      input.sharedSummary && matchesRef(input.sharedSummary, input.reference)
+        ? input.sharedSummary
+        : null,
+      "summary",
+      "non-sap-summary",
+    ],
+    [
+      input.snapshotDetail && matchesRef(input.snapshotDetail, input.reference)
+        ? input.snapshotDetail
+        : null,
+      "snapshot",
+      "non-sap-snapshot",
+    ],
+  ] as const) {
+    if (!cand) continue;
+    const v = classifyProvUrl(cand);
+    if (v !== "unknown") return { isSap: v === "sap", reason: v === "sap" ? sapR : nonR };
   }
-
-  if (
-    input.sharedSummary != null &&
-    doesCandidateMatchReference(input.sharedSummary, input.reference)
-  ) {
-    const verdict = classifyProviderOrUrl(input.sharedSummary);
-    if (verdict === "sap") return { isSap: true, reason: "summary" };
-    if (verdict === "non-sap") return { isSap: false, reason: "non-sap-summary" };
-  }
-
-  if (
-    input.snapshotDetail != null &&
-    doesCandidateMatchReference(input.snapshotDetail, input.reference)
-  ) {
-    const verdict = classifyProviderOrUrl(input.snapshotDetail);
-    if (verdict === "sap") return { isSap: true, reason: "snapshot" };
-    if (verdict === "non-sap") return { isSap: false, reason: "non-sap-snapshot" };
-  }
-
-  if (isSapPrRepository(input.reference.repository)) {
+  if (isSapPrRepository(input.reference.repository))
     return { isSap: true, reason: "sap-repository" };
-  }
-
-  const projectProvider = input.repositoryIdentity?.provider;
-  if (typeof projectProvider === "string" && projectProvider.trim().length > 0) {
-    return isSapPrProvider(projectProvider)
+  const pp = input.repositoryIdentity?.provider;
+  if (typeof pp === "string" && pp.trim())
+    return isSapPrProvider(pp)
       ? { isSap: true, reason: "project-provider" }
       : { isSap: false, reason: "non-sap-project-provider" };
-  }
-
   return { isSap: false, reason: "unresolved" };
 }
 
 export function resolvePullRequestRenderer(
   input: PullRequestRendererClassificationInput,
 ): PullRequestRendererDecision {
-  const classification = classifySapPullRequest(input);
-  if (!input.workspaceEnabled) {
-    return {
-      renderer: "upstream",
-      isSap: classification.isSap,
-      reason: "flag-disabled",
-    };
-  }
-  return {
-    renderer: classification.isSap ? "sap-workspace" : "upstream",
-    isSap: classification.isSap,
-    reason: classification.reason,
-  };
+  const c = classifySapPullRequest(input);
+  return !input.workspaceEnabled
+    ? { renderer: "upstream", isSap: c.isSap, reason: "flag-disabled" }
+    : { renderer: c.isSap ? "sap-workspace" : "upstream", isSap: c.isSap, reason: c.reason };
 }
 
-function normalizePullRequestReference(reference: PullRequestRef): PullRequestRef {
-  const host = normalizeOptionalHost(reference.host);
+const normalizePrRef = (ref: PullRequestRef): PullRequestRef => {
+  const host = normalizeOptionalHost(ref.host);
   return {
-    projectId: reference.projectId,
-    repository: reference.repository,
-    number: reference.number,
-    ...(host === undefined ? {} : { host }),
-    ...(reference.expectedAccountId === undefined
-      ? {}
-      : { expectedAccountId: reference.expectedAccountId }),
-    ...(reference.allowStale === undefined ? {} : { allowStale: reference.allowStale }),
+    projectId: ref.projectId,
+    repository: ref.repository,
+    number: ref.number,
+    ...(host ? { host } : {}),
+    ...(ref.expectedAccountId !== undefined ? { expectedAccountId: ref.expectedAccountId } : {}),
+    ...(ref.allowStale !== undefined ? { allowStale: ref.allowStale } : {}),
   };
-}
+};
 
 export function resolveBoundaryPullRequestReference(input: {
   readonly reference: PullRequestRef;
@@ -357,12 +273,12 @@ export function resolveBoundaryPullRequestReference(input: {
   readonly repositoryIdentity: RepositoryIdentity | null | undefined;
   readonly supportsThreadPullRequests: boolean;
 }): PullRequestRef {
-  const normalized = normalizePullRequestReference(input.reference);
-  if (normalized.host !== undefined) return normalized;
-  if (input.isSap) return { ...normalized, host: SAP_PR_HOST };
+  const norm = normalizePrRef(input.reference);
+  if (norm.host !== undefined) return norm;
+  if (input.isSap) return { ...norm, host: SAP_PR_HOST };
   return input.supportsThreadPullRequests
-    ? resolvePullRequestReferenceHost(normalized, input.repositoryIdentity)
-    : normalized;
+    ? resolvePullRequestReferenceHost(norm, input.repositoryIdentity)
+    : norm;
 }
 
 export interface PullRequestRendererPanelProps {
@@ -390,13 +306,11 @@ export interface PullRequestRendererPanelProps {
   readonly initialTab?: PullRequestDetailTab;
   readonly onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }
-
 export type SapPrWorkspaceRendererProps = PullRequestRendererPanelProps & {
   readonly resolvedReference: PullRequestRef;
   readonly decision: PullRequestRendererDecision;
   readonly onFallbackToUpstream: () => void;
 };
-
 export type SapPrWorkspaceRenderer = ComponentType<SapPrWorkspaceRendererProps>;
 
 function EnabledPullRequestRendererBoundary({
@@ -407,59 +321,50 @@ function EnabledPullRequestRendererBoundary({
   readonly UpstreamPanel: ComponentType<PullRequestRendererPanelProps>;
   readonly WorkspaceRenderer: SapPrWorkspaceRenderer;
 }) {
-  const environmentConfigs = useServerConfigs();
-  const projects = useProjects();
-  const project = projects.find(
-    (candidate) =>
-      candidate.id === props.reference.projectId && candidate.environmentId === props.environmentId,
+  const envConfigs = useServerConfigs();
+  const project = useProjects().find(
+    (c) => c.id === props.reference.projectId && c.environmentId === props.environmentId,
   );
-  const repositoryIdentity = project?.repositoryIdentity;
-  const supportsThreadPullRequests = environmentConfigs.get(props.environmentId) !== undefined;
-  const normalizedReference = normalizePullRequestReference(props.reference);
-  // Match the cache key UpstreamPullRequestDetailPanel writes to without overriding explicit-host checks.
-  const lookupReference = supportsThreadPullRequests
-    ? resolvePullRequestReferenceHost(normalizedReference, repositoryIdentity)
-    : normalizedReference;
-  const isHostless = normalizedReference.host === undefined;
-  const sapCandidateReference = isHostless ? { ...normalizedReference, host: SAP_PR_HOST } : null;
-  const hasDistinctLegacyReference = isHostless && lookupReference.host !== undefined;
-  const sharedSummary = useSharedPullRequestSummary(props.environmentId, lookupReference, {
+  const repoId = project?.repositoryIdentity;
+  const supports = envConfigs.get(props.environmentId) !== undefined;
+  const normRef = normalizePrRef(props.reference);
+  const lookupRef = supports ? resolvePullRequestReferenceHost(normRef, repoId) : normRef;
+  const isHostless = normRef.host === undefined;
+  const sapCand = isHostless ? { ...normRef, host: SAP_PR_HOST } : null;
+  const sharedSummary = useSharedPullRequestSummary(props.environmentId, lookupRef, {
     restoreDetail: true,
   });
-  const sapSummary = useSharedPullRequestSummary(props.environmentId, sapCandidateReference, {
+  const sapSummary = useSharedPullRequestSummary(props.environmentId, sapCand, {
     restoreDetail: true,
   });
   const storage = defaultStorage() ?? undefined;
   const snapshotDetail =
-    readPullRequestDetailSnapshot(storage, props.environmentId, lookupReference) ??
-    (sapCandidateReference === null
-      ? null
-      : readPullRequestDetailSnapshot(storage, props.environmentId, sapCandidateReference)) ??
-    (hasDistinctLegacyReference
-      ? readPullRequestDetailSnapshot(storage, props.environmentId, normalizedReference)
+    readPullRequestDetailSnapshot(storage, props.environmentId, lookupRef) ??
+    (sapCand ? readPullRequestDetailSnapshot(storage, props.environmentId, sapCand) : null) ??
+    (isHostless && lookupRef.host !== undefined
+      ? readPullRequestDetailSnapshot(storage, props.environmentId, normRef)
       : null);
+
   const decision = resolvePullRequestRenderer({
     workspaceEnabled: true,
-    reference: normalizedReference,
+    reference: normRef,
     listEntry: props.listEntry ?? null,
     revealUrl: props.revealUrl,
     sharedSummary: sharedSummary ?? sapSummary,
     snapshotDetail,
-    repositoryIdentity,
+    repositoryIdentity: repoId,
   });
   const resolvedReference = resolveBoundaryPullRequestReference({
-    reference: normalizedReference,
+    reference: normRef,
     isSap: decision.isSap,
-    repositoryIdentity,
-    supportsThreadPullRequests,
+    repositoryIdentity: repoId,
+    supportsThreadPullRequests: supports,
   });
-  const scopeKey = `${props.environmentId}:${resolvedReference.projectId}:${resolvedReference.host ?? ""}:${normalizeRepository(resolvedReference.repository)}#${resolvedReference.number}`;
+  const scopeKey = `${props.environmentId}:${resolvedReference.projectId}:${resolvedReference.host ?? ""}:${normRepo(resolvedReference.repository)}#${resolvedReference.number}`;
   const [fallbackScopeKey, setFallbackScopeKey] = useState<string | null>(null);
 
-  if (decision.renderer !== "sap-workspace" || fallbackScopeKey === scopeKey) {
+  if (decision.renderer !== "sap-workspace" || fallbackScopeKey === scopeKey)
     return <UpstreamPanel {...props} />;
-  }
-
   return (
     <T3SapHostProvider
       availability="enabled"
@@ -484,11 +389,14 @@ export function PullRequestRendererBoundary({
   readonly UpstreamPanel: ComponentType<PullRequestRendererPanelProps>;
 }) {
   const workspaceEnabled = useSapPrWorkspaceEnabled();
-  const WorkspaceRenderer = useRegisteredSapPrWorkspaceRenderer();
-  if (!workspaceEnabled || WorkspaceRenderer === null) {
-    return <UpstreamPanel {...props} />;
-  }
-  return (
+  const WorkspaceRenderer = useSyncExternalStore(
+    subscribeRenderer,
+    getRegisteredSapPrWorkspaceRenderer,
+    () => null,
+  );
+  return !workspaceEnabled || WorkspaceRenderer === null ? (
+    <UpstreamPanel {...props} />
+  ) : (
     <EnabledPullRequestRendererBoundary
       {...props}
       UpstreamPanel={UpstreamPanel}

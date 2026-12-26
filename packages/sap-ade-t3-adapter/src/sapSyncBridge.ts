@@ -3,13 +3,20 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
 import type {
-  BugReportingConfig,
-  EnvPolicyConfig,
-  SapAdeMcpRoleProfile,
-  SapAtcGateMode,
-  SapEnvCapabilities,
-  SapEnvironment,
-  SapPrWritingStyleConfig,
+  SapSyncChangeItem,
+  SapSyncConflictItem,
+  SapSyncExportParams,
+  SapSyncGlobalSettings,
+  SapSyncImportParams,
+  SapSyncImportResult,
+  SapSyncLandscapeEnvironment,
+  SapSyncMergeStrategy,
+  SapSyncProfile,
+  SapSyncProjectSetting,
+  SapSyncScope,
+  SapSyncSecretRef,
+  SapSyncSkippedItem,
+  SapSyncSnapshot,
 } from "@sap-ade/core/ports";
 
 import { normalizeSyncAtcGatePolicy, resolveSapAtcGatePolicy } from "./atcGatePolicy.ts";
@@ -21,153 +28,35 @@ import {
   type SapAdeSettingsPort,
 } from "./ports/settingsJson.ts";
 import type { SapAdeProjectSettingsStore } from "./projectSettings.ts";
-import type { SapAtcGateAction, SapAtcGateThreshold } from "./protocol.ts";
 import {
   DEFAULT_SAP_PR_WRITING_STYLE,
   containsEmbeddedSapSecret,
   sanitizeSapPrWritingStyleForSync,
 } from "./prWritingStyle.ts";
+import { isRec, str } from "./utils.ts";
 
-export interface SapSyncSecretRef {
-  readonly mode: "stored" | "files" | "none";
-  readonly refId?: string | undefined;
-}
-export interface SapSyncLandscapeEnvironment {
-  readonly env: SapEnvironment;
-  readonly system: string;
-  readonly client: string;
-  readonly baseUrl: string;
-  readonly enabled: boolean;
-  readonly capabilities?: SapEnvCapabilities | undefined;
-  readonly secretRef?: SapSyncSecretRef | undefined;
-}
-export interface SapSyncProfile {
-  readonly id: string;
-  readonly label: string;
-  readonly system: string;
-  readonly client: string;
-  readonly baseUrl: string;
-  readonly defaultEnv: SapEnvironment;
-  readonly allowedNamespaces?: readonly string[] | undefined;
-  readonly git: { readonly projectId: string; readonly baseBranch: string } | null;
-  readonly readOnly?: boolean | undefined;
-  readonly allowWrites?: boolean | undefined;
-  readonly architecturePath?: string | undefined;
-  readonly atcGateMode?: SapAtcGateMode | undefined;
-  readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
-  readonly atcGateAction?: SapAtcGateAction | undefined;
-  readonly defaultCheckVariant?: string | undefined;
-  readonly updatedAt?: string | undefined;
-  readonly secretRef?: SapSyncSecretRef | undefined;
-  readonly environments: Readonly<Partial<Record<SapEnvironment, SapSyncLandscapeEnvironment>>>;
-}
-export interface SapSyncGlobalSettings {
-  readonly agentMcp: boolean;
-  readonly timeoutSeconds: number;
-  readonly mcpRoleProfile: SapAdeMcpRoleProfile;
-  readonly mcpSpillThresholdBytes?: number | undefined;
-  readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
-  readonly bugReporting?: BugReportingConfig | undefined;
-  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
-}
-export interface SapSyncProjectSetting {
-  readonly projectId: string;
-  readonly profileId?: string | undefined;
-  readonly defaultEnv?: SapEnvironment | undefined;
-  readonly transports?: readonly string[] | undefined;
-  readonly atcGateMode?: SapAtcGateMode | undefined;
-  readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
-  readonly atcGateAction?: SapAtcGateAction | undefined;
-  readonly defaultCheckVariant?: string | undefined;
-  readonly architecturePath?: string | undefined;
-  readonly allowedNamespaces?: readonly string[] | undefined;
-  readonly policy?: EnvPolicyConfig | undefined;
-  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
-  readonly updatedAt?: string | undefined;
-}
-export interface SapSyncSnapshot {
-  readonly schemaVersion: 1;
-  readonly revision: number;
-  readonly updatedAt: string;
-  readonly digest: string;
-  readonly settings: SapSyncGlobalSettings;
-  readonly profiles: readonly SapSyncProfile[];
-  readonly projectSettings: readonly SapSyncProjectSetting[];
-  readonly policies?: EnvPolicyConfig | undefined;
-}
-export interface SapSyncExportParams {
-  readonly includeProjectSettings?: boolean | undefined;
-  readonly includePolicies?: boolean | undefined;
-}
-export type SapSyncMergeStrategy = "merge" | "prefer-incoming" | "prefer-local";
-export type SapSyncScope = "settings" | "profile" | "environment" | "projectSetting" | "policy";
-export interface SapSyncChangeItem {
-  readonly scope: SapSyncScope;
-  readonly id: string;
-  readonly action: "created" | "updated";
-}
-export interface SapSyncSkippedItem {
-  readonly scope: SapSyncScope;
-  readonly id: string;
-  readonly reason: "unchanged" | "kept_local";
-}
-export interface SapSyncConflictItem {
-  readonly scope: SapSyncScope;
-  readonly id: string;
-  readonly field?: string | undefined;
-  readonly resolution: "kept_local" | "applied_incoming";
-  readonly reason?: string | undefined;
-}
-export interface SapSyncImportParams {
-  readonly snapshot: SapSyncSnapshot;
-  readonly strategy?: SapSyncMergeStrategy | undefined;
-  readonly dryRun?: boolean | undefined;
-  readonly expectedRevision?: number | undefined;
-}
-export interface SapSyncImportResult {
-  readonly schemaVersion: 1;
-  readonly dryRun: boolean;
-  readonly strategy: SapSyncMergeStrategy;
-  readonly changed: boolean;
-  readonly revisionBefore: number;
-  readonly revisionAfter: number;
-  readonly digestBefore: string;
-  readonly digestAfter: string;
-  readonly applied: readonly SapSyncChangeItem[];
-  readonly skipped: readonly SapSyncSkippedItem[];
-  readonly conflicts: readonly SapSyncConflictItem[];
-  readonly summary: {
-    readonly appliedCount: number;
-    readonly skippedCount: number;
-    readonly conflictCount: number;
-  };
-  readonly snapshot: SapSyncSnapshot;
-}
+export type {
+  SapSyncChangeItem,
+  SapSyncConflictItem,
+  SapSyncExportParams,
+  SapSyncGlobalSettings,
+  SapSyncImportParams,
+  SapSyncImportResult,
+  SapSyncLandscapeEnvironment,
+  SapSyncMergeStrategy,
+  SapSyncProfile,
+  SapSyncProjectSetting,
+  SapSyncScope,
+  SapSyncSecretRef,
+  SapSyncSkippedItem,
+  SapSyncSnapshot,
+};
 
-const FORBIDDEN_SECRET_KEYS = new Set([
-  "password",
-  "passwd",
-  "secret",
-  "token",
-  "apikey",
-  "api_key",
-  "accesstoken",
-  "access_token",
-  "refreshtoken",
-  "refresh_token",
-  "authorization",
-  "cookie",
-  "cookies",
-  "userfile",
-  "passwordfile",
-  "credentials",
-  "privatekey",
-  "private_key",
-  "clientsecret",
-  "client_secret",
-  "sessiontoken",
-  "session_token",
-]);
+const FORBIDDEN_SECRET_KEYS = new Set(
+  "password,passwd,secret,token,apikey,api_key,accesstoken,access_token,refreshtoken,refresh_token,authorization,cookie,cookies,userfile,passwordfile,credentials,privatekey,private_key,clientsecret,client_secret,sessiontoken,session_token".split(
+    ",",
+  ),
+);
 export const INTERNAL_PROJECT_SETTING_KEYS: ReadonlySet<string> = new Set([
   "projectsbyid",
   "projectsbyroot",
@@ -178,15 +67,15 @@ export const INTERNAL_PROJECT_SETTING_KEYS: ReadonlySet<string> = new Set([
   "__proto__",
 ]);
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-
-export const isInternalProjectSettingId = (id: string): boolean =>
-  !id.trim() ||
-  id.trim().startsWith("_") ||
-  id.trim().startsWith("$") ||
-  INTERNAL_PROJECT_SETTING_KEYS.has(id.trim().toLowerCase());
+export const isInternalProjectSettingId = (id: string): boolean => {
+  const t = id.trim();
+  return (
+    !t ||
+    t.startsWith("_") ||
+    t.startsWith("$") ||
+    INTERNAL_PROJECT_SETTING_KEYS.has(t.toLowerCase())
+  );
+};
 export const normalizeSapSyncDigest = (raw: string): string =>
   raw.trim().replace(/^(?:sha256:)+/iu, "");
 export const filterInternalProjectSettings = (items: readonly SapSyncProjectSetting[]) =>
@@ -205,9 +94,9 @@ export function containsPlaintextSecretKeys(value: unknown, prefix = ""): readon
       if (
         FORBIDDEN_SECRET_KEYS.has(k.toLowerCase()) ||
         (k === "customInstructions" && typeof c === "string" && containsEmbeddedSapSecret(c))
-      ) {
+      )
         found.push(next);
-      } else visit(c, next);
+      else visit(c, next);
     }
   };
   visit(value, prefix);
@@ -216,21 +105,21 @@ export function containsPlaintextSecretKeys(value: unknown, prefix = ""): readon
 
 export function assertNoPlaintextSecrets(value: unknown): void {
   const paths = containsPlaintextSecretKeys(value);
-  if (paths.length > 0) {
+  if (paths.length > 0)
     throw new Error(
       `Plaintext secret fields are forbidden in SAP sync snapshots: ${paths.join(", ")}`,
     );
-  }
 }
 
 export const canonicalizeSapSyncValue = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonicalizeSapSyncValue);
   if (!isRec(value)) return value;
-  const sorted: Record<string, unknown> = {};
-  for (const k of Object.keys(value).toSorted((a, b) => a.localeCompare(b))) {
-    if (value[k] !== undefined) sorted[k] = canonicalizeSapSyncValue(value[k]);
-  }
-  return sorted;
+  return Object.fromEntries(
+    Object.keys(value)
+      .toSorted((a, b) => a.localeCompare(b))
+      .filter((k) => value[k] !== undefined)
+      .map((k) => [k, canonicalizeSapSyncValue(value[k])]),
+  );
 };
 
 export const computeSapSyncDigest = (
@@ -276,7 +165,7 @@ export function readHostProjectSettings(
           : {}),
         ...(prWritingStyle ? { prWritingStyle } : {}),
         ...(str(e.updatedAt) ? { updatedAt: str(e.updatedAt) } : {}),
-      });
+      } as SapSyncProjectSetting);
     }
     return out.toSorted((a, b) => a.projectId.localeCompare(b.projectId));
   } catch {
@@ -284,7 +173,12 @@ export function readHostProjectSettings(
   }
 }
 
-/** Overlays host-owned `settings.json` and `project-settings.json` onto a Go core export snapshot. */
+const finalizeSnapshot = (base: Omit<SapSyncSnapshot, "digest">): SapSyncSnapshot => {
+  const snapshot: SapSyncSnapshot = { ...base, digest: computeSapSyncDigest(base) };
+  assertNoPlaintextSecrets(snapshot);
+  return snapshot;
+};
+
 export function mergeHostIntoSyncExport(
   coreSnapshot: SapSyncSnapshot,
   settings: SapAdeSettingsPort,
@@ -294,8 +188,8 @@ export function mergeHostIntoSyncExport(
   const hostVals = settings.reload();
   const hostProjects =
     params.includeProjectSettings === false ? [] : readHostProjectSettings(projectSettings);
-  const base = {
-    schemaVersion: 1 as const,
+  return finalizeSnapshot({
+    schemaVersion: 1,
     revision: coreSnapshot.revision,
     updatedAt: coreSnapshot.updatedAt,
     settings: {
@@ -311,13 +205,9 @@ export function mergeHostIntoSyncExport(
     ...(params.includePolicies !== false && coreSnapshot.policies !== undefined
       ? { policies: coreSnapshot.policies }
       : {}),
-  };
-  const snapshot: SapSyncSnapshot = { ...base, digest: computeSapSyncDigest(base) };
-  assertNoPlaintextSecrets(snapshot);
-  return snapshot;
+  });
 }
 
-/** Applies host-owned `settings.json` and `project-settings.json` fields from an incoming sync snapshot. */
 export async function mergeCoreAndHostSyncImport(
   coreResult: SapSyncImportResult,
   hostDeps: {
@@ -330,25 +220,24 @@ export async function mergeCoreAndHostSyncImport(
   const strategy = params.strategy ?? "merge";
   const dryRun = params.dryRun === true;
   const hostVals = hostDeps.settings.reload();
-  const incomingSettings = params.snapshot.settings;
+  const inc = params.snapshot.settings;
   let hostChanged = false;
 
   const nextAgentMcp =
     strategy === "prefer-local"
       ? hostVals.agentMcp
-      : typeof incomingSettings?.agentMcp === "boolean"
-        ? incomingSettings.agentMcp
+      : typeof inc?.agentMcp === "boolean"
+        ? inc.agentMcp
         : hostVals.agentMcp;
   const nextProfile =
     strategy === "prefer-local"
       ? hostVals.mcpRoleProfile
-      : (parseSapAdeMcpRoleProfile(incomingSettings?.mcpRoleProfile) ?? hostVals.mcpRoleProfile);
+      : (parseSapAdeMcpRoleProfile(inc?.mcpRoleProfile) ?? hostVals.mcpRoleProfile);
   const nextSpill =
     strategy === "prefer-local"
       ? hostVals.mcpSpillThresholdBytes
-      : typeof incomingSettings?.mcpSpillThresholdBytes === "number" &&
-          incomingSettings.mcpSpillThresholdBytes >= 0
-        ? Math.floor(incomingSettings.mcpSpillThresholdBytes)
+      : typeof inc?.mcpSpillThresholdBytes === "number" && inc.mcpSpillThresholdBytes >= 0
+        ? Math.floor(inc.mcpSpillThresholdBytes)
         : (hostVals.mcpSpillThresholdBytes ?? SAP_ADE_DEFAULT_MCP_SPILL_THRESHOLD_BYTES);
 
   if (
@@ -396,21 +285,20 @@ export async function mergeCoreAndHostSyncImport(
         });
       }
       hostChanged = true;
-      if (!applied.some((a) => a.scope === "projectSetting" && a.id === proj.projectId)) {
+      if (!applied.some((a) => a.scope === "projectSetting" && a.id === proj.projectId))
         applied.push({
           scope: "projectSetting",
           id: proj.projectId,
           action: ex.updatedAt ? "updated" : "created",
         });
-      }
     }
   }
 
   const mergedProjects = dryRun
     ? incomingProjects
     : readHostProjectSettings(hostDeps.projectSettings);
-  const base = {
-    schemaVersion: 1 as const,
+  const snapshot = finalizeSnapshot({
+    schemaVersion: 1,
     revision: coreResult.snapshot.revision,
     updatedAt: coreResult.snapshot.updatedAt,
     settings: {
@@ -426,9 +314,7 @@ export async function mergeCoreAndHostSyncImport(
     ...(coreResult.snapshot.policies !== undefined
       ? { policies: coreResult.snapshot.policies }
       : {}),
-  };
-  const snapshot: SapSyncSnapshot = { ...base, digest: computeSapSyncDigest(base) };
-  assertNoPlaintextSecrets(snapshot);
+  });
 
   return {
     ...coreResult,

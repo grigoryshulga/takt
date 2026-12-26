@@ -9,6 +9,7 @@ import type { SecretStorePort, SettingsPort, StoragePort } from "@sap-ade/core/p
 import type { SapAdeGoHostClient } from "./goHostClient.ts";
 import type { SapAdeWorkspacePort } from "./ports/workspaceT3.ts";
 import type { SapAdeSidecarResolution } from "./sidecarPath.ts";
+import { isRec, omitUndef, safe, str } from "./utils.ts";
 
 export interface ReadOnlyProfileDeps {
   readonly settings?: Pick<SettingsPort, "get" | "getAll"> | undefined;
@@ -19,10 +20,10 @@ export interface ReadOnlyProfileDeps {
   readonly workspace?: Pick<SapAdeWorkspacePort, "listWorkspaces"> | undefined;
   readonly callTool?:
     | ((
-        profile: ResolvedReadOnlyProfile,
-        toolName: string,
+        p: ResolvedReadOnlyProfile,
+        tool: string,
         args: Record<string, unknown>,
-        signal?: AbortSignal,
+        sig?: AbortSignal,
       ) => Promise<unknown>)
     | undefined;
 }
@@ -65,9 +66,6 @@ const SOURCE_TYPES: Record<string, string> = {
 
 export const isReadOnlyProfileOverrideMethod = (method: string): boolean =>
   READ_ONLY_METHODS.has(method);
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 export function parseSidecarToolResult(payload: unknown): unknown {
   if (!isRec(payload)) return payload;
@@ -93,10 +91,10 @@ export async function resolveReadOnlyProfile(
 ): Promise<ResolvedReadOnlyProfile> {
   if (!deps.callTool && !deps.sidecar.available) throw new Error("Адаптер SAP недоступен.");
   const [sAll, sSet, sProf, gSet] = await Promise.all([
-    deps.settings?.getAll().catch(() => ({})) ?? Promise.resolve({}),
-    deps.storage?.get("sap-settings").catch(() => undefined) ?? Promise.resolve(undefined),
-    deps.storage?.get("sap-profiles-v1").catch(() => undefined) ?? Promise.resolve(undefined),
-    deps.goHost?.settingsGetAll().catch(() => ({})) ?? Promise.resolve({}),
+    deps.settings?.getAll().catch(() => ({})) ?? {},
+    deps.storage?.get("sap-settings").catch(() => undefined),
+    deps.storage?.get("sap-profiles-v1").catch(() => undefined),
+    deps.goHost?.settingsGetAll().catch(() => ({})) ?? {},
   ]);
   let raw: Record<string, unknown> | null = null;
   for (const col of [
@@ -107,28 +105,25 @@ export async function resolveReadOnlyProfile(
   ]) {
     if (Array.isArray(col))
       raw = col.find((e): e is Record<string, unknown> => isRec(e) && e.id === profileId) ?? null;
-    else if (isRec(col) && isRec(col[profileId]))
-      raw = { ...(col[profileId] as Record<string, unknown>), id: profileId };
+    else if (isRec(col) && isRec(col[profileId])) raw = { ...col[profileId], id: profileId };
     if (raw) break;
   }
   if (!raw) throw new Error(`Профиль SAP «${profileId}» не найден.`);
   if (!options?.allowUnverified && raw.verification === "unverified")
     throw new Error("Проверьте выбранный профиль в настройках SAP перед чтением.");
-  const baseUrl = str(raw.baseUrl);
-  const system = str(raw.system);
-  const client = str(raw.client);
+  const [baseUrl, system, client] = [str(raw.baseUrl), str(raw.system), str(raw.client)];
   if (!baseUrl || !system) throw new Error("Профиль SAP настроен неполностью.");
 
   let creds: { user: string; password: string } | null = null;
-  if (str(raw.credentialKey)) {
-    const secret = await deps.secrets.get(str(raw.credentialKey)).catch(() => null);
-    if (secret) {
+  const ck = str(raw.credentialKey);
+  if (ck) {
+    const secret = await deps.secrets.get(ck).catch(() => null);
+    if (secret)
       try {
         const p: unknown = JSON.parse(secret);
         if (isRec(p) && typeof p.user === "string" && typeof p.password === "string")
           creds = { user: p.user, password: p.password };
       } catch {}
-    }
   } else if (typeof raw.userFile === "string" && typeof raw.passwordFile === "string") {
     try {
       const user = NodeFS.readFileSync(raw.userFile, "utf8").trim();
@@ -178,9 +173,7 @@ export function callSidecarReadOnlyTool(
       settled = true;
       combined.removeEventListener("abort", onAbort);
       lines.close();
-      try {
-        child.stdin.end();
-      } catch {}
+      safe(() => child.stdin.end());
       if (!child.killed) child.kill("SIGTERM");
       if (err) reject(err);
       else resolve(val);
@@ -298,12 +291,15 @@ export async function executeReadOnlyProfileRpc(
     if (method === "sap.table.data") {
       const [definition, data] = await Promise.all([
         call("sap_table_definition", { name: table }),
-        call("sap_table_data", {
-          table,
-          ...(fields ? { fields } : {}),
-          ...(where ? { where } : {}),
-          ...(typeof params.maxRows === "number" ? { maxRows: params.maxRows } : {}),
-        }),
+        call(
+          "sap_table_data",
+          omitUndef({
+            table,
+            fields,
+            where,
+            maxRows: typeof params.maxRows === "number" ? params.maxRows : undefined,
+          }),
+        ),
       ]);
       return { definition, data, ...meta };
     }
@@ -321,14 +317,15 @@ export async function executeReadOnlyProfileRpc(
               .slice(0, 16)
           : undefined;
       try {
-        data = await call("sap_table_data", {
-          table,
-          ...((fields ?? (defFields?.length ? defFields : undefined))
-            ? { fields: fields ?? defFields }
-            : {}),
-          ...(where ? { where } : {}),
-          maxRows,
-        });
+        data = await call(
+          "sap_table_data",
+          omitUndef({
+            table,
+            fields: fields ?? (defFields?.length ? defFields : undefined),
+            where,
+            maxRows,
+          }),
+        );
       } catch (e) {
         if (/RESPONSE_TOO_LARGE/i.test(e instanceof Error ? e.message : String(e))) tooLarge = true;
         else throw e;
@@ -338,19 +335,19 @@ export async function executeReadOnlyProfileRpc(
       viewId: "",
       path: "",
       ...(tooLarge ? { tooLarge: true } : {}),
-      document: {
+      document: omitUndef({
         viewKind: "table",
         kind: mode === "struct" ? "structure" : "table",
         tableName: table,
         description: isRec(definition) ? str(definition.description) : "",
         mode,
         definition,
-        ...(data !== undefined ? { data } : {}),
-        ...(tooLarge ? { tooLarge: true } : {}),
+        data,
+        tooLarge: tooLarge || undefined,
         where: where ?? "",
         maxRows,
         ...meta,
-      },
+      }),
     };
   }
   if (method === "sap.repository.search") {
@@ -376,21 +373,22 @@ export async function executeReadOnlyProfileRpc(
       };
     }
     const type = str(params.type).toUpperCase() || undefined;
-    return normCatalog(
-      await call("sap_search_objects", { query, ...(type ? { type } : {}), limit: 100 }),
-    );
+    return normCatalog(await call("sap_search_objects", omitUndef({ query, type, limit: 100 })));
   }
   if (method === "sap.sourceSearch") {
     const query = typeof params.query === "string" ? params.query : "";
     const packages = Array.isArray(params.packages) ? params.packages.map(str).filter(Boolean) : [];
     if (!query.trim() || packages.length === 0)
       throw new Error("Укажите строку поиска и пакеты SAP.");
-    const reply = await call("sap_source_search", {
-      query,
-      packages: packages.map((p) => p.toUpperCase()),
-      regex: params.regex === true,
-      ...(typeof params.maxResults === "number" ? { maxResults: params.maxResults } : {}),
-    });
+    const reply = await call(
+      "sap_source_search",
+      omitUndef({
+        query,
+        packages: packages.map((p) => p.toUpperCase()),
+        regex: params.regex === true,
+        maxResults: typeof params.maxResults === "number" ? params.maxResults : undefined,
+      }),
+    );
     return isRec(reply) && Array.isArray(reply.matches)
       ? {
           ...reply,
@@ -407,16 +405,18 @@ export async function executeReadOnlyProfileRpc(
     if (!name) throw new Error("Укажите имя объекта SAP.");
     return method === "sap.classOverview"
       ? call("sap_class_overview", { name })
-      : call("sap_where_used", {
-          name,
-          ...(typeof params.maxResults === "number" ? { maxResults: params.maxResults } : {}),
-          ...(typeof params.contextLines === "number" ? { contextLines: params.contextLines } : {}),
-        });
+      : call(
+          "sap_where_used",
+          omitUndef({
+            name,
+            maxResults: typeof params.maxResults === "number" ? params.maxResults : undefined,
+            contextLines: typeof params.contextLines === "number" ? params.contextLines : undefined,
+          }),
+        );
   }
   if (method === "sap.objectDetails") {
     const obj = isRec(params.object) ? params.object : {};
-    const type = str(obj.type).toUpperCase();
-    const name = str(obj.name).toUpperCase();
+    const [type, name] = [str(obj.type).toUpperCase(), str(obj.name).toUpperCase()];
     if (!type || !name) throw new Error("Укажите тип и имя объекта SAP.");
     if (type === "MSAG") {
       const language =
@@ -425,11 +425,11 @@ export async function executeReadOnlyProfileRpc(
           : "R";
       const r = await call("sap_read_message_class", { name, language });
       const msgs = isRec(r) && Array.isArray(r.messages) ? r.messages : [];
-      return {
+      return omitUndef({
         type,
         name,
         language,
-        ...(isRec(r) && typeof r.description === "string" ? { description: r.description } : {}),
+        description: isRec(r) && typeof r.description === "string" ? r.description : undefined,
         attributes: [{ label: "Язык", value: language }],
         sections: [
           {
@@ -442,20 +442,18 @@ export async function executeReadOnlyProfileRpc(
             })),
           },
         ],
-      };
+      });
     }
     if (["TABL", "VIEW", "STRU", "STRUCTURE"].includes(type)) {
       const def = await call("sap_table_definition", { name });
       const flds = isRec(def) && Array.isArray(def.fields) ? def.fields : [];
-      return {
+      return omitUndef({
         type,
         name,
-        ...(isRec(def) && typeof def.description === "string"
-          ? { description: def.description }
-          : {}),
-        ...(isRec(def) && typeof def.packageName === "string"
-          ? { packageName: def.packageName }
-          : {}),
+        description:
+          isRec(def) && typeof def.description === "string" ? def.description : undefined,
+        packageName:
+          isRec(def) && typeof def.packageName === "string" ? def.packageName : undefined,
         attributes: [],
         sections: [
           {
@@ -470,16 +468,15 @@ export async function executeReadOnlyProfileRpc(
             })),
           },
         ],
-      };
+      });
     }
-    const rec = isRec(await call("sap_read_ddic", { type, name }))
-      ? ((await call("sap_read_ddic", { type, name })) as Record<string, unknown>)
-      : {};
-    return {
+    const raw = await call("sap_read_ddic", { type, name });
+    const rec = isRec(raw) ? raw : {};
+    return omitUndef({
       type,
       name,
-      ...(typeof rec.description === "string" ? { description: rec.description } : {}),
-      ...(typeof rec.packageName === "string" ? { packageName: rec.packageName } : {}),
+      description: typeof rec.description === "string" ? rec.description : undefined,
+      packageName: typeof rec.packageName === "string" ? rec.packageName : undefined,
       attributes: Object.entries(rec)
         .filter(
           ([k, v]) =>
@@ -488,7 +485,7 @@ export async function executeReadOnlyProfileRpc(
         )
         .map(([label, val]) => ({ label, value: String(val) })),
       sections: [],
-    };
+    });
   }
   if (method === "sap.repository.source" || method === "sap.repository.openSource") {
     const obj = isRec(params.object) ? params.object : {};
@@ -496,12 +493,10 @@ export async function executeReadOnlyProfileRpc(
     const type = SOURCE_TYPES[rawType] ?? rawType;
     const name = str(obj.name).toUpperCase();
     const m = str(params.method).toUpperCase() || undefined;
-    const reply = await call("sap_read_source", {
-      type,
-      name,
-      ...(m ? { method: m } : {}),
-      ...(type === "FUNCTION" ? { state: "ACTIVE" } : {}),
-    });
+    const reply = await call(
+      "sap_read_source",
+      omitUndef({ type, name, method: m, state: type === "FUNCTION" ? "ACTIVE" : undefined }),
+    );
     const lines =
       isRec(reply) && Array.isArray(reply.lines)
         ? reply.lines.filter((l): l is string => typeof l === "string")
@@ -526,17 +521,15 @@ export async function executeReadOnlyProfileRpc(
       throw new Error("Не удалось определить каталог worktree для сохранения read-only снимка.");
     const diffDir = NodePath.join(wsPath, ".sap-ade-diffs");
     NodeFS.mkdirSync(diffDir, { recursive: true });
-    const safe =
+    const safeName =
       (m ? `${name}.${m}` : name)
         .toLowerCase()
         .replace(/[^a-z0-9_.-]+/g, "_")
         .replace(/^_+|_+$/g, "") || "object";
-    const filename = `${safe}-${profile.system}-${profile.client}-${NodeCrypto.randomUUID()}.abap`;
+    const filename = `${safeName}-${profile.system}-${profile.client}-${NodeCrypto.randomUUID()}.abap`;
     const absPath = NodePath.join(diffDir, filename);
     NodeFS.writeFileSync(absPath, `${lines.join("\n")}\n`, { encoding: "utf8", mode: 0o400 });
-    try {
-      NodeFS.chmodSync(absPath, 0o400);
-    } catch {}
+    safe(() => NodeFS.chmodSync(absPath, 0o400));
     return { path: `.sap-ade-diffs/${filename}` };
   }
   throw new Error(`Чтение с профилем не поддерживается для метода ${method}.`);

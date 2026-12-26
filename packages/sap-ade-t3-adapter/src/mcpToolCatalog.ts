@@ -14,59 +14,6 @@ export const SAP_ADE_MCP_ROLE_PROFILES = [
   "cts-ops",
 ] as const satisfies ReadonlyArray<SapAdeMcpRoleProfile>;
 
-const SPILLED_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    spilled: { type: "boolean", const: true },
-    tool: { type: "string" },
-    id: { type: "string" },
-    filePath: { type: "string" },
-    sapUri: { type: "string" },
-    sizeBytes: { type: "integer", minimum: 0 },
-    payloadBytes: { type: "integer", minimum: 0 },
-    format: { type: "string", enum: ["json", "abap", "txt"] },
-    metadata: { type: "object", additionalProperties: true },
-    preview: { type: "string" },
-    hint: { type: "string" },
-  },
-  required: [
-    "spilled",
-    "tool",
-    "id",
-    "filePath",
-    "sizeBytes",
-    "payloadBytes",
-    "format",
-    "metadata",
-    "preview",
-    "hint",
-  ],
-  additionalProperties: false,
-};
-
-const TRUNCATED_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    structuredContentTruncated: { type: "boolean", const: true },
-    reason: { type: "string", enum: ["structured_content_limit_exceeded", "frame_size_limit"] },
-    tool: { type: "string" },
-    payloadBytes: { type: "integer", minimum: 0 },
-    limitBytes: { type: "integer", minimum: 1 },
-    metadata: { type: "object", additionalProperties: true },
-    preview: { type: "string" },
-    hint: { type: "string" },
-  },
-  required: [
-    "structuredContentTruncated",
-    "reason",
-    "payloadBytes",
-    "limitBytes",
-    "preview",
-    "hint",
-  ],
-  additionalProperties: false,
-};
-
 export const wrapSapAdeToolOutputSchema = (
   inline: Record<string, unknown> = { type: "object", additionalProperties: true },
 ): Record<string, unknown> => ({
@@ -77,25 +24,16 @@ export const wrapSapAdeToolOutputSchema = (
       ...inline,
       not: { anyOf: [{ required: ["spilled"] }, { required: ["structuredContentTruncated"] }] },
     },
-    SPILLED_SCHEMA,
-    TRUNCATED_SCHEMA,
+    { type: "object", required: ["spilled"], additionalProperties: true },
+    { type: "object", required: ["structuredContentTruncated"], additionalProperties: true },
   ],
 });
 
 export const SAP_ADE_FORBIDDEN_AGENT_TOOLS: ReadonlySet<string> = new Set([
   ...SAP_ADE_MCP_TOOLS_CONTRACT.forbiddenForAgent,
-  "sap_propose_publish_batch",
-  "sap_propose_local_changes",
-  "sap_request_approval",
-  "sap_operation_propose",
-  "sap_withdraw_proposal",
-  "sap_request_transport",
-  "sap_ui_confirm_publish_batch",
-  "sap_ui_dismiss_publish_batch",
-  "sap_operation_status",
-  "sap_review_status",
-  "sap_pr_reply",
-  "sap_pr_close",
+  ..."sap_propose_publish_batch,sap_propose_local_changes,sap_request_approval,sap_operation_propose,sap_withdraw_proposal,sap_request_transport,sap_ui_confirm_publish_batch,sap_ui_dismiss_publish_batch,sap_operation_status,sap_review_status,sap_pr_reply,sap_pr_close".split(
+    ",",
+  ),
 ]);
 
 const ALLOWED_TOOLS: ReadonlyArray<SapAdeMcpToolsContractTool> =
@@ -164,7 +102,6 @@ export const resolveSapAdeMcpRoleProfile = (
   return parsed;
 };
 
-// #92/#122: sap_bind_system is restricted exclusively to full and abap-author.
 const isRoleRestricted = (name: string, p: SapAdeMcpRoleProfile) =>
   name === "sap_bind_system" && p !== "full" && p !== "abap-author";
 export const isSapAdeForbiddenAgentTool = (name: string): boolean =>
@@ -207,13 +144,12 @@ export const isSapAdeToolAllowedInCatalog = (
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): boolean => {
   if (isSapAdeForbiddenAgentTool(toolName) || isRoleRestricted(toolName, profile)) return false;
-  if (toolName === "sap_bind_system")
-    return tools.length === 0 || tools.some((e) => e.name === toolName);
+  const known = tools.length === 0 || tools.some((e) => e.name === toolName);
+  if (toolName === "sap_bind_system") return known;
   const pt = Object.hasOwn(SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS, toolName)
     ? SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS[toolName]
     : undefined;
-  if (profile === "full")
-    return tools.length === 0 || tools.some((e) => e.name === toolName) || pt !== undefined;
+  if (profile === "full") return known || pt !== undefined;
   if (profile === "read-only") {
     if (tools.length === 0) return isSapAdeToolAllowedInProfile(toolName, "read-only");
     const entry = tools.find((c) => c.name === toolName);
@@ -221,8 +157,5 @@ export const isSapAdeToolAllowedInCatalog = (
       ? isReadOnlyTool(entry)
       : Boolean(pt?.readOnlyHint && SAP_ADE_MCP_ROLE_PROFILE_TOOLS["read-only"].has(toolName));
   }
-  return (
-    SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile].has(toolName) &&
-    (tools.length === 0 || tools.some((e) => e.name === toolName) || pt !== undefined)
-  );
+  return SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile].has(toolName) && (known || pt !== undefined);
 };

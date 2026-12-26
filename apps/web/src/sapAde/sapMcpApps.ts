@@ -11,6 +11,9 @@ import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 
 export const SAP_ADE_MCP_APP_URI_PREFIX = "ui://sap-ade/" as const;
+export const SAP_DATA_EXPLORER_RESOURCE_URI = "ui://sap-ade/data-explorer" as const;
+export const SAP_PR_CARD_RESOURCE_URI = "ui://sap-ade/sap-pr-card" as const;
+export const SAP_CODE_EXEC_RESOURCE_URI = "ui://sap-ade/code-exec" as const;
 
 export type SapMcpAppKind =
   | "data-explorer"
@@ -52,10 +55,6 @@ const SAP_MCP_APP_CATALOG: Readonly<
   "ui://sap-ade/code-exec": { title: "Выполнение ABAP в DEV", kind: "code-exec" },
 });
 
-export const SAP_DATA_EXPLORER_RESOURCE_URI = "ui://sap-ade/data-explorer" as const;
-export const SAP_PR_CARD_RESOURCE_URI = "ui://sap-ade/sap-pr-card" as const;
-export const SAP_CODE_EXEC_RESOURCE_URI = "ui://sap-ade/code-exec" as const;
-
 export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "sap_ui_dataset_page",
   "sap_ui_dataset_aggregate",
@@ -64,82 +63,89 @@ export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "sap_ui_context_read",
 ]);
 
-function baseUri(resourceUri: string | null | undefined): string {
-  if (typeof resourceUri !== "string") return "";
-  return resourceUri.split(/[?#]/, 1)[0] ?? resourceUri;
-}
-
-export function isSapAdeMcpApp(
+const baseUri = (uri: string | null | undefined) =>
+  typeof uri === "string" ? (uri.split(/[?#]/, 1)[0] ?? uri) : "";
+export const isSapAdeMcpApp = (
   app: Pick<McpAppReference, "resourceUri"> | null | undefined,
-): boolean {
-  return (
-    typeof app?.resourceUri === "string" && app.resourceUri.startsWith(SAP_ADE_MCP_APP_URI_PREFIX)
-  );
-}
-
-export function isSapPrCardMcpApp(
+): boolean =>
+  typeof app?.resourceUri === "string" && app.resourceUri.startsWith(SAP_ADE_MCP_APP_URI_PREFIX);
+export const isSapPrCardMcpApp = (
   app: Pick<McpAppReference, "resourceUri"> | null | undefined,
-): boolean {
-  return baseUri(app?.resourceUri) === SAP_PR_CARD_RESOURCE_URI;
-}
-
-export function isSapAppOnlyReadOnlyTool(toolName: string): boolean {
-  return SAP_APP_ONLY_READ_ONLY_TOOLS.has(toolName);
-}
-
-export function getSapMcpAppMetadata(
+): boolean => baseUri(app?.resourceUri) === SAP_PR_CARD_RESOURCE_URI;
+export const isSapAppOnlyReadOnlyTool = (toolName: string): boolean =>
+  SAP_APP_ONLY_READ_ONLY_TOOLS.has(toolName);
+export const getSapMcpAppMetadata = (
   app: Pick<McpAppReference, "resourceUri" | "server">,
-): SapMcpAppMetadata {
+): SapMcpAppMetadata => {
   const entry = SAP_MCP_APP_CATALOG[baseUri(app.resourceUri)];
   return {
     resourceUri: app.resourceUri,
     title: entry?.title ?? app.server,
     kind: entry?.kind ?? "generic",
   };
-}
+};
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function asStr(v: unknown): string | undefined {
-  return typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
-}
-
-function asNum(v: unknown): number | undefined {
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const asStr = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() ? v.trim() : undefined;
+const asNum = (v: unknown): number | undefined => {
   if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v === "string" && v.trim().length > 0) {
+  if (typeof v === "string" && v.trim()) {
     const n = Number(v);
     return Number.isFinite(n) ? n : undefined;
   }
   return undefined;
-}
+};
+const asBool = (v: unknown): boolean | undefined => (typeof v === "boolean" ? v : undefined);
+const pickStr = (
+  obj: Record<string, unknown> | undefined,
+  ...keys: string[]
+): string | undefined => {
+  if (!obj) return undefined;
+  for (const k of keys) {
+    const s = asStr(obj[k]);
+    if (s !== undefined) return s;
+  }
+  return undefined;
+};
+const pickNum = (
+  obj: Record<string, unknown> | undefined,
+  ...keys: string[]
+): number | undefined => {
+  if (!obj) return undefined;
+  for (const k of keys) {
+    const n = asNum(obj[k]);
+    if (n !== undefined) return n;
+  }
+  return undefined;
+};
+const firstArr = (obj: Record<string, unknown>, ...keys: string[]): unknown[] => {
+  for (const k of keys) if (Array.isArray(obj[k])) return obj[k];
+  return [];
+};
 
-function asBool(v: unknown): boolean | undefined {
-  return typeof v === "boolean" ? v : undefined;
-}
-
-export function unwrapSapToolInputRecord(input: unknown): Record<string, unknown> | undefined {
-  if (!isRecord(input)) return undefined;
-  if (isRecord(input.arguments)) return input.arguments;
-  if (isRecord(input.input)) return input.input;
-  return input;
-}
+export const unwrapSapToolInputRecord = (input: unknown): Record<string, unknown> | undefined =>
+  !isRec(input)
+    ? undefined
+    : isRec(input.arguments)
+      ? input.arguments
+      : isRec(input.input)
+        ? input.input
+        : input;
 
 export function extractSapToolResultRecord(
   toolResult: McpAppCallToolResult | undefined,
 ): Record<string, unknown> | undefined {
   if (!toolResult) return undefined;
-  if (isRecord(toolResult.structuredContent)) return toolResult.structuredContent;
+  if (isRec(toolResult.structuredContent)) return toolResult.structuredContent;
   if (Array.isArray(toolResult.content)) {
     for (const block of toolResult.content) {
-      if (isRecord(block) && block.type === "text" && typeof block.text === "string") {
+      if (isRec(block) && block.type === "text" && typeof block.text === "string") {
         try {
-          const parsed = JSON.parse(block.text) as unknown;
-          if (isRecord(parsed)) return parsed;
-        } catch {
-          // non-JSON text block
-        }
+          const parsed: unknown = JSON.parse(block.text);
+          if (isRec(parsed)) return parsed;
+        } catch {}
       }
     }
   }
@@ -151,14 +157,10 @@ export function extractSapToolResultMetaEnv(
 ): string | undefined {
   const data = extractSapToolResultRecord(toolResult);
   if (!data) return undefined;
-  const meta = isRecord(data._meta) ? data._meta : isRecord(data.meta) ? data.meta : undefined;
+  const meta = isRec(data._meta) ? data._meta : isRec(data.meta) ? data.meta : undefined;
   return (
-    asStr(meta?.env) ??
-    asStr(meta?.targetEnv) ??
-    asStr(meta?.profileEnv) ??
-    asStr(data.env) ??
-    asStr(data.targetEnv) ??
-    asStr(data.environment)
+    pickStr(meta, "env", "targetEnv", "profileEnv") ??
+    pickStr(data, "env", "targetEnv", "environment")
   );
 }
 
@@ -166,13 +168,14 @@ export function formatSapTableCsv(
   columns: ReadonlyArray<{ readonly name: string }>,
   rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
 ): string {
-  const escape = (raw: unknown): string => {
-    const s = raw === null || raw === undefined ? "" : String(raw);
+  const esc = (raw: unknown) => {
+    const s = raw == null ? "" : String(raw);
     return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
   };
-  const header = columns.map((c) => escape(c.name)).join(",");
-  const body = rows.map((row) => columns.map((c) => escape(row[c.name])).join(","));
-  return [header, ...body].join("\n");
+  return [
+    columns.map((c) => esc(c.name)).join(","),
+    ...rows.map((r) => columns.map((c) => esc(r[c.name])).join(",")),
+  ].join("\n");
 }
 
 export interface SapDataExplorerPayload {
@@ -180,7 +183,6 @@ export interface SapDataExplorerPayload {
   readonly initialMeta: SapDatasetMetadata;
   readonly initialPage: SapDatasetPageResult;
 }
-
 export interface SapMcpTablePayload {
   readonly tableName: string;
   readonly description?: string | undefined;
@@ -191,31 +193,27 @@ export interface SapMcpTablePayload {
   }>;
   readonly rows: ReadonlyArray<Readonly<Record<string, unknown>>>;
   readonly totalCount?: number | undefined;
-  readonly truncated: boolean;
+  readonly truncated?: boolean | undefined;
   readonly env?: string | undefined;
   readonly sapUri?: string | undefined;
 }
-
 export interface SapTransportStatusStage {
   readonly env: "DEV" | "TEST" | "PRD";
   readonly status: "ok" | "warning" | "error" | "pending";
   readonly rc?: number | undefined;
   readonly tooltip: string;
 }
-
 export interface SapTransportStatusBatchItem {
   readonly trkorr: string;
   readonly description: string;
   readonly owner?: string | undefined;
   readonly status?: string | undefined;
-  readonly stages: ReadonlyArray<SapTransportStatusStage>;
+  readonly stages: readonly SapTransportStatusStage[];
 }
-
 export interface SapTransportStatusBatchPayload {
-  readonly items: ReadonlyArray<SapTransportStatusBatchItem>;
+  readonly items: readonly SapTransportStatusBatchItem[];
   readonly env?: string | undefined;
 }
-
 export interface SapAbapUnitEntry {
   readonly className: string;
   readonly methodName: string;
@@ -224,7 +222,6 @@ export interface SapAbapUnitEntry {
   readonly durationMs?: number | undefined;
   readonly sapUri?: string | undefined;
 }
-
 export interface SapAbapUnitPayload {
   readonly objectName: string;
   readonly objectType?: string | undefined;
@@ -232,11 +229,10 @@ export interface SapAbapUnitPayload {
   readonly failed: number;
   readonly skipped: number;
   readonly durationMs?: number | undefined;
-  readonly entries: ReadonlyArray<SapAbapUnitEntry>;
+  readonly entries: readonly SapAbapUnitEntry[];
   readonly env?: string | undefined;
   readonly sapUri?: string | undefined;
 }
-
 export interface SapSt22DumpEntry {
   readonly id: string;
   readonly errorId: string;
@@ -246,13 +242,11 @@ export interface SapSt22DumpEntry {
   readonly shortText?: string | undefined;
   readonly sapUri?: string | undefined;
 }
-
 export interface SapSt22DumpPayload {
-  readonly entries: ReadonlyArray<SapSt22DumpEntry>;
+  readonly entries: readonly SapSt22DumpEntry[];
   readonly total: number;
   readonly env?: string | undefined;
 }
-
 export interface SapWhereUsedItem {
   readonly objectName: string;
   readonly objectType: string;
@@ -261,15 +255,13 @@ export interface SapWhereUsedItem {
   readonly snippet?: string | undefined;
   readonly sapUri: string;
 }
-
 export interface SapWhereUsedPayload {
   readonly targetName: string;
   readonly targetType?: string | undefined;
-  readonly items: ReadonlyArray<SapWhereUsedItem>;
+  readonly items: readonly SapWhereUsedItem[];
   readonly total: number;
   readonly env?: string | undefined;
 }
-
 export interface SapEnhancementImplItem {
   readonly name: string;
   readonly spotName?: string | undefined;
@@ -279,14 +271,12 @@ export interface SapEnhancementImplItem {
   readonly packageName?: string | undefined;
   readonly sapUri?: string | undefined;
 }
-
 export interface SapEnhancementsPayload {
   readonly targetName?: string | undefined;
-  readonly items: ReadonlyArray<SapEnhancementImplItem>;
+  readonly items: readonly SapEnhancementImplItem[];
   readonly total: number;
   readonly env?: string | undefined;
 }
-
 export interface SapObjectVersionItem {
   readonly version: string;
   readonly status: "active" | "inactive" | "historic";
@@ -296,34 +286,29 @@ export interface SapObjectVersionItem {
   readonly description?: string | undefined;
   readonly sapUri?: string | undefined;
 }
-
 export interface SapVersionTimelinePayload {
   readonly objectName: string;
   readonly objectType?: string | undefined;
-  readonly versions: ReadonlyArray<SapObjectVersionItem>;
+  readonly versions: readonly SapObjectVersionItem[];
   readonly env?: string | undefined;
 }
-
 export interface SapLockQueueTransport {
   readonly trkorr: string;
   readonly description?: string | undefined;
   readonly owner?: string | undefined;
   readonly objectName?: string | undefined;
   readonly lockedBy?: string | undefined;
-  readonly stages: ReadonlyArray<SapTransportStatusStage>;
+  readonly stages: readonly SapTransportStatusStage[];
 }
-
 export interface SapLocksQueuePayload {
-  readonly items: ReadonlyArray<SapLockQueueTransport>;
+  readonly items: readonly SapLockQueueTransport[];
   readonly env?: string | undefined;
 }
-
 export interface SapAtcReportPayload {
   readonly result: SapAtcCheckResult;
   readonly targetLabel?: string | undefined;
   readonly env?: string | undefined;
 }
-
 export interface SapBenchmarkVariant {
   readonly name: string;
   readonly p50Ms: number;
@@ -333,21 +318,18 @@ export interface SapBenchmarkVariant {
   readonly rows?: number | undefined;
   readonly isWinner?: boolean | undefined;
 }
-
 export interface SapBenchmarkPayload {
   readonly title?: string | undefined;
   readonly tableName?: string | undefined;
-  readonly variants: ReadonlyArray<SapBenchmarkVariant>;
+  readonly variants: readonly SapBenchmarkVariant[];
   readonly rerunArgs?: Record<string, unknown> | undefined;
   readonly env?: string | undefined;
 }
-
 export interface SapCodeExecStep {
   readonly kind?: string | undefined;
   readonly target: string;
   readonly method?: string | undefined;
 }
-
 export interface SapCodeExecPayload {
   readonly executionId?: string | undefined;
   readonly confirmationToken?: string | undefined;
@@ -356,7 +338,7 @@ export interface SapCodeExecPayload {
   readonly purpose: string;
   readonly functionName?: string | undefined;
   readonly codeFragment?: string | undefined;
-  readonly steps: ReadonlyArray<SapCodeExecStep>;
+  readonly steps: readonly SapCodeExecStep[];
   readonly commit: boolean;
   readonly targetEnv: string;
   readonly objectName?: string | undefined;
@@ -383,62 +365,62 @@ export type SapAppResult =
   | { readonly kind: "code-exec"; readonly payload: SapCodeExecPayload }
   | { readonly kind: "generic"; readonly payload: Record<string, unknown> };
 
-function normalizeStmsEnv(raw: unknown): "DEV" | "TEST" | "PRD" | undefined {
+const normalizeStmsEnv = (raw: unknown): "DEV" | "TEST" | "PRD" | undefined => {
   const s = asStr(raw)?.toUpperCase();
   if (!s) return undefined;
-  if (s === "DEV" || s.startsWith("DEV")) return "DEV";
-  if (s === "PRD" || s.startsWith("PROD")) return "PRD";
-  if (s === "TEST" || s === "QAS" || s === "QA" || s === "TST") return "TEST";
-  return undefined;
-}
+  return s.startsWith("DEV")
+    ? "DEV"
+    : s === "PRD" || s.startsWith("PROD")
+      ? "PRD"
+      : ["TEST", "QAS", "QA", "TST"].includes(s)
+        ? "TEST"
+        : undefined;
+};
 
-function parseStages(raw: unknown): SapTransportStatusStage[] {
-  if (!Array.isArray(raw)) return [];
-  const out: SapTransportStatusStage[] = [];
-  for (const item of raw) {
-    if (!isRecord(item)) continue;
-    const env = normalizeStmsEnv(item.env ?? item.targetEnv ?? item.system);
-    if (!env) continue;
-    const rc = asNum(item.rc ?? item.returnCode);
-    const statusRaw = asStr(item.status)?.toLowerCase();
-    const status: SapTransportStatusStage["status"] =
-      rc !== undefined
-        ? rc === 0
-          ? "ok"
-          : rc <= 4
-            ? "warning"
-            : "error"
-        : statusRaw === "ok" || statusRaw === "imported" || statusRaw === "success"
-          ? "ok"
-          : statusRaw === "warning"
-            ? "warning"
-            : statusRaw === "error" || statusRaw === "failed"
-              ? "error"
-              : "pending";
-    const tooltip =
-      asStr(item.tooltip) ?? (rc !== undefined ? `${env}: RC=${rc}` : `${env}: ${status}`);
-    out.push({ env, status, rc, tooltip });
-  }
-  return out;
-}
+const parseStages = (raw: unknown): SapTransportStatusStage[] =>
+  !Array.isArray(raw)
+    ? []
+    : raw.filter(isRec).flatMap((it) => {
+        const env = normalizeStmsEnv(it.env ?? it.targetEnv ?? it.system);
+        if (!env) return [];
+        const rc = pickNum(it, "rc", "returnCode");
+        const st = asStr(it.status)?.toLowerCase();
+        const status: SapTransportStatusStage["status"] =
+          rc !== undefined
+            ? rc === 0
+              ? "ok"
+              : rc <= 4
+                ? "warning"
+                : "error"
+            : st === "ok" || st === "imported" || st === "success"
+              ? "ok"
+              : st === "warning"
+                ? "warning"
+                : st === "error" || st === "failed"
+                  ? "error"
+                  : "pending";
+        return [
+          {
+            env,
+            status,
+            rc,
+            tooltip:
+              asStr(it.tooltip) ?? (rc !== undefined ? `${env}: RC=${rc}` : `${env}: ${status}`),
+          },
+        ];
+      });
 
 export function parseSapDataExplorerPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
 ): SapDataExplorerPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
-  if (!data) return null;
-  const datasetId = asStr(data.datasetId);
-  if (!datasetId) return null;
-  const rawCols = Array.isArray(data.schema)
-    ? data.schema
-    : Array.isArray(data.columns)
-      ? data.columns
-      : [];
-  const columns: SapDatasetColumnSchema[] = rawCols
-    .filter(isRecord)
+  const data = extractSapToolResultRecord(tr);
+  const datasetId = pickStr(data, "datasetId");
+  if (!data || !datasetId) return null;
+  const columns: SapDatasetColumnSchema[] = firstArr(data, "schema", "columns")
+    .filter(isRec)
     .map((c) => ({
       name: asStr(c.name) ?? "",
-      sapType: asStr(c.sapType) ?? asStr(c.abapType) ?? "CHAR",
+      sapType: pickStr(c, "sapType", "abapType") ?? "CHAR",
       sqliteType: (asStr(c.sqliteType) ?? "TEXT") as SapDatasetColumnSchema["sqliteType"],
       length: asNum(c.length) ?? 0,
       key: asBool(c.key) ?? asBool(c.isKey) ?? false,
@@ -446,88 +428,79 @@ export function parseSapDataExplorerPayload(
       ...(asStr(c.description) ? { description: asStr(c.description) } : {}),
     }))
     .filter((c) => c.name.length > 0);
-  const rows = (
-    Array.isArray(data.rows) ? data.rows : Array.isArray(data.previewRows) ? data.previewRows : []
-  ).filter(isRecord);
+  const rows = firstArr(data, "rows", "previewRows").filter(isRec);
   const rowCount = asNum(data.rowCount) ?? rows.length;
-  const tableName = asStr(data.tableName) ?? asStr(data.table) ?? datasetId;
+  const tableName = pickStr(data, "tableName", "table") ?? datasetId;
   const env = asStr(data.env) ?? "DEV";
-  const initialMeta: SapDatasetMetadata = {
+  const title = asStr(data.title);
+  return {
     datasetId,
-    tableName,
-    ...(asStr(data.title) ? { title: asStr(data.title) } : {}),
-    env,
-    schema: columns,
-    rowCount,
-    truncated: asBool(data.truncated) ?? false,
-    ...(isRecord(data.queryPlan)
-      ? { queryPlan: data.queryPlan as unknown as SapDatasetQueryPlan }
-      : {}),
-    ...(asStr(data.createdAt) ? { createdAt: asStr(data.createdAt) } : {}),
+    initialMeta: {
+      datasetId,
+      tableName,
+      ...(title ? { title } : {}),
+      env,
+      schema: columns,
+      rowCount,
+      truncated: asBool(data.truncated) ?? false,
+      ...(isRec(data.queryPlan)
+        ? { queryPlan: data.queryPlan as unknown as SapDatasetQueryPlan }
+        : {}),
+      ...(asStr(data.createdAt) ? { createdAt: asStr(data.createdAt) } : {}),
+    },
+    initialPage: {
+      datasetId,
+      table: tableName,
+      ...(title ? { title } : {}),
+      env,
+      columns,
+      rows,
+      offset: asNum(data.offset) ?? 0,
+      limit: asNum(data.limit) ?? Math.max(rows.length, 50),
+      totalRows: rowCount,
+      totalFiltered: asNum(data.totalFiltered) ?? rowCount,
+      elapsedMs: asNum(data.elapsedMs) ?? 0,
+    },
   };
-  const initialPage: SapDatasetPageResult = {
-    datasetId,
-    table: tableName,
-    ...(asStr(data.title) ? { title: asStr(data.title) } : {}),
-    env,
-    columns,
-    rows,
-    offset: asNum(data.offset) ?? 0,
-    limit: asNum(data.limit) ?? Math.max(rows.length, 50),
-    totalRows: rowCount,
-    totalFiltered: asNum(data.totalFiltered) ?? rowCount,
-    elapsedMs: asNum(data.elapsedMs) ?? 0,
-  };
-  return { datasetId, initialMeta, initialPage };
 }
 
 export function parseSapTablePayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapMcpTablePayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
-  const rows = (Array.isArray(data.rows) ? data.rows : []).filter(isRecord);
-  const rawCols = Array.isArray(data.columns)
-    ? data.columns
-    : Array.isArray(data.fields)
-      ? data.fields
-      : [];
+  const rows = firstArr(data, "rows").filter(isRec);
+  const rawCols = firstArr(data, "columns", "fields");
   const columns =
     rawCols.length > 0
       ? rawCols
           .map((c) =>
             typeof c === "string"
               ? { name: c, label: c }
-              : isRecord(c)
+              : isRec(c)
                 ? {
-                    name: asStr(c.name) ?? asStr(c.fieldName) ?? "",
-                    label:
-                      asStr(c.label) ??
-                      asStr(c.description) ??
-                      asStr(c.name) ??
-                      asStr(c.fieldName) ??
-                      "",
+                    name: pickStr(c, "name", "fieldName") ?? "",
+                    label: pickStr(c, "label", "description", "name", "fieldName") ?? "",
                     isKey: asBool(c.isKey) ?? asBool(c.key),
                   }
                 : null,
           )
-          .filter((c): c is NonNullable<typeof c> => c !== null && c.name.length > 0)
+          .filter((c): c is NonNullable<typeof c> => Boolean(c?.name))
       : rows[0]
         ? Object.keys(rows[0]).map((k) => ({ name: k, label: k }))
         : [];
-  const tableName =
-    asStr(data.tableName) ?? asStr(data.table) ?? asStr(args?.table) ?? asStr(args?.tableName);
+  const tableName = pickStr(data, "tableName", "table") ?? pickStr(args, "table", "tableName");
   if (!tableName && columns.length === 0) return null;
   return {
     tableName: tableName ?? "TABLE",
     description: asStr(data.description),
     columns,
     rows,
-    totalCount: asNum(data.totalCount) ?? asNum(data.rowCount) ?? rows.length,
+    totalCount: pickNum(data, "totalCount", "rowCount") ?? rows.length,
     truncated: asBool(data.truncated) ?? false,
-    env: extractSapToolResultMetaEnv(toolResult),
+    env: extractSapToolResultMetaEnv(tr),
     sapUri:
       asStr(data.sapUri) ??
       (tableName ? `sap://table/${encodeURIComponent(tableName)}` : undefined),
@@ -535,360 +508,291 @@ export function parseSapTablePayload(
 }
 
 export function parseSapTransportStatusBatchPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
 ): SapTransportStatusBatchPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
-  const rawList = Array.isArray(data.transports)
-    ? data.transports
-    : Array.isArray(data.items)
-      ? data.items
-      : asStr(data.trkorr)
-        ? [data]
-        : [];
-  const items: SapTransportStatusBatchItem[] = rawList
-    .filter(isRecord)
+  const rawList = firstArr(data, "transports", "items");
+  const items = (rawList.length ? rawList : asStr(data.trkorr) ? [data] : [])
+    .filter(isRec)
     .map((t) => ({
-      trkorr: asStr(t.trkorr) ?? asStr(t.transport) ?? "",
-      description: asStr(t.description) ?? asStr(t.as4text) ?? "",
-      owner: asStr(t.owner) ?? asStr(t.as4user),
+      trkorr: pickStr(t, "trkorr", "transport") ?? "",
+      description: pickStr(t, "description", "as4text") ?? "",
+      owner: pickStr(t, "owner", "as4user"),
       status: asStr(t.status),
       stages: parseStages(t.stages ?? t.stmsStages ?? t.systems),
     }))
     .filter((t) => t.trkorr.length > 0);
-  if (items.length === 0) return null;
-  return { items, env: extractSapToolResultMetaEnv(toolResult) };
+  return items.length ? { items, env: extractSapToolResultMetaEnv(tr) } : null;
 }
 
 export function parseSapAbapUnitPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapAbapUnitPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
-  const rawEntries = Array.isArray(data.tests)
-    ? data.tests
-    : Array.isArray(data.methods)
-      ? data.methods
-      : Array.isArray(data.results)
-        ? data.results
-        : [];
-  const entries: SapAbapUnitEntry[] = rawEntries.filter(isRecord).map((e) => {
-    const rawStatus = asStr(e.status)?.toLowerCase();
-    const status: SapAbapUnitEntry["status"] =
-      rawStatus === "failed" || rawStatus === "error" || e.passed === false
-        ? "failed"
-        : rawStatus === "skipped"
-          ? "skipped"
-          : "passed";
-    return {
-      className: asStr(e.className) ?? asStr(e.testClass) ?? "",
-      methodName: asStr(e.methodName) ?? asStr(e.name) ?? "test",
-      status,
-      message: asStr(e.message) ?? asStr(e.detail),
-      durationMs: asNum(e.durationMs),
-      sapUri: asStr(e.sapUri),
-    };
-  });
-  const summary = isRecord(data.summary) ? data.summary : data;
-  const passed = asNum(summary.passed) ?? entries.filter((e) => e.status === "passed").length;
-  const failed = asNum(summary.failed) ?? entries.filter((e) => e.status === "failed").length;
-  const skipped = asNum(summary.skipped) ?? entries.filter((e) => e.status === "skipped").length;
-  const objectName = asStr(data.objectName) ?? asStr(data.name) ?? asStr(args?.name) ?? "ABAP Unit";
+  const entries: SapAbapUnitEntry[] = firstArr(data, "tests", "methods", "results")
+    .filter(isRec)
+    .map((e) => {
+      const s = asStr(e.status)?.toLowerCase();
+      return {
+        className: pickStr(e, "className", "testClass") ?? "",
+        methodName: pickStr(e, "methodName", "name") ?? "test",
+        status:
+          s === "failed" || s === "error" || e.passed === false
+            ? "failed"
+            : s === "skipped"
+              ? "skipped"
+              : "passed",
+        message: pickStr(e, "message", "detail"),
+        durationMs: asNum(e.durationMs),
+        sapUri: asStr(e.sapUri),
+      };
+    });
+  const sum = isRec(data.summary) ? data.summary : data;
   return {
-    objectName,
+    objectName: pickStr(data, "objectName", "name") ?? asStr(args?.name) ?? "ABAP Unit",
     objectType: asStr(data.objectType) ?? asStr(args?.objectType),
-    passed,
-    failed,
-    skipped,
-    durationMs: asNum(summary.durationMs) ?? asNum(data.durationMs),
+    passed: asNum(sum.passed) ?? entries.filter((e) => e.status === "passed").length,
+    failed: asNum(sum.failed) ?? entries.filter((e) => e.status === "failed").length,
+    skipped: asNum(sum.skipped) ?? entries.filter((e) => e.status === "skipped").length,
+    durationMs: asNum(sum.durationMs) ?? asNum(data.durationMs),
     entries,
-    env: extractSapToolResultMetaEnv(toolResult),
+    env: extractSapToolResultMetaEnv(tr),
     sapUri: asStr(data.sapUri),
   };
 }
 
 export function parseSapSt22DumpPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
 ): SapSt22DumpPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
-  const rawList = Array.isArray(data.dumps)
-    ? data.dumps
-    : Array.isArray(data.items)
-      ? data.items
-      : asStr(data.errorId)
-        ? [data]
-        : [];
-  const entries: SapSt22DumpEntry[] = rawList.filter(isRecord).map((d, idx) => {
-    const id = asStr(d.id) ?? asStr(d.dumpId) ?? `dump-${idx}`;
-    return {
-      id,
-      errorId: asStr(d.errorId) ?? asStr(d.runtimeError) ?? asStr(d.title) ?? "DUMP",
-      program: asStr(d.program) ?? asStr(d.objectName),
-      user: asStr(d.user) ?? asStr(d.uname),
-      timestamp: asStr(d.timestamp) ?? asStr(d.date),
-      shortText: asStr(d.shortText) ?? asStr(d.whatHappened),
-      sapUri: asStr(d.sapUri) ?? `sap://dump/${encodeURIComponent(id)}`,
-    };
-  });
-  if (entries.length === 0 && !Array.isArray(data.dumps)) return null;
-  return {
-    entries,
-    total: asNum(data.total) ?? entries.length,
-    env: extractSapToolResultMetaEnv(toolResult),
-  };
+  const rawList = firstArr(data, "dumps", "items");
+  const entries: SapSt22DumpEntry[] = (rawList.length ? rawList : asStr(data.errorId) ? [data] : [])
+    .filter(isRec)
+    .map((d, i) => {
+      const id = pickStr(d, "id", "dumpId") ?? `dump-${i}`;
+      return {
+        id,
+        errorId: pickStr(d, "errorId", "runtimeError", "title") ?? "DUMP",
+        program: pickStr(d, "program", "objectName"),
+        user: pickStr(d, "user", "uname"),
+        timestamp: pickStr(d, "timestamp", "date"),
+        shortText: pickStr(d, "shortText", "whatHappened"),
+        sapUri: asStr(d.sapUri) ?? `sap://dump/${encodeURIComponent(id)}`,
+      };
+    });
+  return entries.length === 0 && !Array.isArray(data.dumps)
+    ? null
+    : { entries, total: asNum(data.total) ?? entries.length, env: extractSapToolResultMetaEnv(tr) };
 }
 
 export function parseSapWhereUsedPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapWhereUsedPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
-  const rawList = Array.isArray(data.usages)
-    ? data.usages
-    : Array.isArray(data.hits)
-      ? data.hits
-      : Array.isArray(data.items)
-        ? data.items
-        : [];
-  const items: SapWhereUsedItem[] = rawList
-    .filter(isRecord)
+  const items: SapWhereUsedItem[] = firstArr(data, "usages", "hits", "items")
+    .filter(isRec)
     .map((u) => {
-      const objectName = asStr(u.objectName) ?? asStr(u.name) ?? "";
-      const objectType = asStr(u.objectType) ?? asStr(u.type) ?? "PROG";
+      const objectName = pickStr(u, "objectName", "name") ?? "";
+      const objectType = pickStr(u, "objectType", "type") ?? "PROG";
       const line = asNum(u.line);
       return {
         objectName,
         objectType,
-        packageName: asStr(u.packageName) ?? asStr(u.package),
+        packageName: pickStr(u, "packageName", "package"),
         line,
-        snippet: asStr(u.snippet) ?? asStr(u.text),
+        snippet: pickStr(u, "snippet", "text"),
         sapUri:
           asStr(u.sapUri) ??
           `sap://object/${encodeURIComponent(objectType)}/${encodeURIComponent(objectName)}${line ? `#L${line}` : ""}`,
       };
     })
     .filter((u) => u.objectName.length > 0);
-  const targetName =
-    asStr(data.targetName) ?? asStr(data.objectName) ?? asStr(args?.name) ?? "Object";
   return {
-    targetName,
+    targetName: pickStr(data, "targetName", "objectName") ?? asStr(args?.name) ?? "Object",
     targetType: asStr(data.targetType) ?? asStr(args?.objectType),
     items,
     total: asNum(data.total) ?? items.length,
-    env: extractSapToolResultMetaEnv(toolResult),
+    env: extractSapToolResultMetaEnv(tr),
   };
 }
 
 export function parseSapEnhancementsPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapEnhancementsPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
-  const rawList = Array.isArray(data.implementations)
-    ? data.implementations
-    : Array.isArray(data.enhancements)
-      ? data.enhancements
-      : Array.isArray(data.items)
-        ? data.items
-        : [];
-  const items: SapEnhancementImplItem[] = rawList
-    .filter(isRecord)
-    .map((e) => {
-      const name = asStr(e.name) ?? asStr(e.implName) ?? asStr(e.badiName) ?? "";
-      return {
-        name,
-        spotName: asStr(e.spotName) ?? asStr(e.spot),
-        badiName: asStr(e.badiName) ?? asStr(e.badi),
-        active: asBool(e.active) ?? asStr(e.status)?.toLowerCase() !== "inactive",
-        className: asStr(e.className) ?? asStr(e.implementingClass),
-        packageName: asStr(e.packageName) ?? asStr(e.package),
-        sapUri: asStr(e.sapUri),
-      };
-    })
+  const items: SapEnhancementImplItem[] = firstArr(data, "implementations", "enhancements", "items")
+    .filter(isRec)
+    .map((e) => ({
+      name: pickStr(e, "name", "implName", "badiName") ?? "",
+      spotName: pickStr(e, "spotName", "spot"),
+      badiName: pickStr(e, "badiName", "badi"),
+      active: asBool(e.active) ?? asStr(e.status)?.toLowerCase() !== "inactive",
+      className: pickStr(e, "className", "implementingClass"),
+      packageName: pickStr(e, "packageName", "package"),
+      sapUri: asStr(e.sapUri),
+    }))
     .filter((e) => e.name.length > 0);
   return {
-    targetName: asStr(data.targetName) ?? asStr(data.objectName) ?? asStr(args?.name),
+    targetName: pickStr(data, "targetName", "objectName") ?? asStr(args?.name),
     items,
     total: asNum(data.total) ?? items.length,
-    env: extractSapToolResultMetaEnv(toolResult),
+    env: extractSapToolResultMetaEnv(tr),
   };
 }
 
 export function parseSapVersionTimelinePayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapVersionTimelinePayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
-  const rawList = Array.isArray(data.versions)
-    ? data.versions
-    : Array.isArray(data.items)
-      ? data.items
-      : [];
-  const versions: SapObjectVersionItem[] = rawList.filter(isRecord).map((v, idx) => {
-    const rawStatus = asStr(v.status)?.toLowerCase();
-    const status: SapObjectVersionItem["status"] =
-      rawStatus === "active" ? "active" : rawStatus === "inactive" ? "inactive" : "historic";
-    return {
-      version: asStr(v.version) ?? asStr(v.versno) ?? String(idx + 1),
-      status,
-      trkorr: asStr(v.trkorr) ?? asStr(v.transport),
-      author: asStr(v.author) ?? asStr(v.user),
-      date: asStr(v.date) ?? asStr(v.timestamp),
-      description: asStr(v.description),
-      sapUri: asStr(v.sapUri),
-    };
-  });
+  const versions: SapObjectVersionItem[] = firstArr(data, "versions", "items")
+    .filter(isRec)
+    .map((v, i) => {
+      const s = asStr(v.status)?.toLowerCase();
+      return {
+        version: pickStr(v, "version", "versno") ?? String(i + 1),
+        status: s === "active" ? "active" : s === "inactive" ? "inactive" : "historic",
+        trkorr: pickStr(v, "trkorr", "transport"),
+        author: pickStr(v, "author", "user"),
+        date: pickStr(v, "date", "timestamp"),
+        description: asStr(v.description),
+        sapUri: asStr(v.sapUri),
+      };
+    });
   return {
     objectName: asStr(data.objectName) ?? asStr(args?.name) ?? "Object",
     objectType: asStr(data.objectType) ?? asStr(args?.objectType),
     versions,
-    env: extractSapToolResultMetaEnv(toolResult),
+    env: extractSapToolResultMetaEnv(tr),
   };
 }
 
 export function parseSapLocksQueuePayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
 ): SapLocksQueuePayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
-  const rawList = Array.isArray(data.locks)
-    ? data.locks
-    : Array.isArray(data.queue)
-      ? data.queue
-      : Array.isArray(data.transports)
-        ? data.transports
-        : Array.isArray(data.items)
-          ? data.items
-          : [];
-  const items: SapLockQueueTransport[] = rawList
-    .filter(isRecord)
+  const items: SapLockQueueTransport[] = firstArr(data, "locks", "queue", "transports", "items")
+    .filter(isRec)
     .map((x) => ({
-      trkorr: asStr(x.trkorr) ?? asStr(x.transport) ?? "",
+      trkorr: pickStr(x, "trkorr", "transport") ?? "",
       description: asStr(x.description),
-      owner: asStr(x.owner) ?? asStr(x.user),
-      objectName: asStr(x.objectName) ?? asStr(x.object),
+      owner: pickStr(x, "owner", "user"),
+      objectName: pickStr(x, "objectName", "object"),
       lockedBy: asStr(x.lockedBy),
       stages: parseStages(x.stages ?? x.stmsStages),
     }))
-    .filter((x) => x.trkorr.length > 0 || Boolean(x.objectName));
-  return { items, env: extractSapToolResultMetaEnv(toolResult) };
+    .filter((x) => Boolean(x.trkorr || x.objectName));
+  return { items, env: extractSapToolResultMetaEnv(tr) };
 }
 
 export function parseSapAtcReportPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapAtcReportPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
   const result = normalizeAtcCheckResult(data);
-  const targetLabel =
-    asStr(data.targetLabel) ?? asStr(data.objectName) ?? asStr(args?.name) ?? asStr(args?.trkorr);
   return {
     result,
-    targetLabel,
-    env: extractSapToolResultMetaEnv(toolResult) ?? result.env,
+    targetLabel: pickStr(data, "targetLabel", "objectName") ?? pickStr(args, "name", "trkorr"),
+    env: extractSapToolResultMetaEnv(tr) ?? result.env,
   };
 }
 
 export function parseSapBenchmarkPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapBenchmarkPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
-  const rawVariants = Array.isArray(data.variants)
-    ? data.variants
-    : Array.isArray(data.results)
-      ? data.results
-      : asNum(data.p50Ms) !== undefined
-        ? [data]
-        : [];
-  const variants: SapBenchmarkVariant[] = rawVariants.filter(isRecord).map((v, i) => ({
-    name: asStr(v.name) ?? asStr(v.label) ?? `Вариант ${i + 1}`,
-    p50Ms: asNum(v.p50Ms) ?? asNum(v.p50) ?? asNum(v.medianMs) ?? 0,
-    p95Ms: asNum(v.p95Ms) ?? asNum(v.p95),
-    speedup: asNum(v.speedup),
-    indexCoverage: asStr(v.indexCoverage) ?? asStr(v.dd12lIndex) ?? asStr(v.index),
-    rows: asNum(v.rows) ?? asNum(v.rowCount),
-    isWinner: asBool(v.isWinner) ?? asBool(v.fastest),
-  }));
+  const raw = firstArr(data, "variants", "results");
+  const variants: SapBenchmarkVariant[] = (
+    raw.length ? raw : asNum(data.p50Ms) !== undefined ? [data] : []
+  )
+    .filter(isRec)
+    .map((v, i) => ({
+      name: pickStr(v, "name", "label") ?? `Вариант ${i + 1}`,
+      p50Ms: pickNum(v, "p50Ms", "p50", "medianMs") ?? 0,
+      p95Ms: pickNum(v, "p95Ms", "p95"),
+      speedup: asNum(v.speedup),
+      indexCoverage: pickStr(v, "indexCoverage", "dd12lIndex", "index"),
+      rows: pickNum(v, "rows", "rowCount"),
+      isWinner: asBool(v.isWinner) ?? asBool(v.fastest),
+    }));
   if (variants.length === 0) return null;
-  const rerunArgs = isRecord(data.rerunArgs)
+  const rerunArgs = isRec(data.rerunArgs)
     ? data.rerunArgs
     : asStr(data.benchmarkId)
       ? { benchmarkId: data.benchmarkId }
       : args;
   return {
     title: asStr(data.title),
-    tableName: asStr(data.tableName) ?? asStr(data.table) ?? asStr(args?.table),
+    tableName: pickStr(data, "tableName", "table") ?? asStr(args?.table),
     variants,
     rerunArgs,
-    env: extractSapToolResultMetaEnv(toolResult),
+    env: extractSapToolResultMetaEnv(tr),
   };
 }
 
 export function parseSapCodeExecPayload(
-  toolResult: McpAppCallToolResult | undefined,
+  tr: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapCodeExecPayload | null {
-  const data = extractSapToolResultRecord(toolResult);
+  const data = extractSapToolResultRecord(tr);
   const args = unwrapSapToolInputRecord(toolInput);
   if (!data && !args) return null;
   const src = data ?? {};
   const executionId = asStr(src.executionId);
-  const confirmationToken = asStr(src.confirmationToken);
-  const effectiveCodeDigest = asStr(src.effectiveCodeDigest) ?? asStr(src.codeDigest) ?? "";
-  const mode: "call" | "snippet" =
-    (asStr(src.mode) ?? asStr(args?.mode)) === "snippet" ? "snippet" : "call";
   const purpose = asStr(src.purpose) ?? asStr(args?.purpose) ?? "";
   const functionName = asStr(src.functionName) ?? asStr(args?.functionName);
-  const codeFragment = asStr(src.codeFragment) ?? asStr(src.code) ?? asStr(args?.code);
-  const rawSteps = Array.isArray(src.steps)
-    ? src.steps
-    : Array.isArray(args?.steps)
-      ? args.steps
-      : [];
-  const steps: SapCodeExecStep[] = rawSteps.filter(isRecord).map((s) => ({
-    kind: asStr(s.kind) ?? asStr(s.type),
-    target:
-      asStr(s.target) ?? asStr(s.functionName) ?? asStr(s.className) ?? asStr(s.name) ?? "step",
-    method: asStr(s.method) ?? asStr(s.methodName),
-  }));
-  const commit = asBool(src.commit) ?? asBool(args?.commit) ?? false;
+  const steps: SapCodeExecStep[] = (
+    Array.isArray(src.steps) ? src.steps : Array.isArray(args?.steps) ? args.steps : []
+  )
+    .filter(isRec)
+    .map((s) => ({
+      kind: pickStr(s, "kind", "type"),
+      target: pickStr(s, "target", "functionName", "className", "name") ?? "step",
+      method: pickStr(s, "method", "methodName"),
+    }));
+  if (!purpose && !functionName && !executionId && steps.length === 0) return null;
   const dryRun = asBool(src.dryRun) ?? asBool(args?.dryRun) ?? false;
-  const rawStatus = asStr(src.status)?.toLowerCase();
+  const rs = asStr(src.status)?.toLowerCase();
   const status: SapCodeExecPayload["status"] =
-    toolResult?.isError === true || rawStatus === "error" || rawStatus === "blocked"
+    tr?.isError === true || rs === "error" || rs === "blocked"
       ? "error"
-      : rawStatus === "executed" || rawStatus === "completed" || rawStatus === "ok"
+      : rs === "executed" || rs === "completed" || rs === "ok"
         ? "executed"
-        : rawStatus === "dismissed" || rawStatus === "cancelled"
+        : rs === "dismissed" || rs === "cancelled"
           ? "dismissed"
-          : dryRun || rawStatus === "dry_run"
+          : dryRun || rs === "dry_run"
             ? "dry_run"
             : "pending_confirmation";
-  if (!purpose && !functionName && !executionId && steps.length === 0) return null;
   return {
     executionId,
-    confirmationToken,
-    effectiveCodeDigest,
-    mode,
+    confirmationToken: asStr(src.confirmationToken),
+    effectiveCodeDigest: pickStr(src, "effectiveCodeDigest", "codeDigest") ?? "",
+    mode: (asStr(src.mode) ?? asStr(args?.mode)) === "snippet" ? "snippet" : "call",
     purpose,
     functionName,
-    codeFragment,
+    codeFragment: pickStr(src, "codeFragment", "code") ?? asStr(args?.code),
     steps,
-    commit,
+    commit: asBool(src.commit) ?? asBool(args?.commit) ?? false,
     targetEnv: asStr(src.targetEnv) ?? asStr(args?.targetEnv) ?? "DEV",
     objectName: asStr(src.objectName) ?? functionName ?? steps[0]?.target,
     dryRun,
@@ -896,67 +800,37 @@ export function parseSapCodeExecPayload(
     allowanceActive: asBool(src.allowanceActive),
     timeoutMs: asNum(src.timeoutMs) ?? asNum(args?.timeoutMs),
     output: src.result ?? src.output ?? src.exports,
-    errorMessage: asStr(src.error) ?? asStr(src.message),
+    errorMessage: pickStr(src, "error", "message"),
   };
 }
+
+const APP_PARSERS: Readonly<
+  Partial<Record<SapMcpAppKind, (tr: McpAppCallToolResult | undefined, input?: unknown) => unknown>>
+> = {
+  "data-explorer": parseSapDataExplorerPayload,
+  "table-preview": parseSapTablePayload,
+  "transport-status": parseSapTransportStatusBatchPayload,
+  "abap-unit": parseSapAbapUnitPayload,
+  "st22-dump": parseSapSt22DumpPayload,
+  "where-used": parseSapWhereUsedPayload,
+  enhancements: parseSapEnhancementsPayload,
+  "version-timeline": parseSapVersionTimelinePayload,
+  "locks-queue": parseSapLocksQueuePayload,
+  "atc-report": parseSapAtcReportPayload,
+  benchmark: parseSapBenchmarkPayload,
+  "code-exec": parseSapCodeExecPayload,
+};
 
 export function parseSapAppResult(
   kind: SapMcpAppKind,
   toolResult: McpAppCallToolResult | undefined,
   toolInput?: unknown,
 ): SapAppResult | null {
-  switch (kind) {
-    case "data-explorer": {
-      const payload = parseSapDataExplorerPayload(toolResult);
-      return payload ? { kind, payload } : null;
-    }
-    case "table-preview": {
-      const payload = parseSapTablePayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    case "transport-status": {
-      const payload = parseSapTransportStatusBatchPayload(toolResult);
-      return payload ? { kind, payload } : null;
-    }
-    case "abap-unit": {
-      const payload = parseSapAbapUnitPayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    case "st22-dump": {
-      const payload = parseSapSt22DumpPayload(toolResult);
-      return payload ? { kind, payload } : null;
-    }
-    case "where-used": {
-      const payload = parseSapWhereUsedPayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    case "enhancements": {
-      const payload = parseSapEnhancementsPayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    case "version-timeline": {
-      const payload = parseSapVersionTimelinePayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    case "locks-queue": {
-      const payload = parseSapLocksQueuePayload(toolResult);
-      return payload ? { kind, payload } : null;
-    }
-    case "atc-report": {
-      const payload = parseSapAtcReportPayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    case "benchmark": {
-      const payload = parseSapBenchmarkPayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    case "code-exec": {
-      const payload = parseSapCodeExecPayload(toolResult, toolInput);
-      return payload ? { kind, payload } : null;
-    }
-    default: {
-      const payload = extractSapToolResultRecord(toolResult);
-      return payload ? { kind: "generic", payload } : null;
-    }
+  const parser = APP_PARSERS[kind];
+  if (parser) {
+    const payload = parser(toolResult, toolInput);
+    return payload ? ({ kind, payload } as SapAppResult) : null;
   }
+  const payload = extractSapToolResultRecord(toolResult);
+  return payload ? { kind: "generic", payload } : null;
 }

@@ -36,6 +36,7 @@ import {
   SearchIcon,
   TableIcon,
   WaypointsIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -51,7 +52,6 @@ import {
 
 export type SapObjectLinkView = "definition" | "source" | "overview" | "history";
 export type SapDiffLinkKind = "object";
-
 export type SapParsedLink =
   | {
       readonly kind: "object";
@@ -76,42 +76,18 @@ export type SapParsedLink =
       readonly objectType?: string | undefined;
       readonly objectName?: string | undefined;
     }
-  | {
-      readonly kind: "transport";
-      readonly trkorr: string;
-      readonly tab: "transports" | "objects";
-    }
-  | {
-      readonly kind: "fm";
-      readonly functionName: string;
-      readonly profile?: string | undefined;
-    }
+  | { readonly kind: "transport"; readonly trkorr: string; readonly tab: "transports" | "objects" }
+  | { readonly kind: "fm"; readonly functionName: string; readonly profile?: string | undefined }
   | {
       readonly kind: "where-used";
       readonly objectType?: string | undefined;
       readonly objectName: string;
       readonly profile?: string | undefined;
     }
-  | {
-      readonly kind: "unit";
-      readonly objectType: string;
-      readonly objectName: string;
-    }
-  | {
-      readonly kind: "worktree";
-      readonly tab: MainTab;
-      readonly filter?: string | undefined;
-    }
-  | {
-      readonly kind: "search";
-      readonly query: string;
-      readonly profile?: string | undefined;
-    }
-  | {
-      readonly kind: "pr";
-      readonly prNumber: number;
-      readonly profileId?: string | undefined;
-    }
+  | { readonly kind: "unit"; readonly objectType: string; readonly objectName: string }
+  | { readonly kind: "worktree"; readonly tab: MainTab; readonly filter?: string | undefined }
+  | { readonly kind: "search"; readonly query: string; readonly profile?: string | undefined }
+  | { readonly kind: "pr"; readonly prNumber: number; readonly profileId?: string | undefined }
   | {
       readonly kind: "dataset";
       readonly datasetId: string;
@@ -134,7 +110,6 @@ export interface SapLinkDispatchContext {
   readonly createClient?: ((connection: SapConnectionConfig) => SapApiClient) | undefined;
   readonly openPullRequests?: ((filter?: string | undefined) => void) | undefined;
 }
-
 export type SapLinkHydration =
   | {
       readonly kind: "where-used";
@@ -168,19 +143,15 @@ export type SapLinkHydration =
       readonly overview: ClassOverview;
       readonly complete: boolean;
     };
-
 export interface SapLinkDispatchOptions {
   readonly hydration?: SapLinkHydration | undefined;
 }
 
 export const VERIFIED_PROFILES_CACHE_TTL_MS = 30_000;
-
-interface CachedProfiles {
-  readonly profiles: readonly AvailableProfile[];
-  readonly expiresAt: number;
-}
-
-const verifiedProfilesCache = new Map<string, CachedProfiles>();
+const verifiedProfilesCache = new Map<
+  string,
+  { readonly profiles: readonly AvailableProfile[]; readonly expiresAt: number }
+>();
 
 export function invalidateVerifiedProfilesCache(scope?: {
   readonly environmentId?: string | null;
@@ -190,8 +161,7 @@ export function invalidateVerifiedProfilesCache(scope?: {
     verifiedProfilesCache.clear();
     return;
   }
-  const key = `${scope.environmentId ?? ""}:${scope.workspaceId ?? ""}`;
-  verifiedProfilesCache.delete(key);
+  verifiedProfilesCache.delete(`${scope.environmentId ?? ""}:${scope.workspaceId ?? ""}`);
 }
 
 export function mapWhereUsedRpcHits(raw: unknown): WhereUsedResult["hits"] {
@@ -199,34 +169,31 @@ export function mapWhereUsedRpcHits(raw: unknown): WhereUsedResult["hits"] {
   const out: Array<WhereUsedResult["hits"][number]> = [];
   for (const item of raw) {
     if (typeof item !== "object" || item === null) continue;
-    const rec = item as Record<string, unknown>;
+    const r = item as Record<string, unknown>;
     const name =
-      typeof rec.name === "string"
-        ? rec.name
-        : typeof rec.objectName === "string"
-          ? rec.objectName
-          : "";
-    const type =
-      typeof rec.type === "string"
-        ? rec.type
-        : typeof rec.objectType === "string"
-          ? rec.objectType
-          : "PROG";
+      typeof r.name === "string" ? r.name : typeof r.objectName === "string" ? r.objectName : "";
     if (!name) continue;
+    const include =
+      typeof r.include === "string"
+        ? r.include
+        : typeof r.includeName === "string"
+          ? r.includeName
+          : undefined;
     out.push({
-      objectType: type,
+      objectType:
+        typeof r.type === "string"
+          ? r.type
+          : typeof r.objectType === "string"
+            ? r.objectType
+            : "PROG",
       objectName: name,
-      ...(typeof rec.include === "string"
-        ? { include: rec.include }
-        : typeof rec.includeName === "string"
-          ? { include: rec.includeName }
-          : {}),
-      ...(typeof rec.snippet === "string" || typeof rec.line === "number"
+      ...(include ? { include } : {}),
+      ...(typeof r.snippet === "string" || typeof r.line === "number"
         ? {
             snippets: [
               {
-                ...(typeof rec.snippet === "string" ? { snippet: rec.snippet } : {}),
-                ...(typeof rec.line === "number" ? { lineNumber: rec.line } : {}),
+                ...(typeof r.snippet === "string" ? { snippet: r.snippet } : {}),
+                ...(typeof r.line === "number" ? { lineNumber: r.line } : {}),
               },
             ],
           }
@@ -236,35 +203,33 @@ export function mapWhereUsedRpcHits(raw: unknown): WhereUsedResult["hits"] {
   return out;
 }
 
-function safeDecode(raw: string): string | null {
+const safeDecode = (raw: string): string | null => {
   try {
     return decodeURIComponent(raw);
   } catch {
     return null;
   }
-}
-
-function hasPathTraversal(v: string): boolean {
-  return v.includes("..") || v.includes("\\") || v.includes("\0");
-}
-
-function parseTypeAndName(rest: string): { readonly type: string; readonly name: string } | null {
+};
+const hasPathTraversal = (v: string) => v.includes("..") || v.includes("\\") || v.includes("\0");
+const parseTypeAndName = (rest: string) => {
   const parts = rest.split("/").filter(Boolean);
   if (parts.length < 2) return null;
   const type = safeDecode(parts[0]!)?.trim().toUpperCase();
   const name = safeDecode(parts.slice(1).join("/"))?.trim();
-  if (!type || !name || hasPathTraversal(type) || hasPathTraversal(name)) return null;
-  return { type, name };
-}
-
-function parseMaxRows(raw: string | null): number {
+  return type && name && !hasPathTraversal(type) && !hasPathTraversal(name) ? { type, name } : null;
+};
+const parseMaxRows = (raw: string | null) => {
   const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
   return Number.isFinite(n) && n > 0 ? Math.min(n, 5000) : 200;
-}
+};
+const parsePrNum = (raw: string | null | undefined) => {
+  const s = raw?.trim();
+  const n = s && /^#?[1-9]\d*$/.test(s) ? Number.parseInt(s.replace(/^#/, ""), 10) : Number.NaN;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
 
-export function isSapMarkdownHref(href: string | undefined): boolean {
-  return typeof href === "string" && parseSapUri(href) !== null;
-}
+export const isSapMarkdownHref = (href: string | undefined): boolean =>
+  typeof href === "string" && parseSapUri(href) !== null;
 
 export function parseSapUri(href: string): SapParsedLink | null {
   const trimmed = href.trim();
@@ -281,170 +246,158 @@ export function parseSapUri(href: string): SapParsedLink | null {
   const rest = segments.slice(1).join("/");
   const profile = url.searchParams.get("profile")?.trim() || undefined;
 
-  switch (host) {
-    case "object":
-    case "obj": {
-      const parsed = parseTypeAndName(rest);
-      if (!parsed) return null;
-      const v = url.searchParams.get("view")?.trim().toLowerCase();
-      const view: SapObjectLinkView | undefined =
-        v === "definition" || v === "source" || v === "overview" || v === "history" ? v : undefined;
-      return { kind: "object", objectType: parsed.type, objectName: parsed.name, view, profile };
-    }
-    case "table":
-    case "se16": {
-      const table = safeDecode(rest)?.trim().toUpperCase();
-      if (!table || hasPathTraversal(table)) return null;
-      const mode = url.searchParams.get("mode")?.toLowerCase() === "struct" ? "struct" : "data";
-      const where = url.searchParams.get("where")?.trim() || undefined;
-      const fieldsParam = url.searchParams.get("fields")?.trim();
-      const fields = fieldsParam
+  if (host === "object" || host === "obj") {
+    const p = parseTypeAndName(rest);
+    if (!p) return null;
+    const v = url.searchParams.get("view")?.trim().toLowerCase();
+    const view: SapObjectLinkView | undefined =
+      v === "definition" || v === "source" || v === "overview" || v === "history" ? v : undefined;
+    return { kind: "object", objectType: p.type, objectName: p.name, view, profile };
+  }
+  if (host === "table" || host === "se16") {
+    const table = safeDecode(rest)?.trim().toUpperCase();
+    if (!table || hasPathTraversal(table)) return null;
+    const fieldsParam = url.searchParams.get("fields")?.trim();
+    return {
+      kind: "table",
+      table,
+      profile,
+      where: url.searchParams.get("where")?.trim() || undefined,
+      fields: fieldsParam
         ? fieldsParam
             .split(",")
             .map((f) => f.trim().toUpperCase())
             .filter(Boolean)
-        : undefined;
-      return {
-        kind: "table",
-        table,
-        where,
-        fields,
-        maxRows: parseMaxRows(url.searchParams.get("maxRows")),
-        mode,
-        profile,
-      };
-    }
-    case "diff": {
-      const parts = rest.split("/").filter(Boolean);
-      if (parts.length === 1) {
-        const id = safeDecode(parts[0]!)?.trim();
-        if (!id || hasPathTraversal(id)) return null;
-        return { kind: "diff", id };
-      }
-      const parsed = parseTypeAndName(rest);
-      if (!parsed) return null;
-      return {
-        kind: "diff",
-        id: `${parsed.type}:${parsed.name}`,
-        diffKind: "object",
-        objectType: parsed.type,
-        objectName: parsed.name,
-      };
-    }
-    case "transport":
-    case "tr": {
-      const trkorr = safeDecode(segments[1] ?? "")
-        ?.trim()
-        .toUpperCase();
-      if (!trkorr || hasPathTraversal(trkorr)) return null;
-      const tab = segments[2]?.toLowerCase() === "objects" ? "objects" : "transports";
-      return { kind: "transport", trkorr, tab };
-    }
-    case "fm":
-    case "func": {
-      const functionName = safeDecode(rest)?.trim().toUpperCase();
-      if (!functionName || hasPathTraversal(functionName)) return null;
-      return { kind: "fm", functionName, profile };
-    }
-    case "where-used":
-    case "whereused": {
-      const parts = rest.split("/").filter(Boolean);
-      if (parts.length >= 2) {
-        const parsed = parseTypeAndName(rest);
-        if (!parsed) return null;
-        return { kind: "where-used", objectType: parsed.type, objectName: parsed.name, profile };
-      }
-      const name = safeDecode(parts[0] ?? "")?.trim();
-      if (!name || hasPathTraversal(name)) return null;
-      return { kind: "where-used", objectName: name, profile };
-    }
-    case "unit": {
-      const parsed = parseTypeAndName(rest);
-      if (!parsed) return null;
-      return { kind: "unit", objectType: parsed.type, objectName: parsed.name };
-    }
-    case "worktree": {
-      const rawTab = (segments[1] ?? "objects").toLowerCase();
-      const tab: MainTab =
-        rawTab === "transports" ||
-        rawTab === "repository" ||
-        rawTab === "approvals" ||
-        rawTab === "local" ||
-        rawTab === "objects"
-          ? (rawTab as MainTab)
-          : "objects";
-      const filter = url.searchParams.get("filter")?.trim() || undefined;
-      return { kind: "worktree", tab, filter };
-    }
-    case "search": {
-      const query = safeDecode(rest)?.trim() || url.searchParams.get("q")?.trim();
-      if (!query) return null;
-      return { kind: "search", query, profile };
-    }
-    case "pr": {
-      const parts = segments.slice(1);
-      if (parts.length === 1) {
-        const raw = safeDecode(parts[0]!)?.trim();
-        const num =
-          raw && /^#?[1-9]\d*$/.test(raw) ? Number.parseInt(raw.replace(/^#/, ""), 10) : Number.NaN;
-        if (!Number.isSafeInteger(num) || num <= 0) return null;
-        return { kind: "pr", prNumber: num, ...(profile ? { profileId: profile } : {}) };
-      }
-      if (parts.length === 2) {
-        const pid = safeDecode(parts[0]!)?.trim();
-        const raw = safeDecode(parts[1]!)?.trim();
-        const num =
-          raw && /^#?[1-9]\d*$/.test(raw) ? Number.parseInt(raw.replace(/^#/, ""), 10) : Number.NaN;
-        if (!pid || hasPathTraversal(pid) || !Number.isSafeInteger(num) || num <= 0) return null;
-        return { kind: "pr", prNumber: num, profileId: pid };
-      }
-      return null;
-    }
-    case "dataset": {
-      const datasetId = safeDecode(segments[1] ?? "")?.trim();
-      if (!datasetId || hasPathTraversal(datasetId)) return null;
-      const title = url.searchParams.get("title")?.trim() || undefined;
-      return { kind: "dataset", datasetId, title, profile };
-    }
-    default:
-      return null;
+        : undefined,
+      maxRows: parseMaxRows(url.searchParams.get("maxRows")),
+      mode: url.searchParams.get("mode")?.toLowerCase() === "struct" ? "struct" : "data",
+    };
   }
+  if (host === "diff") {
+    const parts = rest.split("/").filter(Boolean);
+    if (parts.length === 1) {
+      const id = safeDecode(parts[0]!)?.trim();
+      return id && !hasPathTraversal(id) ? { kind: "diff", id } : null;
+    }
+    const p = parseTypeAndName(rest);
+    return p
+      ? {
+          kind: "diff",
+          id: `${p.type}:${p.name}`,
+          diffKind: "object",
+          objectType: p.type,
+          objectName: p.name,
+        }
+      : null;
+  }
+  if (host === "transport" || host === "tr") {
+    const trkorr = safeDecode(segments[1] ?? "")
+      ?.trim()
+      .toUpperCase();
+    return trkorr && !hasPathTraversal(trkorr)
+      ? {
+          kind: "transport",
+          trkorr,
+          tab: segments[2]?.toLowerCase() === "objects" ? "objects" : "transports",
+        }
+      : null;
+  }
+  if (host === "fm" || host === "func") {
+    const functionName = safeDecode(rest)?.trim().toUpperCase();
+    return functionName && !hasPathTraversal(functionName)
+      ? { kind: "fm", functionName, profile }
+      : null;
+  }
+  if (host === "where-used" || host === "whereused") {
+    const parts = rest.split("/").filter(Boolean);
+    if (parts.length >= 2) {
+      const p = parseTypeAndName(rest);
+      return p ? { kind: "where-used", objectType: p.type, objectName: p.name, profile } : null;
+    }
+    const name = safeDecode(parts[0] ?? "")?.trim();
+    return name && !hasPathTraversal(name)
+      ? { kind: "where-used", objectName: name, profile }
+      : null;
+  }
+  if (host === "unit") {
+    const p = parseTypeAndName(rest);
+    return p ? { kind: "unit", objectType: p.type, objectName: p.name } : null;
+  }
+  if (host === "worktree") {
+    const rawTab = (segments[1] ?? "objects").toLowerCase();
+    const tab: MainTab = ["transports", "repository", "approvals", "local", "objects"].includes(
+      rawTab,
+    )
+      ? (rawTab as MainTab)
+      : "objects";
+    return { kind: "worktree", tab, filter: url.searchParams.get("filter")?.trim() || undefined };
+  }
+  if (host === "search") {
+    const query = safeDecode(rest)?.trim() || url.searchParams.get("q")?.trim();
+    return query ? { kind: "search", query, profile } : null;
+  }
+  if (host === "pr") {
+    const parts = segments.slice(1);
+    if (parts.length === 1) {
+      const n = parsePrNum(safeDecode(parts[0]!));
+      return n ? { kind: "pr", prNumber: n, ...(profile ? { profileId: profile } : {}) } : null;
+    }
+    if (parts.length === 2) {
+      const pid = safeDecode(parts[0]!)?.trim();
+      const n = parsePrNum(safeDecode(parts[1]!));
+      return pid && !hasPathTraversal(pid) && n
+        ? { kind: "pr", prNumber: n, profileId: pid }
+        : null;
+    }
+    return null;
+  }
+  if (host === "dataset") {
+    const datasetId = safeDecode(segments[1] ?? "")?.trim();
+    return datasetId && !hasPathTraversal(datasetId)
+      ? {
+          kind: "dataset",
+          datasetId,
+          title: url.searchParams.get("title")?.trim() || undefined,
+          profile,
+        }
+      : null;
+  }
+  return null;
 }
 
 async function resolveProfileOverride(
   client: SapApiClient,
   environmentId: string,
   workspaceId: string,
-  requestedProfile: string | undefined,
-): Promise<
-  | {
-      readonly ok: true;
-      readonly profileId?: string;
-      readonly label?: string;
-      readonly system?: string;
-      readonly sapClient?: string;
-    }
-  | { readonly ok: false; readonly message: string }
-> {
-  if (!requestedProfile) return { ok: true };
+  requestedProfile?: string,
+) {
+  if (!requestedProfile)
+    return {
+      ok: true as const,
+      profileId: undefined,
+      label: undefined,
+      system: undefined,
+      sapClient: undefined,
+    };
   const key = `${environmentId}:${workspaceId}`;
-  const now = Date.now();
   const cached = verifiedProfilesCache.get(key);
-  let profiles: readonly AvailableProfile[];
-  if (cached && cached.expiresAt > now) {
-    profiles = cached.profiles;
-  } else {
-    profiles = await loadVerifiedProfiles(client, workspaceId);
-    verifiedProfilesCache.set(key, { profiles, expiresAt: now + VERIFIED_PROFILES_CACHE_TTL_MS });
-  }
+  const profiles =
+    cached && cached.expiresAt > Date.now()
+      ? cached.profiles
+      : await loadVerifiedProfiles(client, workspaceId).then((p) => {
+          verifiedProfilesCache.set(key, {
+            profiles: p,
+            expiresAt: Date.now() + VERIFIED_PROFILES_CACHE_TTL_MS,
+          });
+          return p;
+        });
   const matched = matchSapProfileQuery(profiles, requestedProfile);
-  if (!matched) {
-    return { ok: false, message: `Профиль SAP «${requestedProfile}» не найден.` };
-  }
+  if (!matched)
+    return { ok: false as const, message: `Профиль SAP «${requestedProfile}» не найден.` };
   // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- SAP profile mandant number, not an RPC client
   const sapClient = matched.client;
   return {
-    ok: true,
+    ok: true as const,
     profileId: matched.id,
     label: matched.label,
     system: matched.system,
@@ -452,10 +405,8 @@ async function resolveProfileOverride(
   };
 }
 
-function isSapViewStillOpen(workspaceId: string, viewKey: string | undefined): boolean {
-  if (!viewKey) return true;
-  return Boolean(useSapStore.getState().byWorkspaceId[workspaceId]?.openViews[viewKey]);
-}
+const isSapViewStillOpen = (workspaceId: string, viewKey?: string) =>
+  !viewKey || Boolean(useSapStore.getState().byWorkspaceId[workspaceId]?.openViews[viewKey]);
 
 export async function dispatchSapLink(
   parsed: SapParsedLink,
@@ -495,13 +446,12 @@ export async function dispatchSapLink(
     context.readActiveWorkspaceId(environmentId) ??
     findSapBindingByWorktreePath(environmentId, context.cwd)?.workspaceId ??
     null;
-  if (!workspaceId && context.cwd) {
+  if (!workspaceId && context.cwd)
     workspaceId = await context.readWorkspaceId(
       connection,
       context.cwd,
       context.threadRef?.threadId,
     );
-  }
   if (!workspaceId) {
     context.notify({
       title: "SAP ADE",
@@ -526,12 +476,11 @@ export async function dispatchSapLink(
   });
 
   try {
-    const requestedProfile = "profile" in parsed ? parsed.profile : undefined;
     const resolved = await resolveProfileOverride(
       client,
       environmentId,
       workspaceId,
-      requestedProfile,
+      "profile" in parsed ? parsed.profile : undefined,
     );
     if (!resolved.ok) {
       context.notify({ title: "SAP ADE", body: resolved.message, tone: "error" });
@@ -562,7 +511,7 @@ export async function dispatchSapLink(
           parsed.view === "overview" ||
           (isClassLike && (!parsed.view || parsed.view === "definition"))
         ) {
-          const classHydration =
+          const ch =
             hydration?.kind === "class" &&
             hydration.objectName.toUpperCase() === parsed.objectName.toUpperCase()
               ? hydration
@@ -572,27 +521,27 @@ export async function dispatchSapLink(
             objectType: parsed.objectType,
             objectName: parsed.objectName,
             ...profileMeta,
-            ...(classHydration ? { overview: classHydration.overview } : {}),
+            ...(ch ? { overview: ch.overview } : {}),
           })?.viewKey;
-          if (classHydration?.complete) return;
+          if (ch?.complete) return;
           try {
             const overview = await client.request(
               "sap.classOverview",
               { workspaceId, name: parsed.objectName, ...(profileId ? { profileId } : {}) },
               { caller: makeCaller("repository") },
             );
-            if (!isSapViewStillOpen(workspaceId, viewKey)) return;
-            store.openInspector(
-              workspaceId,
-              {
-                viewKind: "class",
-                objectType: parsed.objectType,
-                objectName: parsed.objectName,
-                ...profileMeta,
-                overview,
-              },
-              { skipHistory: true },
-            );
+            if (isSapViewStillOpen(workspaceId, viewKey))
+              store.openInspector(
+                workspaceId,
+                {
+                  viewKind: "class",
+                  objectType: parsed.objectType,
+                  objectName: parsed.objectName,
+                  ...profileMeta,
+                  overview,
+                },
+                { skipHistory: true },
+              );
           } catch {
             if (!isClassLike) {
               openMainSapSurface();
@@ -616,9 +565,7 @@ export async function dispatchSapLink(
                 useRightPanelStore.getState().openFile(context.threadRef, opened.path);
                 return;
               }
-            } catch {
-              // fall through to repository source
-            }
+            } catch {}
           }
           const opened = await client.request(
             "sap.repository.openSource",
@@ -641,22 +588,21 @@ export async function dispatchSapLink(
         });
         return;
       }
-
       case "table": {
-        const tableHydration =
+        const th =
           hydration?.kind === "table" &&
           hydration.tableName.toUpperCase() === parsed.table.toUpperCase()
             ? hydration
             : undefined;
         const viewKey = store.openTable(workspaceId, {
-          ...tableHydration?.document,
+          ...th?.document,
           tableName: parsed.table,
           ...(parsed.mode === "struct" ? { kind: "structure", mode: "struct" } : { mode: "data" }),
           ...(parsed.where ? { where: parsed.where } : {}),
-          maxRows: tableHydration?.document.maxRows ?? parsed.maxRows,
+          maxRows: th?.document.maxRows ?? parsed.maxRows,
           ...profileMeta,
         })?.viewKey;
-        if (tableHydration?.complete && parsed.mode !== "struct") return;
+        if (th?.complete && parsed.mode !== "struct") return;
         if (parsed.mode === "struct") {
           const details = await client.request(
             "sap.objectDetails",
@@ -668,11 +614,11 @@ export async function dispatchSapLink(
             { caller: makeCaller("repository") },
           );
           if (!isSapViewStillOpen(workspaceId, viewKey)) return;
-          const fields = details.sections.flatMap((section) =>
-            section.entries.map((entry) => ({
-              fieldname: entry.name,
-              datatype: entry.detail,
-              description: entry.description,
+          const fields = details.sections.flatMap((s) =>
+            s.entries.map((e) => ({
+              fieldname: e.name,
+              datatype: e.detail,
+              description: e.description,
             })),
           );
           store.openTable(
@@ -689,7 +635,6 @@ export async function dispatchSapLink(
         }
         return;
       }
-
       case "diff": {
         const snapshot =
           parsed.objectType && parsed.objectName
@@ -707,19 +652,17 @@ export async function dispatchSapLink(
         if (snapshot) store.openDiff(workspaceId, snapshot as Parameters<typeof store.openDiff>[1]);
         return;
       }
-
       case "transport": {
         openMainSapSurface();
-        const trHydration = hydration?.kind === "transport" ? hydration : undefined;
+        const th = hydration?.kind === "transport" ? hydration : undefined;
         store.openTransport(workspaceId, {
           trkorr: parsed.trkorr,
           ...(profileId ? { profileId } : {}),
-          ...(trHydration?.initialInspect ? { initialInspect: trHydration.initialInspect } : {}),
+          ...(th?.initialInspect ? { initialInspect: th.initialInspect } : {}),
         });
         return;
       }
-
-      case "fm": {
+      case "fm":
         store.openInspector(workspaceId, {
           viewKind: "fm",
           objectType: "FUNC",
@@ -727,10 +670,8 @@ export async function dispatchSapLink(
           ...profileMeta,
         });
         return;
-      }
-
       case "where-used": {
-        const wuHydration =
+        const wh =
           hydration?.kind === "where-used" &&
           hydration.objectName.toUpperCase() === parsed.objectName.toUpperCase()
             ? hydration
@@ -740,9 +681,9 @@ export async function dispatchSapLink(
           objectType: parsed.objectType ?? "PROG",
           objectName: parsed.objectName,
           ...profileMeta,
-          ...(wuHydration ? { whereUsed: wuHydration.whereUsed } : {}),
+          ...(wh ? { whereUsed: wh.whereUsed } : {}),
         })?.viewKey;
-        if (wuHydration?.complete) return;
+        if (wh?.complete) return;
         const res = await client.request(
           "sap.whereUsed",
           {
@@ -753,60 +694,50 @@ export async function dispatchSapLink(
           },
           { caller: makeCaller("repository") },
         );
-        if (!isSapViewStillOpen(workspaceId, viewKey)) return;
-        store.openInspector(
-          workspaceId,
-          {
-            viewKind: "whereUsed",
-            objectType: parsed.objectType ?? "PROG",
-            objectName: parsed.objectName,
-            ...profileMeta,
-            whereUsed: { hits: mapWhereUsedRpcHits(res.hits) },
-          },
-          { skipHistory: true },
-        );
+        if (isSapViewStillOpen(workspaceId, viewKey))
+          store.openInspector(
+            workspaceId,
+            {
+              viewKind: "whereUsed",
+              objectType: parsed.objectType ?? "PROG",
+              objectName: parsed.objectName,
+              ...profileMeta,
+              whereUsed: { hits: mapWhereUsedRpcHits(res.hits) },
+            },
+            { skipHistory: true },
+          );
         return;
       }
-
-      case "unit": {
-        const unitHydration = hydration?.kind === "unit" ? hydration : undefined;
+      case "unit":
         store.openInspector(workspaceId, {
           viewKind: "unit",
           objectType: parsed.objectType,
           objectName: parsed.objectName,
-          ...(unitHydration ? { unit: unitHydration.unit } : {}),
+          ...(hydration?.kind === "unit" ? { unit: hydration.unit } : {}),
         });
         return;
-      }
-
-      case "worktree": {
+      case "worktree":
         openMainSapSurface();
-        if (parsed.tab === "local") {
+        if (parsed.tab === "local")
           store.navigateWorktreeTab(workspaceId, "objects", parsed.filter ?? "", {
             onlyChanged: true,
           });
-        } else {
-          store.navigateWorktreeTab(workspaceId, parsed.tab, parsed.filter ?? "");
-        }
+        else store.navigateWorktreeTab(workspaceId, parsed.tab, parsed.filter ?? "");
         return;
-      }
-
-      case "search": {
+      case "search":
         openMainSapSurface();
         store.navigateRepository(workspaceId, {
           query: parsed.query,
           ...(profileId ? { readProfileId: profileId } : {}),
         });
         return;
-      }
-
       case "dataset": {
-        const descriptor = describeDatasetView({
+        const desc = describeDatasetView({
           datasetId: parsed.datasetId,
           ...(parsed.title ? { title: parsed.title } : {}),
           ...(profileId ? { profileId } : {}),
         });
-        if (!descriptor) {
+        if (!desc) {
           context.notify({
             title: "SAP ADE",
             body: "Некорректный идентификатор выборки данных.",
@@ -814,39 +745,35 @@ export async function dispatchSapLink(
           });
           return;
         }
-        if (context.threadRef) {
-          openSapViewRightPanelTab(context.threadRef, descriptor.viewKey, descriptor.title, true);
-          return;
-        }
-        openMainSapSurface();
+        if (context.threadRef)
+          openSapViewRightPanelTab(context.threadRef, desc.viewKey, desc.title, true);
+        else openMainSapSurface();
         return;
       }
-
       case "pr": {
         let pr = selectSapPrByNumber(useSapStore.getState(), parsed.prNumber, { environmentId });
         if (!pr) {
           try {
-            const fetched = await client.request(
-              "sap.pr.get",
-              { prNumber: parsed.prNumber, workspaceId },
-              { caller: makeCaller("sap") },
+            const fetched = extractSapPr(
+              await client.request(
+                "sap.pr.get",
+                { prNumber: parsed.prNumber, workspaceId },
+                { caller: makeCaller("sap") },
+              ),
             );
-            const fetchedPr = extractSapPr(fetched);
-            if (fetchedPr) {
-              pr = fetchedPr;
-              store.hydratePrs([fetchedPr], { environmentId });
+            if (fetched) {
+              pr = fetched;
+              store.hydratePrs([fetched], { environmentId });
             }
-          } catch {
-            // Fall back to synthetic PR ref below.
-          }
+          } catch {}
         }
-        const wsProfileId = store.byWorkspaceId[workspaceId]?.workspace?.profile.id;
-        const rawPid = pr?.profileId || parsed.profileId || wsProfileId || "default";
-        const pid = rawPid.toLowerCase().startsWith("sap-pr/")
-          ? rawPid.slice("sap-pr/".length)
-          : rawPid;
+        const rawPid =
+          pr?.profileId ||
+          parsed.profileId ||
+          store.byWorkspaceId[workspaceId]?.workspace?.profile.id ||
+          "default";
+        const pid = rawPid.toLowerCase().startsWith("sap-pr/") ? rawPid.slice(7) : rawPid;
         const repository = pr?.repository || `sap-pr/${pid}`;
-        const url = `https://sap-pr.local/${repository}/pull/${parsed.prNumber}`;
         const projectId = context.threadRef
           ? readThreadShell(context.threadRef)?.projectId
           : undefined;
@@ -857,12 +784,11 @@ export async function dispatchSapLink(
             host: "sap-pr.local",
             repository,
             number: parsed.prNumber,
-            url,
+            url: `https://sap-pr.local/${repository}/pull/${parsed.prNumber}`,
           });
           return;
         }
         context.openPullRequests?.(`#${parsed.prNumber}`);
-        return;
       }
     }
   } catch (err) {
@@ -874,58 +800,43 @@ export async function dispatchSapLink(
   }
 }
 
-function formatDefaultLabel(parsed: SapParsedLink): string {
-  switch (parsed.kind) {
+function formatDefaultLabel(p: SapParsedLink): string {
+  switch (p.kind) {
     case "object":
-      return `${parsed.objectType} ${parsed.objectName}`;
+      return `${p.objectType} ${p.objectName}`;
     case "table":
-      return parsed.table;
+      return p.table;
     case "diff":
-      return parsed.objectName ? `Diff ${parsed.objectName}` : `Diff ${parsed.id}`;
+      return p.objectName ? `Diff ${p.objectName}` : `Diff ${p.id}`;
     case "transport":
-      return parsed.trkorr;
+      return p.trkorr;
     case "fm":
-      return parsed.functionName;
+      return p.functionName;
     case "where-used":
-      return `Где используется ${parsed.objectName}`;
+      return `Где используется ${p.objectName}`;
     case "unit":
-      return `ABAP Unit ${parsed.objectName}`;
+      return `ABAP Unit ${p.objectName}`;
     case "worktree":
-      return `SAP ${parsed.tab}`;
+      return `SAP ${p.tab}`;
     case "search":
-      return parsed.query;
+      return p.query;
     case "pr":
-      return `SAP PR #${parsed.prNumber}`;
+      return `SAP PR #${p.prNumber}`;
     case "dataset":
-      return parsed.title ?? parsed.datasetId;
+      return p.title ?? p.datasetId;
   }
 }
 
-function SapLinkIcon({ kind }: { readonly kind: SapParsedLink["kind"] }) {
-  const cls = "size-3 shrink-0";
-  switch (kind) {
-    case "table":
-      return <TableIcon aria-hidden className={cls} />;
-    case "diff":
-      return <FileDiffIcon aria-hidden className={cls} />;
-    case "transport":
-      return <PackageIcon aria-hidden className={cls} />;
-    case "fm":
-      return <PlayIcon aria-hidden className={cls} />;
-    case "where-used":
-      return <WaypointsIcon aria-hidden className={cls} />;
-    case "worktree":
-      return <FolderGit2Icon aria-hidden className={cls} />;
-    case "search":
-      return <SearchIcon aria-hidden className={cls} />;
-    case "dataset":
-      return <DatabaseIcon aria-hidden className={cls} />;
-    case "pr":
-      return <PullRequestGlyph.pullRequest aria-hidden className={cls} />;
-    default:
-      return <Code2Icon aria-hidden className={cls} />;
-  }
-}
+const LINK_ICONS: Readonly<Partial<Record<SapParsedLink["kind"], LucideIcon>>> = {
+  table: TableIcon,
+  diff: FileDiffIcon,
+  transport: PackageIcon,
+  fm: PlayIcon,
+  "where-used": WaypointsIcon,
+  worktree: FolderGit2Icon,
+  search: SearchIcon,
+  dataset: DatabaseIcon,
+};
 
 export function SapMarkdownLinkChip(props: {
   readonly href: string;
@@ -934,41 +845,35 @@ export function SapMarkdownLinkChip(props: {
 }) {
   const [busy, setBusy] = useState(false);
   const parsed = parseSapUri(props.href);
-  if (!parsed) {
+  if (!parsed)
     return (
       <span className="font-mono text-xs text-muted-foreground">
         {props.children ?? props.href}
       </span>
     );
-  }
-  const hasCustom =
-    props.children !== undefined &&
-    props.children !== null &&
-    String(props.children).trim() !== props.href.trim();
-  const label = hasCustom ? props.children : formatDefaultLabel(parsed);
-
-  const handleClick = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await dispatchSapLink(parsed, props.context);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  const label =
+    props.children != null && String(props.children).trim() !== props.href.trim()
+      ? props.children
+      : formatDefaultLabel(parsed);
+  const Icon = LINK_ICONS[parsed.kind] ?? Code2Icon;
   return (
     <button
       className="inline-flex max-w-full items-center gap-1 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 align-baseline font-mono text-2xs text-foreground transition-colors hover:bg-muted"
       data-sap-link-kind={parsed.kind}
       disabled={busy}
-      onClick={() => void handleClick()}
+      onClick={() => {
+        if (busy) return;
+        setBusy(true);
+        void dispatchSapLink(parsed, props.context).finally(() => setBusy(false));
+      }}
       type="button"
     >
       {busy ? (
         <LoaderCircleIcon aria-hidden className="size-3 shrink-0 animate-spin" />
+      ) : parsed.kind === "pr" ? (
+        <PullRequestGlyph.pullRequest aria-hidden className="size-3 shrink-0" />
       ) : (
-        <SapLinkIcon kind={parsed.kind} />
+        <Icon aria-hidden className="size-3 shrink-0" />
       )}
       <span className="truncate">{label}</span>
     </button>

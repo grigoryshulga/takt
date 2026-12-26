@@ -20,6 +20,7 @@ import {
   type SapAdeRpcCallerStoreValue,
 } from "./ports/workspaceT3.ts";
 import type { SapAdeRpcResponse } from "./protocol.ts";
+import { isRec, safe } from "./utils.ts";
 
 export const GO_HOST_PROTOCOL_VERSION = "1.0" as const;
 export const GO_HOST_MAX_FRAME_BYTES = 36 * 1024 * 1024;
@@ -175,14 +176,9 @@ export interface SapAdeGoHostClient {
   shutdown(): Promise<void>;
 }
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;
-const safe = (fn: () => void) => {
-  try {
-    fn();
-  } catch {}
-};
+const reqIdOf = (p: Record<string, unknown>) =>
+  nonEmpty(p.requestId) ? p.requestId : nonEmpty(p.rpcRequestId) ? p.rpcRequestId : undefined;
 
 const extractId = (frag: string): string | number | null => {
   const m = /"id"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(-?\d+))/.exec(frag);
@@ -220,11 +216,7 @@ export async function createSapAdeGoHostClient(
   );
 
   let exited = false;
-  let exitInfo: {
-    readonly code: number | null;
-    readonly signal: NodeJS.Signals | null;
-    readonly error?: Error | undefined;
-  } | null = null;
+  let exitInfo: { code: number | null; signal: NodeJS.Signals | null; error?: Error } | null = null;
   let exitReported = false;
   let shutdownPromise: Promise<void> | null = null;
   let seq = 0;
@@ -250,6 +242,15 @@ export async function createSapAdeGoHostClient(
     resolveExit = r;
   });
 
+  const rejectPending = (id: string, err: Error) => {
+    const cur = pending.get(id);
+    if (!cur) return;
+    pending.delete(id);
+    if (cur.cancelTimer) clearTimeout(cur.cancelTimer);
+    cur.cleanup();
+    cur.reject(err);
+  };
+
   const exitError = (prefix = "Go host process exited") =>
     new Error(
       [
@@ -271,12 +272,7 @@ export async function createSapAdeGoHostClient(
       exited = true;
       exitInfo = { code, signal, ...(err ? { error: err } : {}) };
       const e = exitError();
-      for (const [id, p] of pending) {
-        pending.delete(id);
-        if (p.cancelTimer) clearTimeout(p.cancelTimer);
-        p.cleanup();
-        p.reject(e);
-      }
+      for (const id of pending.keys()) rejectPending(id, e);
       for (const c of incomingCtrls.values()) c.abort();
       incomingCtrls.clear();
       resolveExit();
@@ -321,14 +317,13 @@ export async function createSapAdeGoHostClient(
     if (exited || child.stdin.destroyed || !child.stdin.writable)
       return Promise.reject(exitError("Go host stdin is not writable"));
     const serialized = JSON.stringify(frame);
-    if (Buffer.byteLength(serialized, "utf8") > maxFrameBytes) {
+    if (Buffer.byteLength(serialized, "utf8") > maxFrameBytes)
       return Promise.reject(
         new GoHostJsonRpcError(
           -32600,
           `Outgoing frame exceeds maximum allowed size (${maxFrameBytes} bytes)`,
         ),
       );
-    }
     const next = writeChain.then(
       () =>
         new Promise<void>((resolve, reject) => {
@@ -371,22 +366,11 @@ export async function createSapAdeGoHostClient(
         if (!entry) return;
         sendNotif("$/cancelRequest", { id });
         // oxlint-disable-next-line effecttsgo/global-timers -- cancel grace timeout for sidecar JSON-RPC request
-        entry.cancelTimer = setTimeout(() => {
-          const cur = pending.get(id);
-          if (cur) {
-            pending.delete(id);
-            cur.cleanup();
-            cur.reject(new GoHostJsonRpcError(-32800, "Request cancelled"));
-          }
-        }, cancelGraceMs);
+        entry.cancelTimer = setTimeout(
+          () => rejectPending(id, new GoHostJsonRpcError(-32800, "Request cancelled")),
+          cancelGraceMs,
+        );
         entry.cancelTimer.unref?.();
-      };
-      const cleanup = () => {
-        if (timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
-        signal?.removeEventListener("abort", onAbort);
       };
       pending.set(id, {
         method,
@@ -396,119 +380,97 @@ export async function createSapAdeGoHostClient(
         tasks: [],
         resolve: (v) => resolve(v as T),
         reject,
-        cleanup,
+        cleanup: () => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          signal?.removeEventListener("abort", onAbort);
+        },
       });
       signal?.addEventListener("abort", onAbort, { once: true });
       if (timeoutMs !== undefined) {
         // oxlint-disable-next-line effecttsgo/global-timers -- per-request timeout for sidecar JSON-RPC call
         timer = setTimeout(() => {
-          const cur = pending.get(id);
-          if (cur) {
-            pending.delete(id);
-            if (cur.cancelTimer) clearTimeout(cur.cancelTimer);
-            cur.cleanup();
-            sendNotif("$/cancelRequest", { id });
-            cur.reject(new Error(`Go host request "${method}" timed out after ${timeoutMs}ms`));
-          }
+          if (!pending.has(id)) return;
+          sendNotif("$/cancelRequest", { id });
+          rejectPending(
+            id,
+            new Error(`Go host request "${method}" timed out after ${timeoutMs}ms`),
+          );
         }, timeoutMs);
         timer.unref?.();
       }
-      sendFrame({ jsonrpc: "2.0", id, method, params }).catch((err: unknown) => {
-        const cur = pending.get(id);
-        if (cur) {
-          pending.delete(id);
-          if (cur.cancelTimer) clearTimeout(cur.cancelTimer);
-          cur.cleanup();
-          cur.reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
+      sendFrame({ jsonrpc: "2.0", id, method, params }).catch((err: unknown) =>
+        rejectPending(id, err instanceof Error ? err : new Error(String(err))),
+      );
     });
+  };
+
+  const reverseHandlers: Record<string, (p: unknown) => Promise<unknown>> = {
+    "host.secrets.protectionStatus": () => options.secrets.protectionStatus(),
+    "host.secrets.get": async (p) => {
+      if (!isRec(p) || !nonEmpty(p.key)) throw new GoHostJsonRpcError(-32602, "key required");
+      return { value: await options.secrets.get(p.key) };
+    },
+    "host.secrets.set": (p) => {
+      if (!isRec(p) || !nonEmpty(p.key) || typeof p.value !== "string")
+        throw new GoHostJsonRpcError(-32602, "key and value required");
+      return options.secrets.set(p.key, p.value);
+    },
+    "host.secrets.delete": (p) => {
+      if (!isRec(p) || !nonEmpty(p.key)) throw new GoHostJsonRpcError(-32602, "key required");
+      return options.secrets.delete(p.key);
+    },
+    "host.workspace.listProjects": () => options.workspace.listProjects(),
+    "host.workspace.listWorkspaces": () => options.workspace.listWorkspaces(),
+    "host.workspace.readFocusedContext": async (p) => {
+      if (sapAdeRpcCallerStore.getStore() !== undefined)
+        return options.workspace.readFocusedContext();
+      const cid = isRec(p) ? reqIdOf(p) : undefined;
+      const matched = cid ? pending.get(cid)?.callerStore : undefined;
+      if (matched)
+        return runWithSapAdeRpcCaller(matched, () => options.workspace.readFocusedContext());
+      const stores = [...pending.values()]
+        .filter((e) => e.method === "rpc.call" && e.callerStore)
+        .map((e) => e.callerStore!);
+      if (stores.length === 0) return options.workspace.readFocusedContext();
+      if (
+        stores.every(
+          (s) =>
+            s.caller?.workspaceId === stores[0]!.caller?.workspaceId &&
+            s.caller?.threadId === stores[0]!.caller?.threadId,
+        )
+      )
+        return runWithSapAdeRpcCaller(
+          {
+            ...stores[0]!,
+            canOperate: stores.every((s) => s.canOperate),
+            isMutating: stores.some((s) => s.isMutating === true),
+          },
+          () => options.workspace.readFocusedContext(),
+        );
+      return null;
+    },
+    "host.workspace.createWorktree": (p) => {
+      if (!isRec(p) || !nonEmpty(p.projectId) || !nonEmpty(p.name))
+        throw new GoHostJsonRpcError(-32602, "projectId and name required");
+      return options.workspace.createWorktree(p as unknown as CreateWorktreeInput);
+    },
+    "host.workspace.openWorkspace": async (p) => {
+      if (!isRec(p) || !nonEmpty(p.workspaceId))
+        throw new GoHostJsonRpcError(-32602, "workspaceId required");
+      return { opened: await options.workspace.openWorkspace(p.workspaceId) };
+    },
   };
 
   const handleReverse = async (id: string | number, method: string, params: unknown) => {
     const ctrl = new AbortController();
     incomingCtrls.set(String(id), ctrl);
     try {
-      let result: unknown;
-      switch (method) {
-        case "host.secrets.protectionStatus":
-          result = await options.secrets.protectionStatus();
-          break;
-        case "host.secrets.get":
-          if (!isRec(params) || !nonEmpty(params.key))
-            throw new GoHostJsonRpcError(-32602, "key required");
-          result = { value: await options.secrets.get(params.key) };
-          break;
-        case "host.secrets.set":
-          if (!isRec(params) || !nonEmpty(params.key) || typeof params.value !== "string")
-            throw new GoHostJsonRpcError(-32602, "key and value required");
-          result = await options.secrets.set(params.key, params.value);
-          break;
-        case "host.secrets.delete":
-          if (!isRec(params) || !nonEmpty(params.key))
-            throw new GoHostJsonRpcError(-32602, "key required");
-          result = await options.secrets.delete(params.key);
-          break;
-        case "host.workspace.listProjects":
-          result = await options.workspace.listProjects();
-          break;
-        case "host.workspace.listWorkspaces":
-          result = await options.workspace.listWorkspaces();
-          break;
-        case "host.workspace.readFocusedContext": {
-          if (sapAdeRpcCallerStore.getStore() !== undefined) {
-            result = await options.workspace.readFocusedContext();
-            break;
-          }
-          const cid = isRec(params)
-            ? nonEmpty(params.requestId)
-              ? params.requestId
-              : nonEmpty(params.rpcRequestId)
-                ? params.rpcRequestId
-                : undefined
-            : undefined;
-          const matched = cid ? pending.get(cid)?.callerStore : undefined;
-          if (matched) {
-            result = await runWithSapAdeRpcCaller(matched, () =>
-              options.workspace.readFocusedContext(),
-            );
-            break;
-          }
-          const stores = [...pending.values()]
-            .filter((e) => e.method === "rpc.call" && e.callerStore)
-            .map((e) => e.callerStore!);
-          if (stores.length === 0) result = await options.workspace.readFocusedContext();
-          else if (
-            stores.every(
-              (s) =>
-                s.caller?.workspaceId === stores[0]!.caller?.workspaceId &&
-                s.caller?.threadId === stores[0]!.caller?.threadId,
-            )
-          ) {
-            result = await runWithSapAdeRpcCaller(
-              {
-                ...stores[0]!,
-                canOperate: stores.every((s) => s.canOperate),
-                isMutating: stores.some((s) => s.isMutating === true),
-              },
-              () => options.workspace.readFocusedContext(),
-            );
-          } else result = null;
-          break;
-        }
-        case "host.workspace.createWorktree":
-          if (!isRec(params) || !nonEmpty(params.projectId) || !nonEmpty(params.name))
-            throw new GoHostJsonRpcError(-32602, "projectId and name required");
-          result = await options.workspace.createWorktree(params as unknown as CreateWorktreeInput);
-          break;
-        case "host.workspace.openWorkspace":
-          if (!isRec(params) || !nonEmpty(params.workspaceId))
-            throw new GoHostJsonRpcError(-32602, "workspaceId required");
-          result = { opened: await options.workspace.openWorkspace(params.workspaceId) };
-          break;
-        default:
-          throw new GoHostJsonRpcError(-32601, `Unknown host callback method: ${method}`);
-      }
+      const fn = reverseHandlers[method];
+      if (!fn) throw new GoHostJsonRpcError(-32601, `Unknown host callback method: ${method}`);
+      const result = await fn(params);
       await sendFrame(
         ctrl.signal.aborted
           ? { jsonrpc: "2.0", id, error: { code: -32800, message: "Request cancelled" } }
@@ -577,11 +539,7 @@ export async function createSapAdeGoHostClient(
       typeof params.snapshotPath === "string"
     ) {
       const vp = params as unknown as GoHostEditorOpenSapViewParams;
-      const cid = nonEmpty(params.requestId)
-        ? params.requestId
-        : nonEmpty(params.rpcRequestId)
-          ? params.rpcRequestId
-          : undefined;
+      const cid = reqIdOf(params);
       const calls = [...pending.values()].filter((e) => e.method === "rpc.call");
       const same = calls.filter(
         (e) =>
@@ -598,21 +556,15 @@ export async function createSapAdeGoHostClient(
         const r = matched
           ? matched.runInContext(() => options.onEditorOpenSapView?.(vp))
           : options.onEditorOpenSapView?.(vp);
-        if (
-          r &&
-          (typeof r === "object" || typeof r === "function") &&
-          "then" in r &&
-          typeof (r as PromiseLike<unknown>).then === "function"
-        ) {
+        if (r && (typeof r === "object" || typeof r === "function") && "then" in r)
           matched?.tasks.push(
             Promise.resolve(r).then(
               () => undefined,
               () => undefined,
             ),
           );
-        }
       });
-    } else if (method === "host.log" && typeof params.message === "string") {
+    } else if (method === "host.log" && typeof params.message === "string")
       safe(() =>
         options.onHostLog?.({
           level: typeof params.level === "string" ? params.level : "info",
@@ -620,7 +572,6 @@ export async function createSapAdeGoHostClient(
           ...(isRec(params.meta) ? { meta: redactSapPayload(params.meta) } : {}),
         }),
       );
-    }
   };
 
   const failOversized = (prefix: string, tail: string) => {
@@ -642,19 +593,15 @@ export async function createSapAdeGoHostClient(
         : !/"method"\s*:/.test(prefix) && pending.size === 1
           ? pending.keys().next().value
           : undefined;
-    const entry = key ? pending.get(key) : undefined;
-    if (entry && key) {
-      pending.delete(key);
-      if (entry.cancelTimer) clearTimeout(entry.cancelTimer);
-      entry.cleanup();
-      entry.reject(
+    if (key)
+      rejectPending(
+        key,
         new GoHostJsonRpcError(
           -32600,
           `FRAME_TOO_LARGE: Incoming frame from Go host exceeded maximum allowed size (${maxFrameBytes} bytes)`,
           { code: "FRAME_TOO_LARGE", maxFrameBytes },
         ),
       );
-    }
   };
 
   let chunks: Buffer[] = [];
@@ -662,6 +609,52 @@ export async function createSapAdeGoHostClient(
   let discarding = false;
   let overPrefix = "";
   let overTail = "";
+
+  const handleLine = (raw: Buffer) => {
+    const text = raw.toString("utf8").replace(/\r$/, "");
+    if (!text) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      safe(() =>
+        options.onHostLog?.({
+          level: "error",
+          message: "Received malformed JSON frame from Go host",
+        }),
+      );
+      return;
+    }
+    if (!isRec(parsed)) return;
+    const hasId = typeof parsed.id === "string" || typeof parsed.id === "number";
+    const hasMethod = typeof parsed.method === "string";
+    if (hasMethod && hasId)
+      void handleReverse(parsed.id as string | number, parsed.method as string, parsed.params);
+    else if (hasMethod) handleNotif(parsed.method as string, parsed.params);
+    else if (hasId) {
+      const entry = pending.get(String(parsed.id));
+      if (!entry) return;
+      pending.delete(String(parsed.id));
+      if (entry.cancelTimer) clearTimeout(entry.cancelTimer);
+      entry.cleanup();
+      const settle = () =>
+        isRec(parsed.error)
+          ? entry.reject(
+              new GoHostJsonRpcError(
+                typeof parsed.error.code === "number" ? parsed.error.code : -32000,
+                redactSapSecrets(
+                  typeof parsed.error.message === "string"
+                    ? parsed.error.message
+                    : "JSON-RPC error",
+                ),
+                parsed.error.data,
+              ),
+            )
+          : entry.resolve(parsed.result);
+      if (entry.tasks.length > 0) void Promise.allSettled(entry.tasks).then(settle);
+      else settle();
+    }
+  };
 
   child.stdout.on("data", (chunk: Buffer) => {
     let offset = 0;
@@ -685,69 +678,23 @@ export async function createSapAdeGoHostClient(
       }
       offset = nl + 1;
       if (discarding) {
-        const p = overPrefix;
-        const t = (overTail + seg.toString("utf8")).slice(-256);
+        const [p, t] = [overPrefix, (overTail + seg.toString("utf8")).slice(-256)];
         discarding = false;
-        overPrefix = "";
-        overTail = "";
+        overPrefix = overTail = "";
         chunks = [];
         lineBytes = 0;
         failOversized(p, t);
-        continue;
-      }
-      if (lineBytes + seg.byteLength > maxFrameBytes) {
+      } else if (lineBytes + seg.byteLength > maxFrameBytes) {
         const all = Buffer.concat([...chunks, seg]).toString("utf8");
         chunks = [];
         lineBytes = 0;
         failOversized(all.slice(0, 1_024), all.slice(-256));
-        continue;
-      }
-      const raw =
-        chunks.length === 0 ? seg : Buffer.concat([...chunks, seg], lineBytes + seg.byteLength);
-      chunks = [];
-      lineBytes = 0;
-      const text = raw.toString("utf8").replace(/\r$/, "");
-      if (!text) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        safe(() =>
-          options.onHostLog?.({
-            level: "error",
-            message: "Received malformed JSON frame from Go host",
-          }),
-        );
-        continue;
-      }
-      if (!isRec(parsed)) continue;
-      const hasId = typeof parsed.id === "string" || typeof parsed.id === "number";
-      const hasMethod = typeof parsed.method === "string";
-      if (hasMethod && hasId)
-        void handleReverse(parsed.id as string | number, parsed.method as string, parsed.params);
-      else if (hasMethod) handleNotif(parsed.method as string, parsed.params);
-      else if (hasId) {
-        const entry = pending.get(String(parsed.id));
-        if (!entry) continue;
-        pending.delete(String(parsed.id));
-        if (entry.cancelTimer) clearTimeout(entry.cancelTimer);
-        entry.cleanup();
-        const settle = () =>
-          isRec(parsed.error)
-            ? entry.reject(
-                new GoHostJsonRpcError(
-                  typeof parsed.error.code === "number" ? parsed.error.code : -32000,
-                  redactSapSecrets(
-                    typeof parsed.error.message === "string"
-                      ? parsed.error.message
-                      : "JSON-RPC error",
-                  ),
-                  parsed.error.data,
-                ),
-              )
-            : entry.resolve(parsed.result);
-        if (entry.tasks.length > 0) void Promise.allSettled(entry.tasks).then(settle);
-        else settle();
+      } else {
+        const raw =
+          chunks.length === 0 ? seg : Buffer.concat([...chunks, seg], lineBytes + seg.byteLength);
+        chunks = [];
+        lineBytes = 0;
+        handleLine(raw);
       }
     }
   });
@@ -765,16 +712,10 @@ export async function createSapAdeGoHostClient(
     });
   const forceKill = async () => {
     if (exited) return;
-    try {
-      child.stdin.end();
-    } catch {}
-    try {
-      child.kill("SIGTERM");
-    } catch {}
+    safe(() => child.stdin.end());
+    safe(() => child.kill("SIGTERM"));
     if (!(await waitExit(Math.min(shutdownGraceMs, 500))) && !exited) {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
+      safe(() => child.kill("SIGKILL"));
       await waitExit(500);
     }
   };
@@ -807,9 +748,8 @@ export async function createSapAdeGoHostClient(
       typeof raw.coreVersion !== "string" ||
       !Array.isArray(raw.rpcManifest) ||
       !Array.isArray(raw.mcpTools)
-    ) {
+    )
       throw new Error("Invalid initialize response from Go host");
-    }
     init = raw as unknown as GoHostInitializeResult;
   } catch (err) {
     await forceKill();
@@ -866,9 +806,7 @@ export async function createSapAdeGoHostClient(
           await sendReq("shutdown", {}, undefined, shutdownGraceMs);
         } catch {}
         if (!exited) {
-          try {
-            child.stdin.end();
-          } catch {}
+          safe(() => child.stdin.end());
           if (!(await waitExit(shutdownGraceMs)) && !exited) await forceKill();
         }
       })();

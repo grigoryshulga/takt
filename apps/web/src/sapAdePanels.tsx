@@ -79,8 +79,8 @@ import { appendSapTextToComposer, dispatchSapActionToAgent } from "./sapAde/sapC
 import {
   readProjects,
   readThreadShell,
-  useThreadShell,
   useQuietThreadShells,
+  useThreadShell,
 } from "./state/entities";
 import { useEnvironments } from "./state/environments";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
@@ -104,6 +104,10 @@ export function SapBadgeSlot(props: {
 }
 
 const WORKSPACE_RESOLVE_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000] as const;
+const DDIC_TYPES = new Set(["TTYP", "TABL", "STRU", "STRUCTURE", "INTTAB", "DTEL", "DOMA"]);
+const normDdicType = (upper: string) =>
+  upper === "STRUCTURE" || upper === "INTTAB" ? "STRU" : upper;
+const normPath = (v: string) => v.trim().replaceAll("\\", "/").replace(/\/+$/, "");
 
 function useResolvedSapPanelWorkspace(
   environmentId: EnvironmentId,
@@ -114,11 +118,7 @@ function useResolvedSapPanelWorkspace(
     readonly serverThreadId?: string | null | undefined;
     readonly visible?: boolean | undefined;
   },
-): {
-  readonly connection: SapConnectionConfig | null;
-  readonly workspaceId: string | null;
-  readonly resolving: boolean;
-} {
+) {
   const connection = useSapAdeConnection(environmentId);
   const [resolved, setResolved] = useState<{
     readonly key: string;
@@ -133,8 +133,6 @@ function useResolvedSapPanelWorkspace(
   const visible = options?.visible ?? true;
   const requestKey = `${connection?.environmentId ?? ""}\n${workspaceRoot ?? ""}\n${effectiveThreadId ?? ""}\n${projectId ?? ""}`;
   const workspaceId = resolved.key === requestKey ? resolved.workspaceId : null;
-  const resolving =
-    connection !== null && workspaceRoot !== undefined && resolved.key !== requestKey;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves the canonical workspace id from the SAP RPC service, retrying boundedly and on WS binding events until a newly created first thread/worktree settles
   useEffect(() => {
@@ -147,65 +145,60 @@ function useResolvedSapPanelWorkspace(
     let releaseWorkspace: (() => void) | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retryAttempt = 0;
-
-    const clearRetryTimer = () => {
+    const clearTimer = () => {
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
     };
 
-    const attemptResolve = (forceRefresh = false) => {
+    const attempt = (forceRefresh = false) => {
       if (!active) return;
-      if (forceRefresh) {
-        invalidateSapWorkspaceIdCache(environmentId, workspaceRoot);
-      }
+      if (forceRefresh) invalidateSapWorkspaceIdCache(environmentId, workspaceRoot);
       void readSapWorkspaceId(connection, workspaceRoot, effectiveThreadId, projectId).then(
-        (nextWorkspaceId) => {
+        (nextId) => {
           if (!active) return;
-          if (nextWorkspaceId !== null) {
-            resolvedId = nextWorkspaceId;
-            clearRetryTimer();
-            bindSapWorkspaceThread(nextWorkspaceId, threadRef);
+          if (nextId !== null) {
+            resolvedId = nextId;
+            clearTimer();
+            bindSapWorkspaceThread(nextId, threadRef);
             releaseWorkspace?.();
-            releaseWorkspace = retainSapActiveWorkspace(environmentId, nextWorkspaceId, threadId);
-            setResolved({ key: requestKey, workspaceId: nextWorkspaceId });
+            releaseWorkspace = retainSapActiveWorkspace(environmentId, nextId, threadId);
+            setResolved({ key: requestKey, workspaceId: nextId });
             return;
           }
           resolvedId = null;
           recordSapActiveWorkspace(environmentId, null);
           setResolved({ key: requestKey, workspaceId: null });
-          const nextDelay = WORKSPACE_RESOLVE_RETRY_DELAYS_MS[retryAttempt];
-          if (nextDelay !== undefined) {
+          const delay = WORKSPACE_RESOLVE_RETRY_DELAYS_MS[retryAttempt];
+          if (delay !== undefined) {
             retryAttempt += 1;
-            clearRetryTimer();
+            clearTimer();
             retryTimer = setTimeout(() => {
               retryTimer = null;
-              attemptResolve(true);
-            }, nextDelay);
+              attempt(true);
+            }, delay);
           }
         },
       );
     };
-
-    attemptResolve(retryNonce > 0);
-
-    const unsubscribe = subscribeSapEnvironmentEvents(environmentId, connection, (event) => {
-      if (!active || resolvedId !== null) return;
+    attempt(retryNonce > 0);
+    const unsub = subscribeSapEnvironmentEvents(environmentId, connection, (ev) => {
       if (
-        event.topic === "sap.binding.changed" ||
-        event.topic === "sap.settings.changed" ||
-        event.topic === "sap.status.changed"
+        active &&
+        resolvedId === null &&
+        (ev.topic === "sap.binding.changed" ||
+          ev.topic === "sap.settings.changed" ||
+          ev.topic === "sap.status.changed")
       ) {
         retryAttempt = 0;
-        attemptResolve(true);
+        attempt(true);
       }
     });
-
     return () => {
       active = false;
-      clearRetryTimer();
-      unsubscribe();
+      clearTimer();
+      unsub();
       releaseWorkspace?.();
     };
   }, [
@@ -230,45 +223,34 @@ function useResolvedSapPanelWorkspace(
       connection !== null &&
       workspaceRoot !== undefined &&
       workspaceId === null
-    ) {
-      setRetryNonce((value) => value + 1);
-    }
+    )
+      setRetryNonce((v) => v + 1);
   }, [visible, connection, workspaceRoot, workspaceId]);
 
-  if (workspaceId !== null) {
-    bindSapWorkspaceThread(workspaceId, threadRef);
-  }
-
-  return { connection, workspaceId, resolving };
+  if (workspaceId !== null) bindSapWorkspaceThread(workspaceId, threadRef);
+  return {
+    connection,
+    workspaceId,
+    resolving: connection !== null && workspaceRoot !== undefined && resolved.key !== requestKey,
+  };
 }
 
-function useSapAgentDispatcher(
-  threadRef: ScopedThreadRef,
-  workspaceId: string | null,
-): {
-  readonly dispatchAgentAction: (event: SapAgentActionEvent) => Promise<SapAgentDispatchResult>;
-  readonly sendChatMessage: (text: string) => Promise<boolean>;
-} {
+function useSapAgentDispatcher(threadRef: ScopedThreadRef, workspaceId: string | null) {
   const threadShell = useThreadShell(threadRef);
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const dispatchAgentAction = async (event: SapAgentActionEvent): Promise<SapAgentDispatchResult> =>
+  const dispatchAgentAction = (event: SapAgentActionEvent): Promise<SapAgentDispatchResult> =>
     dispatchSapActionToAgent(threadRef, event, {
       workspaceId,
       threadShell,
       sendTurn: (input) => startTurn({ environmentId: threadRef.environmentId, input }),
     });
-
   const sendChatMessage = async (rawText: string): Promise<boolean> => {
     const text = rawText.trim();
-    if (!text) return false;
-    const outcome = await dispatchAgentAction({
-      kind: "custom",
-      markdown: text,
-      explicit: true,
-    });
-    return outcome.status === "sent";
+    return text
+      ? (await dispatchAgentAction({ kind: "custom", markdown: text, explicit: true })).status ===
+          "sent"
+      : false;
   };
-
   return { dispatchAgentAction, sendChatMessage };
 }
 
@@ -280,45 +262,41 @@ function useSapUiContextSync(input: {
   readonly activeViewDescriptor?: SapViewDescriptor | null | undefined;
 }): void {
   const { sapClient, workspaceId, threadRef, visible, activeViewDescriptor } = input;
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- silently syncs debounced SAP panel focus context to the host adapter without starting an agent turn
   useEffect(() => {
     if (!visible || !workspaceId) return;
     const threadKey = scopedThreadKey(rightPanelHostRef(threadRef));
     const sync = createSapContextSynchronizer({
       debounceMs: 350,
-      sync: async (context) => {
-        const { environment, ...rest } = context;
-        const wireEnvironment = environment === "PRD" ? ("PROD" as const) : environment;
+      sync: async ({ environment, ...rest }) => {
+        const wireEnv = environment === "PRD" ? ("PROD" as const) : environment;
         await sapClient.request("sap.uiContext.set", {
           ...rest,
-          ...(wireEnvironment !== undefined ? { environment: wireEnvironment } : {}),
+          ...(wireEnv !== undefined ? { environment: wireEnv } : {}),
         });
       },
     });
-
-    const scheduleCurrent = () => {
+    const schedule = () => {
       const slice = useSapStore.getState().byWorkspaceId[workspaceId];
-      const activeSurfaceId = useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId;
-      const viewDescriptor =
-        activeViewDescriptor ??
-        (activeSurfaceId?.startsWith("sap-view:") ? parseSapViewSurfaceId(activeSurfaceId) : null);
-      const context = deriveSapUiModelContext({
-        workspaceId,
-        threadId: threadRef.threadId,
-        slice,
-        activeViewDescriptor: viewDescriptor,
-        lastAction: slice?.lastAgentAction,
-      });
-      sync.schedule(context);
+      const activeId = useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId;
+      sync.schedule(
+        deriveSapUiModelContext({
+          workspaceId,
+          threadId: threadRef.threadId,
+          slice,
+          activeViewDescriptor:
+            activeViewDescriptor ??
+            (activeId?.startsWith("sap-view:") ? parseSapViewSurfaceId(activeId) : null),
+          lastAction: slice?.lastAgentAction,
+        }),
+      );
     };
-
-    scheduleCurrent();
-    const unsubSap = useSapStore.subscribe(scheduleCurrent);
-    const unsubPanel = useRightPanelStore.subscribe(scheduleCurrent);
+    schedule();
+    const u1 = useSapStore.subscribe(schedule);
+    const u2 = useRightPanelStore.subscribe(schedule);
     return () => {
-      unsubSap();
-      unsubPanel();
+      u1();
+      u2();
       sync.dispose();
     };
   }, [activeViewDescriptor, sapClient, threadRef, visible, workspaceId]);
@@ -330,9 +308,8 @@ function SapUiContextSyncer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
 }) {
-  const sapClient = useSapClient(props.connection);
   useSapUiContextSync({
-    sapClient,
+    sapClient: useSapClient(props.connection),
     workspaceId: props.workspaceId,
     threadRef: props.threadRef,
     visible: props.visible,
@@ -341,22 +318,12 @@ function SapUiContextSyncer(props: {
 }
 
 function useSapCodeThemesValue() {
-  const resolvedAppearance = useRenderedAppearance();
-  const activeDiffThemeName = useDiffThemeName(resolvedAppearance);
+  const app = useRenderedAppearance();
+  const active = useDiffThemeName(app);
   return {
-    light: resolvedAppearance === "light" ? activeDiffThemeName : DIFF_THEME_NAMES.light,
-    dark: resolvedAppearance === "dark" ? activeDiffThemeName : DIFF_THEME_NAMES.dark,
+    light: app === "light" ? active : DIFF_THEME_NAMES.light,
+    dark: app === "dark" ? active : DIFF_THEME_NAMES.dark,
   };
-}
-
-function normalizeCollisionPath(value: string): string {
-  return value.trim().replaceAll("\\", "/").replace(/\/+$/, "");
-}
-
-function collisionPathBasename(value: string): string {
-  const normalized = normalizeCollisionPath(value);
-  const slash = normalized.lastIndexOf("/");
-  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
 }
 
 function resolveCollisionThreadFromShells(
@@ -371,48 +338,30 @@ function resolveCollisionThreadFromShells(
     readonly worktreePath: string | null;
   }>,
 ): SapCollisionThreadTarget | null {
-  const candidates = shells.filter(
-    (shell) => shell.environmentId === environmentId && shell.id !== currentThreadId,
-  );
-  if (candidates.length === 0) return null;
-
+  const cands = shells.filter((s) => s.environmentId === environmentId && s.id !== currentThreadId);
+  if (cands.length === 0) return null;
   const prefix = `${environmentId}:`;
-  const rawSiblingPath = collision.siblingWorkspaceId.startsWith(prefix)
-    ? collision.siblingWorkspaceId.slice(prefix.length)
-    : collision.siblingWorkspaceId;
-  const siblingPath = normalizeCollisionPath(rawSiblingPath);
-  if (siblingPath) {
-    const byWorktreePath = candidates.find(
-      (shell) =>
-        shell.worktreePath !== null && normalizeCollisionPath(shell.worktreePath) === siblingPath,
-    );
-    if (byWorktreePath) {
-      return { threadId: byWorktreePath.id, title: byWorktreePath.title };
-    }
-  }
-
+  const siblingPath = normPath(
+    collision.siblingWorkspaceId.startsWith(prefix)
+      ? collision.siblingWorkspaceId.slice(prefix.length)
+      : collision.siblingWorkspaceId,
+  );
   const siblingBranch = collision.siblingBranch?.trim();
-  if (siblingBranch) {
-    const byBranch = candidates.find((shell) => shell.branch?.trim() === siblingBranch);
-    if (byBranch) {
-      return { threadId: byBranch.id, title: byBranch.title };
-    }
-  }
-
   const siblingName = collision.siblingName.trim();
-  if (siblingName) {
-    const byName = candidates.find(
-      (shell) =>
-        (shell.worktreePath !== null &&
-          collisionPathBasename(shell.worktreePath) === siblingName) ||
-        shell.branch?.trim() === siblingName,
-    );
-    if (byName) {
-      return { threadId: byName.id, title: byName.title };
-    }
-  }
-
-  return null;
+  const hit =
+    (siblingPath
+      ? cands.find((s) => s.worktreePath !== null && normPath(s.worktreePath) === siblingPath)
+      : undefined) ??
+    (siblingBranch ? cands.find((s) => s.branch?.trim() === siblingBranch) : undefined) ??
+    (siblingName
+      ? cands.find(
+          (s) =>
+            (s.worktreePath !== null &&
+              normPath(s.worktreePath).split("/").at(-1) === siblingName) ||
+            s.branch?.trim() === siblingName,
+        )
+      : undefined);
+  return hit ? { threadId: hit.id, title: hit.title } : null;
 }
 
 export function SapRightPanelHost(props: {
@@ -431,32 +380,25 @@ export function SapRightPanelHost(props: {
     props.environmentId,
     props.threadRef,
     props.workspaceRoot,
-    {
-      projectId: props.projectId,
-      serverThreadId: props.serverThreadId,
-      visible: props.visible,
-    },
+    { projectId: props.projectId, serverThreadId: props.serverThreadId, visible: props.visible },
   );
   const { dispatchAgentAction, sendChatMessage } = useSapAgentDispatcher(
     props.threadRef,
     workspaceId,
   );
-  const workspaceRoot = props.workspaceRoot;
 
-  const openLocalFile = (relativePath: string, line?: number | undefined) => {
+  const openLocalFile = (relativePath: string, line?: number) => {
     props.onOpenFile(relativePath, line);
-    if (line !== undefined) {
+    if (line !== undefined)
       useRightPanelStore.getState().openFile(props.threadRef, relativePath, line);
-    }
   };
   const openSettings = () => void navigate({ to: "/settings/sap/landscape" });
-  const openThread = (targetThreadId: string) => {
+  const openThread = (targetThreadId: string) =>
     void navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: props.environmentId, threadId: targetThreadId },
     });
-  };
-  const openPullRequests = (filter?: string | undefined) => {
+  const openPullRequests = (filter?: string) =>
     void navigate({
       to: "/pull-requests",
       search: {
@@ -466,22 +408,14 @@ export function SapRightPanelHost(props: {
         ...(filter ? { q: filter } : {}),
       },
     });
-  };
-  const setRightPanelMaximized = (maximized: boolean) => {
-    useRightPanelStore.getState().setMaximized(props.threadRef, maximized);
-  };
-  const insertComposerText = (text: string) => {
-    appendSapTextToComposer(props.threadRef, text);
-  };
+  const setRightPanelMaximized = (m: boolean) =>
+    useRightPanelStore.getState().setMaximized(props.threadRef, m);
+  const insertComposerText = (text: string) => appendSapTextToComposer(props.threadRef, text);
 
-  if (connection === null || workspaceRoot === undefined) return null;
+  if (connection === null || props.workspaceRoot === undefined) return null;
   return (
     <T3SapHostProvider
-      agent={{
-        dispatchAction: dispatchAgentAction,
-        insertComposerText,
-        sendChatMessage,
-      }}
+      agent={{ dispatchAction: dispatchAgentAction, insertComposerText, sendChatMessage }}
       availability="enabled"
       environmentId={props.environmentId}
       navigation={{
@@ -502,47 +436,46 @@ export function SapRightPanelHost(props: {
           workspaceId={workspaceId}
         />
         <SapRightPanel
-          workspaceId={workspaceId}
-          workspaceRoot={workspaceRoot}
-          projectId={props.projectId ?? null}
-          threadId={props.threadRef.threadId}
           connection={connection}
           hostHandlesViews
-          visible={props.visible}
-          onOpenLocalFile={openLocalFile}
-          onNavigateSettings={openSettings}
-          onInsertChatText={insertComposerText}
-          onSendChatMessage={sendChatMessage}
           onDispatchAgentAction={dispatchAgentAction}
-          resolveCollisionThread={(collision) =>
+          onInsertChatText={insertComposerText}
+          onNavigateSettings={openSettings}
+          onNotify={notifySap}
+          onOpenLocalFile={openLocalFile}
+          onOpenPullRequests={openPullRequests}
+          onOpenSapPr={(pr, opts) => {
+            useSapStore.getState().hydratePrs([pr], { environmentId: props.environmentId });
+            preloadPullRequestDetailPanel();
+            const pid = props.projectId ?? readThreadShell(props.threadRef)?.projectId;
+            if (!pid) return;
+            const repo = pr.repository || `sap-pr/${pr.profileId}`;
+            useRightPanelStore.getState().openPullRequest(props.threadRef, {
+              environmentId: props.environmentId,
+              projectId: pid,
+              host: "sap-pr.local",
+              repository: repo,
+              number: pr.number,
+              url: `https://sap-pr.local/${repo}/pull/${pr.number}`,
+              ...(opts?.tab ? { detailTab: opts.tab } : {}),
+            });
+          }}
+          onOpenThread={openThread}
+          onRequestMaximize={setRightPanelMaximized}
+          onSendChatMessage={sendChatMessage}
+          projectId={props.projectId ?? null}
+          resolveCollisionThread={(c) =>
             resolveCollisionThreadFromShells(
-              collision,
+              c,
               props.environmentId,
               props.threadRef.threadId,
               threadShells,
             )
           }
-          onOpenThread={openThread}
-          onOpenSapPr={(pr, opts) => {
-            useSapStore.getState().hydratePrs([pr], { environmentId: props.environmentId });
-            preloadPullRequestDetailPanel();
-            const resolvedProjectId =
-              props.projectId ?? readThreadShell(props.threadRef)?.projectId;
-            if (!resolvedProjectId) return;
-            const repository = pr.repository || `sap-pr/${pr.profileId}`;
-            useRightPanelStore.getState().openPullRequest(props.threadRef, {
-              environmentId: props.environmentId,
-              projectId: resolvedProjectId,
-              host: "sap-pr.local",
-              repository,
-              number: pr.number,
-              url: `https://sap-pr.local/${repository}/pull/${pr.number}`,
-              ...(opts?.tab ? { detailTab: opts.tab } : {}),
-            });
-          }}
-          onOpenPullRequests={openPullRequests}
-          onRequestMaximize={setRightPanelMaximized}
-          onNotify={notifySap}
+          threadId={props.threadRef.threadId}
+          visible={props.visible}
+          workspaceId={workspaceId}
+          workspaceRoot={props.workspaceRoot}
         />
       </SapCodeThemeProvider>
     </T3SapHostProvider>
@@ -565,46 +498,31 @@ export function SapViewPanelHost(props: {
     props.environmentId,
     props.threadRef,
     props.workspaceRoot,
-    {
-      projectId: props.projectId,
-      serverThreadId: props.serverThreadId,
-      visible: props.visible,
-    },
+    { projectId: props.projectId, serverThreadId: props.serverThreadId, visible: props.visible },
   );
-  const closeBrokenSurface = () => {
-    if (props.onCloseSurface) {
-      props.onCloseSurface();
-    } else {
-      useRightPanelStore.getState().closeSurface(props.threadRef, props.surfaceId);
-    }
-  };
-
+  const closeBroken = () =>
+    props.onCloseSurface
+      ? props.onCloseSurface()
+      : useRightPanelStore.getState().closeSurface(props.threadRef, props.surfaceId);
   const isInvalid = descriptor === null;
   const { onCloseSurface, surfaceId, threadRef } = props;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-closes unrecoverable malformed sap-view tabs after reload
   useEffect(() => {
     if (isInvalid) {
-      if (onCloseSurface) {
-        onCloseSurface();
-      } else {
-        useRightPanelStore.getState().closeSurface(threadRef, surfaceId);
-      }
+      if (onCloseSurface) onCloseSurface();
+      else useRightPanelStore.getState().closeSurface(threadRef, surfaceId);
     }
   }, [isInvalid, onCloseSurface, surfaceId, threadRef]);
 
   const codeThemes = useSapCodeThemesValue();
-
-  if (descriptor === null || connection === null || props.workspaceRoot === undefined) {
-    return null;
-  }
-
+  if (descriptor === null || connection === null || props.workspaceRoot === undefined) return null;
   return (
     <SapCodeThemeProvider value={codeThemes}>
       <SapViewPanelBody
         connection={connection}
         descriptor={descriptor}
-        onCloseSurface={closeBrokenSurface}
+        onCloseSurface={closeBroken}
         onOpenFile={props.onOpenFile}
         projectId={props.projectId}
         threadRef={props.threadRef}
@@ -640,197 +558,158 @@ function SapViewPanelBody(props: {
     visible: props.visible,
     activeViewDescriptor: props.descriptor,
   });
-  const workspaceId = props.workspaceId;
-  const threadRef = props.threadRef;
+  const { workspaceId, threadRef, workspaceRoot, projectId } = props;
   const threadId = threadRef.threadId;
-  const workspaceRoot = props.workspaceRoot;
-  const projectId = props.projectId;
-  const hasContext = useSapStore((state) => {
-    if (!workspaceId) return false;
-    const slice = state.byWorkspaceId[workspaceId];
-    return Boolean(
-      slice?.workspace || slice?.attachable || slice?.loadingContext || slice?.contextError,
-    );
+  const hasContext = useSapStore((s) => {
+    const sl = workspaceId ? s.byWorkspaceId[workspaceId] : undefined;
+    return Boolean(sl?.workspace || sl?.attachable || sl?.loadingContext || sl?.contextError);
   });
-  const canNavigateBack = useSapStore((state) => selectCanNavigateBack(state, workspaceId));
-  const canNavigateForward = useSapStore((state) => selectCanNavigateForward(state, workspaceId));
-  const backHistoryLabel = useSapStore((state) =>
-    selectPreviousNavigationLabel(state, workspaceId),
-  );
-  const forwardHistoryLabel = useSapStore((state) => selectNextNavigationLabel(state, workspaceId));
+  const canNavigateBack = useSapStore((s) => selectCanNavigateBack(s, workspaceId));
+  const canNavigateForward = useSapStore((s) => selectCanNavigateForward(s, workspaceId));
+  const backHistoryLabel = useSapStore((s) => selectPreviousNavigationLabel(s, workspaceId));
+  const forwardHistoryLabel = useSapStore((s) => selectNextNavigationLabel(s, workspaceId));
 
-  const isSupportedDdicType = (upper: string) =>
-    upper === "TTYP" ||
-    upper === "TABL" ||
-    upper === "STRU" ||
-    upper === "STRUCTURE" ||
-    upper === "INTTAB" ||
-    upper === "DTEL" ||
-    upper === "DOMA";
-  const normalizeDdicType = (upper: string) =>
-    upper === "STRUCTURE" || upper === "INTTAB" ? "STRU" : upper;
-
-  const openFileWithLine = props.onOpenFile;
+  const openObjDef = (
+    target: {
+      readonly type: string;
+      readonly name: string;
+      readonly profileId?: string | null | undefined;
+      readonly method?: string | undefined;
+      readonly line?: number | undefined;
+      readonly scrollTop?: number | undefined;
+    },
+    skipHistory = false,
+  ) => {
+    if (!workspaceId) return;
+    const store = useSapStore.getState();
+    const upper = target.type.trim().toUpperCase();
+    if (upper === "CLAS" || upper === "CLASS" || upper === "INTF" || upper === "INTERFACE") {
+      bindSapWorkspaceThread(workspaceId, threadRef);
+      store.openInspector(
+        workspaceId,
+        {
+          viewKind: "class",
+          objectType: upper === "INTERFACE" ? "INTF" : upper === "CLASS" ? "CLAS" : upper,
+          objectName: target.name,
+          ...(target.profileId ? { profileId: target.profileId } : {}),
+          ...(target.method ? { initialMethod: target.method } : {}),
+          ...(target.line !== undefined ? { highlightLine: target.line } : {}),
+          ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
+        },
+        skipHistory ? { skipHistory: true } : undefined,
+      );
+      return;
+    }
+    if (DDIC_TYPES.has(upper)) {
+      bindSapWorkspaceThread(workspaceId, threadRef);
+      store.openDdicDefinition(
+        workspaceId,
+        { type: normDdicType(upper), name: target.name },
+        {
+          ...(target.profileId ? { profileId: target.profileId } : {}),
+          ...(skipHistory ? { skipHistory: true } : {}),
+        },
+      );
+      return;
+    }
+    store.navigateRepository(workspaceId, { inspectObject: { type: upper, name: target.name } });
+    useRightPanelStore.getState().open(threadRef, "sap");
+  };
 
   const restoreHistoryEntry = (entry: SapNavigationEntry | null) => {
     if (!entry || !workspaceId) return;
     const store = useSapStore.getState();
     bindSapWorkspaceThread(workspaceId, threadRef);
     restoreSapNavigationEntry(entry, {
-      openSurface: (snapshot) => {
-        store.restoreNavigationSurface(workspaceId, snapshot);
+      openSurface: (snap) => {
+        store.restoreNavigationSurface(workspaceId, snap);
         useRightPanelStore.getState().open(threadRef, "sap");
       },
-      openLocalFile: (relativePath, line) => {
-        openFileWithLine(relativePath, line);
-        if (line !== undefined) {
-          useRightPanelStore.getState().openFile(threadRef, relativePath, line);
-        }
+      openLocalFile: (rel, line) => {
+        props.onOpenFile(rel, line);
+        if (line !== undefined) useRightPanelStore.getState().openFile(threadRef, rel, line);
       },
       openDiffSurface: (opts) => {
         store.restoreNavigationDiff(workspaceId, opts?.diffKey);
         useRightPanelStore.getState().open(threadRef, "sap");
       },
+      openObjectDefinition: (target) => openObjDef(target, true),
       openViewByKey: (viewKey, opts) => {
-        const parsed = parseSapViewKey(viewKey);
-        if (parsed?.kind === "class") {
+        const p = parseSapViewKey(viewKey);
+        if (!p) return;
+        const prof = p.profileId ? { profileId: p.profileId } : {};
+        if (p.kind === "class")
           store.openInspector(
             workspaceId,
             {
               viewKind: "class",
-              objectType: parsed.objectType,
-              objectName: parsed.objectName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              objectType: p.objectType,
+              objectName: p.objectName,
+              ...prof,
               ...(opts?.method ? { initialMethod: opts.method } : {}),
               ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
               ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
             },
             { skipHistory: true },
           );
-          return;
-        }
-        if (parsed?.kind === "whereUsed") {
+        else if (p.kind === "whereUsed")
           store.openInspector(
             workspaceId,
             {
               viewKind: "whereUsed",
-              ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
-              objectName: parsed.objectName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              ...(p.objectType ? { objectType: p.objectType } : {}),
+              objectName: p.objectName,
+              ...prof,
             },
             { skipHistory: true },
           );
-          return;
-        }
-        if (parsed?.kind === "unit") {
+        else if (p.kind === "unit")
           store.openInspector(
             workspaceId,
-            {
-              viewKind: "unit",
-              objectType: parsed.objectType,
-              objectName: parsed.objectName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-            },
+            { viewKind: "unit", objectType: p.objectType, objectName: p.objectName, ...prof },
             { skipHistory: true },
           );
-          return;
-        }
-        if (parsed?.kind === "fm") {
+        else if (p.kind === "fm")
           store.openInspector(
             workspaceId,
             {
               viewKind: "fm",
               objectType: "FUNC",
-              objectName: parsed.functionName,
-              functionName: parsed.functionName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              objectName: p.functionName,
+              functionName: p.functionName,
+              ...prof,
               ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
               ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
             },
             { skipHistory: true },
           );
-          return;
-        }
-        if (parsed?.kind === "table") {
-          store.openTable(
-            workspaceId,
-            {
-              tableName: parsed.tableName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-            },
-            { skipHistory: true },
-          );
-          return;
-        }
-        if (parsed?.kind === "ddic") {
+        else if (p.kind === "table")
+          store.openTable(workspaceId, { tableName: p.tableName, ...prof }, { skipHistory: true });
+        else if (p.kind === "ddic")
           store.openDdicDefinition(
             workspaceId,
-            { type: parsed.objectType, name: parsed.objectName },
-            {
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-              skipHistory: true,
-            },
+            { type: p.objectType, name: p.objectName },
+            { ...prof, skipHistory: true },
           );
-          return;
-        }
-        if (parsed?.kind === "history") {
+        else if (p.kind === "history")
           store.setHistoryTarget(
             workspaceId,
-            { type: parsed.objectType, name: parsed.objectName },
-            parsed.profileId,
+            { type: p.objectType, name: p.objectName },
+            p.profileId,
           );
-          return;
-        }
-        if (parsed?.kind === "transport") {
-          store.openTransport(workspaceId, {
-            trkorr: parsed.trkorr,
-            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-          });
-        }
-      },
-      openObjectDefinition: (target) => {
-        const upper = target.type.trim().toUpperCase();
-        if (upper === "CLAS" || upper === "CLASS" || upper === "INTF" || upper === "INTERFACE") {
-          store.openInspector(
-            workspaceId,
-            {
-              viewKind: "class",
-              objectType: upper === "INTERFACE" ? "INTF" : upper === "CLASS" ? "CLAS" : upper,
-              objectName: target.name,
-              ...(target.method ? { initialMethod: target.method } : {}),
-              ...(target.line !== undefined ? { highlightLine: target.line } : {}),
-              ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
-            },
-            { skipHistory: true },
-          );
-          return;
-        }
-        if (isSupportedDdicType(upper)) {
-          store.openDdicDefinition(
-            workspaceId,
-            { type: normalizeDdicType(upper), name: target.name },
-            { skipHistory: true },
-          );
-          return;
-        }
-        store.navigateRepository(workspaceId, {
-          inspectObject: { type: upper, name: target.name },
-        });
-        useRightPanelStore.getState().open(threadRef, "sap");
+        else if (p.kind === "transport")
+          store.openTransport(workspaceId, { trkorr: p.trkorr, ...prof });
       },
     });
   };
 
   const handleHistoryBack = () => {
-    if (!workspaceId) return;
-    restoreHistoryEntry(useSapStore.getState().navigateHistoryBack(workspaceId));
+    if (workspaceId) restoreHistoryEntry(useSapStore.getState().navigateHistoryBack(workspaceId));
   };
-
   const handleHistoryForward = () => {
-    if (!workspaceId) return;
-    restoreHistoryEntry(useSapStore.getState().navigateHistoryForward(workspaceId));
+    if (workspaceId)
+      restoreHistoryEntry(useSapStore.getState().navigateHistoryForward(workspaceId));
   };
-
   useNavigationHistoryShortcuts({
     enabled: Boolean(props.visible && workspaceId),
     canBack: canNavigateBack,
@@ -849,17 +728,20 @@ function SapViewPanelBody(props: {
     });
   }, [sapClient, hasContext, projectId, threadId, workspaceId, workspaceRoot]);
 
+  const withWs =
+    <A extends unknown[]>(fn: (wsId: string, ...args: A) => void) =>
+    (...args: A) => {
+      if (workspaceId) {
+        bindSapWorkspaceThread(workspaceId, threadRef);
+        fn(workspaceId, ...args);
+      }
+    };
   const nav: SapLaneNavigation = {
     openDiff(payload) {
       if (!workspaceId) return;
-      const parsedOriginView = parseSapViewKey(props.descriptor.viewKey);
+      const orig = parseSapViewKey(props.descriptor.viewKey);
       const originEntry =
-        parsedOriginView &&
-        (parsedOriginView.kind === "class" ||
-          parsedOriginView.kind === "fm" ||
-          parsedOriginView.kind === "table" ||
-          parsedOriginView.kind === "history" ||
-          parsedOriginView.kind === "transport")
+        orig && ["class", "fm", "table", "history", "transport"].includes(orig.kind)
           ? {
               kind: "view" as const,
               viewKey: props.descriptor.viewKey,
@@ -871,25 +753,14 @@ function SapViewPanelBody(props: {
         .openDiff(workspaceId, payload, originEntry ? { originEntry } : undefined);
       useRightPanelStore.getState().open(threadRef, "sap");
     },
-    openInspector(document) {
-      if (!workspaceId) return;
-      bindSapWorkspaceThread(workspaceId, threadRef);
-      useSapStore.getState().openInspector(workspaceId, document);
-    },
-    closeInspector() {
-      if (props.descriptor.kind !== "table" && props.descriptor.kind !== "history") {
+    openInspector: withWs((wsId, doc) => useSapStore.getState().openInspector(wsId, doc)),
+    closeInspector: () => {
+      if (props.descriptor.kind !== "table" && props.descriptor.kind !== "history")
         props.onCloseSurface();
-      }
     },
-    openTable(document) {
-      if (!workspaceId) return;
-      bindSapWorkspaceThread(workspaceId, threadRef);
-      useSapStore.getState().openTable(workspaceId, document);
-    },
-    closeTable() {
-      if (props.descriptor.kind === "table") {
-        props.onCloseSurface();
-      }
+    openTable: withWs((wsId, doc) => useSapStore.getState().openTable(wsId, doc)),
+    closeTable: () => {
+      if (props.descriptor.kind === "table") props.onCloseSurface();
     },
     navigateHistoryBack: handleHistoryBack,
     navigateHistoryForward: handleHistoryForward,
@@ -897,121 +768,58 @@ function SapViewPanelBody(props: {
     canNavigateForward,
     backHistoryLabel: backHistoryLabel ?? undefined,
     forwardHistoryLabel: forwardHistoryLabel ?? undefined,
-    recordNavigationEntry(entry) {
-      if (!workspaceId) return;
-      useSapStore.getState().pushNavigationHistory(workspaceId, entry);
+    recordNavigationEntry: (e) => {
+      if (workspaceId) useSapStore.getState().pushNavigationHistory(workspaceId, e);
     },
-    updateNavigationScroll(scrollTop) {
-      if (!workspaceId) return;
-      useSapStore.getState().updateNavigationScroll(workspaceId, scrollTop);
+    updateNavigationScroll: (s) => {
+      if (workspaceId) useSapStore.getState().updateNavigationScroll(workspaceId, s);
     },
-    openHistory(target) {
-      if (!workspaceId) return;
-      bindSapWorkspaceThread(workspaceId, threadRef);
-      useSapStore.getState().setHistoryTarget(workspaceId, target);
+    openHistory: withWs((wsId, t) => useSapStore.getState().setHistoryTarget(wsId, t)),
+    openDumpsList: withWs((wsId, o) => useSapStore.getState().openDumpsList(wsId, o)),
+    openDump: withWs((wsId, t) => useSapStore.getState().openDump(wsId, t)),
+    openAtc: withWs((wsId, t) => useSapStore.getState().openAtc(wsId, t)),
+    openTransport: withWs((wsId, t) => useSapStore.getState().openTransport(wsId, t)),
+    closeSapView: (vk) => {
+      if (vk === props.descriptor.viewKey) props.onCloseSurface();
+      else if (workspaceId) useSapStore.getState().closeSapView(workspaceId, vk);
     },
-    openDumpsList(opts) {
-      if (!workspaceId) return;
-      bindSapWorkspaceThread(workspaceId, threadRef);
-      useSapStore.getState().openDumpsList(workspaceId, opts);
-    },
-    openDump(target) {
-      if (!workspaceId) return;
-      bindSapWorkspaceThread(workspaceId, threadRef);
-      useSapStore.getState().openDump(workspaceId, target);
-    },
-    openAtc(target) {
-      if (!workspaceId) return;
-      bindSapWorkspaceThread(workspaceId, threadRef);
-      useSapStore.getState().openAtc(workspaceId, target);
-    },
-    openTransport(target) {
-      if (!workspaceId) return;
-      bindSapWorkspaceThread(workspaceId, threadRef);
-      useSapStore.getState().openTransport(workspaceId, target);
-    },
-    closeSapView(viewKey) {
-      if (viewKey === props.descriptor.viewKey) {
-        props.onCloseSurface();
-        return;
-      }
-      if (!workspaceId) return;
-      useSapStore.getState().closeSapView(workspaceId, viewKey);
-    },
-    openObjectDefinition(target) {
-      if (!workspaceId) return;
-      const upper = target.type.trim().toUpperCase();
-      if (upper === "CLAS" || upper === "CLASS" || upper === "INTF" || upper === "INTERFACE") {
-        bindSapWorkspaceThread(workspaceId, threadRef);
-        useSapStore.getState().openInspector(workspaceId, {
-          viewKind: "class",
-          objectType: upper === "INTERFACE" ? "INTF" : upper === "CLASS" ? "CLAS" : upper,
-          objectName: target.name,
-          ...(target.profileId ? { profileId: target.profileId } : {}),
-        });
-        return;
-      }
-      if (isSupportedDdicType(upper)) {
-        bindSapWorkspaceThread(workspaceId, threadRef);
-        useSapStore
-          .getState()
-          .openDdicDefinition(
-            workspaceId,
-            { type: normalizeDdicType(upper), name: target.name },
-            target.profileId !== undefined ? { profileId: target.profileId } : undefined,
-          );
-        return;
-      }
-      useSapStore.getState().navigateRepository(workspaceId, { inspectObject: target });
-      useRightPanelStore.getState().open(threadRef, "sap");
-    },
-    openWorktreeTab(tab, filterObject, opts) {
-      if (!workspaceId) return;
-      useSapStore.getState().navigateWorktreeTab(workspaceId, tab, filterObject, opts);
-      useRightPanelStore.getState().open(threadRef, "sap");
-    },
-    openOperations() {
-      void navigate({ to: "/settings/sap" });
-    },
-    openRepository(initialQuery) {
-      if (!workspaceId) return;
-      useSapStore
-        .getState()
-        .navigateRepository(workspaceId, initialQuery !== undefined ? { query: initialQuery } : {});
-      useRightPanelStore.getState().open(threadRef, "sap");
-    },
-    openLocalFile(relativePath, line) {
-      props.onOpenFile(relativePath, line);
-      if (line !== undefined) {
-        useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+    openObjectDefinition: (t) => openObjDef(t, false),
+    openWorktreeTab: (tab, filter, opts) => {
+      if (workspaceId) {
+        useSapStore.getState().navigateWorktreeTab(workspaceId, tab, filter, opts);
+        useRightPanelStore.getState().open(threadRef, "sap");
       }
     },
-    openSettings(opts) {
-      if (opts?.profileId) {
-        void navigate({
-          to: "/settings/sap/landscape/profiles/$profileId",
-          params: { profileId: opts.profileId },
-        });
-        return;
+    openOperations: () => void navigate({ to: "/settings/sap" }),
+    openRepository: (q) => {
+      if (workspaceId) {
+        useSapStore.getState().navigateRepository(workspaceId, q !== undefined ? { query: q } : {});
+        useRightPanelStore.getState().open(threadRef, "sap");
       }
-      void navigate({ to: "/settings/sap/landscape" });
     },
-    insertChatReference(text) {
-      appendSapTextToComposer(threadRef, text);
+    openLocalFile: (rel, line) => {
+      props.onOpenFile(rel, line);
+      if (line !== undefined) useRightPanelStore.getState().openFile(threadRef, rel, line);
     },
+    openSettings: (opts) =>
+      void (opts?.profileId
+        ? navigate({
+            to: "/settings/sap/landscape/profiles/$profileId",
+            params: { profileId: opts.profileId },
+          })
+        : navigate({ to: "/settings/sap/landscape" })),
+    insertChatReference: (text) => appendSapTextToComposer(threadRef, text),
     sendChatMessage,
     dispatchAgentAction,
     notify: notifySap,
-    requestMaximize(maximized) {
-      useRightPanelStore.getState().setMaximized(threadRef, maximized);
-    },
-    async refreshShellMetrics() {
-      if (!workspaceId) return;
-      await useSapStore.getState().loadWorkspaceContext(sapClient, workspaceId, {
-        workspaceRoot,
-        projectId: projectId ?? undefined,
-        threadId,
-      });
+    requestMaximize: (m) => useRightPanelStore.getState().setMaximized(threadRef, m),
+    refreshShellMetrics: async () => {
+      if (workspaceId)
+        await useSapStore.getState().loadWorkspaceContext(sapClient, workspaceId, {
+          workspaceRoot,
+          projectId: projectId ?? undefined,
+          threadId,
+        });
     },
   };
 
@@ -1044,6 +852,21 @@ function SapViewPanelBody(props: {
   );
 }
 
+const SECTION_ROUTES: Record<
+  SapSettingsSectionId,
+  | "/settings/sap/landscape"
+  | "/settings/sap/checks"
+  | "/settings/sap/automation"
+  | "/settings/sap/reporting"
+  | "/settings/sap/advanced"
+> = {
+  landscape: "/settings/sap/landscape",
+  checks: "/settings/sap/checks",
+  automation: "/settings/sap/automation",
+  reporting: "/settings/sap/reporting",
+  advanced: "/settings/sap/advanced",
+};
+
 export function SapSettingsRoutePage(props?: {
   readonly section?: SapSettingsSectionId | undefined;
   readonly profileId?: string | undefined;
@@ -1057,7 +880,7 @@ export function SapSettingsRoutePage(props?: {
   const connection = useSapAdeConnection(environmentId);
   const connectionsByEnvId = useSapAdeConnections(enabledEnvironmentIds);
   const activeWorkspaceId = useSapActiveWorkspaceId(environmentId);
-  if (connection === null || availability !== "enabled") {
+  if (connection === null || availability !== "enabled")
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
         {availability === "checking"
@@ -1065,93 +888,52 @@ export function SapSettingsRoutePage(props?: {
           : "SAP ADE недоступен для подключённых окружений."}
       </div>
     );
-  }
 
   const enabledEnvSet = new Set(enabledEnvironmentIds);
-  const eligibleEnvironments = environments.filter((env) => enabledEnvSet.has(env.environmentId));
-  const scopeEnvironments: readonly SapScopeEnvironmentOption[] = eligibleEnvironments.map(
-    (env) => {
-      const labels = settingsScopeEnvironmentLabels(env, eligibleEnvironments);
-      const isLocal = env.environmentId === localEnvironmentId;
-      return {
-        environmentId: env.environmentId,
-        label: labels.primary,
-        secondary:
-          eligibleEnvironments.length > 1
-            ? labels.secondary || settingsScopeEnvironmentAddress(env) || undefined
-            : undefined,
-        isLocal,
-        online: env.connection.phase === "connected",
-        kind: isLocal ? "local" : "remote",
-        connection: connectionsByEnvId.get(env.environmentId),
-      };
-    },
-  );
-
+  const eligible = environments.filter((e) => enabledEnvSet.has(e.environmentId));
+  const scopeEnvironments: readonly SapScopeEnvironmentOption[] = eligible.map((env) => {
+    const labels = settingsScopeEnvironmentLabels(env, eligible);
+    const isLocal = env.environmentId === localEnvironmentId;
+    return {
+      environmentId: env.environmentId,
+      label: labels.primary,
+      secondary:
+        eligible.length > 1
+          ? labels.secondary || settingsScopeEnvironmentAddress(env) || undefined
+          : undefined,
+      isLocal,
+      online: env.connection.phase === "connected",
+      kind: isLocal ? "local" : "remote",
+      connection: connectionsByEnvId.get(env.environmentId),
+    };
+  });
   const scopeProjects: readonly SapScopeProjectOption[] = (settingsScope?.groups ?? []).map(
-    (group) => {
-      const byEnvironmentId: Record<
-        string,
-        { readonly projectId: string; readonly workspaceRoot?: string | undefined }
-      > = {};
-      for (const member of group.memberProjects) {
-        byEnvironmentId[member.environmentId] = {
-          projectId: member.id,
-          workspaceRoot: member.workspaceRoot,
-        };
-      }
-      return {
-        id: group.projectKey,
-        label: group.displayName,
-        secondary: group.workspaceRoot,
-        byEnvironmentId,
-      };
-    },
+    (g) => ({
+      id: g.projectKey,
+      label: g.displayName,
+      secondary: g.workspaceRoot,
+      byEnvironmentId: Object.fromEntries(
+        g.memberProjects.map((m) => [
+          m.environmentId,
+          { projectId: m.id, workspaceRoot: m.workspaceRoot },
+        ]),
+      ),
+    }),
   );
-
   const selectedProjectId = settingsScope?.search.project ?? SAP_SCOPE_ALL_PROJECTS;
   const selectedEnvironmentId = settingsScope?.search.machine ?? SAP_SCOPE_ALL_ENVIRONMENTS;
-
-  const handleSelectScope = settingsScope
-    ? (next: { readonly projectId: string; readonly environmentId: string }) => {
-        let updated = settingsScope.search;
-        if (next.projectId !== selectedProjectId) {
-          updated = selectProjectAxis(updated, next.projectId);
-        }
-        if (next.environmentId !== selectedEnvironmentId) {
-          updated = selectEnvironmentAxis(updated, next.environmentId);
-        }
-        settingsScope.selectScope(updated);
-      }
-    : undefined;
 
   const handleNavigateSection = (
     section: SapSettingsSectionId,
     opts?: { readonly profileId?: string | undefined },
   ) => {
-    if (section === "landscape" && opts?.profileId) {
+    if (section === "landscape" && opts?.profileId)
       void navigate({
         to: "/settings/sap/landscape/profiles/$profileId",
         params: { profileId: opts.profileId },
         search: (prev) => prev,
       });
-      return;
-    }
-    const target =
-      section === "landscape"
-        ? "/settings/sap/landscape"
-        : section === "checks"
-          ? "/settings/sap/checks"
-          : section === "automation"
-            ? "/settings/sap/automation"
-            : section === "reporting"
-              ? "/settings/sap/reporting"
-              : "/settings/sap/advanced";
-    void navigate({
-      to: target,
-      search: (prev) => prev,
-      replace: false,
-    });
+    else void navigate({ to: SECTION_ROUTES[section], search: (prev) => prev, replace: false });
   };
 
   return (
@@ -1164,12 +946,23 @@ export function SapSettingsRoutePage(props?: {
       }}
     >
       <SapSettingsPage
-        key={environmentId ?? undefined}
         activeWorkspaceId={activeWorkspaceId}
         connection={connection}
+        key={environmentId ?? undefined}
         onNavigateSection={handleNavigateSection}
         onNotify={notifySap}
-        onSelectScope={handleSelectScope}
+        onSelectScope={
+          settingsScope
+            ? (next) => {
+                let updated = settingsScope.search;
+                if (next.projectId !== selectedProjectId)
+                  updated = selectProjectAxis(updated, next.projectId);
+                if (next.environmentId !== selectedEnvironmentId)
+                  updated = selectEnvironmentAxis(updated, next.environmentId);
+                settingsScope.selectScope(updated);
+              }
+            : undefined
+        }
         profileId={props?.profileId}
         scopeEnvironments={scopeEnvironments}
         scopeProjects={scopeProjects}
@@ -1195,43 +988,29 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
   const navigate = useNavigate();
   const router = useRouter();
   const search = props.search;
-
   const linkedIssue: SapAdeThreadIssueSummary | null = search?.jiraKey
-    ? {
-        tracker: "jira",
-        displayKey: search.jiraKey,
-        title: search.jiraTitle || search.jiraKey,
-      }
+    ? { tracker: "jira", displayKey: search.jiraKey, title: search.jiraTitle || search.jiraKey }
     : null;
-
   const handleCancel = () => {
-    if (typeof window !== "undefined" && window.history.length > 1) {
-      router.history.back();
-      return;
-    }
-    void navigate({ to: "/" });
+    if (typeof window !== "undefined" && window.history.length > 1) router.history.back();
+    else void navigate({ to: "/" });
   };
 
   const handleCreated = async (result: SapTransportThreadCreatedResult) => {
     if (environmentId === null || connection === null) return;
     void refreshSapBindingsSummary(environmentId, connection);
     const projects = readProjects();
-    const envProjects = projects.filter((project) => project.environmentId === environmentId);
+    const envProjects = projects.filter((p) => p.environmentId === environmentId);
     const requestedId = result.projectId ?? search?.projectId;
-    const matchedProject =
-      (requestedId ? envProjects.find((project) => project.id === requestedId) : undefined) ??
+    const matched =
+      (requestedId ? envProjects.find((p) => p.id === requestedId) : undefined) ??
       envProjects[0] ??
       projects[0];
-    if (!matchedProject) {
-      notifySap({
-        title: "SAP ADE",
-        body: "Не найден проект для создания треда.",
-        tone: "error",
-      });
+    if (!matched) {
+      notifySap({ title: "SAP ADE", body: "Не найден проект для создания треда.", tone: "error" });
       return;
     }
-    const projectRef = scopeProjectRef(matchedProject.environmentId, matchedProject.id);
-    const created = await handleNewThread(projectRef, {
+    const created = await handleNewThread(scopeProjectRef(matched.environmentId, matched.id), {
       worktreePath: result.worktreePath,
       branch: result.branch,
       envMode: "worktree",
@@ -1239,13 +1018,13 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
     if (!created) return;
     useRightPanelStore
       .getState()
-      .open(scopeThreadRef(matchedProject.environmentId, created.threadId), "sap");
+      .open(scopeThreadRef(matched.environmentId, created.threadId), "sap");
     const store = useSapStore.getState();
     store.setActiveWorkspace(result.workspaceId);
     store.navigateWorktreeTab(result.workspaceId, "transports", result.trkorr);
   };
 
-  if (connection === null || availability !== "enabled") {
+  if (connection === null || availability !== "enabled")
     return (
       <SidebarInset className="h-dvh min-h-0 overflow-y-auto scrollbar-gutter-both">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8 text-sm text-muted-foreground">
@@ -1255,7 +1034,6 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
         </div>
       </SidebarInset>
     );
-  }
 
   return (
     <T3SapHostProvider
@@ -1272,10 +1050,10 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
           <SapTransportThreadDialog
             connection={connection}
             defaultProjectId={search?.projectId ?? null}
-            linkedIssue={linkedIssue}
             initialTrkorr={search?.trkorr}
-            onCreated={handleCreated}
+            linkedIssue={linkedIssue}
             onCancel={handleCancel}
+            onCreated={handleCreated}
             onNavigateSettings={() => void navigate({ to: "/settings/sap/landscape" })}
           />
         </div>
