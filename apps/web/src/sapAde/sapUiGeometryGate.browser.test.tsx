@@ -506,6 +506,11 @@ describe("SAP UI Geometry, Toolbar & Console Hygiene Gate (#296, #233)", () => {
         assertGeometry(cfg.container.firstElementChild as HTMLElement, ctx, `Settings ${tag}`, {
           inputs: [devIn],
         });
+        for (const contour of qa(cfg.container, '[data-slot="sap-profile-contour"]')) {
+          expect(contour.scrollWidth, `Settings ${tag}: contour`).toBeLessThanOrEqual(
+            contour.clientWidth + 1,
+          );
+        }
       }
     }
   });
