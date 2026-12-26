@@ -1,0 +1,181 @@
+{
+  "_rpc": "sap.dumps.read",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "id": "20261221-125914-USER_E",
+      "available": true,
+      "env": "DEV",
+      "system": "erp-dev-sample",
+      "client": "100",
+      "date": "20261221",
+      "time": "125914",
+      "user": "USER_E",
+      "runtimeError": "SAPSQL_INVALID_FIELDNAME",
+      "exception": "CX_SY_DYNAMIC_OSQL_SEMANTICS",
+      "program": "SAPLSDTX",
+      "kernelModule": "ab_ParseFieldname (absapsql.c#4:2341)",
+      "objectType": "FUNC",
+      "objectName": "RFC_READ_TABLE",
+      "whatHappened": "",
+      "errorAnalysis": "",
+      "sourceExtract": [],
+      "stack": [
+        {
+          "index": 1,
+          "eventType": "FUNCTION",
+          "eventName": "RFC_READ_TABLE            N0009DELIMITERL00012V0001",
+          "program": "SAPLSDTX",
+          "include": "LSDTXU01",
+          "line": 172,
+          "objectType": "FUNC",
+          "objectName": "RFC_READ_TABLE            N0009DELIMITERL00012V0001",
+          "method": null,
+          "isCustom": false
+        },
+        {
+          "index": 2,
+          "eventType": "FORM",
+          "eventName": "RFC_READ_TABLE",
+          "program": "SAPLSDTX",
+          "include": "LSDTXU01",
+          "line": 1,
+          "objectType": "FUGR",
+          "objectName": "SDTX",
+          "method": null,
+          "isCustom": false
+        },
+        {
+          "index": 3,
+          "eventType": "FORM",
+          "eventName": "REMOTE_FUNCTION_CALL",
+          "program": "SAPMSSY1",
+          "include": "SAPMSSY1",
+          "line": 167,
+          "objectType": "PROG",
+          "objectName": "SAPMSSY1",
+          "method": null,
+          "isCustom": false
+        },
+        {
+          "index": 4,
+          "eventType": "",
+          "eventName": "",
+          "program": "SAPMSSY1     SAPMSSY1",
+          "include": "35MODULE (PBO)%_RFC",
+          "line": 0,
+          "objectType": "CLAS",
+          "objectName": "N0016RFCTYPE_INTER",
+          "method": null,
+          "isCustom": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "SY-TITLECPI-C-",
+          "value": "и RFC-управление",
+          "type": "SY",
+          "truncated": false
+        },
+        {
+          "name": "DELIMITER",
+          "value": "",
+          "truncated": false
+        },
+        {
+          "name": "ROWSKIPS",
+          "value": "0",
+          "truncated": false
+        },
+        {
+          "name": "DATA[]",
+          "value": "FUNCNAME               000000000030CИмя функционального модуля                                  X010345",
+          "truncated": false
+        },
+        {
+          "name": "FIELDS",
+          "value": "PNAME_MAIN                    000103000040CИмя программы",
+          "truncated": false
+        },
+        {
+          "name": "WORK",
+          "value": "",
+          "truncated": false
+        },
+        {
+          "name": "SY-XFORM",
+          "value": "RFC_READ_TABLE",
+          "truncated": false
+        },
+        {
+          "name": "SY-DBCNT",
+          "value": "10",
+          "truncated": false
+        },
+        {
+          "name": "F",
+          "value": "INCLUDE                       C000000000004000002000140000072",
+          "truncated": false
+        },
+        {
+          "name": "FIELDS_INT",
+          "value": "PNAME_MAIN                    C000000000080000040000188000103",
+          "truncated": false
+        },
+        {
+          "name": "SY-XPROG",
+          "value": "SAPLSDTX",
+          "truncated": false
+        },
+        {
+          "name": "%_%_QUERY_TABLE",
+          "value": "TFDIR",
+          "truncated": false
+        },
+        {
+          "name": "%_%_ROWCOUNT",
+          "value": "50",
+          "truncated": false
+        },
+        {
+          "name": "%_%_ROWSKIPS",
+          "value": "0",
+          "truncated": false
+        },
+        {
+          "name": "%_PRINT",
+          "value": "000               0#####                                                                          0                 ##X0190222233322222222222222222222",
+          "truncated": false
+        },
+        {
+          "name": "%_DUMMY$$",
+          "value": "",
+          "truncated": false
+        },
+        {
+          "name": "RSJOBINFO",
+          "value": "00000000000000                                  ##",
+          "truncated": false
+        },
+        {
+          "name": "L_ROOT",
+          "value": "{O:initial}",
+          "truncated": false
+        },
+        {
+          "name": "SY-REPID",
+          "value": "SAPMSSY1",
+          "truncated": false
+        },
+        {
+          "name": "L_SYXFORM",
+          "value": "RFC_READ_TABLE",
+          "truncated": false
+        }
+      ],
+      "spillPath": null,
+      "agentMarkdown": "## ST22 Dump: SAPSQL_INVALID_FIELDNAME\n- **Exception:** `CX_SY_DYNAMIC_OSQL_SEMANTICS`\n- **System:** `erp-dev-sample/100` · **Date/Time:** `20261221 125914` · **User:** `USER_E`\n- **Object:** `FUNC RFC_READ_TABLE` (program `SAPLSDTX`)\n- **Kernel module:** `ab_ParseFieldname (absapsql.c#4:2341)`\n\n### Top Call Stack\n1. `FUNC RFC_READ_TABLE            N0009DELIMITERL00012V0001` `RFC_READ_TABLE            N0009DELIMITERL00012V0001` (line 172)\n2. `FUGR SDTX` `RFC_READ_TABLE` (line 1)\n3. `PROG SAPMSSY1` `REMOTE_FUNCTION_CALL` (line 167)\n4. `CLAS N0016RFCTYPE_INTER` `` (line 0)\n\n### Key Variables\n- `SY-TITLECPI-C-` = `и RFC-управление`\n- `DELIMITER` = ``\n- `ROWSKIPS` = `0`\n- `DATA[]` = `FUNCNAME               000000000030CИмя функционального модуля                                  X010345`\n- `FIELDS` = `PNAME_MAIN                    000103000040CИмя программы`\n- `WORK` = ``\n- `SY-XFORM` = `RFC_READ_TABLE`\n- `SY-DBCNT` = `10`\n- `F` = `INCLUDE                       C000000000004000002000140000072`\n- `FIELDS_INT` = `PNAME_MAIN                    C000000000080000040000188000103`\n- `SY-XPROG` = `SAPLSDTX`\n- `%_%_QUERY_TABLE` = `TFDIR`\n- `%_%_ROWCOUNT` = `50`\n- `%_%_ROWSKIPS` = `0`\n- `%_PRINT` = `000               0#####                                                                          0                 ##X0`"
+    }
+  }
+}

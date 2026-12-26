@@ -1,0 +1,12 @@
+node_modules/
+bin/
+.references/
+.env
+.env.*
+!.env.example
+.secrets/
+.codex/config.toml
+coverage/
+*.test
+*.log
+dist/

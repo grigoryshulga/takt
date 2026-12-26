@@ -1,0 +1,1470 @@
+{
+  "schemaVersion": 1,
+  "description": "Byte-exact golden fixtures generated from @sap-ade/core JS reference implementation for Go migration parity tests.",
+  "canonical": [
+    {
+      "name": "empty_object",
+      "input": {},
+      "canonical": "{}",
+      "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "name": "empty_array",
+      "input": [],
+      "canonical": "[]",
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "name": "null_value",
+      "input": null,
+      "canonical": "null",
+      "digest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    {
+      "name": "bool_true",
+      "input": true,
+      "canonical": "true",
+      "digest": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    {
+      "name": "bool_false",
+      "input": false,
+      "canonical": "false",
+      "digest": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+    },
+    {
+      "name": "number_zero",
+      "input": 0,
+      "canonical": "0",
+      "digest": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "name": "number_neg_one",
+      "input": -1,
+      "canonical": "-1",
+      "digest": "1bad6b8cf97131fceab8543e81f7757195fbb1d36b376ee994ad1cf17699c464"
+    },
+    {
+      "name": "number_int",
+      "input": 42,
+      "canonical": "42",
+      "digest": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049"
+    },
+    {
+      "name": "number_float",
+      "input": 3.14159,
+      "canonical": "3.14159",
+      "digest": "c0740dd25c9de39b9c8d5ab452e8b69bcc0bf86f2a60ed7e527e79d0a3035852"
+    },
+    {
+      "name": "number_neg_float",
+      "input": -0.5,
+      "canonical": "-0.5",
+      "digest": "1b07b0cffa0b3f596b5e048b0115168886cc5183dd518655b5515ee5dddac6d1"
+    },
+    {
+      "name": "unsorted_nested_object",
+      "input": {
+        "z": 1,
+        "a": {
+          "c": 3,
+          "b": 2
+        },
+        "m": [3, 1, 2]
+      },
+      "canonical": "{\"a\":{\"b\":2,\"c\":3},\"m\":[3,1,2],\"z\":1}",
+      "digest": "193727b0a5effcf8dcc8e562b20deb002bdc26a1b3f11d3adecf221d3f1fb4eb"
+    },
+    {
+      "name": "unicode_cyrillic",
+      "input": {
+        "сообщение": "Пакетная загрузка №1 — готово",
+        "emoji": "🚀",
+        "ascii": "ok"
+      },
+      "canonical": "{\"ascii\":\"ok\",\"emoji\":\"🚀\",\"сообщение\":\"Пакетная загрузка №1 — готово\"}",
+      "digest": "cdff05f79f50f4b77951bbffeefc0c60639e0f9379372c654e832f9ea744da33"
+    },
+    {
+      "name": "html_chars_unescaped",
+      "input": {
+        "expr": "a < b && c > d",
+        "tag": "<script>&\"'</script>",
+        "amp": "A&B"
+      },
+      "canonical": "{\"amp\":\"A&B\",\"expr\":\"a < b && c > d\",\"tag\":\"<script>&\\\"'</script>\"}",
+      "digest": "e02211b42dec904fa108716c3b3dfb07742ef48debef9bd2658bdbfbc89ee07a"
+    },
+    {
+      "name": "mixed_array",
+      "input": [
+        null,
+        true,
+        false,
+        0,
+        -1,
+        2.5,
+        "text",
+        [],
+        {},
+        {
+          "b": 1,
+          "a": 2
+        }
+      ],
+      "canonical": "[null,true,false,0,-1,2.5,\"text\",[],{},{\"a\":2,\"b\":1}]",
+      "digest": "d2ff3e8cc940597b9545ac707a0cc1a8efb6a31da141c53d5e7ce4b6b5003933"
+    },
+    {
+      "name": "deep_nested_mixed",
+      "input": {
+        "b": [
+          {
+            "d": true,
+            "c": "<&>"
+          },
+          null
+        ],
+        "a": {
+          "0": 0,
+          "2": 2,
+          "10": 10,
+          "": "empty-key"
+        }
+      },
+      "canonical": "{\"a\":{\"\":\"empty-key\",\"0\":0,\"10\":10,\"2\":2},\"b\":[{\"c\":\"<&>\",\"d\":true},null]}",
+      "digest": "0171f9ba17b409a44847c12bd9fef0d4e82878752e3b72904c64ade2e9c104e2"
+    }
+  ],
+  "hash": [
+    {
+      "name": "empty",
+      "input": "",
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "ascii",
+      "input": "workspace-123",
+      "hash": "1a70162c8713943e38fabf045d601fb9cb74bf64836602b69f1c92988688241d"
+    },
+    {
+      "name": "cyrillic",
+      "input": "Пакетная загрузка",
+      "hash": "72bab9e9dd49e6a8bc7f33ce3c32333c9bfd0c8be75e9e6f19905940b1a6be93"
+    },
+    {
+      "name": "html_chars",
+      "input": "<a>&b</a>",
+      "hash": "19a7754615b4a3cff72c95e798e4c85a32159b6097257304730ec00a28241bd0"
+    },
+    {
+      "name": "multiline",
+      "input": "line1\nline2\n",
+      "hash": "2751a3a2f303ad21752038085e2b8c5f98ecff61a2e4ebbd43506a941725be80"
+    }
+  ],
+  "keys": {
+    "storageKey": [
+      {
+        "workspaceId": "ws-1",
+        "expected": "workspace-769446044ae954903e45edd729af5598930cdd321a49f8c197a761511494537f"
+      },
+      {
+        "workspaceId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+        "expected": "workspace-a447ee1578a84992cb7a7ce115d8c83d9a3a600d9ecb42c1638321e696418bce"
+      },
+      {
+        "workspaceId": "worktree/кириллица",
+        "expected": "workspace-b8a33fb76c93ecb9273d2b27e94b40a227d5658bbfc0896366ed7ebaa110930b"
+      }
+    ],
+    "operationJournalKey": [
+      {
+        "workspaceId": "ws-1",
+        "expected": "sap-operations-v1-769446044ae954903e45edd729af5598930cdd321a49f8c197a761511494537f"
+      },
+      {
+        "workspaceId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+        "expected": "sap-operations-v1-a447ee1578a84992cb7a7ce115d8c83d9a3a600d9ecb42c1638321e696418bce"
+      }
+    ],
+    "classKey": [
+      {
+        "profile": {
+          "id": "dev100",
+          "system": "DEV",
+          "client": "100",
+          "baseUrl": "https://sap.example.invalid/sap/bc/ade/"
+        },
+        "name": "ZCL_ORDER",
+        "expected": "method-publish-35ba1cdebba8e00f16e4abc6b7ecbb185f6032c7fc6ea06eb5027ed8be92107c"
+      },
+      {
+        "profile": {
+          "id": "prd200",
+          "system": "PRD",
+          "client": "200",
+          "baseUrl": "https://prd.example.invalid:8443/api"
+        },
+        "name": "/SDVOR/CL_SYNC",
+        "expected": "method-publish-4347f7160c2cb328a8fd9a298cfa20bb0d4acbd28338c86e2acef152ce064352"
+      }
+    ],
+    "sourceJournalKey": [
+      {
+        "profile": {
+          "id": "dev100",
+          "system": "DEV",
+          "client": "100",
+          "baseUrl": "https://sap.example.invalid/sap/bc/ade/"
+        },
+        "object": "REPORT:ZDEMO",
+        "expected": "source-publish-a7a23f3bd0dc7fcd95d7f1fc7d7b67fcdd1c3390165da7a2d9d5ccf261cbcf18"
+      },
+      {
+        "profile": {
+          "id": "prd200",
+          "system": "PRD",
+          "client": "200",
+          "baseUrl": "https://prd.example.invalid:8443/api"
+        },
+        "object": "CLASS:ZCL_ORDER",
+        "expected": "source-publish-d7b9a8ccce789979eb9accba9c4fe3fca8fb7e311d12c9a3f333a8265ca80802"
+      }
+    ],
+    "destinationDigest": [
+      {
+        "profile": {
+          "id": "dev100",
+          "system": "DEV",
+          "client": "100",
+          "baseUrl": "https://sap.example.invalid/sap/bc/ade/"
+        },
+        "expected": "b8dd69f173f4617615bf5af6bb63f476ce5a72d9d29935e497174f2dc68d6207"
+      },
+      {
+        "profile": {
+          "id": "prd200",
+          "system": "PRD",
+          "client": "200",
+          "baseUrl": "https://prd.example.invalid:8443/api"
+        },
+        "expected": "287df36d26ecbf19894b06d091de2b5d9f179331bcdfa6658e660bd16cfcc36c"
+      }
+    ],
+    "normalizeLines": [
+      {
+        "name": "empty",
+        "input": "",
+        "expected": []
+      },
+      {
+        "name": "single_no_newline",
+        "input": "REPORT zdemo.",
+        "expected": ["REPORT zdemo."]
+      },
+      {
+        "name": "lf_trailing",
+        "input": "line1\nline2\n",
+        "expected": ["line1", "line2"]
+      },
+      {
+        "name": "crlf_trailing",
+        "input": "line1\r\nline2\r\n",
+        "expected": ["line1", "line2"]
+      },
+      {
+        "name": "cr_only",
+        "input": "line1\rline2\r",
+        "expected": ["line1", "line2"]
+      },
+      {
+        "name": "mixed_endings",
+        "input": "a\r\nb\rc\n",
+        "expected": ["a", "b", "c"]
+      },
+      {
+        "name": "double_trailing_lf",
+        "input": "a\nb\n\n",
+        "expected": ["a", "b", ""]
+      },
+      {
+        "name": "only_lf",
+        "input": "\n",
+        "expected": [""]
+      }
+    ]
+  },
+  "envPolicy": {
+    "resolveSapEnvironment": [
+      {
+        "name": "explicit_prd",
+        "profile": {
+          "environment": "PRD",
+          "system": "DEV"
+        },
+        "expected": "PRD"
+      },
+      {
+        "name": "explicit_qas_lower",
+        "profile": {
+          "environment": "qas",
+          "system": "DEV"
+        },
+        "expected": "TEST"
+      },
+      {
+        "name": "system_dev",
+        "profile": {
+          "system": "DEV",
+          "client": "100"
+        },
+        "expected": "DEV"
+      },
+      {
+        "name": "system_qas",
+        "profile": {
+          "system": "QAS",
+          "client": "200"
+        },
+        "expected": "TEST"
+      },
+      {
+        "name": "system_prd",
+        "profile": {
+          "system": "PRD",
+          "client": "300"
+        },
+        "expected": "PRD"
+      },
+      {
+        "name": "system_s4p_prod",
+        "profile": {
+          "system": "S4P",
+          "label": "Production ERP"
+        },
+        "expected": "PRD"
+      },
+      {
+        "name": "label_qa",
+        "profile": {
+          "system": "ERP",
+          "label": "QA Sandbox"
+        },
+        "expected": "TEST"
+      },
+      {
+        "name": "unknown_default",
+        "profile": {
+          "system": "ERP",
+          "client": "100"
+        },
+        "expected": "UNKNOWN"
+      }
+    ],
+    "evaluateEnvPolicy": [
+      {
+        "name": "dev_read_default",
+        "policy": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "input": {
+          "env": "DEV",
+          "operation": "sap_read_source",
+          "write": false
+        },
+        "expected": {
+          "env": "DEV",
+          "category": "read",
+          "decision": "allow",
+          "writeDecision": "allow",
+          "operation": "sap_read_source"
+        }
+      },
+      {
+        "name": "dev_write_default",
+        "policy": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "input": {
+          "env": "DEV",
+          "operation": "sap_write_source",
+          "write": true
+        },
+        "expected": {
+          "env": "DEV",
+          "category": "write",
+          "decision": "confirm",
+          "writeDecision": "confirm",
+          "operation": "sap_write_source"
+        }
+      },
+      {
+        "name": "test_write_default",
+        "policy": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "input": {
+          "env": "TEST",
+          "operation": "sap_write_source",
+          "write": true
+        },
+        "expected": {
+          "env": "TEST",
+          "category": "write",
+          "decision": "confirm",
+          "writeDecision": "confirm",
+          "operation": "sap_write_source"
+        }
+      },
+      {
+        "name": "prd_read_default",
+        "policy": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "input": {
+          "env": "PRD",
+          "operation": "sap_read_source",
+          "write": false
+        },
+        "expected": {
+          "env": "PRD",
+          "category": "read",
+          "decision": "allow",
+          "writeDecision": "allow",
+          "operation": "sap_read_source"
+        }
+      },
+      {
+        "name": "prd_write_default",
+        "policy": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "input": {
+          "env": "PRD",
+          "operation": "sap_write_source",
+          "write": true
+        },
+        "expected": {
+          "env": "PRD",
+          "category": "write",
+          "decision": "deny",
+          "writeDecision": "deny",
+          "operation": "sap_write_source"
+        }
+      },
+      {
+        "name": "prd_dry_run_write",
+        "policy": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "input": {
+          "env": "PRD",
+          "operation": "sap_write_source",
+          "write": true,
+          "dryRun": true
+        },
+        "expected": {
+          "env": "PRD",
+          "category": "dryRun",
+          "decision": "allow",
+          "writeDecision": "deny",
+          "operation": "sap_write_source"
+        }
+      },
+      {
+        "name": "prd_table_data_default",
+        "policy": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "input": {
+          "env": "PRD",
+          "operation": "sap_table_data",
+          "write": false
+        },
+        "expected": {
+          "env": "PRD",
+          "category": "read",
+          "decision": "allow",
+          "writeDecision": "allow",
+          "operation": "sap_table_data"
+        }
+      }
+    ],
+    "mergeMonotonicEnvPolicy": [
+      {
+        "name": "tighten_dev_write_to_deny",
+        "baseline": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "candidate": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "write": "deny",
+              "operations": {
+                "sap_write_source": "deny"
+              }
+            }
+          }
+        },
+        "options": {
+          "sourcePath": ".sap-ade-policy.json",
+          "detectedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "expected": {
+          "effectivePolicy": {
+            "schemaVersion": 1,
+            "environments": {
+              "DEV": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "allow",
+                "write": "deny",
+                "cts": "confirm",
+                "destructive": "confirm",
+                "operations": {
+                  "sap_write_source": "deny"
+                }
+              },
+              "TEST": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "allow",
+                "write": "confirm",
+                "cts": "confirm",
+                "destructive": "deny",
+                "operations": {}
+              },
+              "PRD": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "confirm",
+                "write": "deny",
+                "cts": "deny",
+                "destructive": "deny",
+                "operations": {}
+              }
+            }
+          },
+          "blockedRelaxations": [],
+          "candidateDigest": "fe39945c83452d50bda93fb05a48bc760d72d765763a549a8dd5723bdd955e9d"
+        }
+      },
+      {
+        "name": "block_weakening_prd_write_to_allow",
+        "baseline": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "candidate": {
+          "schemaVersion": 1,
+          "environments": {
+            "PRD": {
+              "write": "allow"
+            }
+          }
+        },
+        "options": {
+          "sourcePath": ".sap-ade-policy.json",
+          "detectedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "expected": {
+          "effectivePolicy": {
+            "schemaVersion": 1,
+            "environments": {
+              "DEV": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "allow",
+                "write": "confirm",
+                "cts": "confirm",
+                "destructive": "confirm",
+                "operations": {}
+              },
+              "TEST": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "allow",
+                "write": "confirm",
+                "cts": "confirm",
+                "destructive": "deny",
+                "operations": {}
+              },
+              "PRD": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "confirm",
+                "write": "deny",
+                "cts": "deny",
+                "destructive": "deny",
+                "operations": {}
+              }
+            }
+          },
+          "blockedRelaxations": [
+            {
+              "id": "3a8414bd0bafba79040f8ba6739b1f7f6634a7269b1dedc41ca0a21206499150",
+              "env": "PRD",
+              "scope": "category",
+              "key": "write",
+              "from": "deny",
+              "to": "allow",
+              "candidateDigest": "72f655bade18103a2cfdd2323790e6846c75cf99b6faaa87b4d75fa1fc761593",
+              "sourcePath": ".sap-ade-policy.json",
+              "detectedAt": "2026-01-01T00:00:00.000Z"
+            }
+          ],
+          "candidateDigest": "72f655bade18103a2cfdd2323790e6846c75cf99b6faaa87b4d75fa1fc761593"
+        }
+      },
+      {
+        "name": "allow_approved_relaxation_prd_write",
+        "baseline": {
+          "schemaVersion": 1,
+          "environments": {
+            "DEV": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "confirm",
+              "operations": {}
+            },
+            "TEST": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "allow",
+              "write": "confirm",
+              "cts": "confirm",
+              "destructive": "deny",
+              "operations": {}
+            },
+            "PRD": {
+              "read": "allow",
+              "dryRun": "allow",
+              "local": "confirm",
+              "write": "deny",
+              "cts": "deny",
+              "destructive": "deny",
+              "operations": {}
+            }
+          }
+        },
+        "candidate": {
+          "schemaVersion": 1,
+          "environments": {
+            "PRD": {
+              "write": "allow"
+            }
+          }
+        },
+        "options": {
+          "approvedRelaxations": [
+            {
+              "id": "3a8414bd0bafba79040f8ba6739b1f7f6634a7269b1dedc41ca0a21206499150",
+              "env": "PRD",
+              "scope": "category",
+              "key": "write",
+              "from": "deny",
+              "to": "allow",
+              "candidateDigest": "72f655bade18103a2cfdd2323790e6846c75cf99b6faaa87b4d75fa1fc761593"
+            }
+          ],
+          "sourcePath": ".sap-ade-policy.json",
+          "detectedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "expected": {
+          "effectivePolicy": {
+            "schemaVersion": 1,
+            "environments": {
+              "DEV": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "allow",
+                "write": "confirm",
+                "cts": "confirm",
+                "destructive": "confirm",
+                "operations": {}
+              },
+              "TEST": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "allow",
+                "write": "confirm",
+                "cts": "confirm",
+                "destructive": "deny",
+                "operations": {}
+              },
+              "PRD": {
+                "read": "allow",
+                "dryRun": "allow",
+                "local": "confirm",
+                "write": "allow",
+                "cts": "deny",
+                "destructive": "deny",
+                "operations": {}
+              }
+            }
+          },
+          "blockedRelaxations": [],
+          "candidateDigest": "72f655bade18103a2cfdd2323790e6846c75cf99b6faaa87b4d75fa1fc761593"
+        }
+      }
+    ]
+  },
+  "abapFormat": [
+    {
+      "name": "upper_indent_2",
+      "source": "* Full line comment with select if endif\nclass zcl_demo definition public final create public.\npublic section.\nmethods run.\nendclass.\n\nclass zcl_demo implementation.\nmethod run.\ndata: lv_text type string value 'if else endif', \" inline comment with select\nlv_tpl type string.\nlv_tpl = |select from { lv_text }|.\nif lv_text is not initial.\nwrite lv_text.\nelseif lv_tpl is not initial.\nwrite lv_tpl.\nelse.\nwrite `backtick if endif`.\nendif.\nendmethod.\nendclass.\n",
+      "options": {
+        "keywordCase": "upper",
+        "indentSize": 2
+      },
+      "expected": {
+        "formatted": "* Full line comment with select if endif\nCLASS zcl_demo DEFINITION PUBLIC FINAL CREATE PUBLIC.\n  PUBLIC SECTION.\n    METHODS run.\nENDCLASS.\n\n\n\nCLASS ZCL_DEMO IMPLEMENTATION.\n\n\n  METHOD run.\n    DATA: lv_text TYPE string VALUE 'if else endif', \" inline comment with select\n      lv_tpl TYPE string.\n    lv_tpl = |select from { lv_text }|.\n    IF lv_text IS NOT INITIAL.\n      WRITE lv_text.\n    ELSEIF lv_tpl IS NOT INITIAL.\n      WRITE lv_tpl.\n    ELSE.\n      WRITE `backtick if endif`.\n    ENDIF.\n  ENDMETHOD.\nENDCLASS.\n",
+        "changed": true
+      }
+    },
+    {
+      "name": "lower_indent_2",
+      "source": "* Full line comment with select if endif\nclass zcl_demo definition public final create public.\npublic section.\nmethods run.\nendclass.\n\nclass zcl_demo implementation.\nmethod run.\ndata: lv_text type string value 'if else endif', \" inline comment with select\nlv_tpl type string.\nlv_tpl = |select from { lv_text }|.\nif lv_text is not initial.\nwrite lv_text.\nelseif lv_tpl is not initial.\nwrite lv_tpl.\nelse.\nwrite `backtick if endif`.\nendif.\nendmethod.\nendclass.\n",
+      "options": {
+        "keywordCase": "lower",
+        "indentSize": 2
+      },
+      "expected": {
+        "formatted": "* Full line comment with select if endif\nclass zcl_demo definition public final create public.\n  public section.\n    methods run.\nENDCLASS.\n\n\n\nCLASS ZCL_DEMO IMPLEMENTATION.\n\n\n  method run.\n    data: lv_text type string value 'if else endif', \" inline comment with select\n      lv_tpl type string.\n    lv_tpl = |select from { lv_text }|.\n    if lv_text is not initial.\n      write lv_text.\n    elseif lv_tpl is not initial.\n      write lv_tpl.\n    else.\n      write `backtick if endif`.\n    endif.\n  endmethod.\nENDCLASS.\n",
+        "changed": true
+      }
+    },
+    {
+      "name": "preserve_indent_2",
+      "source": "* Full line comment with select if endif\nclass zcl_demo definition public final create public.\npublic section.\nmethods run.\nendclass.\n\nclass zcl_demo implementation.\nmethod run.\ndata: lv_text type string value 'if else endif', \" inline comment with select\nlv_tpl type string.\nlv_tpl = |select from { lv_text }|.\nif lv_text is not initial.\nwrite lv_text.\nelseif lv_tpl is not initial.\nwrite lv_tpl.\nelse.\nwrite `backtick if endif`.\nendif.\nendmethod.\nendclass.\n",
+      "options": {
+        "keywordCase": "preserve",
+        "indentSize": 2
+      },
+      "expected": {
+        "formatted": "* Full line comment with select if endif\nclass zcl_demo definition public final create public.\n  public section.\n    methods run.\nENDCLASS.\n\n\n\nCLASS ZCL_DEMO IMPLEMENTATION.\n\n\n  method run.\n    data: lv_text type string value 'if else endif', \" inline comment with select\n      lv_tpl type string.\n    lv_tpl = |select from { lv_text }|.\n    if lv_text is not initial.\n      write lv_text.\n    elseif lv_tpl is not initial.\n      write lv_tpl.\n    else.\n      write `backtick if endif`.\n    endif.\n  endmethod.\nENDCLASS.\n",
+        "changed": true
+      }
+    },
+    {
+      "name": "upper_indent_4",
+      "source": "* Full line comment with select if endif\nclass zcl_demo definition public final create public.\npublic section.\nmethods run.\nendclass.\n\nclass zcl_demo implementation.\nmethod run.\ndata: lv_text type string value 'if else endif', \" inline comment with select\nlv_tpl type string.\nlv_tpl = |select from { lv_text }|.\nif lv_text is not initial.\nwrite lv_text.\nelseif lv_tpl is not initial.\nwrite lv_tpl.\nelse.\nwrite `backtick if endif`.\nendif.\nendmethod.\nendclass.\n",
+      "options": {
+        "keywordCase": "upper",
+        "indentSize": 4
+      },
+      "expected": {
+        "formatted": "* Full line comment with select if endif\nCLASS zcl_demo DEFINITION PUBLIC FINAL CREATE PUBLIC.\n    PUBLIC SECTION.\n        METHODS run.\nENDCLASS.\n\n\n\nCLASS ZCL_DEMO IMPLEMENTATION.\n\n\n    METHOD run.\n        DATA: lv_text TYPE string VALUE 'if else endif', \" inline comment with select\n            lv_tpl TYPE string.\n        lv_tpl = |select from { lv_text }|.\n        IF lv_text IS NOT INITIAL.\n            WRITE lv_text.\n        ELSEIF lv_tpl IS NOT INITIAL.\n            WRITE lv_tpl.\n        ELSE.\n            WRITE `backtick if endif`.\n        ENDIF.\n    ENDMETHOD.\nENDCLASS.\n",
+        "changed": true
+      }
+    },
+    {
+      "name": "opaque_exec_and_define",
+      "source": "REPORT z_opaque.\nDEFINE mac_test.\n  write &1.\n    if &2 = 1.\nEND-OF-DEFINITION.\nFORM run.\nEXEC SQL.\n  SELECT   *  FROM   dual\n    WHERE 1 = 1\nENDEXEC.\nENDFORM.\n",
+      "options": {
+        "keywordCase": "upper",
+        "indentSize": 2
+      },
+      "expected": {
+        "formatted": "REPORT z_opaque.\nDEFINE mac_test.\n  write &1.\n    if &2 = 1.\nEND-OF-DEFINITION.\nFORM run.\n  EXEC SQL.\n  SELECT   *  FROM   dual\n    WHERE 1 = 1\n  ENDEXEC.\nENDFORM.\n",
+        "changed": true
+      }
+    },
+    {
+      "name": "class_method_reorder_with_comments_and_interfaces",
+      "source": "class zcl_order definition public final create public.\npublic section.\ninterfaces zif_exec.\nmethods constructor.\nmethods run.\nprivate section.\nmethods helper.\nendclass.\nclass zcl_order implementation.\n* Implementation preamble\n\n* Helper doc\nmethod helper.\nwrite 'h'.\nendmethod.\n\n\" Run doc\nmethod run.\nhelper( ).\nendmethod.\n\n* Interface doc\nmethod zif_exec~go.\nwrite 'g'.\nendmethod.\n\nmethod constructor.\nwrite 'c'.\nendmethod.\n\n* Implementation epilogue\nendclass.\n",
+      "options": {
+        "keywordCase": "upper",
+        "indentSize": 2
+      },
+      "expected": {
+        "formatted": "CLASS zcl_order DEFINITION PUBLIC FINAL CREATE PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES zif_exec.\n    METHODS constructor.\n    METHODS run.\n  PRIVATE SECTION.\n    METHODS helper.\nENDCLASS.\n\n\n\nCLASS ZCL_ORDER IMPLEMENTATION.\n\n\n* Implementation preamble\n\n\n  METHOD constructor.\n    WRITE 'c'.\n  ENDMETHOD.\n\n\n* Helper doc\n  METHOD helper.\n    WRITE 'h'.\n  ENDMETHOD.\n\n\n  \" Run doc\n  METHOD run.\n    helper( ).\n  ENDMETHOD.\n\n\n* Interface doc\n  METHOD zif_exec~go.\n    WRITE 'g'.\n  ENDMETHOD.\n\n* Implementation epilogue\nENDCLASS.\n",
+        "changed": true
+      }
+    },
+    {
+      "name": "local_class_order_preserved",
+      "source": "class ltc_demo definition final for testing.\nprivate section.\nmethods setup.\nmethods alpha for testing.\nendclass.\n\nclass ltc_demo implementation.\nmethod setup.\nclear sy-subrc.\nendmethod.\n\nmethod alpha.\nclear sy-subrc.\nendmethod.\nendclass.\n",
+      "options": {
+        "keywordCase": "lower",
+        "indentSize": 2
+      },
+      "expected": {
+        "formatted": "class ltc_demo definition final for testing.\n  private section.\n    methods setup.\n    methods alpha for testing.\nendclass.\n\nclass ltc_demo implementation.\n  method setup.\n    clear sy-subrc.\n  endmethod.\n\n  method alpha.\n    clear sy-subrc.\n  endmethod.\nendclass.\n",
+        "changed": true
+      }
+    }
+  ],
+  "publishOrder": [
+    {
+      "name": "full_tier_ordering",
+      "steps": [
+        {
+          "name": "sap_write_source",
+          "summary": {
+            "target": {
+              "type": "REPORT",
+              "name": "ZREP_MAIN"
+            }
+          },
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_MAIN",
+            "source": "REPORT zrep_main.\nDATA lo TYPE REF TO zcl_worker.\n"
+          }
+        },
+        {
+          "name": "sap_write_source",
+          "summary": {
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_WORKER"
+            }
+          },
+          "args": {
+            "type": "CLASS",
+            "name": "ZCL_WORKER",
+            "source": "CLASS zcl_worker DEFINITION.\n  PUBLIC SECTION.\n    INTERFACES zif_worker.\nENDCLASS.\n"
+          }
+        },
+        {
+          "name": "sap_write_source",
+          "summary": {
+            "target": {
+              "type": "INTERFACE",
+              "name": "ZIF_WORKER"
+            }
+          },
+          "args": {
+            "type": "INTERFACE",
+            "name": "ZIF_WORKER",
+            "source": "INTERFACE zif_worker PUBLIC.\n  DATA ls TYPE zst_order.\nENDINTERFACE.\n"
+          }
+        },
+        {
+          "name": "sap_write_ddic",
+          "summary": {
+            "target": {
+              "type": "TABL",
+              "name": "ZORDERS"
+            }
+          },
+          "args": {
+            "type": "TABL",
+            "name": "ZORDERS",
+            "tables": {
+              "DD03P": [
+                {
+                  "FIELDNAME": "STATUS",
+                  "ROLLNAME": "ZORDER_STATUS"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "sap_write_ddic",
+          "summary": {
+            "target": {
+              "type": "STRUCTURE",
+              "name": "ZST_ORDER"
+            }
+          },
+          "args": {
+            "type": "STRUCTURE",
+            "name": "ZST_ORDER",
+            "tables": {
+              "DD03P": [
+                {
+                  "FIELDNAME": "STATUS",
+                  "ROLLNAME": "ZORDER_STATUS"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "sap_write_ddic",
+          "summary": {
+            "target": {
+              "type": "DTEL",
+              "name": "ZORDER_STATUS"
+            }
+          },
+          "args": {
+            "type": "DTEL",
+            "name": "ZORDER_STATUS",
+            "tables": {
+              "DD04V": [
+                {
+                  "DOMNAME": "ZORDER_DOM"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "sap_write_ddic",
+          "summary": {
+            "target": {
+              "type": "DOMA",
+              "name": "ZORDER_DOM"
+            }
+          },
+          "args": {
+            "type": "DOMA",
+            "name": "ZORDER_DOM",
+            "tables": {}
+          }
+        },
+        {
+          "name": "sap_create_package",
+          "summary": {
+            "packageName": "ZPKG_ORDERS"
+          },
+          "args": {
+            "packageName": "ZPKG_ORDERS"
+          }
+        }
+      ],
+      "expected": {
+        "cycleWarnings": [],
+        "order": [
+          {
+            "originalIndex": 7,
+            "target": {
+              "type": "DEVC",
+              "name": "ZPKG_ORDERS"
+            },
+            "tier": 0,
+            "subTier": "0",
+            "tierLabel": "Пакет"
+          },
+          {
+            "originalIndex": 6,
+            "target": {
+              "type": "DOMA",
+              "name": "ZORDER_DOM"
+            },
+            "tier": 1,
+            "subTier": "1",
+            "tierLabel": "DDIC Домен"
+          },
+          {
+            "originalIndex": 5,
+            "target": {
+              "type": "DTEL",
+              "name": "ZORDER_STATUS"
+            },
+            "tier": 2,
+            "subTier": "2",
+            "tierLabel": "DDIC Элемент данных"
+          },
+          {
+            "originalIndex": 4,
+            "target": {
+              "type": "STRUCTURE",
+              "name": "ZST_ORDER"
+            },
+            "tier": 3,
+            "subTier": "3a",
+            "tierLabel": "DDIC Структура"
+          },
+          {
+            "originalIndex": 3,
+            "target": {
+              "type": "TABL",
+              "name": "ZORDERS"
+            },
+            "tier": 3,
+            "subTier": "3b",
+            "tierLabel": "DDIC Таблица"
+          },
+          {
+            "originalIndex": 2,
+            "target": {
+              "type": "INTERFACE",
+              "name": "ZIF_WORKER"
+            },
+            "tier": 5,
+            "subTier": "5",
+            "tierLabel": "Интерфейс"
+          },
+          {
+            "originalIndex": 1,
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_WORKER"
+            },
+            "tier": 6,
+            "subTier": "6",
+            "tierLabel": "Класс"
+          },
+          {
+            "originalIndex": 0,
+            "target": {
+              "type": "REPORT",
+              "name": "ZREP_MAIN"
+            },
+            "tier": 7,
+            "subTier": "7b",
+            "tierLabel": "Программа"
+          }
+        ]
+      }
+    },
+    {
+      "name": "intra_tier_abap_ignoring_comments_and_literals",
+      "steps": [
+        {
+          "name": "sap_write_source",
+          "summary": {
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_CONSUMER"
+            }
+          },
+          "args": {
+            "type": "CLASS",
+            "name": "ZCL_CONSUMER",
+            "source": "* comment mentions ZCL_UNUSED\nCLASS zcl_consumer DEFINITION.\n  PUBLIC SECTION.\n    DATA mv_name TYPE string VALUE 'ZCL_LITERAL'.\n    DATA mo_base TYPE REF TO zcl_base.\nENDCLASS.\n"
+          }
+        },
+        {
+          "name": "sap_write_source",
+          "summary": {
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_BASE"
+            }
+          },
+          "args": {
+            "type": "CLASS",
+            "name": "ZCL_BASE",
+            "source": "CLASS zcl_base DEFINITION.\nENDCLASS.\n"
+          }
+        }
+      ],
+      "expected": {
+        "cycleWarnings": [],
+        "order": [
+          {
+            "originalIndex": 1,
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_BASE"
+            },
+            "tier": 6,
+            "subTier": "6",
+            "tierLabel": "Класс"
+          },
+          {
+            "originalIndex": 0,
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_CONSUMER"
+            },
+            "tier": 6,
+            "subTier": "6",
+            "tierLabel": "Класс"
+          }
+        ]
+      }
+    },
+    {
+      "name": "intra_tier_ddic_structures",
+      "steps": [
+        {
+          "name": "sap_write_ddic",
+          "summary": {
+            "target": {
+              "type": "STRUCTURE",
+              "name": "ZST_PARENT"
+            }
+          },
+          "args": {
+            "type": "STRUCTURE",
+            "name": "ZST_PARENT",
+            "tables": {
+              "DD03P": [
+                {
+                  "FIELDNAME": "CHILD",
+                  "ROLLNAME": "ZST_CHILD"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "sap_write_ddic",
+          "summary": {
+            "target": {
+              "type": "STRUCTURE",
+              "name": "ZST_CHILD"
+            }
+          },
+          "args": {
+            "type": "STRUCTURE",
+            "name": "ZST_CHILD",
+            "tables": {
+              "DD03P": [
+                {
+                  "FIELDNAME": "ID",
+                  "ROLLNAME": "CHAR10"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "cycleWarnings": [],
+        "order": [
+          {
+            "originalIndex": 1,
+            "target": {
+              "type": "STRUCTURE",
+              "name": "ZST_CHILD"
+            },
+            "tier": 3,
+            "subTier": "3a",
+            "tierLabel": "DDIC Структура"
+          },
+          {
+            "originalIndex": 0,
+            "target": {
+              "type": "STRUCTURE",
+              "name": "ZST_PARENT"
+            },
+            "tier": 3,
+            "subTier": "3a",
+            "tierLabel": "DDIC Структура"
+          }
+        ]
+      }
+    },
+    {
+      "name": "intra_tier_cycle_warning",
+      "steps": [
+        {
+          "name": "sap_write_source",
+          "summary": {
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_B"
+            }
+          },
+          "args": {
+            "type": "CLASS",
+            "name": "ZCL_B",
+            "source": "CLASS zcl_b DEFINITION.\n  DATA mo_a TYPE REF TO zcl_a.\nENDCLASS.\n"
+          }
+        },
+        {
+          "name": "sap_write_source",
+          "summary": {
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_A"
+            }
+          },
+          "args": {
+            "type": "CLASS",
+            "name": "ZCL_A",
+            "source": "CLASS zcl_a DEFINITION.\n  DATA mo_b TYPE REF TO zcl_b.\nENDCLASS.\n"
+          }
+        }
+      ],
+      "expected": {
+        "cycleWarnings": [["CLASS:ZCL_A", "CLASS:ZCL_B"]],
+        "order": [
+          {
+            "originalIndex": 1,
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_A"
+            },
+            "tier": 6,
+            "subTier": "6",
+            "tierLabel": "Класс"
+          },
+          {
+            "originalIndex": 0,
+            "target": {
+              "type": "CLASS",
+              "name": "ZCL_B"
+            },
+            "tier": 6,
+            "subTier": "6",
+            "tierLabel": "Класс"
+          }
+        ]
+      }
+    }
+  ]
+}

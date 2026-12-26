@@ -1,0 +1,85 @@
+{
+  "id": "pr-legacy-13",
+  "number": 13,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-13",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy closed PR",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-13.",
+  "state": "closed",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "6585ae6bf00b63cc5a4fee6e86441050db2b8ed6",
+  "commits": [
+    {
+      "oid": "6585ae6bf00b63cc5a4fee6e86441050db2b8ed6",
+      "contentHash": "c6b4674d71ed25e2f43c680013ef5d45d41941b8385da24ccf9b55cb430e67ac",
+      "title": "closed change 13",
+      "message": "closed change 13",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_13",
+          "objectKey": "REPORT:ZREP_LEGACY_13",
+          "paths": ["src/zrep_legacy_13.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_13",
+            "path": "src/zrep_legacy_13.prog.abap",
+            "expectedEtag": "\"1a36608a78cfc2c0e7e46d2540034eb52bcf9f9ac87d275b9a96cfb1501c921f\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_13.prog.abap": "1a36608a78cfc2c0e7e46d2540034eb52bcf9f9ac87d275b9a96cfb1501c921f"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_13.prog.abap": "923edd8097dac0514dbca90c455de87f4c312d2e43da30223502a52262ddd284"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:05:00Z",
+  "updatedAt": "2026-12-01T10:05:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_13.prog.abap": "1a36608a78cfc2c0e7e46d2540034eb52bcf9f9ac87d275b9a96cfb1501c921f"
+  },
+  "approvalGrant": {
+    "id": "grant-legacy-13",
+    "prId": "pr-legacy-13",
+    "commitOid": "6585ae6bf00b63cc5a4fee6e86441050db2b8ed6",
+    "contentHash": "c6b4674d71ed25e2f43c680013ef5d45d41941b8385da24ccf9b55cb430e67ac",
+    "profileId": "prof-legacy-dev",
+    "approvedBy": {
+      "kind": "user",
+      "id": "dev1",
+      "name": "Dev One"
+    },
+    "approvedAt": "2026-12-01T10:00:00Z",
+    "expiresAt": "2099-01-01T00:00:00Z",
+    "revoked": true,
+    "revokedReason": "pr_closed"
+  },
+  "closedAt": "2026-12-01T10:05:00Z"
+}

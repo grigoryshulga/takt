@@ -1,0 +1,118 @@
+{
+  "_rpc": "sap.transports.inspect",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "viewer": "USER_A",
+      "env": "DEV",
+      "writable": true,
+      "trkorr": "DEVK900005",
+      "description": "Sample description text",
+      "owner": "USER_A",
+      "status": "Modifiable",
+      "statusCode": "D",
+      "type": "workbench",
+      "requestType": "K",
+      "requestTypeLabel": "Workbench",
+      "targetSystem": "TST",
+      "createdAt": "2026-12-21",
+      "changedAt": "2026-12-21",
+      "isOwn": true,
+      "tasks": [
+        {
+          "trkorr": "DEVK900006",
+          "owner": "USER_A",
+          "status": "Modifiable",
+          "statusCode": "D",
+          "description": "Sample description text",
+          "isOwn": true,
+          "objectCount": 2,
+          "objects": [
+            {
+              "pgmid": "R3TR",
+              "objectType": "DEVC",
+              "objectName": "ZSAMPLE_01",
+              "lockFlag": true,
+              "sapUri": "sap://object/DEVC/ZMOB_PICK_INVENTORY?view=overview",
+              "taskTrkorr": "DEVK900006",
+              "description": "",
+              "navigable": true
+            },
+            {
+              "pgmid": "R3TR",
+              "objectType": "CLAS",
+              "objectName": "ZSAMPLE_02",
+              "lockFlag": true,
+              "sapUri": "sap://object/CLAS/ZCX_MP_INVENTORY?view=overview",
+              "taskTrkorr": "DEVK900006",
+              "description": "",
+              "navigable": true
+            }
+          ]
+        }
+      ],
+      "objects": [
+        {
+          "pgmid": "R3TR",
+          "objectType": "DEVC",
+          "objectName": "ZSAMPLE_01",
+          "lockFlag": true,
+          "sapUri": "sap://object/DEVC/ZMOB_PICK_INVENTORY?view=overview",
+          "taskTrkorr": "DEVK900006",
+          "description": "",
+          "navigable": true
+        },
+        {
+          "pgmid": "R3TR",
+          "objectType": "CLAS",
+          "objectName": "ZSAMPLE_02",
+          "lockFlag": true,
+          "sapUri": "sap://object/CLAS/ZCX_MP_INVENTORY?view=overview",
+          "taskTrkorr": "DEVK900006",
+          "description": "",
+          "navigable": true
+        }
+      ],
+      "objectCount": 2,
+      "objectsTruncated": false,
+      "route": [
+        {
+          "env": "DEV",
+          "state": "pending",
+          "rc": null,
+          "importedAt": null,
+          "system": "ERP-DEV-SAMPLE",
+          "available": true,
+          "capabilityBlocked": false
+        },
+        {
+          "env": "TEST",
+          "state": "pending",
+          "rc": null,
+          "importedAt": null,
+          "system": "",
+          "available": true,
+          "capabilityBlocked": false
+        },
+        {
+          "env": "PRD",
+          "state": "pending",
+          "rc": null,
+          "importedAt": null,
+          "system": "",
+          "available": true,
+          "capabilityBlocked": false
+        }
+      ],
+      "importHistory": {
+        "transport": "DEVK900005",
+        "available": true,
+        "local": false,
+        "cachedAt": "2026-12-21T09:36:18Z",
+        "error": null,
+        "systems": []
+      }
+    }
+  }
+}

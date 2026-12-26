@@ -1,0 +1,67 @@
+{
+  "id": "pr-legacy-02",
+  "number": 2,
+  "workspaceId": "ws-legacy",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-02",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR without owner",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-02.",
+  "state": "open",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "4bf5c6fe9ad4ef77e1607c7ff7a5ed1340c65aaa",
+  "commits": [
+    {
+      "oid": "4bf5c6fe9ad4ef77e1607c7ff7a5ed1340c65aaa",
+      "contentHash": "5b45cfbae03a17cf8b027f8dc3724e81b5fff8f9aac40ba86759ea6c85d8164b",
+      "title": "init report 02",
+      "message": "init report 02",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_02",
+          "objectKey": "REPORT:ZREP_LEGACY_02",
+          "paths": ["src/zrep_legacy_02.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_02",
+            "path": "src/zrep_legacy_02.prog.abap",
+            "expectedEtag": "\"f436a7924e5d42b367b7178e91835ad02a51c91f2bdfcad7b9086654561af940\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_02.prog.abap": "f436a7924e5d42b367b7178e91835ad02a51c91f2bdfcad7b9086654561af940"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_02.prog.abap": "59ef33627293bc146a4a59956954af1ab1070f00985f31ab25c2dbb8810f04b6"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:00:00Z",
+  "updatedAt": "2026-12-01T10:00:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_02.prog.abap": "f436a7924e5d42b367b7178e91835ad02a51c91f2bdfcad7b9086654561af940"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "_rpc": "sap.objectDetails",
+  "_status": 200,
+  "response": {
+    "ok": true,
+    "data": {
+      "name": "BAPIRET2_T",
+      "type": "TTYP",
+      "packageName": "SDFM",
+      "description": "Sample description text",
+      "attributes": [
+        {
+          "label": "Тип данных",
+          "value": "STRU"
+        },
+        {
+          "label": "Тип строки",
+          "value": "BAPIRET2"
+        },
+        {
+          "label": "Категория таблицы",
+          "value": "T"
+        }
+      ],
+      "sections": [],
+      "ddic": {
+        "kind": "TTYP",
+        "tableType": {
+          "accessMode": "T",
+          "rowType": "BAPIRET2",
+          "rowKind": "S",
+          "rowTarget": {
+            "type": "STRU",
+            "name": "BAPIRET2"
+          },
+          "dataType": "STRU",
+          "keyDef": "D",
+          "keyKind": "N",
+          "keyFields": []
+        }
+      }
+    }
+  }
+}

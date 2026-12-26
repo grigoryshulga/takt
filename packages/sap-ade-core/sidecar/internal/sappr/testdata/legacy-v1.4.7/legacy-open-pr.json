@@ -1,0 +1,122 @@
+{
+  "id": "pr-legacy-01",
+  "number": 1,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-01",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy open PR",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-01.",
+  "state": "open",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "eaf3cd92c48ca988529d65fddd0dd984856b39b2",
+  "commits": [
+    {
+      "oid": "c49d258e7729421ea7d5f71e2e9ffd40cd3407e4",
+      "contentHash": "20443c592e915a2c83a31906fed6de4f86f824fcc034c30642866b47749615f3",
+      "title": "init report 01",
+      "message": "init report 01",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_01",
+          "objectKey": "REPORT:ZREP_LEGACY_01",
+          "paths": ["src/zrep_legacy_01.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_01",
+            "path": "src/zrep_legacy_01.prog.abap",
+            "expectedEtag": "\"9f56b4ccb7fcb6ec8ee9d54238246ba1eab4b81ca8028ad2c3d32ea9dc4a5056\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_01.prog.abap": "9f56b4ccb7fcb6ec8ee9d54238246ba1eab4b81ca8028ad2c3d32ea9dc4a5056"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_01.prog.abap": "faa36c1a4ad0b54e136af0faf65572cbd2561a28327d4483ce5599ffe6cebabb"
+      }
+    },
+    {
+      "oid": "eaf3cd92c48ca988529d65fddd0dd984856b39b2",
+      "contentHash": "531bd5036944e6c57d5dcb6da4a2e1141789c1154d31a194a88c124277ce802c",
+      "title": "refine report 01",
+      "message": "refine report 01",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:05:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_01",
+          "objectKey": "REPORT:ZREP_LEGACY_01",
+          "paths": ["src/zrep_legacy_01.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_01",
+            "path": "src/zrep_legacy_01.prog.abap",
+            "expectedEtag": "\"9f56b4ccb7fcb6ec8ee9d54238246ba1eab4b81ca8028ad2c3d32ea9dc4a5056\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "parentOid": "c49d258e7729421ea7d5f71e2e9ffd40cd3407e4",
+      "beforeFiles": {
+        "src/zrep_legacy_01.prog.abap": "faa36c1a4ad0b54e136af0faf65572cbd2561a28327d4483ce5599ffe6cebabb"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_01.prog.abap": "f12dba0f92d23bc10c01b81ebad84686d7c8b35b17feda7180f26c4017b8418b"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:05:00Z",
+  "updatedAt": "2026-12-01T10:05:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_01.prog.abap": "9f56b4ccb7fcb6ec8ee9d54238246ba1eab4b81ca8028ad2c3d32ea9dc4a5056"
+  },
+  "stepBaseEtags": {
+    "REPORT:ZREP_LEGACY_01": "\"9f56b4ccb7fcb6ec8ee9d54238246ba1eab4b81ca8028ad2c3d32ea9dc4a5056\""
+  },
+  "checks": [
+    {
+      "kind": "syntax_arch",
+      "status": "success",
+      "summary": "OK",
+      "commitOid": "eaf3cd92c48ca988529d65fddd0dd984856b39b2",
+      "updatedAt": "2026-12-01T10:05:00Z"
+    }
+  ]
+}

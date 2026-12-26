@@ -1,0 +1,88 @@
+{
+  "id": "pr-legacy-09",
+  "number": 9,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-09",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR with unknown transport",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-09.",
+  "state": "needs_attention",
+  "requestedTransport": "$NEW_TRANSPORT",
+  "headCommitOid": "7cbeb94ff83c343586e3b637e60b6f608a33c921",
+  "commits": [
+    {
+      "oid": "7cbeb94ff83c343586e3b637e60b6f608a33c921",
+      "contentHash": "876a464091695af9742ce00345ca830d7504859d6df73298f361e3c9791022f7",
+      "title": "init report 09",
+      "message": "init report 09",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_09",
+          "objectKey": "REPORT:ZREP_LEGACY_09",
+          "paths": ["src/zrep_legacy_09.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_09",
+            "path": "src/zrep_legacy_09.prog.abap",
+            "expectedEtag": "\"4ff8569a796da901289da709c522f2748bb1519b5fe607f58e9eb99111fb98df\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_09.prog.abap": "4ff8569a796da901289da709c522f2748bb1519b5fe607f58e9eb99111fb98df"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_09.prog.abap": "ecfb32e7ee1e15ba00f27ac309a191b5d11b760b7241b7713648675eb577b171"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:05:00Z",
+  "updatedAt": "2026-12-01T10:05:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_09.prog.abap": "4ff8569a796da901289da709c522f2748bb1519b5fe607f58e9eb99111fb98df"
+  },
+  "lastMergeJob": {
+    "jobId": "job-legacy-09",
+    "commitOid": "7cbeb94ff83c343586e3b637e60b6f608a33c921",
+    "state": "failed",
+    "phase": "creating_transport",
+    "label": "Transport creation outcome unknown",
+    "totalSteps": 1,
+    "startedAt": "2026-12-01T10:00:00Z",
+    "finishedAt": "2026-12-01T10:05:00Z",
+    "errorCode": "OPERATION_UNRESOLVED",
+    "errorMessage": "Connection dropped during transport creation"
+  },
+  "lastReconcile": {
+    "outcome": "needs_attention",
+    "checkedAt": "2026-12-01T10:05:00Z",
+    "commitOid": "7cbeb94ff83c343586e3b637e60b6f608a33c921",
+    "inSync": false,
+    "conflictReason": "transport_lookup_failed",
+    "summary": "Could not determine created transport"
+  }
+}

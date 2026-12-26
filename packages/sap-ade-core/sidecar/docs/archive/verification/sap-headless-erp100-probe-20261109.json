@@ -1,0 +1,137 @@
+{
+  "system": "erp-dev-100",
+  "endpoint": "https://sap-mcp.dev.itlabs.io/mcp/erp-dev-100",
+  "mutations": false,
+  "checks": [
+    {
+      "check": "initialize",
+      "result": {
+        "httpStatus": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {
+              "completions": {},
+              "prompts": {
+                "listChanged": false
+              },
+              "resources": {
+                "subscribe": false,
+                "listChanged": false
+              },
+              "tools": {
+                "listChanged": false
+              }
+            },
+            "serverInfo": {
+              "name": "sap-mcp",
+              "version": "1.0.0"
+            }
+          }
+        }
+      }
+    },
+    {
+      "check": "tools/list",
+      "result": {
+        "httpStatus": 200,
+        "toolCount": 34,
+        "names": [
+          "read_include",
+          "get_full_source",
+          "system_info",
+          "transport_list_objects",
+          "list_dumps",
+          "read_abap_report",
+          "check_object",
+          "get_table_definition",
+          "get_class_source",
+          "where_used",
+          "get_object",
+          "list_user_roles",
+          "get_object_versions",
+          "read_enhancement_implementation",
+          "search_abap_objects",
+          "read_role",
+          "get_class_components",
+          "transport_list_by_user",
+          "read_class_method",
+          "where_used_deep",
+          "get_function_interface",
+          "get_object_enhancements",
+          "read_dump",
+          "get_ddic_type",
+          "search_roles",
+          "read_table_data",
+          "search_enhancements",
+          "preview_source_diff",
+          "check_object_locks",
+          "run_unit_tests",
+          "read_function_module",
+          "read_enhancement_spot",
+          "get_object_diff",
+          "read_class"
+        ]
+      }
+    },
+    {
+      "check": "system_info",
+      "result": {
+        "httpStatus": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"systemId\":\"erp-dev-100\",\"systemName\":\"RD0\",\"systemType\":\"CUSTOMER\",\"systemEdit\":\"C\",\"clientEdit\":\"1\",\"clientIndependentEdit\":\"\",\"clientRole\":\"C\",\"repositoryChangeable\":true,\"repositoryChangeability\":\"open\",\"writeToolsEnabled\":true,\"abapRelease\":\"7.02\",\"syntaxNote\":\"Пишите код в синтаксисе ABAP 7.02: без inline-деклараций, конструкторных выражений (NEW/VALUE/CONV/COND), и табличных выражений itab[ ]\"}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      }
+    },
+    {
+      "check": "get_object",
+      "result": {
+        "httpStatus": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"objectName\":\"CL_ABAP_TYPEDESCR\",\"requestedType\":\"CLAS\",\"resolvedType\":\"CLAS\",\"info\":{\"exists\":true,\"objectName\":\"CL_ABAP_TYPEDESCR\",\"objectType\":\"CLAS\",\"devclass\":\"SABP_RTTI\",\"author\":\"SAP\",\"createdOn\":\"00000000\"},\"supportedReaders\":[\"read_class\",\"get_class_components\",\"read_class_method\",\"get_full_source\"]}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      }
+    },
+    {
+      "check": "check_object_locks",
+      "result": {
+        "httpStatus": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"objectName\":\"CL_ABAP_TYPEDESCR\",\"locked\":false,\"lockedByOthers\":false,\"foreignLocks\":[],\"ownLocks\":[],\"safeToWrite\":true}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      }
+    }
+  ]
+}

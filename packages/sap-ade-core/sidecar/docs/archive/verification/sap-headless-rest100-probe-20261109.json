@@ -1,0 +1,88 @@
+{
+  "system": "erp-dev-100",
+  "baseUrl": "https://sap-mcp.dev.itlabs.io",
+  "checkedAt": "2026-11-09T08:00:57.657947+00:00",
+  "mutations": false,
+  "checks": [
+    {
+      "method": "GET",
+      "path": "/api/ide/transports?status=D",
+      "httpStatus": 200,
+      "allow": null,
+      "etagPresent": false,
+      "rowCount": 27,
+      "responseKeys": null
+    },
+    {
+      "method": "GET",
+      "path": "/api/ide/locks/CLASS/CL_ABAP_TYPEDESCR",
+      "httpStatus": 200,
+      "allow": null,
+      "etagPresent": false,
+      "response": {
+        "type": "CLASS",
+        "name": "CL_ABAP_TYPEDESCR",
+        "locked": false,
+        "owner": null,
+        "own": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/ide/source/CLASS/CL_ABAP_TYPEDESCR/method/DESCRIBE_BY_DATA",
+      "httpStatus": 200,
+      "allow": null,
+      "etagPresent": true,
+      "responseKeys": ["name", "type", "lines", "etag"],
+      "lineCount": 43
+    },
+    {
+      "method": "POST",
+      "path": "/api/ide/objects/transport-status",
+      "httpStatus": 200,
+      "allow": null,
+      "etagPresent": false,
+      "response": [
+        {
+          "type": "CLASS",
+          "name": "CL_ABAP_TYPEDESCR",
+          "packageName": "SABP_RTTI",
+          "entries": [
+            {
+              "trkorr": "SAPK-702DRINSAPBASIS",
+              "task": null,
+              "owner": "SAPBASISUSER",
+              "modifiable": false,
+              "part": null
+            }
+          ],
+          "supported": true
+        }
+      ]
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ide/transports",
+      "httpStatus": 200,
+      "allow": "GET,HEAD,POST,OPTIONS",
+      "etagPresent": false,
+      "response": null
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ide/source/CLASS/CL_ABAP_TYPEDESCR/method/DESCRIBE_BY_DATA",
+      "httpStatus": 200,
+      "allow": "GET,HEAD,PUT,OPTIONS",
+      "etagPresent": false,
+      "response": null
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/ide/activate/CLASS/CL_ABAP_TYPEDESCR",
+      "httpStatus": 200,
+      "allow": "POST,OPTIONS",
+      "etagPresent": false,
+      "response": null
+    }
+  ]
+}

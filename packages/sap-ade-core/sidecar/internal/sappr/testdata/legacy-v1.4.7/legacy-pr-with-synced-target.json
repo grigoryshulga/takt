@@ -1,0 +1,74 @@
+{
+  "id": "pr-legacy-05",
+  "number": 5,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-05",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR with synced target",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-05.",
+  "state": "open",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "1528f595490828a9207d85e5453f6e0d021a5806",
+  "commits": [
+    {
+      "oid": "1528f595490828a9207d85e5453f6e0d021a5806",
+      "contentHash": "eeaa6596a89c9526c8fbd5f5a9220068bc295b8da5a401604438648510f282db",
+      "title": "init report 05",
+      "message": "init report 05",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_05",
+          "objectKey": "REPORT:ZREP_LEGACY_05",
+          "paths": ["src/zrep_legacy_05.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_05",
+            "path": "src/zrep_legacy_05.prog.abap",
+            "expectedEtag": "\"504fb85a82fc16525a06c6463014f41058dab7be2988cfe268606a6200a663c3\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_05.prog.abap": "504fb85a82fc16525a06c6463014f41058dab7be2988cfe268606a6200a663c3"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_05.prog.abap": "d46a683d24769481f663e6c0a897c687089a9ee372fc564be17b776d9bb1456d"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:00:00Z",
+  "updatedAt": "2026-12-01T10:00:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_05.prog.abap": "504fb85a82fc16525a06c6463014f41058dab7be2988cfe268606a6200a663c3"
+  },
+  "syncedTargetFiles": {
+    "src/zrep_legacy_05.prog.abap": "49dae9784d498f480adf33f7053d1b96588d3dedb0b63d36f0a64dd9d964f4ee"
+  },
+  "stepBaseEtags": {
+    "REPORT:ZREP_LEGACY_05": "\"49dae9784d498f480adf33f7053d1b96588d3dedb0b63d36f0a64dd9d964f4ee\""
+  }
+}

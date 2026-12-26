@@ -1,0 +1,113 @@
+{
+  "id": "pr-legacy-10",
+  "number": 10,
+  "workspaceId": "ws-legacy",
+  "ownerThreadId": "th-legacy-1",
+  "worktreePath": "/tmp/legacy-wt",
+  "branch": "feat/legacy-10",
+  "profileId": "prof-legacy-dev",
+  "baseEnv": "DEV",
+  "title": "Legacy PR with post-ATC blocker",
+  "body": "Synthetic legacy v1.4.7 fixture pr-legacy-10.",
+  "state": "open",
+  "requestedTransport": "DEVK900100",
+  "headCommitOid": "e61527f8b43449ff430e46bad9aecd3f2d899915",
+  "commits": [
+    {
+      "oid": "e61527f8b43449ff430e46bad9aecd3f2d899915",
+      "contentHash": "5358e2dd0568931678718b9c38282e15b09c9ab142d301539f57a67fa6839e3d",
+      "title": "init report 10",
+      "message": "init report 10",
+      "author": {
+        "kind": "user",
+        "id": "dev1",
+        "name": "Dev One"
+      },
+      "createdAt": "2026-12-01T10:00:00Z",
+      "touchedObjects": [
+        {
+          "objectType": "REPORT",
+          "objectName": "ZREP_LEGACY_10",
+          "objectKey": "REPORT:ZREP_LEGACY_10",
+          "paths": ["src/zrep_legacy_10.prog.abap"],
+          "package": "ZPKG_DEMO"
+        }
+      ],
+      "steps": [
+        {
+          "tool": "sap_write_source",
+          "args": {
+            "type": "REPORT",
+            "name": "ZREP_LEGACY_10",
+            "path": "src/zrep_legacy_10.prog.abap",
+            "expectedEtag": "\"203037f10aa742b46928b06f2a0b8dee459389704d2eb8497642f9eb96660b66\""
+          }
+        }
+      ],
+      "additions": 2,
+      "deletions": 1,
+      "changedFiles": 1,
+      "beforeFiles": {
+        "src/zrep_legacy_10.prog.abap": "203037f10aa742b46928b06f2a0b8dee459389704d2eb8497642f9eb96660b66"
+      },
+      "afterFiles": {
+        "src/zrep_legacy_10.prog.abap": "efdb5272cc7be90287d54053ddab3c761519ad8ca995f11d04e7af697953d1a8"
+      }
+    }
+  ],
+  "author": {
+    "kind": "user",
+    "id": "dev1",
+    "name": "Dev One"
+  },
+  "createdAt": "2026-12-01T10:05:00Z",
+  "updatedAt": "2026-12-01T10:05:00Z",
+  "baseBaseline": {
+    "src/zrep_legacy_10.prog.abap": "203037f10aa742b46928b06f2a0b8dee459389704d2eb8497642f9eb96660b66"
+  },
+  "postAtc": {
+    "status": "action_required",
+    "trigger": "auto",
+    "threshold": "P2",
+    "action": "block",
+    "summary": {
+      "p1": 1,
+      "p2": 0,
+      "p3": 0,
+      "total": 1
+    },
+    "violatingSummary": {
+      "p1": 1,
+      "p2": 0,
+      "p3": 0,
+      "total": 1
+    },
+    "violatingCount": 1,
+    "variant": "DEFAULT",
+    "scope": {
+      "kind": "object",
+      "objectType": "REPORT",
+      "objectName": "ZREP_LEGACY_10"
+    },
+    "targetLabel": "Объекты публикации",
+    "env": "DEV",
+    "system": "DEV",
+    "client": "100",
+    "findings": [
+      {
+        "priority": "P1",
+        "checkTitle": "Syntax Check",
+        "message": "Critical ATC finding in legacy fixture",
+        "objectType": "REPORT",
+        "objectName": "ZREP_LEGACY_10",
+        "line": 2,
+        "column": 1,
+        "sapUri": "/sap/bc/adt/programs/programs/zrep_legacy_10/source/main#start=2,1",
+        "suppressible": false
+      }
+    ],
+    "checkedAt": "2026-12-01T10:05:00Z",
+    "updatedAt": "2026-12-01T10:05:00Z",
+    "commitOid": "e61527f8b43449ff430e46bad9aecd3f2d899915"
+  }
+}
