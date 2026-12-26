@@ -4,11 +4,11 @@ import type {
   BugReportingMode,
   SapBugReportCheckGlabResult,
 } from "../core/models";
+import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
 import { SapTabs } from "../core/ui/SapTabs";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
-import { cn } from "../core/ui/cn";
 import {
   BUG_REPORTING_MODE_ITEMS,
   DEFAULT_BUG_REPORTING_CONFIG,
@@ -32,30 +32,18 @@ export interface BugReportingSettingsSectionProps {
   }) => Promise<SapBugReportCheckGlabResult>;
 }
 
-function statusBoxClass(tone: "idle" | "ok" | "warning" | "error"): string {
-  switch (tone) {
-    case "warning":
-      return "border-warning/35 bg-warning-surface";
-    case "error":
-      return "border-error/35 bg-error-surface";
-    case "ok":
-    case "idle":
-      return "border-border/70 bg-background/60";
-  }
-}
-
-function statusDotClass(tone: "idle" | "ok" | "warning" | "error"): string {
-  switch (tone) {
-    case "ok":
-      return "bg-success";
-    case "warning":
-      return "bg-warning";
-    case "error":
-      return "bg-error";
-    case "idle":
-      return "bg-muted-foreground/50";
-  }
-}
+const BOX_CLS = {
+  warning: "border-warning/35 bg-warning-surface",
+  error: "border-error/35 bg-error-surface",
+  ok: "border-border/70 bg-background/60",
+  idle: "border-border/70 bg-background/60",
+} as const;
+const DOT_CLS = {
+  ok: "bg-success",
+  warning: "bg-warning",
+  error: "bg-error",
+  idle: "bg-muted-foreground/50",
+} as const;
 
 export function BugReportingSettingsSection({
   config = DEFAULT_BUG_REPORTING_CONFIG,
@@ -68,56 +56,39 @@ export function BugReportingSettingsSection({
   const mode = normalizeBugReportingMode(config.mode);
   const propHost = config.gitlabHost ?? "";
   const propProject = config.gitlabProject ?? "";
-
   const [hostDraft, setHostDraft] = useState<string | null>(null);
   const [projectDraft, setProjectDraft] = useState<string | null>(null);
   const [checkResult, setCheckResult] = useState<SapBugReportCheckGlabResult | null>(
     initialCheckResult,
   );
 
-  const effectiveHost = hostDraft ?? propHost;
-  const effectiveProject = projectDraft ?? propProject;
+  const host = hostDraft ?? propHost;
+  const project = projectDraft ?? propProject;
   const controlsDisabled = disabled || saving;
 
-  const commitConfig = async (nextMode: BugReportingMode, rawHost: string, rawProject: string) => {
+  const commit = async (nextMode: BugReportingMode, rawHost: string, rawProject: string) => {
     const cleanHost = sanitizeGitlabHostInput(rawHost);
     const cleanProject = sanitizeGitlabProjectInput(rawProject);
-    if (nextMode === mode && cleanHost === propHost && cleanProject === propProject) {
-      setHostDraft(null);
-      setProjectDraft(null);
-      return;
+    if (nextMode !== mode || cleanHost !== propHost || cleanProject !== propProject) {
+      await onSave({ mode: nextMode, gitlabHost: cleanHost, gitlabProject: cleanProject });
     }
-    await onSave({
-      mode: nextMode,
-      gitlabHost: cleanHost,
-      gitlabProject: cleanProject,
-    });
     setHostDraft(null);
     setProjectDraft(null);
   };
 
-  const handleModeChange = (nextId: string) => {
-    const nextMode = normalizeBugReportingMode(nextId);
-    void commitConfig(nextMode, effectiveHost, effectiveProject);
-  };
-
-  const handleFieldBlur = () => {
-    void commitConfig(mode, effectiveHost, effectiveProject);
-  };
-
-  const handleFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      void commitConfig(mode, effectiveHost, effectiveProject);
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void commit(mode, host, project);
     }
   };
 
-  const checkGlabAction = useAsyncAction(async () => {
-    const cleanHost = sanitizeGitlabHostInput(effectiveHost);
-    const cleanProject = sanitizeGitlabProjectInput(effectiveProject);
-    let result: SapBugReportCheckGlabResult;
+  const checkAction = useAsyncAction(async () => {
+    const cleanHost = sanitizeGitlabHostInput(host);
+    const cleanProject = sanitizeGitlabProjectInput(project);
+    let res: SapBugReportCheckGlabResult;
     try {
-      result = await onCheckGlab({
+      res = await onCheckGlab({
         ...(cleanHost ? { gitlabHost: cleanHost } : {}),
         ...(cleanProject ? { gitlabProject: cleanProject } : {}),
       });
@@ -131,23 +102,20 @@ export function BugReportingSettingsSection({
       });
       throw error;
     }
-    setCheckResult(result);
-    if (!result.ok) {
-      throw new Error(result.message ?? "Нет входа в glab");
-    }
-    return result;
+    setCheckResult(res);
+    if (!res.ok) throw new Error(res.message ?? "Нет входа в glab");
+    return res;
   });
 
-  const statusView = describeGlabCheckResult(checkResult, effectiveHost);
+  const view = describeGlabCheckResult(checkResult, host);
 
   return (
-    <div id="bug-reporting" data-slot="sap-bug-reporting-settings">
+    <div data-slot="sap-bug-reporting-settings" id="bug-reporting">
       <SapSettingsSection
         description="Отправка санитизированных отчётов о сбоях Takt в GitLab через локальный CLI glab (agent-report)"
         divided
         title="Делиться ошибками"
       >
-        {/* Row 1: Режим отправки */}
         <div className="space-y-2 px-3 py-3 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="font-medium text-foreground text-sm">Режим отправки</div>
@@ -155,11 +123,8 @@ export function BugReportingSettingsSection({
               ariaLabel="Режим отправки отчётов об ошибках"
               className="flex-wrap overflow-visible max-sm:[&>button]:grow max-sm:[&>button]:justify-center max-sm:[&>button]:px-2 max-sm:[&>button]:text-2xs sm:flex-nowrap sm:overflow-x-auto"
               dataSlot="bug-reporting-mode-tabs"
-              items={BUG_REPORTING_MODE_ITEMS.map((item) => ({
-                ...item,
-                disabled: controlsDisabled,
-              }))}
-              onValueChange={handleModeChange}
+              items={BUG_REPORTING_MODE_ITEMS.map((i) => ({ ...i, disabled: controlsDisabled }))}
+              onValueChange={(id) => void commit(normalizeBugReportingMode(id), host, project)}
               selectionMode="toggle"
               value={mode}
             />
@@ -169,17 +134,15 @@ export function BugReportingSettingsSection({
           </p>
         </div>
 
-        {/* Row 2: Подключение к GitLab через glab */}
         <div className="space-y-3 px-3 py-3.5 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-medium text-foreground text-sm">
               Подключение к GitLab через glab
             </div>
-            <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/60 px-2 py-0.5 text-2xs font-medium text-muted-foreground">
+            <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/60 px-2 py-0.5 font-medium text-2xs text-muted-foreground">
               Токен хранится в glab
             </span>
           </div>
-
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1">
               <span className="block text-muted-foreground text-xs">Хост GitLab</span>
@@ -187,11 +150,11 @@ export function BugReportingSettingsSection({
                 aria-label="Хост GitLab"
                 className="font-mono text-xs"
                 disabled={controlsDisabled}
-                onBlur={handleFieldBlur}
-                onChange={(event) => setHostDraft(event.target.value)}
-                onKeyDown={handleFieldKeyDown}
+                onBlur={() => void commit(mode, host, project)}
+                onChange={(e) => setHostDraft(e.target.value)}
+                onKeyDown={onKeyDown}
                 placeholder="gitlab.example.com"
-                value={effectiveHost}
+                value={host}
               />
             </label>
             <label className="space-y-1">
@@ -200,74 +163,65 @@ export function BugReportingSettingsSection({
                 aria-label="Проект GitLab"
                 className="font-mono text-xs"
                 disabled={controlsDisabled}
-                onBlur={handleFieldBlur}
-                onChange={(event) => setProjectDraft(event.target.value)}
-                onKeyDown={handleFieldKeyDown}
+                onBlur={() => void commit(mode, host, project)}
+                onChange={(e) => setProjectDraft(e.target.value)}
+                onKeyDown={onKeyDown}
                 placeholder="team/takt"
-                value={effectiveProject}
+                value={project}
               />
             </label>
           </div>
-
           <p className="text-muted-foreground text-xs">
             Без токенов и секретов. Синхронизируется между связанными окружениями через Settings
             Sync.
           </p>
-
-          {/* Live glab status row */}
           <div
             className={cn(
               "flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-xs",
-              statusBoxClass(statusView.tone),
+              BOX_CLS[view.tone],
             )}
             data-slot="bug-reporting-glab-status"
-            data-status={statusView.status}
+            data-status={view.status}
           >
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
               <span
                 aria-hidden
-                className={cn("size-2 shrink-0 rounded-full", statusDotClass(statusView.tone))}
+                className={cn("size-2 shrink-0 rounded-full", DOT_CLS[view.tone])}
               />
               <span
                 className={cn(
                   "font-medium",
-                  statusView.tone === "warning"
+                  view.tone === "warning"
                     ? "text-warning-foreground"
-                    : statusView.tone === "error"
+                    : view.tone === "error"
                       ? "text-error-foreground"
                       : "text-foreground",
                 )}
               >
-                {statusView.title}
+                {view.title}
               </span>
-              {statusView.username ? (
+              {view.username ? (
                 <code className="rounded border border-border/70 bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {statusView.username}
+                  {view.username}
                 </code>
               ) : null}
-              {statusView.host && statusView.tone === "ok" ? (
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {statusView.host}
-                </span>
+              {view.host && view.tone === "ok" ? (
+                <span className="font-mono text-[11px] text-muted-foreground">{view.host}</span>
               ) : null}
-              {statusView.command ? (
+              {view.command ? (
                 <code className="rounded border border-border/70 bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {statusView.command}
+                  {view.command}
                 </code>
-              ) : null}
-              {statusView.hint && !statusView.command ? (
-                <span className="text-muted-foreground">{statusView.hint}</span>
+              ) : view.hint ? (
+                <span className="text-muted-foreground">{view.hint}</span>
               ) : null}
             </div>
-
             <SapButton
-              actionStatus={checkGlabAction.status}
+              actionStatus={checkAction.status}
               disabled={disabled}
               errorLabel="Нет входа"
-              onClick={() => {
-                void checkGlabAction.run();
-              }}
-              pending={checkGlabAction.pending}
+              onClick={() => void checkAction.run()}
+              pending={checkAction.pending}
               pendingLabel="Проверяем…"
               size="sm"
               successLabel="Подключён"

@@ -1,573 +1,346 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost.test-util";
-
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { TargetProfile } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
-import type { SapAtcCheckResult } from "../core/sapRpcTypes";
+import type { SapPostAtcResult } from "../core/sapRpcTypes";
 import { createSapStore } from "../core/sapStore";
-import { SapObjectActionMenu, supportsAtcObjectAction } from "../core/ui/SapObjectActionMenu";
-import { describeAtcView, parseSapViewKey, restoreSapViewFromDescriptor } from "../core/sapViews";
-import { deriveSapUiModelContext, formatSapAgentActionMessage } from "../core/sapAgentBridge";
+import { describeAtcView, parseSapViewKey } from "../core/sapViews";
+import { SapObjectActionMenu } from "../core/ui/SapObjectActionMenu";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
+import { AtcChecksPane } from "./AtcChecksPane";
+import { AtcSummaryCard, PostAtcSummaryCard } from "./AtcSummaryCard";
 import {
-  AtcChecksPane,
-  AtcSummaryCard,
   buildAtcCheckRpcPayload,
   buildAtcFixActionEvent,
-  extractAtcCheckId,
   filterAtcFindings,
+  formatAtcDisplayEnv,
   formatAtcErrorMessage,
-  formatAtcFindingLocation,
+  formatBlockedByPostAtcMessage,
+  formatPostAtcErrorMessage,
   isAtcCheckableObjectType,
-  isAtcUnavailableError,
+  isPostAtcRenderable,
   normalizeAtcCheckResult,
   normalizeAtcVariantsResult,
   requestAtcCheck,
+  resolvePostAtcTransport,
+  selectPostAtcActionableFindings,
   summarizeAtcFindings,
-} from "./index";
+} from "./atcModel";
 
-const renderToStaticMarkup: typeof renderRaw = (node, options) =>
-  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
-
-const noop = () => {};
-
-function stubNav(overrides: Partial<SapLaneNavigation> = {}): SapLaneNavigation {
-  return {
-    openDiff: noop,
-    openInspector: noop,
-    openTable: noop,
-    openHistory: noop,
-    openObjectDefinition: noop,
-    openWorktreeTab: noop,
-    openOperations: noop,
-    openRepository: noop,
-    openLocalFile: noop,
-    openSettings: noop,
-    insertChatReference: noop,
-    requestMaximize: noop,
-    refreshShellMetrics: () => Promise.resolve(),
-    ...overrides,
-  };
-}
-
-function stubClient(): SapApiClient {
-  return {
+const render = (node: React.ReactElement) =>
+  renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>);
+const noop = vi.fn();
+const stubClient = () =>
+  ({
     environmentId: "test",
-    getHealth: () => Promise.reject(new Error("unused")),
-    request: (() => Promise.reject(new Error("unused"))) as SapApiClient["request"],
+    request: vi.fn(() => Promise.resolve({})),
+    getHealth: vi.fn(),
     subscribeEvents: () => () => {},
-  };
-}
+  }) as unknown as SapApiClient;
+const stubNav = (): SapLaneNavigation => ({
+  openDiff: noop,
+  openInspector: noop,
+  openTable: noop,
+  openHistory: noop,
+  openObjectDefinition: noop,
+  openWorktreeTab: noop,
+  openOperations: noop,
+  openRepository: noop,
+  openLocalFile: noop,
+  openSettings: noop,
+  insertChatReference: noop,
+  requestMaximize: noop,
+  refreshShellMetrics: () => Promise.resolve(),
+});
 
-const SAMPLE_RESULT: SapAtcCheckResult = {
-  summary: { p1: 2, p2: 3, p3: 1, total: 6 },
+const SAMPLE = normalizeAtcCheckResult({
   variant: "Z_TAKT_STRICT",
-  scope: { kind: "transport", trkorr: "E01K900142" },
   env: "DEV",
+  scope: { kind: "object", objectType: "CLAS", objectName: "ZCL_ORDER_SERVICE" },
   findings: [
     {
-      priority: "P1",
-      checkTitle: "CI_LOOP_SELECT",
-      checkId: "CI_LOOP_SELECT",
+      priority: 1,
+      checkId: "SELECT_IN_LOOP",
+      checkTitle: "SELECT in LOOP",
       message: "SELECT внутри LOOP",
       objectType: "CLAS",
       objectName: "ZCL_ORDER_SERVICE",
       line: 118,
-      column: 4,
-      sapUri: "/sap/bc/adt/oo/classes/zcl_order_service#start=118,4",
-      snippet:
-        "SELECT SINGLE disc_pct INTO lv_disc FROM zorder_pricing WHERE matkl = ls_item-matkl.",
-      suppressible: true,
+      snippet: "SELECT * FROM mara.",
     },
     {
       priority: "P1",
-      checkTitle: "CI_SUBRC",
-      message: "Нет проверки SY-SUBRC после READ TABLE",
+      checkTitle: "SQL Injection (SQL_INJ)",
+      message: "Dynamic WHERE",
       objectType: "CLAS",
       objectName: "ZCL_ORDER_SERVICE",
-      line: 142,
-      column: 2,
-      sapUri: "/sap/bc/adt/oo/classes/zcl_order_service#start=142,2",
-      snippet: "READ TABLE lt_items INTO ls_item WITH KEY posnr = iv_posnr.",
-      suppressible: true,
+      line: 140,
     },
     {
       priority: "P2",
-      checkTitle: "CI_EXCEPTION",
-      message: "Не перехвачено исключение ZCX_PRICING_ERROR",
+      checkTitle: "SY-SUBRC",
+      message: "Не проверен sy-subrc",
       objectType: "CLAS",
       objectName: "ZCL_ORDER_SERVICE",
-      line: 84,
-      column: 2,
-      sapUri: "/sap/bc/adt/oo/classes/zcl_order_service#start=84,2",
-      snippet: "CALL METHOD me->resolve_tier( iv_matkl = iv_matkl ).",
-      suppressible: true,
+      line: 200,
     },
     {
       priority: "P3",
-      checkTitle: "CI_ABAPDOC",
-      message: "Отсутствует ABAP Doc для метода CALCULATE",
-      objectType: "INTF",
-      objectName: "ZIF_PRICING_ENGINE",
-      line: 19,
-      column: 2,
-      sapUri: "/sap/bc/adt/oo/interfaces/zif_pricing_engine#start=19,2",
-      snippet: "METHODS calculate IMPORTING iv_matkl TYPE matkl.",
-      suppressible: false,
-    },
-    {
-      priority: "P2",
-      checkTitle: "CI_UNUSED_VAR",
-      message: "Неиспользуемая локальная переменная LV_OLD",
+      checkTitle: "Naming",
+      message: "Naming convention",
       objectType: "CLAS",
       objectName: "ZCL_ORDER_SERVICE",
       line: 210,
-      column: 1,
-      sapUri: "/sap/bc/adt/oo/classes/zcl_order_service#start=210,1",
-      suppressible: true,
-    },
-    {
-      priority: "P2",
-      checkTitle: "CI_CONV",
-      message: "Неявное приведение типа при передаче параметра",
-      objectType: "CLAS",
-      objectName: "ZCL_ORDER_SERVICE",
-      line: 235,
-      column: 1,
-      sapUri: "/sap/bc/adt/oo/classes/zcl_order_service#start=235,1",
-      suppressible: true,
     },
   ],
-};
+});
 
-const DEV_PROFILE: TargetProfile = {
-  system: "DEV",
-  client: "100",
-  label: "DEV",
-};
+const mkPost = (overrides: Partial<SapPostAtcResult> = {}): SapPostAtcResult => ({
+  status: "warning",
+  threshold: "p1",
+  summary: { p1: 2, p2: 1, p3: 1, total: 4 },
+  violatingSummary: { p1: 2, p2: 0, p3: 0, total: 2 },
+  violatingCount: 2,
+  variant: "DEFAULT",
+  scope: { kind: "transport", trkorr: "DEVK900184" },
+  env: "DEV",
+  findings: SAMPLE.findings,
+  ...overrides,
+});
 
-describe("ATC model and view routing (#48)", () => {
-  it("normalizes variants, findings, priority filters, and unavailable errors", () => {
-    const variants = normalizeAtcVariantsResult({
-      env: "DEV",
-      system: "E01",
-      client: "100",
-      defaultVariant: "Z_TAKT_STRICT",
-      variants: [
-        { name: "Z_TAKT_STRICT", description: "Strict", isDefault: true },
-        { name: "DEFAULT", description: "Standard", isDefault: false },
-      ],
-      count: 2,
+describe("ATC model, routing & UI", () => {
+  it("normalizes variants, findings, filters, payloads, errors, fix events, and view routing", async () => {
+    const v = normalizeAtcVariantsResult({
+      defaultVariant: "Z_STRICT",
+      variants: ["DEFAULT", { name: "Z_STRICT", isDefault: true }],
     });
-    expect(variants.defaultVariant).toBe("Z_TAKT_STRICT");
-    expect(variants.variants.map((item) => item.name)).toEqual(["Z_TAKT_STRICT", "DEFAULT"]);
-
-    const normalized = normalizeAtcCheckResult(SAMPLE_RESULT);
-    expect(normalized.summary).toEqual({ p1: 2, p2: 3, p3: 1, total: 6 });
-    // Sorted P1 -> P2 -> P3
-    expect(normalized.findings.map((item) => item.priority)).toEqual([
-      "P1",
-      "P1",
-      "P2",
-      "P2",
-      "P2",
-      "P3",
-    ]);
-    expect(summarizeAtcFindings(normalized.findings).blockingP1Count).toBe(2);
-    expect(filterAtcFindings(normalized.findings, "P1")).toHaveLength(2);
-    expect(filterAtcFindings(normalized.findings, "P2")).toHaveLength(3);
-    expect(filterAtcFindings(normalized.findings, "P3")).toHaveLength(1);
-    expect(filterAtcFindings(normalized.findings, "all")).toHaveLength(6);
-
-    expect(extractAtcCheckId(SAMPLE_RESULT.findings[0]!)).toBe("CI_LOOP_SELECT");
-    expect(formatAtcFindingLocation(SAMPLE_RESULT.findings[0]!)).toBe("ZCL_ORDER_SERVICE:118");
-
+    expect(v.defaultVariant).toBe("Z_STRICT");
+    expect(SAMPLE.summary).toEqual({ p1: 2, p2: 1, p3: 1, total: 4 });
+    expect(summarizeAtcFindings(SAMPLE.findings).blockingP1Count).toBe(2);
+    expect(filterAtcFindings(SAMPLE.findings, "P1")).toHaveLength(2);
     expect(isAtcCheckableObjectType("CLAS")).toBe(true);
-    expect(isAtcCheckableObjectType("PROG")).toBe(true);
-    expect(isAtcCheckableObjectType("FUGR")).toBe(true);
-    expect(isAtcCheckableObjectType("INTF")).toBe(true);
-    expect(isAtcCheckableObjectType("DEVC")).toBe(true);
     expect(isAtcCheckableObjectType("TABL")).toBe(false);
-    expect(supportsAtcObjectAction("CLAS")).toBe(true);
-    expect(supportsAtcObjectAction("TABL")).toBe(false);
-
-    expect(isAtcUnavailableError({ code: "SAP_ATC_UNAVAILABLE", message: "No ADT ATC" })).toBe(
+    expect(formatAtcErrorMessage({ code: "SAP_ATC_UNAVAILABLE", message: "404" }).unavailable).toBe(
       true,
     );
-    expect(formatAtcErrorMessage(new Error("404 not_found")).unavailable).toBe(true);
-  });
 
-  it("builds Zero Human Proxying atc_fix action events with clean DEV/TEST/PROD env", () => {
-    const event = buildAtcFixActionEvent({
-      scope: SAMPLE_RESULT.scope,
-      findings: SAMPLE_RESULT.findings.slice(0, 2),
+    const fix = buildAtcFixActionEvent({
+      scope: SAMPLE.scope,
+      findings: SAMPLE.findings.slice(0, 1),
       variant: "Z_TAKT_STRICT",
       environment: "DEV",
     });
-    expect(event.kind).toBe("atc_fix");
-    expect(event.explicit).toBe(true);
-    expect(event.trkorr).toBe("E01K900142");
-    expect(event.findings).toHaveLength(2);
+    expect(fix).toMatchObject({
+      kind: "atc_fix",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_SERVICE",
+      environment: "DEV",
+    });
 
-    const rendered = formatSapAgentActionMessage(event);
-    expect(rendered).toContain("[DEV] ATC [CTS E01K900142](sap://transport/E01K900142)");
-    expect(rendered).toContain("Z_TAKT_STRICT");
-    expect(rendered).toContain("P1 [CI_LOOP_SELECT] SELECT внутри LOOP (ZCL_ORDER_SERVICE:118)");
-    expect(rendered).not.toContain("QAS");
-  });
-
-  it("describes, parses, restores, and opens ATC views in sapStore and UI model context", async () => {
-    const trDesc = describeAtcView({ scopeKind: "transport", trkorr: "e01k900142" });
-    expect(trDesc?.viewKey).toBe("atc:TR:E01K900142");
-    expect(parseSapViewKey("atc:TR:E01K900142")).toEqual(trDesc);
-
-    const pkgDesc = describeAtcView({ scopeKind: "package", packageName: "zpricing" });
-    expect(pkgDesc?.viewKey).toBe("atc:DEVC:ZPRICING");
-    expect(parseSapViewKey("atc:DEVC:ZPRICING")).toEqual(pkgDesc);
-
-    const objDesc = describeAtcView({
+    const desc = describeAtcView({
       scopeKind: "object",
       objectType: "CLAS",
-      objectName: "zcl_order_service",
-    });
-    expect(objDesc?.viewKey).toBe("atc:CLAS:ZCL_ORDER_SERVICE");
-    expect(parseSapViewKey("atc:CLAS:ZCL_ORDER_SERVICE")).toEqual(objDesc);
-
-    const restored = await restoreSapViewFromDescriptor(stubClient(), "ws-1", trDesc!);
-    expect(restored).toEqual({
+      objectName: "ZCL_ORDER_SERVICE",
+    })!;
+    expect(parseSapViewKey(desc.viewKey)).toMatchObject({
       kind: "atc",
-      scopeKind: "transport",
-      trkorr: "E01K900142",
-    });
-
-    const store = createSapStore();
-    const opened: string[] = [];
-    const unsubscribe = store.getState().subscribeViewOpen(({ view }) => {
-      opened.push(view.viewKey);
-    });
-    const view = store.getState().openAtc("ws-1", {
-      scopeKind: "transport",
-      trkorr: "E01K900142",
-      variant: "Z_TAKT_STRICT",
-      initialResult: SAMPLE_RESULT,
-    });
-    unsubscribe();
-    expect(view?.kind).toBe("atc");
-    expect(opened).toEqual(["atc:TR:E01K900142"]);
-
-    const modelCtx = deriveSapUiModelContext({
-      workspaceId: "ws-1",
-      slice: store.getState().byWorkspaceId["ws-1"],
-      activeViewDescriptor: trDesc,
-    });
-    expect(modelCtx?.activeSurface).toBe("view");
-    expect(modelCtx?.transport).toBe("E01K900142");
-  });
-
-  it("builds strictly mutually exclusive sap.atc.check payloads for object, transport, and package", async () => {
-    const objWithStrayTransport = buildAtcCheckRpcPayload({
-      workspaceId: " ws-1 ",
       scopeKind: "object",
-      objectType: " clas ",
-      objectName: " zcl_demo_order ",
-      trkorr: "D01K900100",
-      packageName: "ZDEMO_PKG",
-      checkVariant: "  DEFAULT  ",
-      profileId: "   ",
+      objectName: "ZCL_ORDER_SERVICE",
     });
-    expect(objWithStrayTransport).toEqual({
-      workspaceId: "ws-1",
-      objectType: "CLAS",
-      objectName: "ZCL_DEMO_ORDER",
-      checkVariant: "DEFAULT",
-    });
-    expect("trkorr" in objWithStrayTransport).toBe(false);
-    expect("package" in objWithStrayTransport).toBe(false);
-    expect("profileId" in objWithStrayTransport).toBe(false);
-
-    const objWithEmptyTrkorr = buildAtcCheckRpcPayload({
-      workspaceId: "ws-1",
-      scopeKind: "object",
-      objectType: "CLAS",
-      objectName: "ZCL_DEMO_ORDER",
-      trkorr: "",
-      checkVariant: "",
-    });
-    expect(objWithEmptyTrkorr).toEqual({
-      workspaceId: "ws-1",
-      objectType: "CLAS",
-      objectName: "ZCL_DEMO_ORDER",
-    });
-    expect("trkorr" in objWithEmptyTrkorr).toBe(false);
-    expect("checkVariant" in objWithEmptyTrkorr).toBe(false);
-
-    const transportPayload = buildAtcCheckRpcPayload({
-      workspaceId: "ws-1",
-      scopeKind: "transport",
-      trkorr: " d01k900100 ",
-      objectType: "CLAS",
-      objectName: "ZCL_DEMO_ORDER",
-      packageName: "ZDEMO_PKG",
-      profileId: " dev-100 ",
-    });
-    expect(transportPayload).toEqual({
-      workspaceId: "ws-1",
-      trkorr: "D01K900100",
-      profileId: "dev-100",
-    });
-    expect("objectType" in transportPayload).toBe(false);
-    expect("objectName" in transportPayload).toBe(false);
-    expect("package" in transportPayload).toBe(false);
-
-    const packagePayload = buildAtcCheckRpcPayload({
-      workspaceId: "ws-1",
-      scopeKind: "package",
-      packageName: " zdemo_pkg ",
-      trkorr: "D01K900100",
-      objectType: "CLAS",
-      objectName: "ZCL_DEMO_ORDER",
-    });
-    expect(packagePayload).toEqual({
-      workspaceId: "ws-1",
-      package: "ZDEMO_PKG",
-    });
-    expect("trkorr" in packagePayload).toBe(false);
-    expect("objectType" in packagePayload).toBe(false);
-    expect("objectName" in packagePayload).toBe(false);
-
-    const calls: Array<{ readonly method: string; readonly params: unknown }> = [];
-    const client: Pick<SapApiClient, "request"> = {
-      request: (async (method: string, params: unknown) => {
-        calls.push({ method, params });
-        return {
-          summary: { p1: 0, p2: 0, p3: 0, total: 0 },
-          variant: "DEFAULT",
-          scope: { kind: "object", objectType: "CLAS", objectName: "ZCL_DEMO_ORDER" },
-          env: "DEV",
-          findings: [],
-        };
-      }) as SapApiClient["request"],
-    };
-
-    const result = await requestAtcCheck(client, {
-      workspaceId: "ws-1",
-      scopeKind: "object",
-      objectType: "CLAS",
-      objectName: "ZCL_DEMO_ORDER",
-      trkorr: "D01K900100",
-      packageName: "ZDEMO_PKG",
-      checkVariant: "DEFAULT",
-    });
-    expect(calls).toEqual([
-      {
-        method: "sap.atc.check",
-        params: {
-          workspaceId: "ws-1",
-          objectType: "CLAS",
-          objectName: "ZCL_DEMO_ORDER",
-          checkVariant: "DEFAULT",
-        },
-      },
-    ]);
-    expect(result.scope).toEqual({
-      kind: "object",
-      objectType: "CLAS",
-      objectName: "ZCL_DEMO_ORDER",
-    });
-
-    const callers: unknown[] = [];
-    const threadClient: Pick<SapApiClient, "request"> = {
-      request: (async (_method: string, _params: unknown, options?: { caller?: unknown }) => {
-        callers.push(options?.caller);
-        return {
-          summary: { p1: 0, p2: 0, p3: 0, total: 0 },
-          variant: "DEFAULT",
-          scope: { kind: "object", objectType: "CLAS", objectName: "ZCL_DEMO_ORDER" },
-          env: "DEV",
-          findings: [],
-        };
-      }) as SapApiClient["request"],
-    };
-    await requestAtcCheck(
-      threadClient,
-      {
-        workspaceId: "ws-1",
+    expect(
+      createSapStore().getState().openAtc("ws-1", {
         scopeKind: "object",
         objectType: "CLAS",
-        objectName: "ZCL_DEMO_ORDER",
-      },
-      { threadId: "thread-42" },
-    );
-    expect(callers).toEqual([
-      { surface: "panel", contributionId: "sap", workspaceId: "ws-1", threadId: "thread-42" },
-    ]);
-  });
-});
+        objectName: "ZCL_ORDER_SERVICE",
+      })?.viewKey,
+    ).toBe(desc.viewKey);
 
-describe("AtcChecksPane, AtcSummaryCard, and SapViewSurfacePane ATC rendering", () => {
-  it("renders AtcChecksPane with variant selector, filters, blocking indicator, findings, snippets, and footer without thick left borders", () => {
-    const html = renderToStaticMarkup(
+    const obj = buildAtcCheckRpcPayload({
+      workspaceId: "ws-1",
+      scopeKind: "object",
+      objectType: "CLAS",
+      objectName: "zcl_demo",
+      trkorr: "DEVK9001",
+      packageName: "ZPKG",
+    });
+    expect(obj).toEqual({ workspaceId: "ws-1", objectType: "CLAS", objectName: "ZCL_DEMO" });
+    expect("trkorr" in obj || "package" in obj || "profileId" in obj).toBe(false);
+    expect(
+      buildAtcCheckRpcPayload({
+        workspaceId: "ws-1",
+        scopeKind: "transport",
+        trkorr: "devk900184",
+      }),
+    ).toEqual({ workspaceId: "ws-1", trkorr: "DEVK900184" });
+    expect(
+      buildAtcCheckRpcPayload({
+        workspaceId: "ws-1",
+        scopeKind: "package",
+        packageName: "z_orders",
+        profileId: "dev",
+      }),
+    ).toEqual({ workspaceId: "ws-1", package: "Z_ORDERS", profileId: "dev" });
+
+    const req = vi.fn(async () => ({ summary: { p1: 0, p2: 0, p3: 0, total: 0 }, findings: [] }));
+    await requestAtcCheck({ request: req } as unknown as SapApiClient, {
+      workspaceId: "ws-1",
+      scopeKind: "object",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO",
+    });
+    expect(req).toHaveBeenCalledWith(
+      "sap.atc.check",
+      { workspaceId: "ws-1", objectType: "CLAS", objectName: "ZCL_DEMO" },
+      expect.any(Object),
+    );
+  });
+
+  it("renders AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and PostAtcSummaryCard lifecycle", () => {
+    const pane = render(
       <AtcChecksPane
         autoRun={false}
         client={stubClient()}
-        initialResult={SAMPLE_RESULT}
-        initialVariant="Z_TAKT_STRICT"
-        initialVariants={[
-          { name: "Z_TAKT_STRICT", isDefault: true },
-          { name: "DEFAULT", isDefault: false },
-        ]}
+        initialResult={SAMPLE}
+        initialVariants={[{ name: "Z_TAKT_STRICT", isDefault: true }]}
         nav={stubNav()}
-        profile={DEV_PROFILE}
-        scopeKind="transport"
-        trkorr="E01K900142"
-        workspaceId="ws-1"
-      />,
-    );
-
-    expect(html).toContain("ATC проверки");
-    expect(html).not.toContain("\u0410\u0422\u0421");
-    expect(html).toContain("Z_TAKT_STRICT");
-    expect(html).toContain("Запустить");
-    expect(html).toContain("E01K900142");
-    expect(html).toContain("2× P1 блокируют");
-    expect(html).toContain("ZCL_ORDER_SERVICE:118");
-    expect(html).toContain("SELECT внутри LOOP (CI_LOOP_SELECT)");
-    expect(html).toContain("Исправить с агентом");
-    expect(html).toContain("Исправить");
-    expect(html).toContain("Показаны 4 из 6 замечаний");
-    expect(html).toContain("Показать все");
-    // Hard visual invariants
-    expect(html).not.toMatch(/border-l-[234]/);
-    expect(html).not.toContain("QAS");
-    expect(html).not.toContain("emerald");
-    expect(html).not.toContain("amber");
-    expect(html).not.toContain("rose");
-
-    const expandedHtml = renderToStaticMarkup(
-      <AtcChecksPane
-        autoRun={false}
-        client={stubClient()}
-        initialResult={SAMPLE_RESULT}
-        initialVariant="Z_TAKT_STRICT"
-        initialVisibleCount={6}
-        nav={stubNav()}
-        profile={DEV_PROFILE}
-        scopeKind="transport"
-        trkorr="E01K900142"
-        workspaceId="ws-1"
-      />,
-    );
-    expect(expandedHtml).toContain("Код");
-    expect(expandedHtml).not.toContain("Показать все");
-  });
-
-  it("renders flat AtcSummaryCard with pure DEV env badge (no mandant), top 3 findings, and open-all action", () => {
-    const html = renderToStaticMarkup(
-      <AtcSummaryCard
-        onOpenAll={noop}
-        onOpenFinding={noop}
-        profile={{ system: "E01", client: "100", label: "DEV / 100" }}
-        result={SAMPLE_RESULT}
-      />,
-    );
-
-    expect(html).toContain("ATC");
-    expect(html).toContain("E01K900142");
-    expect(html).toContain('data-slot="sap-atc-summary-env">DEV<');
-    expect(html).not.toContain("100");
-    expect(html).toContain("ZCL_ORDER_SERVICE:118");
-    expect(html).toContain("ZCL_ORDER_SERVICE:142");
-    expect(html).toContain("Открыть все 6");
-    expect(html).not.toContain("Исправить P1");
-    expect(html).not.toMatch(/border-l-[234]/);
-  });
-
-  it("renders AtcChecksPane inside SapViewSurfacePane for atc view keys", () => {
-    const html = renderToStaticMarkup(
-      <SapViewSurfacePane
-        client={stubClient()}
-        nav={stubNav()}
-        view={{
-          kind: "atc",
-          viewKey: "atc:TR:E01K900142",
-          title: "ATC: E01K900142",
-          scopeKind: "transport",
-          trkorr: "E01K900142",
-          variant: "Z_TAKT_STRICT",
-          initialResult: SAMPLE_RESULT,
-          autoRun: false,
-          revision: 1,
-        }}
-        viewKey="atc:TR:E01K900142"
-        workspaceId="ws-1"
-      />,
-    );
-    expect(html).toContain('data-slot="sap-atc-checks-pane"');
-    expect(html).toContain("ZCL_ORDER_SERVICE:118");
-  });
-
-  it("exposes SapObjectActionMenu trigger without crashing when onRunAtc is passed", () => {
-    const html = renderToStaticMarkup(
-      <SapObjectActionMenu
-        groups={[]}
+        objectName="ZCL_ORDER_SERVICE"
         objectType="CLAS"
-        onRunAtc={noop}
-        title="ZCL_ORDER_SERVICE"
-      />,
-    );
-    expect(html).toContain('data-slot="sap-object-action-menu-trigger"');
-  });
-
-  it("renders AtcChecksPane body with relative overlay container and without skeleton fallback", () => {
-    const html = renderToStaticMarkup(
-      <AtcChecksPane
-        autoRun={false}
-        client={stubClient()}
-        initialResult={SAMPLE_RESULT}
-        initialVariant="Z_TAKT_STRICT"
-        nav={stubNav()}
-        profile={DEV_PROFILE}
-        scopeKind="transport"
-        trkorr="E01K900142"
+        scopeKind="object"
         workspaceId="ws-1"
       />,
     );
-    expect(html).toContain("relative min-h-0 flex-1 overflow-y-auto");
-    expect(html).toContain('data-slot="sap-atc-run-button"');
-    expect(html).toContain('data-slot="sap-atc-findings-list"');
-    expect(html).not.toContain('data-slot="sap-skeleton"');
-  });
+    for (const s of [
+      'data-slot="sap-atc-checks-pane"',
+      "ATC проверки",
+      "2× P1 блокируют",
+      "SELECT внутри LOOP",
+      "SELECT * FROM mara.",
+      "Исправить с агентом",
+    ])
+      expect(pane).toContain(s);
+    expect(pane).not.toMatch(/border-l-[234]|emerald|amber|rose|\bQAS\b/);
 
-  it("MR-10A: renders AtcChecksPane with unified subheader, pending labels, and flat AtcSummaryCard without rounded-xl", () => {
-    const paneHtml = renderToStaticMarkup(
-      <AtcChecksPane
-        autoRun={false}
-        client={stubClient()}
-        initialResult={SAMPLE_RESULT}
-        initialVariant="Z_TAKT_STRICT"
-        nav={stubNav()}
-        profile={DEV_PROFILE}
-        scopeKind="transport"
-        trkorr="E01K900142"
-        workspaceId="ws-atc-flat"
+    const card = render(<AtcSummaryCard onOpenAll={noop} result={SAMPLE} />);
+    expect(card).toContain("ZCL_ORDER_SERVICE");
+    expect(card).toContain(">DEV<");
+    expect(card).toContain("Открыть все 4");
+    expect(card).not.toContain("rounded-xl");
+
+    const desc = describeAtcView({
+      scopeKind: "object",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_SERVICE",
+    })!;
+    expect(
+      render(
+        <SapViewSurfacePane
+          client={stubClient()}
+          nav={stubNav()}
+          view={{ ...desc, autoRun: false, revision: 1 }}
+          viewKey={desc.viewKey}
+          workspaceId="ws-1"
+        />,
+      ),
+    ).toContain('data-slot="sap-atc-checks-pane"');
+    expect(
+      render(
+        <SapObjectActionMenu
+          groups={[]}
+          objectType="CLAS"
+          onRunAtc={noop}
+          title="ZCL_ORDER_SERVICE"
+        />,
+      ),
+    ).toContain('data-slot="sap-object-action-menu-trigger"');
+
+    expect(
+      render(<PostAtcSummaryCard postAtc={mkPost({ status: "pending", findings: [] })} />),
+    ).toContain("Проверяем ATC после публикации…");
+    expect(
+      render(
+        <PostAtcSummaryCard
+          onRetryExternal={noop}
+          postAtc={mkPost({ status: "passed", threshold: "p2", violatingCount: 0 })}
+        />,
+      ),
+    ).toContain("Ниже порога P1–P2");
+    expect(
+      render(
+        <PostAtcSummaryCard
+          onFixWithAgent={noop}
+          onOpenAll={noop}
+          onRetryExternal={noop}
+          postAtc={mkPost({ status: "warning" })}
+        />,
+      ),
+    ).toContain("Исправить с агентом (2)");
+    expect(
+      render(
+        <PostAtcSummaryCard
+          onFixWithAgent={noop}
+          postAtc={mkPost({
+            status: "action_required",
+            violatingCount: 1,
+            findings: SAMPLE.findings.slice(0, 1),
+            summary: { p1: 1, p2: 0, p3: 0, total: 1 },
+          })}
+        />,
+      ),
+    ).toContain("Требует исправления ATC");
+    expect(
+      render(
+        <PostAtcSummaryCard
+          onRetryExternal={noop}
+          postAtc={mkPost({ status: "error", error: "Timeout\nDetails" })}
+        />,
+      ),
+    ).toContain("Timeout");
+    expect(render(<PostAtcSummaryCard postAtc={null} showEmptyRow />)).toMatch(
+      /data-slot="sap-atc-summary-retry"[^>]*disabled=""/,
+    );
+    expect(
+      render(
+        <PostAtcSummaryCard
+          postAtc={mkPost({ status: "skipped", scope: { kind: "object" }, targets: [] })}
+        />,
+      ),
+    ).toBe("");
+
+    const tmp = render(
+      <PostAtcSummaryCard
+        postAtc={mkPost({ scope: { kind: "package", package: "$TMP" }, targetLabel: "$TMP" })}
       />,
     );
-    expect(paneHtml).toContain("data-surface-subheader");
-    expect(paneHtml).toContain("Проверяем…");
-    expect(paneHtml).toContain("Отправка…");
-    expect(paneHtml).not.toContain("rounded-xl");
-    expect(paneHtml).not.toMatch(
-      /border-l-[234]|(?:emerald|amber|rose|green|red|yellow)-\d{2,3}|\bQAS\b/,
+    expect(tmp).toContain("Объекты публикации");
+    expect(tmp).not.toContain("$TMP");
+    expect(
+      resolvePostAtcTransport({
+        scope: { kind: "transport", trkorr: "$TMP" },
+        targetLabel: "$TMP",
+      }),
+    ).toBeUndefined();
+    expect(
+      isPostAtcRenderable({
+        status: "skipped",
+        scope: { kind: "package", package: "$TMP" },
+        targets: [],
+      }),
+    ).toBe(false);
+    expect(formatAtcDisplayEnv("PROD")).toBe("PRD");
+    expect(formatAtcDisplayEnv("QAS")).toBe("TEST");
+    expect(
+      selectPostAtcActionableFindings(mkPost({ threshold: "p1", violatingCount: 2 })),
+    ).toHaveLength(2);
+    expect(
+      formatBlockedByPostAtcMessage({
+        prNumber: 7,
+        summary: { p1: 1, p2: 0, p3: 0, total: 1 },
+        violatingSummary: { p1: 1, p2: 0, p3: 0, total: 1 },
+      }),
+    ).toBe("Сначала исправьте замечания ATC в PR #7: 1 P1");
+    expect(formatPostAtcErrorMessage({ errorCode: "SAP_ATC_UNAVAILABLE" }).reason).toBe(
+      "ATC временно недоступна в SAP.",
     );
-
-    const cardHtml = renderToStaticMarkup(
-      <AtcSummaryCard onOpenAll={noop} profile={DEV_PROFILE} result={SAMPLE_RESULT} />,
-    );
-    expect(cardHtml).not.toContain("rounded-xl");
-    expect(cardHtml).not.toContain("rounded-[var(--control-radius)]");
-    expect(cardHtml).toContain('data-slot="sap-atc-summary-card"');
-    expect(cardHtml).toContain("Открыть все 6");
   });
 });

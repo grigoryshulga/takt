@@ -2,7 +2,7 @@ import { renderToStaticMarkup as renderRaw } from "react-dom/server";
 import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it } from "vite-plus/test";
-import { LocalDdicCard } from "./LocalDdicCard";
+import { LocalDdicCard } from "./ObjectDefinitionView";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);

@@ -16,15 +16,10 @@ export type AbapTokenKindHint =
   | "identifier";
 
 export interface ExtractedAbapToken {
-  /** Symbol passed to the resolver (e.g. `ZCL_FOO=>METH`, `lo_val->check_items`, `MARA-MATNR`, `ZFM_TEST`). */
   readonly symbol: string;
-  /** Raw token text at the highlighted span. */
   readonly rawToken: string;
-  /** 1-based start column of the highlighted visual token. */
   readonly startCol: number;
-  /** 1-based exclusive end column of the highlighted visual token. */
   readonly endCol: number;
-  /** 1-based column for symbol resolution (lands on member for `lo->meth`). */
   readonly resolveCol: number;
   readonly kindHint: AbapTokenKindHint;
   readonly receiver?: string | undefined;
@@ -84,554 +79,253 @@ export type SapCodeNavigationAction =
       readonly targetEnv?: SapEnvironment | undefined;
       readonly preview: SapCodeNavigationPreview;
     }
-  | {
-      readonly kind: "notFound";
-      readonly symbol: string;
-      readonly reason?: string | undefined;
-    };
+  | { readonly kind: "notFound"; readonly symbol: string; readonly reason?: string | undefined };
 
-export const DDIC_OBJECT_TYPES: ReadonlySet<string> = new Set([
-  "TABL",
-  "STRU",
-  "STRUCTURE",
-  "INTTAB",
-  "TTYP",
-  "DTEL",
-  "DOMA",
-  "VIEW",
-  "SHLP",
-  "ENQU",
-]);
+export const DDIC_OBJECT_TYPES: ReadonlySet<string> = new Set(
+  "TABL STRU STRUCTURE INTTAB TTYP DTEL DOMA VIEW SHLP ENQU".split(" "),
+);
 
-const ABAP_KEYWORDS: ReadonlySet<string> = new Set([
-  "ABAP_BOOL",
-  "ABAP_FALSE",
-  "ABAP_TRUE",
-  "ABAP_UNDEFINED",
-  "ABSTRACT",
-  "ADD",
-  "ALL",
-  "AND",
-  "APPEND",
-  "AS",
-  "ASSERT",
-  "ASSIGN",
-  "ASSIGNING",
-  "AT",
-  "BEGIN",
-  "BETWEEN",
-  "BINARY",
-  "BY",
-  "CALL",
-  "CASE",
-  "CATCH",
-  "CHANGING",
-  "CHECK",
-  "CLASS",
-  "CLASS-DATA",
-  "CLASS-METHODS",
-  "CLEAR",
-  "COLLECT",
-  "CONCATENATE",
-  "CONDENSE",
-  "CONSTANTS",
-  "CONTINUE",
-  "CREATE",
-  "DATA",
-  "DEFAULT",
-  "DEFINITION",
-  "DELETE",
-  "DESCRIBE",
-  "DISTINCT",
-  "DO",
-  "ELSE",
-  "ELSEIF",
-  "END",
-  "ENDAT",
-  "ENDCASE",
-  "ENDCATCH",
-  "ENDCLASS",
-  "ENDDO",
-  "ENDFORM",
-  "ENDFUNCTION",
-  "ENDIF",
-  "ENDINTERFACE",
-  "ENDLOOP",
-  "ENDMETHOD",
-  "ENDMODULE",
-  "ENDSELECT",
-  "ENDTRY",
-  "ENDWHILE",
-  "EQ",
-  "EXCEPTIONS",
-  "EXIT",
-  "EXPORTING",
-  "FIELD-SYMBOLS",
-  "FINAL",
-  "FIND",
-  "FOR",
-  "FORM",
-  "FREE",
-  "FROM",
-  "FUNCTION",
-  "GE",
-  "GT",
-  "HASHED",
-  "IF",
-  "IMPLEMENTATION",
-  "IMPORTING",
-  "IN",
-  "INCLUDE",
-  "INDEX",
-  "INHERITING",
-  "INITIAL",
-  "INNER",
-  "INSERT",
-  "INTERFACE",
-  "INTERFACES",
-  "INTO",
-  "IS",
-  "JOIN",
-  "KEY",
-  "LE",
-  "LEFT",
-  "LIKE",
-  "LINE",
-  "LINES",
-  "LOCAL",
-  "LOOP",
-  "LT",
-  "MESSAGE",
-  "METHOD",
-  "METHODS",
-  "MODIFY",
-  "MOVE",
-  "NE",
-  "NEW",
-  "NOT",
-  "OBJECT",
-  "OF",
-  "ON",
-  "OPTIONAL",
-  "OR",
-  "ORDER",
-  "OTHERS",
-  "PACKAGE",
-  "PARAMETERS",
-  "PERFORM",
-  "PRIVATE",
-  "PROTECTED",
-  "PUBLIC",
-  "RAISE",
-  "RAISING",
-  "RANGE",
-  "READ",
-  "RECEIVING",
-  "REDEFINITION",
-  "REF",
-  "REFRESH",
-  "REPLACE",
-  "REPORT",
-  "RESULT",
-  "RETURN",
-  "RETURNING",
-  "SEARCH",
-  "SECTION",
-  "SELECT",
-  "SINGLE",
-  "SORT",
-  "SORTED",
-  "SPLIT",
-  "STANDARD",
-  "START-OF-SELECTION",
-  "STATICS",
-  "STRUCTURE",
-  "SUBTRACT",
-  "SUPER",
-  "SY",
-  "SYST",
-  "TABLE",
-  "TABLES",
-  "THEN",
-  "TO",
-  "TRANSPORTING",
-  "TRY",
-  "TYPE",
-  "TYPES",
-  "UNIQUE",
-  "UP",
-  "UPDATE",
-  "USING",
-  "VALUE",
-  "WHEN",
-  "WHERE",
-  "WHILE",
-  "WITH",
-  "WRITE",
-]);
+const ABAP_KEYWORDS = new Set(
+  (
+    "ABAP_BOOL ABAP_FALSE ABAP_TRUE ABAP_UNDEFINED ABSTRACT ADD ALL AND APPEND AS ASSERT ASSIGN " +
+    "ASSIGNING AT BEGIN BETWEEN BINARY BY CALL CASE CATCH CHANGING CHECK CLASS CLASS-DATA CLASS-METHODS " +
+    "CLEAR COLLECT CONCATENATE CONDENSE CONSTANTS CONTINUE CREATE DATA DEFAULT DEFINITION DELETE " +
+    "DESCRIBE DISTINCT DO ELSE ELSEIF END ENDAT ENDCASE ENDCATCH ENDCLASS ENDDO ENDFORM ENDFUNCTION " +
+    "ENDIF ENDINTERFACE ENDLOOP ENDMETHOD ENDMODULE ENDSELECT ENDTRY ENDWHILE EQ EXCEPTIONS EXIT " +
+    "EXPORTING FIELD-SYMBOLS FINAL FIND FOR FORM FREE FROM FUNCTION GE GT HASHED IF IMPLEMENTATION " +
+    "IMPORTING IN INCLUDE INDEX INHERITING INITIAL INNER INSERT INTERFACE INTERFACES INTO IS JOIN KEY " +
+    "LE LEFT LIKE LINE LINES LOCAL LOOP LT MESSAGE METHOD METHODS MODIFY MOVE NE NEW NOT OBJECT OF ON " +
+    "OPTIONAL OR ORDER OTHERS PACKAGE PARAMETERS PERFORM PRIVATE PROTECTED PUBLIC RAISE RAISING RANGE " +
+    "READ RECEIVING REDEFINITION REF REFRESH REPLACE REPORT RESULT RETURN RETURNING SEARCH SECTION " +
+    "SELECT SINGLE SORT SORTED SPLIT STANDARD START-OF-SELECTION STATICS STRUCTURE SUBTRACT SUPER SY " +
+    "SYST TABLE TABLES THEN TO TRANSPORTING TRY TYPE TYPES UNIQUE UP UPDATE USING VALUE WHEN WHERE " +
+    "WHILE WITH WRITE"
+  ).split(" "),
+);
 
-function isIdentChar(ch: string): boolean {
-  return /[A-Za-z0-9_/$#]/.test(ch);
-}
+const TARGET_TYPE_ALIASES: Record<string, string> = {
+  CLASS: "CLAS",
+  CLAS: "CLAS",
+  INTERFACE: "INTF",
+  INTF: "INTF",
+  FUNCTION: "FUNC",
+  FUNC: "FUNC",
+  REPORT: "PROG",
+  PROGRAM: "PROG",
+  PROG: "PROG",
+  INCLUDE: "INCL",
+  INCL: "INCL",
+  TABLE: "TABL",
+  TABL: "TABL",
+  STRUCTURE: "STRU",
+  STRU: "STRU",
+  INTTAB: "STRU",
+  TABLE_TYPE: "TTYP",
+  TTYP: "TTYP",
+  DATA_ELEMENT: "DTEL",
+  DTEL: "DTEL",
+  DOMAIN: "DOMA",
+  DOMA: "DOMA",
+};
 
-function isSimpleIdent(value: string): boolean {
-  return /^[A-Za-z_/$#][A-Za-z0-9_/$#-]*$/.test(value);
-}
+const isIdent = (ch: string) => /[A-Za-z0-9_/$#]/.test(ch);
+const isSimpleIdent = (v: string) => /^[A-Za-z_/$#][A-Za-z0-9_/$#-]*$/.test(v);
 
-function findUnquotedInlineCommentStart(lineText: string): number {
+function findCommentStart(line: string): number {
   let inQuote = false;
-  for (let i = 0; i < lineText.length; i += 1) {
-    const ch = lineText[i];
-    if (ch === "'") {
-      inQuote = !inQuote;
-      continue;
-    }
-    if (!inQuote && ch === '"') {
-      return i;
-    }
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === "'") inQuote = !inQuote;
+    else if (!inQuote && line[i] === '"') return i;
   }
-  return lineText.length;
+  return line.length;
 }
 
-function normalizeTargetTypeCode(rawType: string | undefined): string {
-  const upper = (rawType ?? "").trim().toUpperCase();
-  if (!upper) return "ABAP";
-  if (upper === "CLASS" || upper === "CLAS") return "CLAS";
-  if (upper === "INTERFACE" || upper === "INTF") return "INTF";
-  if (upper === "FUNCTION" || upper === "FUNC") return "FUNC";
-  if (upper === "REPORT" || upper === "PROGRAM" || upper === "PROG") return "PROG";
-  if (upper === "INCLUDE" || upper === "INCL") return "INCL";
-  if (upper === "TABLE" || upper === "TABL") return "TABL";
-  if (upper === "STRUCTURE" || upper === "STRU" || upper === "INTTAB") return "STRU";
-  if (upper === "TABLE_TYPE" || upper === "TTYP") return "TTYP";
-  if (upper === "DATA_ELEMENT" || upper === "DTEL") return "DTEL";
-  if (upper === "DOMAIN" || upper === "DOMA") return "DOMA";
-  return objectTypeCode(upper);
+function normalizeTargetTypeCode(raw?: string): string {
+  const upper = (raw ?? "").trim().toUpperCase();
+  return !upper ? "ABAP" : (TARGET_TYPE_ALIASES[upper] ?? objectTypeCode(upper));
 }
 
-function detectPreferDdicContext(beforeToken: string): boolean {
-  if (/\bTYPE\s+REF\s+TO\s*$/i.test(beforeToken)) return false;
+function detectPreferDdic(before: string): boolean {
+  if (/\bTYPE\s+REF\s+TO\s*$/i.test(before)) return false;
   return /\b(?:TYPE|LIKE)(?:\s+(?:STANDARD|SORTED|HASHED|INDEX|ANY)?\s*(?:TABLE|LINE|RANGE)\s+OF)?\s*$/i.test(
-    beforeToken,
+    before,
   );
 }
 
-/**
- * Extracts a navigable ABAP symbol at a 1-based column inside a source line.
- * Handles `ZCL=>METH`, `ZIF~METH`, `lo_ref->meth`, `me->meth`, `super->meth`,
- * `MARA-MATNR`, `CALL FUNCTION 'ZFM_NAME'`, `PERFORM form`, `INCLUDE incl`, and DDIC/local identifiers.
- */
 export function extractAbapTokenAtColumn(
   lineText: string,
   col1Based: number,
 ): ExtractedAbapToken | null {
-  if (!lineText || col1Based < 1) return null;
-  if (lineText.startsWith("*")) return null;
-
-  const commentStart = findUnquotedInlineCommentStart(lineText);
+  if (!lineText || col1Based < 1 || lineText.startsWith("*")) return null;
+  const commentStart = findCommentStart(lineText);
   const index = Math.min(Math.max(0, Math.trunc(col1Based) - 1), lineText.length - 1);
   if (index >= commentStart) return null;
+  const code = lineText.slice(0, commentStart);
 
-  const codeSlice = lineText.slice(0, commentStart);
-
-  // 1. Check `CALL FUNCTION 'ZFM_NAME'` when cursor is inside the quoted FM literal.
-  const callFnRe = /\bCALL\s+FUNCTION\s+'([A-Za-z0-9_/$#-]+)'/gi;
-  for (const match of codeSlice.matchAll(callFnRe)) {
-    const fnName = match[1];
-    if (!fnName) continue;
-    const matchIndex = match.index ?? 0;
-    const quoteStart = codeSlice.indexOf("'", matchIndex);
-    const nameStart = quoteStart + 1;
-    const nameEnd = nameStart + fnName.length;
-    if (index >= quoteStart && index <= nameEnd) {
+  for (const m of code.matchAll(/\bCALL\s+FUNCTION\s+'([A-Za-z0-9_/$#-]+)'/gi)) {
+    const fn = m[1];
+    if (!fn) continue;
+    const q = code.indexOf("'", m.index ?? 0);
+    const start = q + 1;
+    const end = start + fn.length;
+    if (index >= q && index <= end) {
       return {
-        symbol: fnName.toUpperCase(),
-        rawToken: fnName,
-        startCol: nameStart + 1,
-        endCol: nameEnd + 1,
-        resolveCol: nameStart + 1,
+        symbol: fn.toUpperCase(),
+        rawToken: fn,
+        startCol: start + 1,
+        endCol: end + 1,
+        resolveCol: start + 1,
         kindHint: "function",
         preferDdic: false,
       };
     }
   }
 
-  // Ignore cursor inside any other single-quoted string literal.
   let inQuote = false;
-  for (let i = 0; i <= index; i += 1) {
-    if (codeSlice[i] === "'") inQuote = !inQuote;
-  }
+  for (let i = 0; i <= index; i += 1) if (code[i] === "'") inQuote = !inQuote;
   if (inQuote) return null;
 
-  // 2. Expand around cursor to find compound ABAP expression (`a=>b`, `a->b`, `a~b`, `a-b`).
-  let probeIndex = index;
-  if (!isIdentChar(codeSlice[probeIndex] ?? "")) {
-    if (probeIndex > 0 && isIdentChar(codeSlice[probeIndex - 1] ?? "")) {
-      probeIndex -= 1;
-    } else {
-      return null;
-    }
+  let probe = index;
+  if (!isIdent(code[probe] ?? "")) {
+    if (probe > 0 && isIdent(code[probe - 1] ?? "")) probe -= 1;
+    else return null;
   }
 
-  let exprStart = probeIndex;
-  while (exprStart > 0) {
-    const prev = codeSlice[exprStart - 1] ?? "";
-    const prev2 = exprStart >= 2 ? codeSlice.slice(exprStart - 2, exprStart) : "";
-    if (isIdentChar(prev)) {
-      exprStart -= 1;
-    } else if (prev2 === "=>" || prev2 === "->") {
-      exprStart -= 2;
-    } else if (prev === "~" || prev === "-") {
-      if (exprStart >= 2 && isIdentChar(codeSlice[exprStart - 2] ?? "")) {
-        exprStart -= 1;
-      } else {
-        break;
-      }
-    } else {
-      break;
-    }
+  let start = probe;
+  while (start > 0) {
+    const p1 = code[start - 1] ?? "";
+    const p2 = start >= 2 ? code.slice(start - 2, start) : "";
+    if (isIdent(p1)) start -= 1;
+    else if (p2 === "=>" || p2 === "->") start -= 2;
+    else if ((p1 === "~" || p1 === "-") && start >= 2 && isIdent(code[start - 2] ?? "")) start -= 1;
+    else break;
   }
 
-  let exprEnd = probeIndex + 1;
-  while (exprEnd < codeSlice.length) {
-    const curr = codeSlice[exprEnd] ?? "";
-    const next2 = codeSlice.slice(exprEnd, exprEnd + 2);
-    if (isIdentChar(curr)) {
-      exprEnd += 1;
-    } else if (next2 === "=>" || next2 === "->") {
-      if (exprEnd + 2 < codeSlice.length && isIdentChar(codeSlice[exprEnd + 2] ?? "")) {
-        exprEnd += 2;
-      } else {
-        break;
-      }
-    } else if (curr === "~" || curr === "-") {
-      if (exprEnd + 1 < codeSlice.length && isIdentChar(codeSlice[exprEnd + 1] ?? "")) {
-        exprEnd += 1;
-      } else {
-        break;
-      }
-    } else {
-      break;
-    }
+  let end = probe + 1;
+  while (end < code.length) {
+    const c1 = code[end] ?? "";
+    const n2 = code.slice(end, end + 2);
+    if (isIdent(c1)) end += 1;
+    else if ((n2 === "=>" || n2 === "->") && end + 2 < code.length && isIdent(code[end + 2] ?? ""))
+      end += 2;
+    else if ((c1 === "~" || c1 === "-") && end + 1 < code.length && isIdent(code[end + 1] ?? ""))
+      end += 1;
+    else break;
   }
 
-  const expr = codeSlice.slice(exprStart, exprEnd);
+  const expr = code.slice(start, end);
   if (!expr) return null;
+  const before = code.slice(0, start);
+  const mk = (
+    symbol: string,
+    kindHint: AbapTokenKindHint,
+    extra: Partial<ExtractedAbapToken> = {},
+  ): ExtractedAbapToken => ({
+    symbol,
+    rawToken: expr,
+    startCol: start + 1,
+    endCol: end + 1,
+    resolveCol: start + 1,
+    kindHint,
+    preferDdic: false,
+    ...extra,
+  });
 
-  const beforeExpr = codeSlice.slice(0, exprStart);
-
-  // 2a. Instance call/access: `lo_ref->member`, `me->member`, `super->member` (or chained `a->b->c`).
   const lastArrow = expr.lastIndexOf("->");
   if (lastArrow > 0) {
-    const memberStart = exprStart + lastArrow + 2;
     const member = expr.slice(lastArrow + 2);
     const receiver = expr.slice(0, lastArrow);
     if (member && isSimpleIdent(member)) {
-      if (probeIndex >= memberStart) {
-        // Highlight only the member (`check_items` in `lo_validator->check_items`) like in the mockup.
-        return {
-          symbol: `${receiver}->${member}`,
-          rawToken: member,
-          startCol: memberStart + 1,
-          endCol: exprEnd + 1,
-          resolveCol: memberStart + 1,
-          kindHint: "instance_call",
-          receiver,
-          member,
-          preferDdic: false,
-        };
-      }
-      // Cursor on receiver (`lo_validator` in `lo_validator->check_items`): jump to variable declaration unless `me`/`super`.
+      const mStart = start + lastArrow + 2;
       const recvUpper = receiver.toUpperCase();
-      if (recvUpper === "ME" || recvUpper === "SUPER") {
-        return {
-          symbol: `${receiver}->${member}`,
+      if (probe >= mStart || recvUpper === "ME" || recvUpper === "SUPER") {
+        return mk(`${receiver}->${member}`, "instance_call", {
           rawToken: member,
-          startCol: memberStart + 1,
-          endCol: exprEnd + 1,
-          resolveCol: memberStart + 1,
-          kindHint: "instance_call",
+          startCol: mStart + 1,
+          resolveCol: mStart + 1,
           receiver,
           member,
-          preferDdic: false,
-        };
+        });
       }
-      return {
-        symbol: receiver,
-        rawToken: receiver,
-        startCol: exprStart + 1,
-        endCol: exprStart + lastArrow + 1,
-        resolveCol: exprStart + 1,
-        kindHint: "identifier",
-        preferDdic: false,
-      };
+      return mk(receiver, "identifier", { rawToken: receiver, endCol: start + lastArrow + 1 });
     }
   }
 
-  // 2b. Static access: `ZCL_FOO=>METH` (highlight the full qualified call like in the diff mockup).
-  const staticArrow = expr.indexOf("=>");
-  if (staticArrow > 0) {
-    const receiver = expr.slice(0, staticArrow);
-    const member = expr.slice(staticArrow + 2);
+  const staticIdx = expr.indexOf("=>");
+  if (staticIdx > 0) {
+    const receiver = expr.slice(0, staticIdx);
+    const member = expr.slice(staticIdx + 2);
     if (receiver && member && isSimpleIdent(receiver) && isSimpleIdent(member)) {
-      return {
-        symbol: `${receiver}=>${member}`,
-        rawToken: expr,
-        startCol: exprStart + 1,
-        endCol: exprEnd + 1,
-        resolveCol: exprStart + staticArrow + 3,
-        kindHint: "static_call",
+      return mk(`${receiver}=>${member}`, "static_call", {
+        resolveCol: start + staticIdx + 3,
         receiver,
         member,
-        preferDdic: false,
-      };
+      });
     }
   }
 
-  // 2c. Interface component: `ZIF_FOO~METH`.
-  const tildeIndex = expr.indexOf("~");
-  if (tildeIndex > 0) {
-    const receiver = expr.slice(0, tildeIndex);
-    const member = expr.slice(tildeIndex + 1);
+  const tildeIdx = expr.indexOf("~");
+  if (tildeIdx > 0) {
+    const receiver = expr.slice(0, tildeIdx);
+    const member = expr.slice(tildeIdx + 1);
     if (receiver && member && isSimpleIdent(receiver) && isSimpleIdent(member)) {
-      return {
-        symbol: `${receiver}~${member}`,
-        rawToken: expr,
-        startCol: exprStart + 1,
-        endCol: exprEnd + 1,
-        resolveCol: exprStart + tildeIndex + 2,
-        kindHint: "interface_call",
+      return mk(`${receiver}~${member}`, "interface_call", {
+        resolveCol: start + tildeIdx + 2,
         receiver,
         member,
-        preferDdic: false,
-      };
+      });
     }
   }
 
-  // 2d. `PERFORM form_name` / `INCLUDE incl_name`.
-  if (/\bPERFORM\s+$/i.test(beforeExpr)) {
-    return {
-      symbol: expr,
-      rawToken: expr,
-      startCol: exprStart + 1,
-      endCol: exprEnd + 1,
-      resolveCol: exprStart + 1,
-      kindHint: "form",
-      preferDdic: false,
-    };
-  }
-  if (/\bINCLUDE\s+$/i.test(beforeExpr)) {
-    return {
-      symbol: expr.toUpperCase(),
-      rawToken: expr,
-      startCol: exprStart + 1,
-      endCol: exprEnd + 1,
-      resolveCol: exprStart + 1,
-      kindHint: "include",
-      preferDdic: false,
-    };
-  }
+  if (/\bPERFORM\s+$/i.test(before)) return mk(expr, "form");
+  if (/\bINCLUDE\s+$/i.test(before)) return mk(expr.toUpperCase(), "include");
 
-  // 2e. Structure/table-field reference `MARA-MATNR` (when not an ABAP keyword like `START-OF-SELECTION`).
-  const dashIndex = expr.indexOf("-");
-  if (dashIndex > 0 && !ABAP_KEYWORDS.has(expr.toUpperCase())) {
-    const receiver = expr.slice(0, dashIndex);
-    const member = expr.slice(dashIndex + 1);
-    const preferDdic =
-      detectPreferDdicContext(beforeExpr) || /^[A-Za-z_/$#][A-Za-z0-9_/$#]*$/.test(receiver);
-    if (receiver.toUpperCase() === "SY" || receiver.toUpperCase() === "SYST") {
-      return null;
-    }
-    if (receiver && member && !ABAP_KEYWORDS.has(receiver.toUpperCase())) {
-      return {
-        symbol: expr,
-        rawToken: expr,
-        startCol: exprStart + 1,
-        endCol: exprEnd + 1,
-        resolveCol: exprStart + 1,
-        kindHint: "ddic_field",
+  const dashIdx = expr.indexOf("-");
+  if (dashIdx > 0 && !ABAP_KEYWORDS.has(expr.toUpperCase())) {
+    const receiver = expr.slice(0, dashIdx);
+    const member = expr.slice(dashIdx + 1);
+    const ru = receiver.toUpperCase();
+    if (ru === "SY" || ru === "SYST") return null;
+    if (receiver && member && !ABAP_KEYWORDS.has(ru)) {
+      return mk(expr, "ddic_field", {
         receiver,
         member,
-        preferDdic,
-      };
+        preferDdic: detectPreferDdic(before) || /^[A-Za-z_/$#][A-Za-z0-9_/$#]*$/.test(receiver),
+      });
     }
   }
 
-  // 2f. Simple identifier (class, interface, variable, constant, DDIC type).
   const upper = expr.toUpperCase();
-  if (ABAP_KEYWORDS.has(upper) || /^\d+$/.test(expr)) {
-    return null;
-  }
-  if (/\bTYPE\s+REF\s+TO\s*$/i.test(beforeExpr)) {
-    return {
-      symbol: upper,
-      rawToken: expr,
-      startCol: exprStart + 1,
-      endCol: exprEnd + 1,
-      resolveCol: exprStart + 1,
-      kindHint: "type_ref",
-      preferDdic: false,
-    };
-  }
-
-  const preferDdic = detectPreferDdicContext(beforeExpr);
-  return {
-    symbol: expr,
-    rawToken: expr,
-    startCol: exprStart + 1,
-    endCol: exprEnd + 1,
-    resolveCol: exprStart + 1,
-    kindHint: "identifier",
-    preferDdic,
-  };
+  if (ABAP_KEYWORDS.has(upper) || /^\d+$/.test(expr)) return null;
+  if (/\bTYPE\s+REF\s+TO\s*$/i.test(before)) return mk(upper, "type_ref");
+  return mk(expr, "identifier", { preferDdic: detectPreferDdic(before) });
 }
 
 export function buildOptimisticNavigationPreview(
   token: ExtractedAbapToken,
   ctx?: { readonly inDiff?: boolean | undefined; readonly targetEnv?: SapEnvironment | undefined },
 ): SapCodeNavigationPreview {
-  const envLabel = formatEnvLabel(ctx?.targetEnv ?? "DEV");
   const suffix = ctx?.inDiff
     ? "Opens in side pane, keeps diff · ⌘Click / F12"
-    : `SAP ${envLabel} · ⌘Click / F12`;
-
+    : `SAP ${formatEnvLabel(ctx?.targetEnv ?? "DEV")} · ⌘Click / F12`;
+  const sym = token.symbol.toUpperCase();
   switch (token.kindHint) {
     case "static_call":
-      return {
-        badge: "CLAS",
-        title: token.symbol.toUpperCase(),
-        subtitle: suffix,
-      };
+      return { badge: "CLAS", title: sym, subtitle: suffix };
     case "interface_call":
-      return {
-        badge: "INTF",
-        title: token.symbol.toUpperCase(),
-        subtitle: suffix,
-      };
+      return { badge: "INTF", title: sym, subtitle: suffix };
     case "function":
-      return {
-        badge: "FUNC",
-        title: token.symbol.toUpperCase(),
-        subtitle: suffix,
-      };
+      return { badge: "FUNC", title: sym, subtitle: suffix };
     case "include":
-      return {
-        badge: "INCL",
-        title: token.symbol.toUpperCase(),
-        subtitle: suffix,
-      };
+      return { badge: "INCL", title: sym, subtitle: suffix };
     case "form":
       return {
         badge: "FORM",
-        title: token.symbol.toUpperCase(),
+        title: sym,
         subtitle: ctx?.inDiff ? suffix : "Local subroutine · ⌘Click / F12",
       };
     case "ddic_field":
-      return {
-        badge: token.preferDdic ? "DDIC" : "DATA",
-        title: token.symbol.toUpperCase(),
-        subtitle: suffix,
-      };
+      return { badge: token.preferDdic ? "DDIC" : "DATA", title: sym, subtitle: suffix };
     case "instance_call":
       return {
         badge: "METH",
@@ -640,20 +334,12 @@ export function buildOptimisticNavigationPreview(
       };
     case "type_ref":
       return {
-        badge:
-          token.symbol.toUpperCase().startsWith("ZIF_") ||
-          token.symbol.toUpperCase().startsWith("IF_")
-            ? "INTF"
-            : "CLAS",
-        title: token.symbol.toUpperCase(),
+        badge: sym.startsWith("ZIF_") || sym.startsWith("IF_") ? "INTF" : "CLAS",
+        title: sym,
         subtitle: suffix,
       };
     default:
-      return {
-        badge: token.preferDdic ? "DDIC" : "ABAP",
-        title: token.symbol.toUpperCase(),
-        subtitle: suffix,
-      };
+      return { badge: token.preferDdic ? "DDIC" : "ABAP", title: sym, subtitle: suffix };
   }
 }
 
@@ -663,67 +349,56 @@ export function mapServerResolveResultToAction(
   opts?: { readonly inDiff?: boolean | undefined },
 ): SapCodeNavigationAction {
   if (!result.found || result.source === "none" || !result.targetName?.trim()) {
-    return {
-      kind: "notFound",
-      symbol,
-      reason: result.reason,
-    };
+    return { kind: "notFound", symbol, reason: result.reason };
   }
-
-  const targetType = normalizeTargetTypeCode(result.targetType);
-  const targetName = result.targetName.trim().toUpperCase();
+  const objectType = normalizeTargetTypeCode(result.targetType);
+  const objectName = result.targetName.trim().toUpperCase();
   const method = result.method?.trim().toUpperCase() || undefined;
-  const envLabel = formatEnvLabel(result.env);
+  const line = typeof result.line === "number" && result.line > 0 ? result.line : undefined;
   const subtitle = opts?.inDiff
     ? "Opens in side pane, keeps diff · ⌘Click / F12"
-    : [result.description?.trim(), `SAP ${envLabel}`, "⌘Click / F12"].filter(Boolean).join(" · ");
+    : [result.description?.trim(), `SAP ${formatEnvLabel(result.env)}`, "⌘Click / F12"]
+        .filter(Boolean)
+        .join(" · ");
 
-  if (result.source === "ddic" || DDIC_OBJECT_TYPES.has(targetType)) {
-    const title = result.field?.trim()
-      ? `${targetName}-${result.field.trim().toUpperCase()}`
-      : targetName;
+  if (result.source === "ddic" || DDIC_OBJECT_TYPES.has(objectType)) {
+    const field = result.field?.trim().toUpperCase() || undefined;
     return {
       kind: "ddic",
-      objectType: targetType,
-      objectName: targetName,
-      ...(result.field?.trim() ? { field: result.field.trim().toUpperCase() } : {}),
+      objectType,
+      objectName,
+      ...(field ? { field } : {}),
       ...(result.description ? { description: result.description } : {}),
       targetEnv: result.env,
       preview: {
-        badge: targetType,
-        title,
+        badge: objectType,
+        title: field ? `${objectName}-${field}` : objectName,
         subtitle,
       },
     };
   }
-
-  if (targetType === "CLAS" || targetType === "INTF") {
+  if (objectType === "CLAS" || objectType === "INTF") {
     return {
       kind: "classMethod",
-      objectType: targetType,
-      objectName: targetName,
+      objectType,
+      objectName,
       ...(method ? { method } : {}),
-      ...(typeof result.line === "number" && result.line > 0 ? { line: result.line } : {}),
+      ...(line ? { line } : {}),
       targetEnv: result.env,
       preview: {
-        badge: targetType,
-        title: method ? `${targetName}=>${method}` : targetName,
+        badge: objectType,
+        title: method ? `${objectName}=>${method}` : objectName,
         subtitle,
       },
     };
   }
-
   return {
     kind: "objectSource",
-    objectType: targetType,
-    objectName: targetName,
-    ...(typeof result.line === "number" && result.line > 0 ? { line: result.line } : {}),
+    objectType,
+    objectName,
+    ...(line ? { line } : {}),
     targetEnv: result.env,
-    preview: {
-      badge: targetType,
-      title: targetName,
-      subtitle,
-    },
+    preview: { badge: objectType, title: objectName, subtitle },
   };
 }
 
@@ -740,25 +415,16 @@ export interface HybridCodeNavigationInput {
   readonly objectName?: string | undefined;
   readonly inDiff?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
-  /** Preview-only mode avoids network calls when only optimistic preview is desired. */
   readonly previewOnly?: boolean | undefined;
 }
 
-/**
- * Go to Definition pipeline backed by sidecar `sap.navigation.resolve` (definition + DDIC).
- */
 export async function resolveHybridCodeNavigation(
   input: HybridCodeNavigationInput,
 ): Promise<SapCodeNavigationAction> {
   const { token, apiClient, signal } = input;
-
-  if (input.previewOnly || !apiClient) {
-    return { kind: "notFound", symbol: token.symbol };
-  }
-
-  // Server-side `sap.navigation.resolve` (definition + DDIC).
+  if (input.previewOnly || !apiClient) return { kind: "notFound", symbol: token.symbol };
   try {
-    const serverResult = await apiClient.request(
+    const res = await apiClient.request(
       "sap.navigation.resolve",
       {
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
@@ -780,15 +446,13 @@ export async function resolveHybridCodeNavigation(
         },
       },
     );
-    return mapServerResolveResultToAction(serverResult, token.symbol, { inDiff: input.inDiff });
-  } catch (error) {
-    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) {
-      throw error;
-    }
+    return mapServerResolveResultToAction(res, token.symbol, { inDiff: input.inDiff });
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err;
     return {
       kind: "notFound",
       symbol: token.symbol,
-      reason: error instanceof Error && error.message ? error.message : undefined,
+      reason: err instanceof Error ? err.message || undefined : undefined,
     };
   }
 }
@@ -810,177 +474,152 @@ export async function executeCodeNavigationAction(
   ctx: ExecuteCodeNavigationContext,
 ): Promise<boolean> {
   if (action.kind === "notFound") {
-    const message = action.reason
+    const body = action.reason
       ? `Определение для ${action.symbol} не найдено: ${action.reason}`
       : `Определение для ${action.symbol} не найдено.`;
-    if (ctx.onStatusMessage) {
-      ctx.onStatusMessage(message);
-    } else {
-      ctx.nav.notify?.({
-        title: "Переход к определению",
-        body: message,
-        tone: "info",
-      });
-    }
+    if (ctx.onStatusMessage) ctx.onStatusMessage(body);
+    else ctx.nav.notify?.({ title: "Переход к определению", body, tone: "info" });
     return false;
   }
 
-  // Record origin position first so Back returns exactly where the user navigated from.
-  if (ctx.originEntry) {
-    ctx.nav.recordNavigationEntry?.(ctx.originEntry);
+  if (ctx.originEntry) ctx.nav.recordNavigationEntry?.(ctx.originEntry);
+  const record = (entry: SapNavigationEntryInput) => {
+    ctx.nav.recordNavigationEntry?.(entry);
+    return true;
+  };
+
+  if (action.kind === "inFileLine") {
+    ctx.onJumpToLine?.(action.line, action.col);
+    return record({
+      kind: ctx.originEntry?.kind ?? "source",
+      ...(ctx.originEntry?.viewKey ? { viewKey: ctx.originEntry.viewKey } : {}),
+      ...(ctx.originEntry?.file ? { file: ctx.originEntry.file } : {}),
+      objectType: action.objectType ?? ctx.originEntry?.objectType,
+      objectName: action.objectName ?? ctx.originEntry?.objectName,
+      method: action.method ?? ctx.originEntry?.method,
+      line: action.line,
+      targetEnv: ctx.targetEnv,
+      label: action.preview.title,
+    });
+  }
+  if (action.kind === "localFile") {
+    ctx.nav.openLocalFile(action.relativePath, action.line);
+    return record({
+      kind: "file",
+      file: action.relativePath,
+      objectType: action.objectType,
+      objectName: action.objectName,
+      method: action.method,
+      line: action.line,
+      targetEnv: ctx.targetEnv,
+      label: action.preview.title,
+    });
+  }
+  if (action.kind === "classMethod") {
+    const viewKey = `class:${action.objectType}:${action.objectName}${ctx.profileId ? `@${ctx.profileId}` : ""}`;
+    ctx.nav.openInspector({
+      viewKind: "class",
+      objectType: action.objectType,
+      objectName: action.objectName,
+      ...(action.method ? { initialMethod: action.method } : {}),
+      ...(action.line ? { highlightLine: action.line } : {}),
+      ...(ctx.profileId ? { profileId: ctx.profileId } : {}),
+    });
+    return record({
+      kind: "view",
+      viewKey,
+      objectType: action.objectType,
+      objectName: action.objectName,
+      method: action.method,
+      line: action.line,
+      targetEnv: action.targetEnv ?? ctx.targetEnv,
+      label: action.preview.title,
+    });
+  }
+  if (action.kind === "ddic") {
+    ctx.nav.openObjectDefinition({ type: action.objectType, name: action.objectName });
+    return record({
+      kind: "ddic",
+      objectType: action.objectType,
+      objectName: action.objectName,
+      targetEnv: action.targetEnv ?? ctx.targetEnv,
+      label: action.preview.title,
+    });
   }
 
-  switch (action.kind) {
-    case "inFileLine": {
-      ctx.onJumpToLine?.(action.line, action.col);
-      ctx.nav.recordNavigationEntry?.({
-        kind: ctx.originEntry?.kind ?? "source",
-        ...(ctx.originEntry?.viewKey ? { viewKey: ctx.originEntry.viewKey } : {}),
-        ...(ctx.originEntry?.file ? { file: ctx.originEntry.file } : {}),
-        objectType: action.objectType ?? ctx.originEntry?.objectType,
-        objectName: action.objectName ?? ctx.originEntry?.objectName,
-        method: action.method ?? ctx.originEntry?.method,
-        line: action.line,
-        targetEnv: ctx.targetEnv,
-        label: action.preview.title,
-      });
-      return true;
-    }
+  const code = objectTypeCode(action.objectType);
+  const env = action.targetEnv ?? ctx.targetEnv;
+  if (code === "FUNC") {
+    const viewKey = `fm:FUNC:${action.objectName}${ctx.profileId ? `@${ctx.profileId}` : ""}`;
+    ctx.nav.openInspector({
+      viewKind: "fm",
+      objectType: "FUNC",
+      objectName: action.objectName,
+      functionName: action.objectName,
+      ...(action.line ? { highlightLine: action.line } : {}),
+      ...(ctx.profileId ? { profileId: ctx.profileId } : {}),
+    });
+    return record({
+      kind: "view",
+      viewKey,
+      objectType: "FUNC",
+      objectName: action.objectName,
+      line: action.line,
+      targetEnv: env,
+      label: action.preview.title,
+    });
+  }
 
-    case "localFile": {
-      ctx.nav.openLocalFile(action.relativePath, action.line);
-      ctx.nav.recordNavigationEntry?.({
-        kind: "file",
-        file: action.relativePath,
-        ...(action.objectType ? { objectType: action.objectType } : {}),
-        ...(action.objectName ? { objectName: action.objectName } : {}),
-        ...(action.method ? { method: action.method } : {}),
-        ...(action.line ? { line: action.line } : {}),
-        targetEnv: ctx.targetEnv,
-        label: action.preview.title,
-      });
-      return true;
-    }
-
-    case "classMethod": {
-      const viewKey = `class:${action.objectType}:${action.objectName}${ctx.profileId ? `@${ctx.profileId}` : ""}`;
-      ctx.nav.openInspector({
-        viewKind: "class",
-        objectType: action.objectType,
-        objectName: action.objectName,
-        ...(action.method ? { initialMethod: action.method } : {}),
-        ...(action.line ? { highlightLine: action.line } : {}),
-        ...(ctx.profileId ? { profileId: ctx.profileId } : {}),
-      });
-      ctx.nav.recordNavigationEntry?.({
-        kind: "view",
-        viewKey,
-        objectType: action.objectType,
-        objectName: action.objectName,
-        ...(action.method ? { method: action.method } : {}),
-        ...(action.line ? { line: action.line } : {}),
-        targetEnv: action.targetEnv ?? ctx.targetEnv,
-        label: action.preview.title,
-      });
-      return true;
-    }
-
-    case "ddic": {
-      ctx.nav.openObjectDefinition({
-        type: action.objectType,
-        name: action.objectName,
-      });
-      ctx.nav.recordNavigationEntry?.({
-        kind: "ddic",
-        objectType: action.objectType,
-        objectName: action.objectName,
-        targetEnv: action.targetEnv ?? ctx.targetEnv,
-        label: action.preview.title,
-      });
-      return true;
-    }
-
-    case "objectSource": {
-      const code = objectTypeCode(action.objectType);
-      if (code === "FUNC") {
-        const viewKey = `fm:FUNC:${action.objectName}${ctx.profileId ? `@${ctx.profileId}` : ""}`;
-        ctx.nav.openInspector({
-          viewKind: "fm",
-          objectType: "FUNC",
-          objectName: action.objectName,
-          functionName: action.objectName,
-          ...(action.line ? { highlightLine: action.line } : {}),
-          ...(ctx.profileId ? { profileId: ctx.profileId } : {}),
-        });
-        ctx.nav.recordNavigationEntry?.({
-          kind: "view",
-          viewKey,
-          objectType: "FUNC",
-          objectName: action.objectName,
-          ...(action.line ? { line: action.line } : {}),
-          targetEnv: action.targetEnv ?? ctx.targetEnv,
-          label: action.preview.title,
-        });
-        return true;
-      }
-
-      // Open PROG/INCL source via local worktree first, then read-only repository snapshot.
-      const env = action.targetEnv ?? ctx.targetEnv;
+  try {
+    if (!ctx.profileId && (!env || env === "DEV")) {
       try {
-        if (!ctx.profileId && (!env || env === "DEV")) {
-          try {
-            const local = await ctx.apiClient.request("sap.openLocal", {
-              workspaceId: ctx.workspaceId,
-              object: { type: code, name: action.objectName },
-            });
-            if (local?.path) {
-              ctx.nav.openLocalFile(local.path, action.line);
-              ctx.nav.recordNavigationEntry?.({
-                kind: "file",
-                file: local.path,
-                objectType: code,
-                objectName: action.objectName,
-                ...(action.line ? { line: action.line } : {}),
-                targetEnv: env,
-                label: action.preview.title,
-              });
-              return true;
-            }
-          } catch {
-            // Fall back to repository source snapshot.
-          }
-        }
-        const remote = await ctx.apiClient.request("sap.repository.openSource", {
+        const local = await ctx.apiClient.request("sap.openLocal", {
           workspaceId: ctx.workspaceId,
           object: { type: code, name: action.objectName },
-          ...(ctx.profileId ? { profileId: ctx.profileId } : {}),
-          ...(env && env !== "DEV" ? { targetEnv: env } : {}),
         });
-        if (remote?.path) {
-          ctx.nav.openLocalFile(remote.path, action.line);
-          ctx.nav.recordNavigationEntry?.({
-            kind: "source",
-            file: remote.path,
+        if (local?.path) {
+          ctx.nav.openLocalFile(local.path, action.line);
+          return record({
+            kind: "file",
+            file: local.path,
             objectType: code,
             objectName: action.objectName,
-            ...(action.line ? { line: action.line } : {}),
+            line: action.line,
             targetEnv: env,
             label: action.preview.title,
           });
-          return true;
         }
       } catch {
-        ctx.nav.openObjectDefinition({ type: code, name: action.objectName });
-        ctx.nav.recordNavigationEntry?.({
-          kind: "source",
-          objectType: code,
-          objectName: action.objectName,
-          targetEnv: env,
-          label: action.preview.title,
-        });
-        return true;
+        // Fall back to repository snapshot.
       }
-      return false;
     }
+    const remote = await ctx.apiClient.request("sap.repository.openSource", {
+      workspaceId: ctx.workspaceId,
+      object: { type: code, name: action.objectName },
+      ...(ctx.profileId ? { profileId: ctx.profileId } : {}),
+      ...(env && env !== "DEV" ? { targetEnv: env } : {}),
+    });
+    if (remote?.path) {
+      ctx.nav.openLocalFile(remote.path, action.line);
+      return record({
+        kind: "source",
+        file: remote.path,
+        objectType: code,
+        objectName: action.objectName,
+        line: action.line,
+        targetEnv: env,
+        label: action.preview.title,
+      });
+    }
+  } catch {
+    ctx.nav.openObjectDefinition({ type: code, name: action.objectName });
+    return record({
+      kind: "source",
+      objectType: code,
+      objectName: action.objectName,
+      targetEnv: env,
+      label: action.preview.title,
+    });
   }
+  return false;
 }

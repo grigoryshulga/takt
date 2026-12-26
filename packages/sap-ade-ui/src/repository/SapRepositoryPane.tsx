@@ -4,7 +4,6 @@ import type { SapRepositoryPaneProps } from "../core/laneContracts";
 import type { SourceGroup } from "../core/models";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
-import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapButton } from "../core/ui/SapButton";
 import {
   SapReadProfileSwitcher,
@@ -12,6 +11,7 @@ import {
 } from "../core/ui/SapReadProfileSwitcher";
 import { SapTabs } from "../core/ui/SapTabs";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
 import { RepositorySearchTab, openRepositoryObjectSource } from "./RepositorySearchTab";
@@ -24,15 +24,12 @@ import {
 } from "./repositoryModel";
 
 type RepositoryMode = "search" | "code";
-
 const modeTabs = [
   { id: "search", label: "Поиск объектов" },
   { id: "code", label: "Поиск по коду" },
 ];
-
-function targetKey(target: { readonly type: string; readonly name: string } | null): string {
-  return target ? `${target.type}:${target.name}` : "";
-}
+const targetKey = (t: { readonly type: string; readonly name: string } | null) =>
+  t ? `${t.type}:${t.name}` : "";
 
 export function SapRepositoryPane(props: SapRepositoryPaneProps) {
   return (
@@ -52,124 +49,80 @@ function RepositorySession({
   inspectObject,
 }: SapRepositoryPaneProps) {
   const storedReadProfileId = useSapStore(
-    (state) => selectWorkspaceSlice(state, workspaceId)?.repositoryState.readProfileId ?? null,
+    (s) => selectWorkspaceSlice(s, workspaceId)?.repositoryState.readProfileId ?? null,
   );
   const [mode, setMode] = useState<RepositoryMode>(
     () => useSapStore.getState().byWorkspaceId[workspaceId]?.repositoryState.mode ?? "search",
   );
   const [selected, setSelected] = useState<RepoEntry | null>(null);
-  const [inspectTarget, setInspectTarget] = useState<{
-    readonly type: string;
-    readonly name: string;
-  } | null>(inspectObject ?? null);
+  const [inspectTarget, setInspectTarget] = useState(inspectObject ?? null);
   const [worktreePackages, setWorktreePackages] = useState<readonly string[]>([]);
   const errorBanner = useScopedBanner(`${workspaceId}\0${mode}`);
-  const error = errorBanner.value;
-  const setError = errorBanner.set;
   const [openingSourceKey, setOpeningSourceKey] = useState<string | null>(null);
   const availableProfiles = useAvailableReadProfiles(client, workspaceId);
-  const sourceController = useRef<AbortController | null>(null);
-  const sourcePending = useRef(false);
-
-  const effectiveReadProfileId =
+  const sourceCtrl = useRef<AbortController | null>(null);
+  const readProfileId =
     storedReadProfileId && storedReadProfileId !== workspace?.profile.id
       ? storedReadProfileId
       : null;
   const activeProfile =
-    (effectiveReadProfileId
-      ? availableProfiles.find((item) => item.id === effectiveReadProfileId)
-      : undefined) ?? workspace?.profile;
+    (readProfileId ? availableProfiles.find((p) => p.id === readProfileId) : undefined) ??
+    workspace?.profile;
 
-  const changeMode = (nextMode: RepositoryMode) => {
-    setMode(nextMode);
-    useSapStore.getState().patchRepositoryState(workspaceId, { mode: nextMode });
-  };
-
-  const changeReadProfile = (nextProfileId: string | null) => {
-    useSapStore.getState().patchRepositoryState(workspaceId, { readProfileId: nextProfileId });
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound worktree packages to prefill code search by default
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound worktree packages to prefill code search
   useEffect(() => {
     if (!workspace) return;
-    const controller = new AbortController();
+    const c = new AbortController();
     void client
-      .request("sap.workspacePackages", { workspaceId }, { signal: controller.signal })
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        const fromGroups = Array.isArray(result?.groups)
-          ? result.groups
-              .map((group) =>
-                typeof group?.name === "string" ? group.name.trim().toUpperCase() : "",
-              )
+      .request("sap.workspacePackages", { workspaceId }, { signal: c.signal })
+      .then((res) => {
+        if (c.signal.aborted) return;
+        const pkgs = Array.isArray(res?.groups)
+          ? res.groups
+              .map((g) => (typeof g?.name === "string" ? g.name.trim().toUpperCase() : ""))
               .filter(Boolean)
           : [];
-        const unique = Array.from(new Set(fromGroups)).slice(0, 10);
-        setWorktreePackages(unique);
+        setWorktreePackages(Array.from(new Set(pkgs)).slice(0, 10));
       })
-      .catch(() => {
-        // Non-fatal: code search still works with manual packages.
-      });
-    return () => controller.abort();
+      .catch(() => {});
+    return () => c.abort();
   }, [client, workspace, workspaceId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP source open when the repository pane unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight source open on unmount
   useEffect(
     () => () => {
-      sourceController.current?.abort();
-      sourceController.current = null;
-      sourcePending.current = false;
+      sourceCtrl.current?.abort();
+      sourceCtrl.current = null;
     },
     [],
   );
 
-  const openSource = async (
-    objectType: string,
-    objectName: string,
-    line?: number | undefined,
-    sourceKey?: string | undefined,
-  ) => {
-    if (sourcePending.current) return;
-    sourceController.current?.abort();
-    const controller = new AbortController();
-    sourceController.current = controller;
-    sourcePending.current = true;
-    setOpeningSourceKey(sourceKey ?? `${objectType}:${objectName}`);
-    setError("");
+  const openSource = async (type: string, name: string, line?: number, sourceKey?: string) => {
+    if (sourceCtrl.current) return;
+    const c = new AbortController();
+    sourceCtrl.current = c;
+    setOpeningSourceKey(sourceKey ?? `${type}:${name}`);
+    errorBanner.set("");
     try {
-      await openRepositoryObjectSource(
-        client,
-        workspaceId,
-        { type: objectType, name: objectName },
-        nav,
-        controller.signal,
-        {
-          ...(line !== undefined ? { line } : {}),
-          ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
-        },
-      );
+      await openRepositoryObjectSource(client, workspaceId, { type, name }, nav, c.signal, {
+        ...(line !== undefined ? { line } : {}),
+        ...(readProfileId ? { profileId: readProfileId } : {}),
+      });
     } catch (cause) {
-      if (controller.signal.aborted) return;
-      const message =
+      if (c.signal.aborted) return;
+      const body =
         cause instanceof Error && cause.message
           ? cause.message
           : "Не удалось открыть исходник SAP в редакторе.";
-      if (nav.notify) {
-        nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
-      } else {
-        setError(message);
-      }
+      if (nav.notify) nav.notify({ title: "Действие не выполнено", body, tone: "error" });
+      else errorBanner.set(body);
     } finally {
-      if (sourceController.current === controller) {
-        sourceController.current = null;
-        sourcePending.current = false;
+      if (sourceCtrl.current === c) {
+        sourceCtrl.current = null;
         setOpeningSourceKey(null);
       }
     }
   };
-
-  const openSourceInEditor = (group: SourceGroup, line?: number | undefined) =>
-    openSource(group.objectType, group.objectName, line, group.key);
 
   const openEntry = (entry: RepoEntry) => {
     setSelected(entry);
@@ -177,16 +130,37 @@ function RepositorySession({
       nav.openObjectDefinition({
         type: isStructureObject(entry) ? "STRU" : entry.type,
         name: entry.name,
-        ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
+        ...(readProfileId ? { profileId: readProfileId } : {}),
       });
-      return;
-    }
-    if (canViewDefinition(entry)) {
-      setInspectTarget({ type: entry.type, name: entry.name });
-      return;
-    }
-    if (isSourceObject(entry)) void openSource(entry.type, entry.name);
+    } else if (canViewDefinition(entry)) setInspectTarget({ type: entry.type, name: entry.name });
+    else if (isSourceObject(entry)) void openSource(entry.type, entry.name);
   };
+
+  if (inspectTarget) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+        <ObjectDefinitionView
+          client={client}
+          key={targetKey(inspectTarget)}
+          nav={nav}
+          onClose={() => setInspectTarget(null)}
+          onNavigateObject={(next) =>
+            nav.openObjectDefinition({
+              ...next,
+              ...(readProfileId ? { profileId: readProfileId } : {}),
+            })
+          }
+          onOpenTable={(tableName) =>
+            nav.openTable({ tableName, ...(readProfileId ? { profileId: readProfileId } : {}) })
+          }
+          profile={activeProfile}
+          profileId={readProfileId}
+          target={inspectTarget}
+          workspaceId={workspaceId}
+        />
+      </div>
+    );
+  }
 
   const suggestions = Array.from(
     new Set([
@@ -198,106 +172,85 @@ function RepositorySession({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      {inspectTarget ? (
-        <ObjectDefinitionView
-          client={client}
-          key={targetKey(inspectTarget)}
-          nav={nav}
-          onClose={() => setInspectTarget(null)}
-          onNavigateObject={(next) =>
-            nav.openObjectDefinition({
-              ...next,
-              ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
-            })
-          }
-          onOpenTable={(tableName) =>
-            nav.openTable({
-              tableName,
-              ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
-            })
-          }
-          profile={activeProfile}
-          profileId={effectiveReadProfileId}
-          target={inspectTarget}
-          workspaceId={workspaceId}
-        />
-      ) : (
-        <>
-          <div
-            className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2 overflow-hidden")}
-            data-surface-subheader
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              {nav.goBack ? (
-                <SapButton
-                  className="shrink-0 px-1.5"
-                  data-slot="sap-repository-back-button"
-                  onClick={() => nav.goBack?.()}
-                  size="xs"
-                  variant="ghost"
-                >
-                  <ArrowLeftIcon aria-hidden className="size-3.5" />
-                  <span>Назад</span>
-                </SapButton>
-              ) : null}
-              <SapTabs
-                ariaLabel="Репозиторий SAP"
-                className="min-w-0"
-                items={modeTabs}
-                onValueChange={(id) => changeMode(id as RepositoryMode)}
-                size="sm"
-                value={mode}
-              />
-            </div>
-            <SapReadProfileSwitcher
-              boundProfile={workspace?.profile ?? null}
-              onChange={(nextProfileId) => changeReadProfile(nextProfileId)}
-              profiles={availableProfiles}
-              readProfileId={effectiveReadProfileId}
-            />
-          </div>
-
-          {error ? (
-            <div className="shrink-0 px-3.5 pt-2.5">
-              <SapAlert
-                onDismiss={errorBanner.clear}
-                size="compact"
-                title="Действие не выполнено"
-                tone="danger"
-              >
-                {error}
-              </SapAlert>
-            </div>
+      <div
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2 overflow-hidden")}
+        data-surface-subheader
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          {nav.goBack ? (
+            <SapButton
+              className="shrink-0 px-1.5"
+              data-slot="sap-repository-back-button"
+              onClick={() => nav.goBack?.()}
+              size="xs"
+              variant="ghost"
+            >
+              <ArrowLeftIcon aria-hidden className="size-3.5" />
+              <span>Назад</span>
+            </SapButton>
           ) : null}
-
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3.5">
-            {mode === "search" ? (
-              <RepositorySearchTab
-                client={client}
-                initialQuery={initialQuery ?? ""}
-                nav={nav}
-                onOpen={openEntry}
-                onSelect={setSelected}
-                {...(activeProfile ? { profile: activeProfile } : {})}
-                readProfileId={effectiveReadProfileId}
-                selectedKey={selected ? `${selected.type}:${selected.name}` : ""}
-                workspaceId={workspaceId}
-              />
-            ) : (
-              <RepositoryCodeSearchTab
-                client={client}
-                defaultPackages={worktreePackages}
-                nav={nav}
-                onOpenSourceInEditor={openSourceInEditor}
-                openingSourceKey={openingSourceKey}
-                readProfileId={effectiveReadProfileId}
-                suggestedPackages={suggestions}
-                workspaceId={workspaceId}
-              />
-            )}
-          </div>
-        </>
-      )}
+          <SapTabs
+            ariaLabel="Репозиторий SAP"
+            className="min-w-0"
+            items={modeTabs}
+            onValueChange={(id) => {
+              const next = id as RepositoryMode;
+              setMode(next);
+              useSapStore.getState().patchRepositoryState(workspaceId, { mode: next });
+            }}
+            size="sm"
+            value={mode}
+          />
+        </div>
+        <SapReadProfileSwitcher
+          boundProfile={workspace?.profile ?? null}
+          onChange={(next) =>
+            useSapStore.getState().patchRepositoryState(workspaceId, { readProfileId: next })
+          }
+          profiles={availableProfiles}
+          readProfileId={readProfileId}
+        />
+      </div>
+      {errorBanner.value ? (
+        <div className="shrink-0 px-3.5 pt-2.5">
+          <SapAlert
+            onDismiss={errorBanner.clear}
+            size="compact"
+            title="Действие не выполнено"
+            tone="danger"
+          >
+            {errorBanner.value}
+          </SapAlert>
+        </div>
+      ) : null}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3.5">
+        {mode === "search" ? (
+          <RepositorySearchTab
+            client={client}
+            initialQuery={initialQuery ?? ""}
+            nav={nav}
+            onOpen={openEntry}
+            onSelect={setSelected}
+            {...(activeProfile ? { profile: activeProfile } : {})}
+            readProfileId={readProfileId}
+            selectedKey={selected ? `${selected.type}:${selected.name}` : ""}
+            workspaceId={workspaceId}
+          />
+        ) : (
+          <RepositoryCodeSearchTab
+            client={client}
+            defaultPackages={worktreePackages}
+            nav={nav}
+            onOpenSourceInEditor={(g: SourceGroup, line?: number) =>
+              openSource(g.objectType, g.objectName, line, g.key)
+            }
+            openingSourceKey={openingSourceKey}
+            readProfileId={readProfileId}
+            suggestedPackages={suggestions}
+            workspaceId={workspaceId}
+          />
+        )}
+      </div>
     </div>
   );
 }

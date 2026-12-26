@@ -1,4 +1,14 @@
-export { DdicDefinitionView, type DdicDefinitionViewProps } from "./DdicDefinitionView";
+export {
+  DdicDefinitionView,
+  LocalDdicCard,
+  ObjectDefinitionView,
+  detectAttributeDdicTarget,
+  detectEntryDdicTarget,
+  type DdicDefinitionViewProps,
+  type LocalDdicCardProps,
+  type LocalDdicXmlPreviewConfig,
+  type ObjectDefinitionViewProps,
+} from "./ObjectDefinitionView";
 export {
   formatCountRu,
   formatDdicAccessMode,
@@ -12,15 +22,8 @@ export {
   formatDdicTechnicalType,
   isTransparentTable,
 } from "./ddicDefinitionModel";
-export { LocalDdicCard, type LocalDdicCardProps } from "./LocalDdicCard";
-export {
-  ObjectDefinitionView,
-  detectAttributeDdicTarget,
-  detectEntryDdicTarget,
-  type LocalDdicXmlPreviewConfig,
-  type ObjectDefinitionViewProps,
-} from "./ObjectDefinitionView";
 export { ObjectHistoryPane } from "./ObjectHistoryPane";
+export { RepositorySearchTab } from "./RepositorySearchTab";
 export { SapRepositoryPane } from "./SapRepositoryPane";
 export {
   detectLocalDdicKind,

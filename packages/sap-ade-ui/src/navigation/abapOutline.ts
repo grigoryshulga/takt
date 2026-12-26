@@ -22,7 +22,6 @@ export interface AbapOutlineEntry {
   readonly visibility?: AbapSymbolVisibility | undefined;
   readonly sectionId: AbapOutlineSectionId;
   readonly sectionLabel: string;
-  /** 1-based primary jump line (prefers implementation line when available). */
   readonly line: number;
   readonly col: number;
   readonly endLine?: number | undefined;
@@ -65,7 +64,7 @@ export interface OutlineShortcutEventLike {
   readonly target: EventTarget | null;
 }
 
-const SECTION_LABELS: Readonly<Record<AbapOutlineSectionId, string>> = {
+const SECTION_LABELS: Record<AbapOutlineSectionId, string> = {
   public: "Public section",
   protected: "Protected section",
   private: "Private section",
@@ -77,16 +76,11 @@ const SECTION_LABELS: Readonly<Record<AbapOutlineSectionId, string>> = {
   other: "Other",
 };
 
-const COMPACT_SECTION_LABELS: Readonly<Record<AbapOutlineSectionId, string | undefined>> = {
+const COMPACT_SECTIONS: Partial<Record<AbapOutlineSectionId, string>> = {
   public: "Public",
   protected: "Protected",
   private: "Private",
   types_constants: "Types",
-  forms: undefined,
-  functions: undefined,
-  events: undefined,
-  interfaces: undefined,
-  other: undefined,
 };
 
 const SECTION_ORDER: readonly AbapOutlineSectionId[] = [
@@ -101,19 +95,24 @@ const SECTION_ORDER: readonly AbapOutlineSectionId[] = [
   "other",
 ];
 
+const KIND_BADGE: Partial<Record<AbapSymbolKind, AbapOutlineKindBadge>> = {
+  alias: "I",
+  attribute: "A",
+  variable: "A",
+  type: "T",
+  constant: "C",
+  form: "F",
+  function: "F",
+  event: "E",
+};
+
+const CONTAINER_KINDS = new Set<AbapSymbolKind>(["class", "interface", "program", "function"]);
+
 export function getOutlineKindBadge(
   node: Pick<AbapOutlineNode, "kind" | "name">,
 ): AbapOutlineKindBadge {
-  if (node.kind === "method") {
-    return node.name.includes("~") ? "I" : "M";
-  }
-  if (node.kind === "alias") return "I";
-  if (node.kind === "attribute" || node.kind === "variable") return "A";
-  if (node.kind === "type") return "T";
-  if (node.kind === "constant") return "C";
-  if (node.kind === "form" || node.kind === "function") return "F";
-  if (node.kind === "event") return "E";
-  return "K";
+  if (node.kind === "method") return node.name.includes("~") ? "I" : "M";
+  return KIND_BADGE[node.kind] ?? "K";
 }
 
 function resolveSectionId(node: AbapOutlineNode): AbapOutlineSectionId {
@@ -128,27 +127,22 @@ function resolveSectionId(node: AbapOutlineNode): AbapOutlineSectionId {
   return "other";
 }
 
-function toOutlineEntry(
+function toEntry(
   node: AbapOutlineNode,
   index: number,
-  parent?: Pick<AbapOutlineNode, "name" | "kind"> | undefined,
+  parent?: Pick<AbapOutlineNode, "name" | "kind">,
 ): AbapOutlineEntry {
   const sectionId = resolveSectionId(node);
-  const primaryLine = node.implementationLine ?? node.line;
-  const isInterfaceMethod = node.kind === "method" && node.name.includes("~");
-  const hasDefAndImpl =
-    node.definitionLine !== undefined &&
-    node.implementationLine !== undefined &&
-    node.definitionLine !== node.implementationLine;
+  const line = node.implementationLine ?? node.line;
   return {
-    id: `${parent?.name ?? "root"}:${node.kind}:${node.name}:${primaryLine}:${index}`,
+    id: `${parent?.name ?? "root"}:${node.kind}:${node.name}:${line}:${index}`,
     name: node.name.toUpperCase(),
     kind: node.kind,
     badge: getOutlineKindBadge(node),
     ...(node.visibility ? { visibility: node.visibility } : {}),
     sectionId,
     sectionLabel: SECTION_LABELS[sectionId],
-    line: primaryLine,
+    line,
     col: node.col,
     ...(node.endLine !== undefined ? { endLine: node.endLine } : {}),
     ...(node.definitionLine !== undefined ? { definitionLine: node.definitionLine } : {}),
@@ -160,8 +154,11 @@ function toOutlineEntry(
       ? { implementationEndLine: node.implementationEndLine }
       : {}),
     ...(parent ? { parentName: parent.name.toUpperCase(), parentKind: parent.kind } : {}),
-    isInterfaceMethod,
-    hasDefAndImpl,
+    isInterfaceMethod: node.kind === "method" && node.name.includes("~"),
+    hasDefAndImpl:
+      node.definitionLine !== undefined &&
+      node.implementationLine !== undefined &&
+      node.definitionLine !== node.implementationLine,
   };
 }
 
@@ -169,26 +166,13 @@ export function flattenOutlineEntries(
   nodes: readonly AbapOutlineNode[],
 ): readonly AbapOutlineEntry[] {
   const entries: AbapOutlineEntry[] = [];
-  let seq = 0;
-
   for (const node of nodes) {
-    if (
-      (node.kind === "class" ||
-        node.kind === "interface" ||
-        node.kind === "program" ||
-        node.kind === "function") &&
-      node.children.length > 0
-    ) {
-      for (const child of node.children) {
-        entries.push(toOutlineEntry(child, seq, node));
-        seq += 1;
-      }
-      continue;
+    if (CONTAINER_KINDS.has(node.kind) && node.children.length > 0) {
+      for (const child of node.children) entries.push(toEntry(child, entries.length, node));
+    } else {
+      entries.push(toEntry(node, entries.length));
     }
-    entries.push(toOutlineEntry(node, seq));
-    seq += 1;
   }
-
   return entries;
 }
 
@@ -197,241 +181,175 @@ export function groupOutlineEntries(
 ): readonly AbapOutlineGroup[] {
   const buckets = new Map<AbapOutlineSectionId, AbapOutlineEntry[]>();
   for (const entry of entries) {
-    const existing = buckets.get(entry.sectionId);
-    if (existing) {
-      existing.push(entry);
-    } else {
-      buckets.set(entry.sectionId, [entry]);
-    }
+    const list = buckets.get(entry.sectionId);
+    if (list) list.push(entry);
+    else buckets.set(entry.sectionId, [entry]);
   }
-
-  const groups: AbapOutlineGroup[] = [];
-  for (const sectionId of SECTION_ORDER) {
-    const sectionEntries = buckets.get(sectionId);
-    if (!sectionEntries || sectionEntries.length === 0) continue;
-    groups.push({
-      id: sectionId,
-      label: SECTION_LABELS[sectionId],
-      entries: sectionEntries,
-    });
-  }
-  return groups;
+  return SECTION_ORDER.flatMap((id) => {
+    const list = buckets.get(id);
+    return list?.length ? [{ id, label: SECTION_LABELS[id], entries: list }] : [];
+  });
 }
 
-function isOutlineEntryList(
-  input: readonly AbapOutlineNode[] | readonly AbapOutlineEntry[],
-): input is readonly AbapOutlineEntry[] {
-  if (input.length === 0) return false;
-  return "sectionId" in input[0]!;
-}
-
-function fuzzySubsequenceScore(haystack: string, needle: string): number {
-  let hIdx = 0;
-  let consecutive = 0;
-  let maxConsecutive = 0;
-  for (let nIdx = 0; nIdx < needle.length; nIdx += 1) {
-    const ch = needle[nIdx]!;
-    const found = haystack.indexOf(ch, hIdx);
+function scoreMatch(entry: AbapOutlineEntry, q: string): number {
+  const name = entry.name.toLowerCase();
+  if (name === q) return 1000;
+  if (name.startsWith(q)) return 800;
+  const tilde = name.indexOf("~");
+  if (tilde >= 0 && name.slice(tilde + 1).startsWith(q)) return 750;
+  const sub = name.indexOf(q);
+  if (sub >= 0) return 600 - Math.min(100, sub);
+  if (`${entry.sectionLabel} ${entry.kind} ${entry.parentName ?? ""}`.toLowerCase().includes(q)) {
+    return 400;
+  }
+  let pos = 0;
+  let run = 0;
+  let maxRun = 0;
+  for (const ch of q) {
+    const found = name.indexOf(ch, pos);
     if (found < 0) return -1;
-    if (found === hIdx) {
-      consecutive += 1;
-      if (consecutive > maxConsecutive) maxConsecutive = consecutive;
-    } else {
-      consecutive = 1;
-    }
-    hIdx = found + 1;
+    run = found === pos ? run + 1 : 1;
+    if (run > maxRun) maxRun = run;
+    pos = found + 1;
   }
-  return 10 + maxConsecutive * 5 - Math.min(20, haystack.length - needle.length);
-}
-
-function scoreEntryMatch(entry: AbapOutlineEntry, normalizedQuery: string): number {
-  const nameLower = entry.name.toLowerCase();
-  if (nameLower === normalizedQuery) return 1000;
-  if (nameLower.startsWith(normalizedQuery)) return 800;
-
-  const tildeIdx = nameLower.indexOf("~");
-  if (tildeIdx >= 0) {
-    const methodPart = nameLower.slice(tildeIdx + 1);
-    if (methodPart.startsWith(normalizedQuery)) return 750;
-  }
-
-  const substrIdx = nameLower.indexOf(normalizedQuery);
-  if (substrIdx >= 0) return 600 - Math.min(100, substrIdx);
-
-  const searchableMeta =
-    `${entry.sectionLabel} ${entry.kind} ${entry.parentName ?? ""}`.toLowerCase();
-  if (searchableMeta.includes(normalizedQuery)) return 400;
-
-  const fuzzy = fuzzySubsequenceScore(nameLower, normalizedQuery);
-  if (fuzzy >= 0) return 200 + fuzzy;
-
-  return -1;
+  return 210 + maxRun * 5 - Math.min(20, name.length - q.length);
 }
 
 export function filterOutlineEntries(
-  nodesOrEntries: readonly AbapOutlineNode[] | readonly AbapOutlineEntry[],
+  input: readonly AbapOutlineNode[] | readonly AbapOutlineEntry[],
   query: string,
 ): readonly AbapOutlineEntry[] {
-  const entries = isOutlineEntryList(nodesOrEntries)
-    ? nodesOrEntries
-    : flattenOutlineEntries(nodesOrEntries);
-  const trimmed = query.trim().toLowerCase();
-  if (!trimmed) return entries;
-
-  const scored: Array<{
-    readonly entry: AbapOutlineEntry;
-    readonly score: number;
-    readonly index: number;
-  }> = [];
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index]!;
-    const score = scoreEntryMatch(entry, trimmed);
-    if (score >= 0) {
-      scored.push({ entry, score, index });
-    }
-  }
-  scored.sort((left, right) => right.score - left.score || left.index - right.index);
-  return scored.map((item) => item.entry);
+  const entries =
+    input.length > 0 && "sectionId" in input[0]!
+      ? (input as readonly AbapOutlineEntry[])
+      : flattenOutlineEntries(input as readonly AbapOutlineNode[]);
+  const q = query.trim().toLowerCase();
+  if (!q) return entries;
+  return entries
+    .map((entry, index) => ({ entry, score: scoreMatch(entry, q), index }))
+    .filter((item) => item.score >= 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((item) => item.entry);
 }
 
 export function hasMergedDefAndImpl(nodes: readonly AbapOutlineNode[]): boolean {
-  for (const node of nodes) {
-    if (
-      node.definitionLine !== undefined &&
-      node.implementationLine !== undefined &&
-      node.definitionLine !== node.implementationLine
-    ) {
-      return true;
-    }
-    if (node.children.length > 0 && hasMergedDefAndImpl(node.children)) {
-      return true;
-    }
-  }
-  return false;
+  return nodes.some(
+    (n) =>
+      (n.definitionLine !== undefined &&
+        n.implementationLine !== undefined &&
+        n.definitionLine !== n.implementationLine) ||
+      hasMergedDefAndImpl(n.children),
+  );
 }
 
-function lineMatchesEntryRange(entry: AbapOutlineEntry, currentLine: number): boolean {
-  if (entry.implementationLine !== undefined) {
-    const implEnd = entry.implementationEndLine ?? entry.endLine;
-    if (
-      implEnd !== undefined &&
-      currentLine >= entry.implementationLine &&
-      currentLine <= implEnd
-    ) {
-      return true;
-    }
-  }
-  if (entry.definitionLine !== undefined) {
-    const defEnd = entry.definitionEndLine ?? entry.definitionLine;
-    if (currentLine >= entry.definitionLine && currentLine <= defEnd) {
-      return true;
-    }
-  }
-  if (entry.endLine !== undefined && currentLine >= entry.line && currentLine <= entry.endLine) {
+function entryMatchesLine(e: AbapOutlineEntry, line: number): boolean {
+  const implEnd = e.implementationEndLine ?? e.endLine;
+  if (
+    e.implementationLine !== undefined &&
+    implEnd !== undefined &&
+    line >= e.implementationLine &&
+    line <= implEnd
+  ) {
     return true;
   }
-  return false;
+  const defEnd = e.definitionEndLine ?? e.definitionLine;
+  if (
+    e.definitionLine !== undefined &&
+    defEnd !== undefined &&
+    line >= e.definitionLine &&
+    line <= defEnd
+  ) {
+    return true;
+  }
+  return e.endLine !== undefined && line >= e.line && line <= e.endLine;
 }
 
-function findActiveEntryForLine(
+function findActiveEntry(
   entries: readonly AbapOutlineEntry[],
-  currentLine: number,
+  line: number,
 ): AbapOutlineEntry | undefined {
-  if (entries.length === 0 || currentLine < 1) return undefined;
-
-  // 1. Prefer exact range match (narrowest span wins).
-  let bestRangeMatch: AbapOutlineEntry | undefined;
+  if (!entries.length || line < 1) return undefined;
+  let best: AbapOutlineEntry | undefined;
   let bestSpan = Number.POSITIVE_INFINITY;
-  for (const entry of entries) {
-    if (!lineMatchesEntryRange(entry, currentLine)) continue;
+  for (const e of entries) {
+    if (!entryMatchesLine(e, line)) continue;
     const span =
-      entry.implementationLine !== undefined && entry.implementationEndLine !== undefined
-        ? entry.implementationEndLine - entry.implementationLine
-        : entry.endLine !== undefined
-          ? entry.endLine - entry.line
+      e.implementationLine !== undefined && e.implementationEndLine !== undefined
+        ? e.implementationEndLine - e.implementationLine
+        : e.endLine !== undefined
+          ? e.endLine - e.line
           : 0;
     if (span < bestSpan) {
       bestSpan = span;
-      bestRangeMatch = entry;
+      best = e;
     }
   }
-  if (bestRangeMatch) return bestRangeMatch;
+  if (best) return best;
 
-  // 2. Fallback: nearest preceding entry whose line <= currentLine.
   let nearest: AbapOutlineEntry | undefined;
   let nearestLine = -1;
-  for (const entry of entries) {
-    const candidates = [entry.implementationLine, entry.definitionLine, entry.line].filter(
-      (value): value is number => value !== undefined && value <= currentLine,
-    );
-    for (const candidate of candidates) {
-      if (candidate > nearestLine) {
-        nearestLine = candidate;
-        nearest = entry;
+  for (const e of entries) {
+    for (const c of [e.implementationLine, e.definitionLine, e.line]) {
+      if (c !== undefined && c <= line && c > nearestLine) {
+        nearestLine = c;
+        nearest = e;
       }
     }
   }
   return nearest;
 }
 
-function inferRootObjectType(nodes: readonly AbapOutlineNode[]): string {
-  const first = nodes[0];
-  if (!first) return "ABAP";
-  if (first.kind === "class") return "CLAS";
-  if (first.kind === "interface") return "INTF";
-  if (first.kind === "function") return "FUNC";
-  return "PROG";
-}
-
 export function resolveOutlineBreadcrumbs(
   nodes: readonly AbapOutlineNode[],
   currentLine: number,
-  rootMeta?: AbapOutlineRootMeta | undefined,
+  rootMeta?: AbapOutlineRootMeta,
 ): readonly AbapBreadcrumbSegment[] {
   const entries = flattenOutlineEntries(nodes);
-  const activeEntry = findActiveEntryForLine(entries, currentLine);
-  const firstContainer = nodes.find((node) => node.kind === "class" || node.kind === "interface");
-
-  const rootObjectType = (rootMeta?.objectType ?? inferRootObjectType(nodes)).trim().toUpperCase();
-  const rootObjectName = (
-    rootMeta?.objectName ??
-    activeEntry?.parentName ??
-    firstContainer?.name ??
-    ""
-  )
+  const active = findActiveEntry(entries, currentLine);
+  const container = nodes.find((n) => n.kind === "class" || n.kind === "interface");
+  const inferred =
+    nodes[0]?.kind === "class"
+      ? "CLAS"
+      : nodes[0]?.kind === "interface"
+        ? "INTF"
+        : nodes[0]?.kind === "function"
+          ? "FUNC"
+          : nodes[0]
+            ? "PROG"
+            : "ABAP";
+  const rootType = (rootMeta?.objectType ?? inferred).trim().toUpperCase();
+  const rootName = (rootMeta?.objectName ?? active?.parentName ?? container?.name ?? "")
     .trim()
     .toUpperCase();
 
   const segments: AbapBreadcrumbSegment[] = [];
-  if (rootObjectName) {
+  if (rootName) {
     segments.push({
-      id: `object:${rootObjectType}:${rootObjectName}`,
-      label: rootObjectName,
+      id: `object:${rootType}:${rootName}`,
+      label: rootName,
       kind: "object",
-      objectType: rootObjectType,
-      line: firstContainer?.line ?? 1,
+      objectType: rootType,
+      line: container?.line ?? 1,
     });
   }
-
-  if (activeEntry) {
-    const compactSection = COMPACT_SECTION_LABELS[activeEntry.sectionId];
-    if (compactSection) {
+  if (active) {
+    const compact = COMPACT_SECTIONS[active.sectionId];
+    if (compact) {
       segments.push({
-        id: `section:${activeEntry.sectionId}`,
-        label: compactSection,
+        id: `section:${active.sectionId}`,
+        label: compact,
         kind: "section",
-        line: activeEntry.definitionLine ?? activeEntry.line,
+        line: active.definitionLine ?? active.line,
       });
     }
     segments.push({
-      id: `symbol:${activeEntry.id}`,
-      label: activeEntry.name,
+      id: `symbol:${active.id}`,
+      label: active.name,
       kind: "symbol",
-      line: activeEntry.line,
-      entry: activeEntry,
+      line: active.line,
+      entry: active,
     });
   }
-
   return segments;
 }
 
@@ -439,11 +357,11 @@ export function isOutlineShortcutEvent(
   event: OutlineShortcutEventLike,
   opts?: { readonly allowInEditable?: boolean | undefined },
 ): boolean {
-  if (event.altKey || !event.shiftKey) return false;
-  if (!event.metaKey && !event.ctrlKey) return false;
-  if (event.key.toLowerCase() !== "o") return false;
-  if (!opts?.allowInEditable && isEditableShortcutTarget(event.target)) {
-    return false;
-  }
-  return true;
+  return (
+    !event.altKey &&
+    event.shiftKey &&
+    (event.metaKey || event.ctrlKey) &&
+    event.key.toLowerCase() === "o" &&
+    (Boolean(opts?.allowInEditable) || !isEditableShortcutTarget(event.target))
+  );
 }

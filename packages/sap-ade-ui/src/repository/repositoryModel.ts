@@ -2,6 +2,7 @@ import { objectTypeCode } from "../core/models";
 import type { SapRepositoryObject } from "../core/sapRpcTypes";
 
 export const MAX_TRANSPARENT_TABLE_NAME_LENGTH = 16;
+export const repositoryPageSize = 30;
 
 export interface RepoEntry {
   readonly type: string;
@@ -11,10 +12,6 @@ export interface RepoEntry {
   readonly isStructure?: boolean | undefined;
 }
 
-export const repositoryPageSize = 30;
-
-const structureMetadataKinds = new Set(["STRU", "STRUCTURE", "INTTAB", "APPEND"]);
-
 type RawRepositoryObject = SapRepositoryObject & {
   readonly isStructure?: boolean | undefined;
   readonly objectKind?: string | undefined;
@@ -22,40 +19,7 @@ type RawRepositoryObject = SapRepositoryObject & {
   readonly subType?: string | undefined;
 };
 
-function hasStructureMetadata(object: RawRepositoryObject): boolean {
-  if (object.isStructure === true) return true;
-  for (const field of [object.objectKind, object.tabClass, object.subType]) {
-    if (typeof field === "string" && structureMetadataKinds.has(field.trim().toUpperCase())) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function entryFromObject(object: RawRepositoryObject): RepoEntry {
-  const isStructure = hasStructureMetadata(object);
-  return {
-    type: objectTypeCode(String(object.type ?? "")),
-    name: String(object.name ?? ""),
-    description: String(object.description ?? ""),
-    packageName: String(object.packageName ?? ""),
-    ...(isStructure ? { isStructure: true } : {}),
-  };
-}
-
-/** Converts a 0-based `SapPagination` page index into a row offset. */
-export function pageOffset(page: number, pageSize: number): number {
-  return Math.max(0, Math.trunc(page)) * Math.max(1, Math.trunc(pageSize));
-}
-
-export function isDirectory(entry: RepoEntry | null | undefined): boolean {
-  return entry?.type === "DEVC" || entry?.type === "FUGR";
-}
-
-export function isPackageObject(entry: RepoEntry | null | undefined): boolean {
-  return objectTypeCode(entry?.type ?? "") === "DEVC";
-}
-
+const structureMetaKinds = new Set(["STRU", "STRUCTURE", "INTTAB", "APPEND"]);
 const sourceTypes = new Set([
   "CLAS",
   "CLASS",
@@ -68,13 +32,9 @@ const sourceTypes = new Set([
   "FUNC",
   "FUNCTION",
 ]);
-
 const structureTypes = new Set(["STRU", "STRUCTURE", "INTTAB"]);
-
 const tableTypes = new Set(["TABL", "VIEW"]);
-
 const classTypes = new Set(["CLAS", "INTF"]);
-
 const unitTypes = new Set(["CLAS", "PROG", "FUGR"]);
 
 export const SUPPORTED_DDIC_DEFINITION_TYPES = new Set([
@@ -86,45 +46,51 @@ export const SUPPORTED_DDIC_DEFINITION_TYPES = new Set([
   "DTEL",
   "DOMA",
 ]);
+const viewableTypes = new Set([...SUPPORTED_DDIC_DEFINITION_TYPES, "VIEW", "ENQU", "SHLP", "MSAG"]);
 
-const viewableTypes = new Set([
-  "TABL",
-  "STRU",
-  "STRUCTURE",
-  "INTTAB",
-  "DOMA",
-  "DTEL",
-  "TTYP",
-  "VIEW",
-  "ENQU",
-  "SHLP",
-  "MSAG",
-]);
-
-export function isSourceObject(entry: RepoEntry): boolean {
-  return sourceTypes.has(entry.type);
+export function entryFromObject(obj: RawRepositoryObject): RepoEntry {
+  const isStructure =
+    obj.isStructure === true ||
+    [obj.objectKind, obj.tabClass, obj.subType].some(
+      (f) => typeof f === "string" && structureMetaKinds.has(f.trim().toUpperCase()),
+    );
+  return {
+    type: objectTypeCode(String(obj.type ?? "")),
+    name: String(obj.name ?? ""),
+    description: String(obj.description ?? ""),
+    packageName: String(obj.packageName ?? ""),
+    ...(isStructure ? { isStructure: true } : {}),
+  };
 }
+
+export const pageOffset = (page: number, pageSize: number) =>
+  Math.max(0, Math.trunc(page)) * Math.max(1, Math.trunc(pageSize));
+
+export const isDirectory = (entry: RepoEntry | null | undefined) =>
+  entry?.type === "DEVC" || entry?.type === "FUGR";
+
+export const isPackageObject = (entry: RepoEntry | null | undefined) =>
+  objectTypeCode(entry?.type ?? "") === "DEVC";
+
+export const isSourceObject = (entry: RepoEntry) => sourceTypes.has(entry.type);
 
 export function isStructureObject(entry: RepoEntry): boolean {
   if (entry.isStructure === true) return true;
-  const rawType = entry.type.trim().toUpperCase();
-  const normalizedType = objectTypeCode(entry.type);
-  if (structureTypes.has(rawType) || structureTypes.has(normalizedType)) {
-    return true;
-  }
+  const raw = entry.type.trim().toUpperCase();
+  const norm = objectTypeCode(entry.type);
   return (
-    (rawType === "TABL" || normalizedType === "TABL") &&
-    entry.name.trim().length > MAX_TRANSPARENT_TABLE_NAME_LENGTH
+    structureTypes.has(raw) ||
+    structureTypes.has(norm) ||
+    ((raw === "TABL" || norm === "TABL") &&
+      entry.name.trim().length > MAX_TRANSPARENT_TABLE_NAME_LENGTH)
   );
 }
 
 export function isDdicDefinitionObject(entry: RepoEntry): boolean {
   if (entry.isStructure === true) return true;
-  const rawType = entry.type.trim().toUpperCase();
-  const normalizedType = objectTypeCode(entry.type);
   return (
-    SUPPORTED_DDIC_DEFINITION_TYPES.has(rawType) ||
-    SUPPORTED_DDIC_DEFINITION_TYPES.has(normalizedType)
+    SUPPORTED_DDIC_DEFINITION_TYPES.has(entry.type.trim().toUpperCase()) ||
+    SUPPORTED_DDIC_DEFINITION_TYPES.has(objectTypeCode(entry.type))
   );
 }
 
@@ -137,31 +103,16 @@ export function resolveRepositoryRowAction(
   return null;
 }
 
-export function isTableObject(entry: RepoEntry): boolean {
-  if (isStructureObject(entry)) return false;
-  return tableTypes.has(objectTypeCode(entry.type));
-}
-
-export function isClassObject(entry: RepoEntry): boolean {
-  return classTypes.has(entry.type);
-}
-
-export function isUnitObject(entry: RepoEntry): boolean {
-  return unitTypes.has(entry.type);
-}
-
-export function canViewDefinition(entry: RepoEntry): boolean {
-  const rawType = entry.type.trim().toUpperCase();
-  return viewableTypes.has(rawType) || viewableTypes.has(objectTypeCode(entry.type));
-}
-
-export function canOpenEntry(entry: RepoEntry): boolean {
-  return canViewDefinition(entry) || isSourceObject(entry);
-}
-
-export function isCustomerFunction(entry: RepoEntry): boolean {
-  return entry.type === "FUNC" && /^[ZY][A-Z0-9_]{0,29}$/i.test(entry.name);
-}
+export const isTableObject = (entry: RepoEntry) =>
+  !isStructureObject(entry) && tableTypes.has(objectTypeCode(entry.type));
+export const isClassObject = (entry: RepoEntry) => classTypes.has(entry.type);
+export const isUnitObject = (entry: RepoEntry) => unitTypes.has(entry.type);
+export const canViewDefinition = (entry: RepoEntry) =>
+  viewableTypes.has(entry.type.trim().toUpperCase()) ||
+  viewableTypes.has(objectTypeCode(entry.type));
+export const canOpenEntry = (entry: RepoEntry) => canViewDefinition(entry) || isSourceObject(entry);
+export const isCustomerFunction = (entry: RepoEntry) =>
+  entry.type === "FUNC" && /^[ZY][A-Z0-9_]{0,29}$/i.test(entry.name);
 
 export interface RepositoryTypeOption {
   readonly value: string;

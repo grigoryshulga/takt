@@ -37,12 +37,11 @@ import {
   formatAtcTargetLabel,
   normalizeAtcCheckResult,
   normalizeAtcVariantsResult,
+  openAtcFindingSource,
   requestAtcCheck,
   summarizeAtcFindings,
   type AtcPriorityFilter,
 } from "./atcModel";
-
-const DEFAULT_VISIBLE_FINDINGS = 4;
 
 export interface AtcChecksPaneProps {
   readonly workspaceId: string;
@@ -63,35 +62,11 @@ export interface AtcChecksPaneProps {
   readonly className?: string | undefined;
 }
 
-function priorityBadgeVariant(priority: SapAtcPriority): "error" | "warning" | "secondary" {
-  if (priority === "P1") return "error";
-  if (priority === "P2") return "warning";
-  return "secondary";
-}
-
-function buildScope(props: {
-  readonly scopeKind: SapAtcScopeKind;
-  readonly objectType?: string | undefined;
-  readonly objectName?: string | undefined;
-  readonly packageName?: string | undefined;
-  readonly trkorr?: string | undefined;
-}): SapAtcScope {
-  if (props.scopeKind === "transport") {
-    const trkorr = props.trkorr?.trim();
-    return { kind: "transport", ...(trkorr ? { trkorr } : {}) };
-  }
-  if (props.scopeKind === "package") {
-    const pkg = props.packageName?.trim();
-    return { kind: "package", ...(pkg ? { package: pkg } : {}) };
-  }
-  const objectType = props.objectType?.trim();
-  const objectName = props.objectName?.trim();
-  return {
-    kind: "object",
-    ...(objectType ? { objectType } : {}),
-    ...(objectName ? { objectName } : {}),
-  };
-}
+const PRIORITY_VARIANT: Record<SapAtcPriority, "error" | "warning" | "secondary"> = {
+  P1: "error",
+  P2: "warning",
+  P3: "secondary",
+};
 
 export function AtcChecksPane({
   workspaceId,
@@ -105,24 +80,32 @@ export function AtcChecksPane({
   initialVariant,
   initialVariants,
   initialResult = null,
-  initialVisibleCount = DEFAULT_VISIBLE_FINDINGS,
+  initialVisibleCount = 4,
   autoRun = true,
   profile,
   profileId,
   className,
 }: AtcChecksPaneProps) {
-  const scope = buildScope({ scopeKind, objectType, objectName, packageName, trkorr });
+  const scope: SapAtcScope = {
+    kind: scopeKind,
+    ...(trkorr?.trim() ? { trkorr: trkorr.trim() } : {}),
+    ...(packageName?.trim() ? { package: packageName.trim() } : {}),
+    ...(objectType?.trim() ? { objectType: objectType.trim() } : {}),
+    ...(objectName?.trim() ? { objectName: objectName.trim() } : {}),
+  };
   const targetLabel = formatAtcTargetLabel(scope);
-  const [variants, setVariants] = useState<readonly SapAtcVariant[]>(() => {
-    if (initialVariants && initialVariants.length > 0) return initialVariants;
-    const seed = initialVariant?.trim() || initialResult?.variant?.trim() || "";
-    return seed ? [{ name: seed, isDefault: true }] : [];
-  });
+  const seedVariant = initialVariant?.trim() || initialResult?.variant?.trim() || "";
+  const [variants, setVariants] = useState<readonly SapAtcVariant[]>(() =>
+    initialVariants?.length
+      ? initialVariants
+      : seedVariant
+        ? [{ name: seedVariant, isDefault: true }]
+        : [],
+  );
   const [selectedVariant, setSelectedVariant] = useState(
     () =>
-      initialVariant?.trim() ||
-      initialResult?.variant?.trim() ||
-      initialVariants?.find((item) => item.isDefault)?.name ||
+      seedVariant ||
+      initialVariants?.find((v) => v.isDefault)?.name ||
       initialVariants?.[0]?.name ||
       "",
   );
@@ -131,37 +114,34 @@ export function AtcChecksPane({
   const [result, setResult] = useState<SapAtcCheckResult | null>(() =>
     initialResult ? normalizeAtcCheckResult(initialResult, scope) : null,
   );
-  const [errorState, setErrorState] = useState<{
-    readonly unavailable: boolean;
-    readonly title: string;
-    readonly message: string;
-  } | null>(null);
+  const [errorState, setErrorState] = useState<ReturnType<typeof formatAtcErrorMessage> | null>(
+    null,
+  );
   const [priorityFilter, setPriorityFilter] = useState<AtcPriorityFilter>("all");
   const [showAll, setShowAll] = useState(false);
   const [fixingKey, setFixingKey] = useState("");
   const [openingKey, setOpeningKey] = useState("");
 
-  const variantsAbortRef = useRef<AbortController | null>(null);
-  const checkAbortRef = useRef<AbortController | null>(null);
-  const openAbortRef = useRef<AbortController | null>(null);
-  const autoRanRef = useRef(Boolean(initialResult));
-  const runningRef = useRef(false);
-  const fixingRef = useRef(false);
-  const openingRef = useRef(false);
-  const mountedRef = useRef(true);
+  const abortsRef = useRef<{ v?: AbortController; c?: AbortController; o?: AbortController }>({});
+  const locksRef = useRef({
+    autoRan: Boolean(initialResult),
+    running: false,
+    fixing: false,
+    opening: false,
+    mounted: true,
+  });
 
   const runCheck = useCallback(
     async (variantOverride?: string) => {
-      if (runningRef.current) return;
-      runningRef.current = true;
-      checkAbortRef.current?.abort();
-      const controller = new AbortController();
-      checkAbortRef.current = controller;
+      if (locksRef.current.running) return;
+      locksRef.current.running = true;
+      abortsRef.current.c?.abort();
+      const ctrl = new AbortController();
+      abortsRef.current.c = ctrl;
       setRunning(true);
       setErrorState(null);
-      const effectiveVariant = (variantOverride ?? selectedVariant).trim();
       try {
-        const normalized = await requestAtcCheck(
+        const res = await requestAtcCheck(
           client,
           {
             workspaceId,
@@ -170,22 +150,19 @@ export function AtcChecksPane({
             objectName,
             packageName,
             trkorr,
-            checkVariant: effectiveVariant,
+            checkVariant: (variantOverride ?? selectedVariant).trim(),
             profileId,
           },
-          { signal: controller.signal, timeoutMs: 120_000 },
+          { signal: ctrl.signal, timeoutMs: 120_000 },
         );
-        if (controller.signal.aborted) return;
-        setResult(normalized);
-        if (normalized.variant && !selectedVariant) {
-          setSelectedVariant(normalized.variant);
-        }
+        if (ctrl.signal.aborted) return;
+        setResult(res);
+        if (res.variant && !selectedVariant) setSelectedVariant(res.variant);
       } catch (cause) {
-        if (controller.signal.aborted) return;
-        setErrorState(formatAtcErrorMessage(cause));
+        if (!ctrl.signal.aborted) setErrorState(formatAtcErrorMessage(cause));
       } finally {
-        runningRef.current = false;
-        if (!controller.signal.aborted) setRunning(false);
+        locksRef.current.running = false;
+        if (!ctrl.signal.aborted) setRunning(false);
       }
     },
     [
@@ -203,213 +180,140 @@ export function AtcChecksPane({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads ATC check variants on mount and triggers initial check when autoRun is enabled
   useEffect(() => {
-    if (initialResult && initialVariants && initialVariants.length > 0) return;
-    variantsAbortRef.current?.abort();
-    const controller = new AbortController();
-    variantsAbortRef.current = controller;
-
-    const init = async () => {
-      let resolvedDefault = initialVariant?.trim() || initialResult?.variant?.trim() || "";
-      if (!initialVariants || initialVariants.length === 0) {
+    if (initialResult && initialVariants?.length) return;
+    abortsRef.current.v?.abort();
+    const ctrl = new AbortController();
+    abortsRef.current.v = ctrl;
+    void (async () => {
+      let def = seedVariant;
+      if (!initialVariants?.length) {
         setLoadingVariants(true);
         try {
-          const rawVariants = await client.request(
+          const raw = await client.request(
             "sap.atc.variants",
+            { workspaceId, ...(profileId ? { profileId } : {}) },
             {
-              workspaceId,
-              ...(profileId ? { profileId } : {}),
-            },
-            {
-              signal: controller.signal,
+              signal: ctrl.signal,
               timeoutMs: 30_000,
               caller: { surface: "panel", contributionId: "sap", workspaceId },
             },
           );
-          if (controller.signal.aborted) return;
-          const normalized = normalizeAtcVariantsResult(rawVariants);
-          setVariants(normalized.variants);
-          if (!resolvedDefault && normalized.defaultVariant) {
-            resolvedDefault = normalized.defaultVariant;
-          }
-          if (resolvedDefault) {
-            setSelectedVariant(resolvedDefault);
-          }
+          if (ctrl.signal.aborted) return;
+          const norm = normalizeAtcVariantsResult(raw);
+          setVariants(norm.variants);
+          if (!def && norm.defaultVariant) def = norm.defaultVariant;
+          if (def) setSelectedVariant(def);
         } catch {
-          // Graceful fallback: check can still run with default variant on the backend.
+          // Graceful fallback to backend default variant.
         } finally {
-          if (!controller.signal.aborted) setLoadingVariants(false);
+          if (!ctrl.signal.aborted) setLoadingVariants(false);
         }
       }
-      if (!controller.signal.aborted && autoRun && !autoRanRef.current) {
-        autoRanRef.current = true;
-        await runCheck(resolvedDefault);
+      if (!ctrl.signal.aborted && autoRun && !locksRef.current.autoRan) {
+        locksRef.current.autoRan = true;
+        await runCheck(def);
       }
-    };
-
-    void init();
-
-    return () => {
-      controller.abort();
-    };
+    })();
+    return () => ctrl.abort();
   }, [
     autoRun,
     client,
     initialResult,
-    initialVariant,
     initialVariants,
     profileId,
     runCheck,
+    seedVariant,
     workspaceId,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight ATC RPCs and resets lock refs on unmount
   useEffect(() => {
-    mountedRef.current = true;
+    const locks = locksRef.current;
+    const aborts = abortsRef.current;
+    locks.mounted = true;
     return () => {
-      mountedRef.current = false;
-      variantsAbortRef.current?.abort();
-      checkAbortRef.current?.abort();
-      openAbortRef.current?.abort();
-      runningRef.current = false;
-      fixingRef.current = false;
-      openingRef.current = false;
+      locks.mounted = false;
+      aborts.v?.abort();
+      aborts.c?.abort();
+      aborts.o?.abort();
+      locks.running = locks.fixing = locks.opening = false;
     };
   }, []);
 
-  const openFindingSource = useCallback(
-    async (finding: SapAtcFinding, rowKey: string) => {
-      const targetName = finding.objectName.trim().toUpperCase();
-      const targetType = finding.objectType.trim().toUpperCase() || "CLAS";
-      const line = finding.line > 0 ? finding.line : undefined;
-      if (!targetName || openingRef.current) return;
+  const openFinding = async (finding: SapAtcFinding, rowKey: string) => {
+    if (locksRef.current.opening || !finding.objectName.trim()) return;
+    locksRef.current.opening = true;
+    abortsRef.current.o?.abort();
+    const ctrl = new AbortController();
+    abortsRef.current.o = ctrl;
+    setOpeningKey(rowKey);
+    try {
+      await openAtcFindingSource({
+        client,
+        nav,
+        workspaceId,
+        profileId,
+        finding,
+        signal: ctrl.signal,
+      });
+    } finally {
+      locksRef.current.opening = false;
+      if (!ctrl.signal.aborted) setOpeningKey("");
+    }
+  };
 
-      openingRef.current = true;
-      openAbortRef.current?.abort();
-      const controller = new AbortController();
-      openAbortRef.current = controller;
-      setOpeningKey(rowKey);
-
-      try {
-        if (!profileId) {
-          try {
-            const local = await client.request(
-              "sap.openLocal",
-              { workspaceId, object: { type: targetType, name: targetName } },
-              {
-                signal: controller.signal,
-                timeoutMs: 25_000,
-                caller: { surface: "panel", contributionId: "sap", workspaceId },
-              },
-            );
-            if (controller.signal.aborted) return;
-            if (local?.path) {
-              nav.openLocalFile(local.path, line);
-              return;
-            }
-          } catch {
-            if (controller.signal.aborted) return;
-          }
-        }
-
-        try {
-          const remote = await client.request(
-            "sap.repository.openSource",
-            {
-              workspaceId,
-              object: { type: targetType, name: targetName },
-              ...(profileId ? { profileId } : {}),
-            },
-            {
-              signal: controller.signal,
-              timeoutMs: 45_000,
-              caller: { surface: "panel", contributionId: "repository", workspaceId },
-            },
-          );
-          if (controller.signal.aborted) return;
-          if (remote?.path) {
-            nav.openLocalFile(remote.path, line);
-            return;
-          }
-        } catch {
-          if (controller.signal.aborted) return;
-        }
-
-        nav.openObjectDefinition({ type: targetType, name: targetName });
-      } finally {
-        openingRef.current = false;
-        if (!controller.signal.aborted) setOpeningKey("");
-      }
-    },
-    [client, nav, profileId, workspaceId],
-  );
-
-  const dispatchFix = useCallback(
-    async (findingsToFix: readonly SapAtcFinding[], key: string) => {
-      if (findingsToFix.length === 0 || fixingRef.current) return;
-      fixingRef.current = true;
-      setFixingKey(key);
-      try {
-        const environment = normalizeSapLandscapeEnv(result?.env, profile);
-        const event = buildAtcFixActionEvent({
-          scope: result?.scope ?? scope,
-          findings: findingsToFix,
-          variant: result?.variant || selectedVariant || undefined,
-          ...(environment ? { environment } : {}),
+  const dispatchFix = async (items: readonly SapAtcFinding[], key: string) => {
+    if (!items.length || locksRef.current.fixing) return;
+    locksRef.current.fixing = true;
+    setFixingKey(key);
+    try {
+      const environment = normalizeSapLandscapeEnv(result?.env, profile);
+      const event = buildAtcFixActionEvent({
+        scope: result?.scope ?? scope,
+        findings: items,
+        variant: result?.variant || selectedVariant || undefined,
+        ...(environment ? { environment } : {}),
+      });
+      const out = await dispatchSapAgentActionViaNav(
+        nav,
+        event,
+        useSapStore.getState().agentDeliveryMode,
+      );
+      if (locksRef.current.mounted && out.status === "sent") {
+        nav.notify?.({
+          title: "Замечания ATC переданы агенту",
+          body: `Отправлено замечаний: ${items.length}`,
+          tone: "success",
         });
-        const outcome = await dispatchSapAgentActionViaNav(
-          nav,
-          event,
-          useSapStore.getState().agentDeliveryMode,
-        );
-        if (mountedRef.current && outcome.status === "sent") {
-          nav.notify?.({
-            title: "Замечания ATC переданы агенту",
-            body: `Отправлено замечаний: ${findingsToFix.length}`,
-            tone: "success",
-          });
-        }
-      } finally {
-        fixingRef.current = false;
-        if (mountedRef.current) setFixingKey("");
       }
-    },
-    [nav, profile, result, scope, selectedVariant],
-  );
+    } finally {
+      locksRef.current.fixing = false;
+      if (locksRef.current.mounted) setFixingKey("");
+    }
+  };
 
   const findings = result?.findings ?? [];
   const summary = summarizeAtcFindings(findings, result?.summary);
-  const filteredFindings = filterAtcFindings(findings, priorityFilter);
+  const filtered = filterAtcFindings(findings, priorityFilter);
   const limit = Math.max(1, initialVisibleCount);
-  const visibleFindings = showAll ? filteredFindings : filteredFindings.slice(0, limit);
-  const hasOverflow = filteredFindings.length > limit;
-  const p1Findings = findings.filter((item) => item.priority === "P1");
-  const bulkFixFindings = p1Findings.length > 0 ? p1Findings : filteredFindings;
-
-  const variantOptions = variants.map((variant) => ({
-    value: variant.name,
-    label: variant.name,
-  }));
-
-  const filterChips: readonly {
-    readonly id: AtcPriorityFilter;
-    readonly label: string;
-    readonly count: number;
-    readonly toneClass: string;
-  }[] = [
-    { id: "all", label: "Все", count: summary.total, toneClass: "text-foreground" },
+  const visible = showAll ? filtered : filtered.slice(0, limit);
+  const p1 = findings.filter((f) => f.priority === "P1");
+  const bulkFix = p1.length ? p1 : filtered;
+  const chips: readonly { id: AtcPriorityFilter; label: string; count: number; tone: string }[] = [
+    { id: "all", label: "Все", count: summary.total, tone: "text-foreground" },
     {
       id: "P1",
       label: "P1",
       count: summary.p1,
-      toneClass: summary.p1 > 0 ? "text-error-foreground" : "text-muted-foreground",
+      tone: summary.p1 > 0 ? "text-error-foreground" : "text-muted-foreground",
     },
     {
       id: "P2",
       label: "P2",
       count: summary.p2,
-      toneClass: summary.p2 > 0 ? "text-warning-foreground" : "text-muted-foreground",
+      tone: summary.p2 > 0 ? "text-warning-foreground" : "text-muted-foreground",
     },
-    { id: "P3", label: "P3", count: summary.p3, toneClass: "text-muted-foreground" },
+    { id: "P3", label: "P3", count: summary.p3, tone: "text-muted-foreground" },
   ];
 
   return (
@@ -430,14 +334,13 @@ export function AtcChecksPane({
           <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <h2 className="truncate font-semibold text-foreground text-xs">ATC проверки</h2>
         </div>
-
         <div className="flex shrink-0 items-center gap-1.5">
           <SapSelect
             ariaLabel="Вариант ATC проверки"
             className="w-36 font-mono sm:w-40"
             disabled={loadingVariants || running}
             onValueChange={setSelectedVariant}
-            options={variantOptions}
+            options={variants.map((v) => ({ value: v.name, label: v.name }))}
             placeholder={loadingVariants ? "Загрузка…" : "Вариант ATC"}
             size="compact"
             value={selectedVariant}
@@ -462,12 +365,12 @@ export function AtcChecksPane({
         data-slot="sap-atc-filter-bar"
       >
         <div
+          aria-label="Фильтр по приоритету ATC"
           className="flex flex-wrap items-center gap-1"
           role="tablist"
-          aria-label="Фильтр по приоритету ATC"
         >
-          {filterChips.map((chip) => {
-            const active = priorityFilter === chip.id;
+          {chips.map((c) => {
+            const active = priorityFilter === c.id;
             return (
               <button
                 aria-selected={active}
@@ -477,24 +380,23 @@ export function AtcChecksPane({
                     ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
                     : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground",
                 )}
-                data-atc-filter={chip.id}
-                key={chip.id}
+                data-atc-filter={c.id}
+                key={c.id}
                 onClick={() => {
-                  setPriorityFilter(chip.id);
+                  setPriorityFilter(c.id);
                   setShowAll(false);
                 }}
                 role="tab"
                 type="button"
               >
-                <span>{chip.label}</span>
-                <span className={cn("font-mono text-2xs", active ? chip.toneClass : "opacity-80")}>
-                  {chip.count}
+                <span>{c.label}</span>
+                <span className={cn("font-mono text-2xs", active ? c.tone : "opacity-80")}>
+                  {c.count}
                 </span>
               </button>
             );
           })}
         </div>
-
         <div className="flex min-w-0 items-center gap-1.5 text-2xs tabular-nums">
           <span
             className="truncate font-mono text-muted-foreground"
@@ -502,32 +404,28 @@ export function AtcChecksPane({
           >
             {targetLabel}
           </span>
-          {result ? (
+          {result && (
             <>
               <span aria-hidden className="text-muted-foreground/50">
                 ·
               </span>
-              {summary.blockingP1Count > 0 ? (
-                <span
-                  className="shrink-0 font-medium text-error-foreground"
-                  data-slot="sap-atc-blocking-indicator"
-                >
-                  {`${summary.blockingP1Count}× P1 блокируют`}
-                </span>
-              ) : (
-                <span
-                  className="shrink-0 font-medium text-success-foreground"
-                  data-slot="sap-atc-blocking-indicator"
-                >
-                  Без блокирующих P1
-                </span>
-              )}
+              <span
+                className={cn(
+                  "shrink-0 font-medium",
+                  summary.blockingP1Count > 0 ? "text-error-foreground" : "text-success-foreground",
+                )}
+                data-slot="sap-atc-blocking-indicator"
+              >
+                {summary.blockingP1Count > 0
+                  ? `${summary.blockingP1Count}× P1 блокируют`
+                  : "Без блокирующих P1"}
+              </span>
             </>
-          ) : null}
+          )}
         </div>
       </div>
 
-      {running ? (
+      {running && (
         <div
           className="shrink-0 border-border/60 border-b bg-background px-3.5 py-2.5"
           data-slot="sap-atc-progress"
@@ -543,7 +441,7 @@ export function AtcChecksPane({
             variant="detail"
           />
         </div>
-      ) : null}
+      )}
 
       <div className="relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         <div className={cn("min-h-full", running && "pointer-events-none select-none opacity-60")}>
@@ -596,7 +494,7 @@ export function AtcChecksPane({
               icon={ShieldCheckIcon}
               title="Замечаний ATC не найдено"
             />
-          ) : filteredFindings.length === 0 ? (
+          ) : filtered.length === 0 ? (
             <SapEmptyState
               action={
                 <SapButton onClick={() => setPriorityFilter("all")} size="xs" variant="outline">
@@ -611,43 +509,37 @@ export function AtcChecksPane({
               className="flex flex-col divide-y divide-border/50"
               data-slot="sap-atc-findings-list"
             >
-              {visibleFindings.map((finding, index) => {
-                const rowKey = `${finding.priority}:${finding.objectName}:${finding.line}:${index}`;
-                const location = formatAtcFindingLocation(finding);
-                const checkId = extractAtcCheckId(finding);
-                const showBulkAgentCta = index === 0 && bulkFixFindings.length > 0;
-                const isP3 = finding.priority === "P3";
+              {visible.map((f, i) => {
+                const key = `${f.priority}:${f.objectName}:${f.line}:${i}`;
+                const cid = extractAtcCheckId(f);
                 const headline =
-                  checkId && !finding.message.includes(checkId)
-                    ? `${finding.message} (${checkId})`
-                    : finding.message;
-
+                  cid && !f.message.includes(cid) ? `${f.message} (${cid})` : f.message;
                 return (
                   <li
                     className="group flex min-w-0 flex-col gap-1.5 px-3.5 py-2.5 transition-colors hover:bg-accent/25"
-                    data-atc-priority={finding.priority}
+                    data-atc-priority={f.priority}
                     data-slot="sap-atc-finding-row"
-                    key={rowKey}
+                    key={key}
                   >
                     <div className="flex min-w-0 items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <SapBadge
                           className="shrink-0 font-mono"
                           size="sm"
-                          variant={priorityBadgeVariant(finding.priority)}
+                          variant={PRIORITY_VARIANT[f.priority]}
                         >
-                          {finding.priority}
+                          {f.priority}
                         </SapBadge>
                         <button
-                          aria-busy={openingKey === rowKey || undefined}
+                          aria-busy={openingKey === key || undefined}
                           className="group/loc inline-flex min-w-0 cursor-pointer items-center gap-1 truncate font-mono font-medium text-foreground text-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
                           data-slot="sap-atc-finding-location"
                           disabled={openingKey !== ""}
-                          onClick={() => void openFindingSource(finding, rowKey)}
+                          onClick={() => void openFinding(f, key)}
                           type="button"
                         >
-                          <span className="truncate">{location}</span>
-                          {openingKey === rowKey ? (
+                          <span className="truncate">{formatAtcFindingLocation(f)}</span>
+                          {openingKey === key ? (
                             <LoaderCircleIcon
                               aria-hidden
                               className="size-3 shrink-0 text-muted-foreground sap-spinner"
@@ -660,13 +552,12 @@ export function AtcChecksPane({
                           )}
                         </button>
                       </div>
-
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {showBulkAgentCta ? (
+                        {i === 0 && bulkFix.length > 0 ? (
                           <SapButton
                             data-slot="sap-atc-fix-with-agent"
                             disabled={fixingKey !== ""}
-                            onClick={() => void dispatchFix(bulkFixFindings, "bulk")}
+                            onClick={() => void dispatchFix(bulkFix, "bulk")}
                             pending={fixingKey === "bulk"}
                             pendingLabel="Отправка…"
                             size="xs"
@@ -675,12 +566,12 @@ export function AtcChecksPane({
                             <SparklesIcon aria-hidden className="size-3" />
                             <span>Исправить с агентом</span>
                           </SapButton>
-                        ) : !isP3 ? (
+                        ) : f.priority !== "P3" ? (
                           <SapButton
                             data-slot="sap-atc-fix-single"
                             disabled={fixingKey !== ""}
-                            onClick={() => void dispatchFix([finding], rowKey)}
-                            pending={fixingKey === rowKey}
+                            onClick={() => void dispatchFix([f], key)}
+                            pending={fixingKey === key}
                             pendingLabel="Отправка…"
                             size="xs"
                             variant="ghost-muted"
@@ -691,8 +582,8 @@ export function AtcChecksPane({
                           <SapButton
                             data-slot="sap-atc-open-code"
                             disabled={openingKey !== ""}
-                            onClick={() => void openFindingSource(finding, rowKey)}
-                            pending={openingKey === rowKey}
+                            onClick={() => void openFinding(f, key)}
+                            pending={openingKey === key}
                             pendingLabel="Открываем…"
                             size="xs"
                             variant="ghost-muted"
@@ -703,24 +594,22 @@ export function AtcChecksPane({
                         )}
                       </div>
                     </div>
-
                     <p className="break-words text-foreground text-xs leading-snug">{headline}</p>
-
-                    {finding.snippet ? (
+                    {f.snippet && (
                       <div
                         className="flex min-w-0 items-start gap-2.5 rounded-md border border-border/50 bg-[var(--code-background,var(--muted))] px-2.5 py-1.5 font-mono text-2xs leading-relaxed"
                         data-slot="sap-atc-finding-snippet"
                       >
-                        {finding.line > 0 ? (
+                        {f.line > 0 && (
                           <span className="shrink-0 select-none text-muted-foreground tabular-nums">
-                            {finding.line}
+                            {f.line}
                           </span>
-                        ) : null}
+                        )}
                         <code className="min-w-0 flex-1 whitespace-pre-wrap break-all text-foreground/90">
-                          {finding.snippet}
+                          {f.snippet}
                         </code>
                       </div>
-                    ) : null}
+                    )}
                   </li>
                 );
               })}
@@ -729,17 +618,17 @@ export function AtcChecksPane({
         </div>
       </div>
 
-      {result && filteredFindings.length > 0 ? (
+      {result && filtered.length > 0 && (
         <div
           className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-t px-3.5 py-2 text-2xs text-muted-foreground tabular-nums"
           data-slot="sap-atc-footer"
         >
-          <span>{`Показаны ${visibleFindings.length} из ${filteredFindings.length} замечаний`}</span>
-          {hasOverflow ? (
+          <span>{`Показаны ${visible.length} из ${filtered.length} замечаний`}</span>
+          {filtered.length > limit && (
             <button
               className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               data-slot="sap-atc-toggle-all"
-              onClick={() => setShowAll((current) => !current)}
+              onClick={() => setShowAll((c) => !c)}
               type="button"
             >
               <span>{showAll ? "Свернуть" : "Показать все"}</span>
@@ -749,9 +638,9 @@ export function AtcChecksPane({
                 <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
               )}
             </button>
-          ) : null}
+          )}
         </div>
-      ) : null}
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns hover debounce and status auto-clear timers in the browser renderer, outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns status auto-clear timers in the browser renderer, outside the Effect runtime.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapEnvironment } from "../core/models";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -10,17 +10,10 @@ import {
   resolveHybridCodeNavigation,
   type ExtractedAbapToken,
 } from "./codeNavigation";
-import {
-  buildRichHoverCard,
-  decodeAbapHoverTarget,
-  detectHoverDecodeTarget,
-  findLocalDeclarationFallback,
-  type HoverDecodeCache,
-  type SapRichHoverCard,
-} from "./hoverDecode";
 import type {
   SapCodeNavigationAnchorRect,
   SapCodeNavigationTooltipPreview,
+  SapRichHoverCard,
 } from "./SapCodeNavigationTooltip";
 import type { SapNavigationEntryInput } from "./navigationHistory";
 
@@ -33,9 +26,7 @@ export const PIERRE_CODE_NAV_UNSAFE_CSS = `
   text-decoration-color: var(--sap-obj-clas, var(--primary));
   text-underline-offset: 2px;
 }
-[data-sap-nav-mod-active="true"] [data-line] {
-  cursor: pointer;
-}
+[data-sap-nav-mod-active="true"] [data-line] { cursor: pointer; }
 [data-sap-nav-line-highlight="true"] {
   background-color: color-mix(in srgb, var(--sap-obj-clas, var(--primary)) 14%, transparent);
 }
@@ -72,8 +63,6 @@ export interface UsePierreCodeNavigationOptions {
   readonly inDiff?: boolean | undefined;
   readonly originEntry?: SapNavigationEntryInput | undefined;
   readonly highlightLine?: number | undefined;
-  readonly hoverDecodeCache?: HoverDecodeCache | undefined;
-  readonly hoverDebounceMs?: number | undefined;
   readonly containerRef: { readonly current: HTMLElement | null };
   readonly resolveFileForNode: (node: Node | null) => PierreNavigableFileContext | null;
   readonly onJumpToLine?: ((line: number, col?: number | undefined) => void) | undefined;
@@ -89,72 +78,74 @@ export interface UsePierreCodeNavigationResult {
   readonly scrollToLine: (line: number) => boolean;
 }
 
-interface CaretResult {
-  readonly node: Node;
-  readonly offset: number;
-}
-
-function getCaretFromPoint(
-  root: Document | ShadowRoot,
-  clientX: number,
-  clientY: number,
-): CaretResult | null {
-  const docWithCaret = document as unknown as {
+function getCaretFromPoint(root: Document | ShadowRoot, x: number, y: number) {
+  const doc = document as unknown as {
     caretPositionFromPoint?: (
       x: number,
       y: number,
-      options?: { readonly shadowRoots?: readonly ShadowRoot[] },
+      opts?: { readonly shadowRoots?: readonly ShadowRoot[] },
     ) => { offsetNode: Node; offset: number } | null;
     caretRangeFromPoint?: (x: number, y: number) => Range | null;
   };
-  if (typeof docWithCaret.caretPositionFromPoint === "function") {
+  if (typeof doc.caretPositionFromPoint === "function") {
     const pos =
       root instanceof ShadowRoot
-        ? docWithCaret.caretPositionFromPoint(clientX, clientY, { shadowRoots: [root] })
-        : docWithCaret.caretPositionFromPoint(clientX, clientY);
-    if (pos?.offsetNode) {
-      return { node: pos.offsetNode, offset: pos.offset };
-    }
+        ? doc.caretPositionFromPoint(x, y, { shadowRoots: [root] })
+        : doc.caretPositionFromPoint(x, y);
+    if (pos?.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
   }
-  const rootWithCaret = root as unknown as {
+  const rootCaret = root as unknown as {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
-    caretRangeFromPoint?: (x: number, y: number) => Range | null;
   };
-  if (root !== document && typeof rootWithCaret.caretPositionFromPoint === "function") {
-    const pos = rootWithCaret.caretPositionFromPoint(clientX, clientY);
-    if (pos?.offsetNode) {
-      return { node: pos.offsetNode, offset: pos.offset };
-    }
+  if (root !== document && typeof rootCaret.caretPositionFromPoint === "function") {
+    const pos = rootCaret.caretPositionFromPoint(x, y);
+    if (pos?.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
   }
-  if (typeof docWithCaret.caretRangeFromPoint === "function") {
-    const range = docWithCaret.caretRangeFromPoint(clientX, clientY);
-    if (range?.startContainer) {
-      return { node: range.startContainer, offset: range.startOffset };
-    }
-  }
-  return null;
+  const range = doc.caretRangeFromPoint?.(x, y);
+  return range?.startContainer ? { node: range.startContainer, offset: range.startOffset } : null;
 }
 
-function findColumnByGeometry(
+function collectTextNodes(
+  container: Element,
+): { doc: Document; nodes: Node[]; text: string } | null {
+  const doc = container.ownerDocument;
+  if (!doc || typeof doc.createTreeWalker !== "function") return null;
+  const walker = doc.createTreeWalker(container, 4);
+  const nodes: Node[] = [];
+  const chunks: string[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    nodes.push(n);
+    chunks.push(n.textContent ?? "");
+  }
+  return { doc, nodes, text: chunks.join("") };
+}
+
+function findColumnInRow(
   codeContainer: Element,
+  caret: { node: Node; offset: number } | null,
   clientX: number,
   clientY: number,
-): { readonly text: string; readonly col1Based: number } | null {
-  const doc = codeContainer.ownerDocument;
-  if (!doc || typeof doc.createTreeWalker !== "function" || typeof doc.createRange !== "function") {
-    return null;
+): { text: string; col1Based: number } | null {
+  const collected = collectTextNodes(codeContainer);
+  if (!collected || !collected.text) return null;
+  const { doc, nodes, text } = collected;
+
+  if (caret && codeContainer.contains(caret.node)) {
+    let total = 0;
+    for (const n of nodes) {
+      const len = n.textContent?.length ?? 0;
+      if (n === caret.node) return { text, col1Based: total + Math.min(caret.offset, len) + 1 };
+      total += len;
+    }
   }
-  const walker = doc.createTreeWalker(codeContainer, 4 /* NodeFilter.SHOW_TEXT */);
-  const chunks: string[] = [];
+  if (typeof doc.createRange !== "function") return null;
   let offset = 0;
-  let matchedCol = -1;
-  let node: Node | null = walker.nextNode();
-  while (node !== null) {
-    const content = node.textContent ?? "";
-    if (content.length > 0 && matchedCol < 0) {
-      const nodeRange = doc.createRange();
-      nodeRange.selectNodeContents(node);
-      const rect = nodeRange.getBoundingClientRect();
+  for (const n of nodes) {
+    const content = n.textContent ?? "";
+    if (content.length > 0) {
+      const r = doc.createRange();
+      r.selectNodeContents(n);
+      const rect = r.getBoundingClientRect();
       if (
         rect.width > 0 &&
         clientY >= rect.top - 4 &&
@@ -162,110 +153,49 @@ function findColumnByGeometry(
         clientX >= rect.left - 2 &&
         clientX <= rect.right + 2
       ) {
-        let low = 0;
-        let high = content.length - 1;
-        while (low <= high) {
-          const mid = (low + high) >> 1;
-          const charRange = doc.createRange();
-          charRange.setStart(node, mid);
-          charRange.setEnd(node, mid + 1);
-          const charRect = charRange.getBoundingClientRect();
-          if (clientX < charRect.left) {
-            high = mid - 1;
-          } else if (clientX > charRect.right) {
-            low = mid + 1;
-          } else {
-            matchedCol = offset + mid + 1;
-            break;
-          }
+        let lo = 0;
+        let hi = content.length - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const cr = doc.createRange();
+          cr.setStart(n, mid);
+          cr.setEnd(n, mid + 1);
+          const crect = cr.getBoundingClientRect();
+          if (clientX < crect.left) hi = mid - 1;
+          else if (clientX > crect.right) lo = mid + 1;
+          else return { text, col1Based: offset + mid + 1 };
         }
-        if (matchedCol < 0) {
-          matchedCol = offset + Math.min(content.length, Math.max(1, low + 1));
-        }
+        return { text, col1Based: offset + Math.min(content.length, Math.max(1, lo + 1)) };
       }
     }
-    chunks.push(content);
     offset += content.length;
-    node = walker.nextNode();
   }
-  const text = chunks.join("");
-  if (!text || matchedCol < 1) return null;
-  return { text, col1Based: matchedCol };
-}
-
-function rowSideOf(row: Element): "additions" | "deletions" | "context" {
-  const lineType = row.getAttribute("data-line-type");
-  if (lineType === "change-deletion") return "deletions";
-  if (lineType === "change-addition") return "additions";
-  if (row.closest("[data-deletions]") !== null && row.closest("[data-additions]") === null) {
-    return "deletions";
-  }
-  return "context";
-}
-
-function findRowCodeContainer(row: Element): Element {
-  return (
-    row.querySelector("[data-column-content]") ?? row.querySelector("[data-line-content]") ?? row
-  );
-}
-
-function computeOffsetInRow(
-  codeContainer: Element,
-  caretNode: Node,
-  caretOffset: number,
-): { readonly text: string; readonly col1Based: number } | null {
-  const doc = codeContainer.ownerDocument;
-  if (!doc || typeof doc.createTreeWalker !== "function") {
-    const fallbackText = codeContainer.textContent ?? "";
-    return fallbackText ? { text: fallbackText, col1Based: Math.max(1, caretOffset + 1) } : null;
-  }
-  const walker = doc.createTreeWalker(codeContainer, 4 /* NodeFilter.SHOW_TEXT */);
-  let total = 0;
-  let foundCol = -1;
-  const chunks: string[] = [];
-  let current: Node | null = walker.nextNode();
-  while (current !== null) {
-    const content = current.textContent ?? "";
-    if (current === caretNode) {
-      foundCol = total + Math.min(caretOffset, content.length) + 1;
-    }
-    chunks.push(content);
-    total += content.length;
-    current = walker.nextNode();
-  }
-  const text = chunks.join("");
-  if (!text || foundCol < 1) return null;
-  return { text, col1Based: foundCol };
+  return null;
 }
 
 function createRangeForColumns(
   codeContainer: Element,
-  startCol1Based: number,
-  endCol1Based: number,
+  startCol: number,
+  endCol: number,
 ): Range | null {
-  const doc = codeContainer.ownerDocument;
-  if (!doc || typeof doc.createTreeWalker !== "function" || typeof doc.createRange !== "function") {
-    return null;
-  }
-  const startOffset = Math.max(0, startCol1Based - 1);
-  const endOffset = Math.max(startOffset + 1, endCol1Based - 1);
-  const walker = doc.createTreeWalker(codeContainer, 4 /* NodeFilter.SHOW_TEXT */);
-  let offset = 0;
+  const collected = collectTextNodes(codeContainer);
+  if (!collected || typeof collected.doc.createRange !== "function") return null;
+  const startOff = Math.max(0, startCol - 1);
+  const endOff = Math.max(startOff + 1, endCol - 1);
+  let off = 0;
   let range: Range | null = null;
-  let node: Node | null = walker.nextNode();
-  while (node !== null) {
-    const length = node.textContent?.length ?? 0;
-    const nodeEnd = offset + length;
-    if (range === null && startOffset < nodeEnd) {
-      range = doc.createRange();
-      range.setStart(node, Math.max(0, startOffset - offset));
+  for (const n of collected.nodes) {
+    const len = n.textContent?.length ?? 0;
+    const end = off + len;
+    if (!range && startOff < end) {
+      range = collected.doc.createRange();
+      range.setStart(n, Math.max(0, startOff - off));
     }
-    if (range !== null && endOffset <= nodeEnd) {
-      range.setEnd(node, Math.min(length, endOffset - offset));
+    if (range && endOff <= end) {
+      range.setEnd(n, Math.min(len, endOff - off));
       return range;
     }
-    offset = nodeEnd;
-    node = walker.nextNode();
+    off = end;
   }
   return range;
 }
@@ -285,21 +215,15 @@ function setTokenCssHighlight(range: Range | null): void {
   win.CSS.highlights.set(CODE_NAV_HIGHLIGHT_NAME, hl);
 }
 
-function allSearchableRoots(container: HTMLElement | null): ParentNode[] {
-  if (!container) return [];
+export function highlightLineInPierreContainer(
+  container: HTMLElement | null,
+  line?: number,
+): boolean {
+  if (!container) return false;
   const roots: ParentNode[] = [container];
   for (const host of container.querySelectorAll("diffs-container")) {
     if (host.shadowRoot) roots.push(host.shadowRoot);
   }
-  return roots;
-}
-
-export function highlightLineInPierreContainer(
-  container: HTMLElement | null,
-  line: number | undefined,
-): boolean {
-  if (!container) return false;
-  const roots = allSearchableRoots(container);
   for (const root of roots) {
     for (const el of root.querySelectorAll("[data-sap-nav-line-highlight]")) {
       el.removeAttribute("data-sap-nav-line-highlight");
@@ -310,159 +234,82 @@ export function highlightLineInPierreContainer(
     const row = root.querySelector(`[data-line="${line}"]`);
     if (row) {
       row.setAttribute("data-sap-nav-line-highlight", "true");
-      if (typeof row.scrollIntoView === "function") {
-        row.scrollIntoView({ block: "center" });
-      }
+      row.scrollIntoView?.({ block: "center" });
       return true;
     }
   }
   return false;
 }
 
-export function usePierreCodeNavigation({
-  enabled,
-  workspaceId,
-  apiClient,
-  nav,
-  targetEnv,
-  profileId,
-  inDiff = false,
-  originEntry,
-  highlightLine,
-  hoverDecodeCache,
-  hoverDebounceMs = 240,
-  containerRef,
-  resolveFileForNode,
-  onJumpToLine,
-}: UsePierreCodeNavigationOptions): UsePierreCodeNavigationResult {
+export function usePierreCodeNavigation(
+  options: UsePierreCodeNavigationOptions,
+): UsePierreCodeNavigationResult {
+  const { enabled, highlightLine, containerRef } = options;
   const [hoverTarget, setHoverTarget] = useState<PierreCodeHoverTarget | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
 
-  const attachedRootsRef = useRef<Set<ParentNode>>(new Set());
+  const rootsRef = useRef<Set<ParentNode>>(new Set());
   const cleanupsRef = useRef<Map<ParentNode, () => void>>(new Map());
   const lastTargetRef = useRef<PierreCodeHoverTarget | null>(null);
   const hoverKeyRef = useRef("");
-  const plainHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const plainHoverAbortRef = useRef<AbortController | null>(null);
-  const plainHoverSeqRef = useRef(0);
-  const plainHoverKeyRef = useRef("");
   const navAbortRef = useRef<AbortController | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modActiveRef = useRef(false);
+  const propsRef = useRef(options);
 
-  const latestPropsRef = useRef({
-    enabled,
-    workspaceId,
-    apiClient,
-    nav,
-    targetEnv,
-    profileId,
-    inDiff,
-    originEntry,
-    hoverDecodeCache,
-    hoverDebounceMs,
-    resolveFileForNode,
-    onJumpToLine,
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps imperative shadow-root DOM listeners reading the latest React callbacks without tearing down listeners
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps imperative shadow-root DOM listeners reading latest callbacks
   useEffect(() => {
-    latestPropsRef.current = {
-      enabled,
-      workspaceId,
-      apiClient,
-      nav,
-      targetEnv,
-      profileId,
-      inDiff,
-      originEntry,
-      hoverDecodeCache,
-      hoverDebounceMs,
-      resolveFileForNode,
-      onJumpToLine,
-    };
-  }, [
-    apiClient,
-    enabled,
-    hoverDebounceMs,
-    hoverDecodeCache,
-    inDiff,
-    nav,
-    onJumpToLine,
-    originEntry,
-    profileId,
-    resolveFileForNode,
-    targetEnv,
-    workspaceId,
-  ]);
+    propsRef.current = options;
+  }, [options]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- highlights and scrolls to requested target line inside @pierre/diffs shadow roots
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- highlights requested line inside @pierre/diffs shadow roots
   useEffect(() => {
-    if (!highlightLine || highlightLine < 1) return;
-    highlightLineInPierreContainer(containerRef.current, highlightLine);
+    if (highlightLine && highlightLine > 0)
+      highlightLineInPierreContainer(containerRef.current, highlightLine);
   }, [containerRef, highlightLine]);
 
-  const showTransientStatus = useCallback((message: string) => {
-    setStatusMessage(message);
+  const showStatus = useCallback((msg: string) => {
+    setStatusMessage(msg);
     if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
     statusTimerRef.current = setTimeout(() => {
       statusTimerRef.current = null;
-      setStatusMessage((current) => (current === message ? null : current));
+      setStatusMessage((cur) => (cur === msg ? null : cur));
     }, 3_500);
   }, []);
 
-  const setModifierVisualState = useCallback((active: boolean) => {
+  const setModVisual = useCallback((active: boolean) => {
     if (modActiveRef.current === active) return;
     modActiveRef.current = active;
-    for (const root of attachedRootsRef.current) {
-      const host = root instanceof ShadowRoot ? root.host : (root as HTMLElement);
-      if (host && typeof host.setAttribute === "function") {
-        if (active) host.setAttribute("data-sap-nav-mod-active", "true");
-        else host.removeAttribute("data-sap-nav-mod-active");
-      }
-      if (root instanceof ShadowRoot) {
-        const wrapper = root.firstElementChild;
-        if (wrapper) {
-          if (active) wrapper.setAttribute("data-sap-nav-mod-active", "true");
-          else wrapper.removeAttribute("data-sap-nav-mod-active");
-        }
+    for (const root of rootsRef.current) {
+      const targets =
+        root instanceof ShadowRoot ? [root.host, root.firstElementChild] : [root as HTMLElement];
+      for (const el of targets) {
+        if (!el || typeof el.setAttribute !== "function") continue;
+        if (active) el.setAttribute("data-sap-nav-mod-active", "true");
+        else el.removeAttribute("data-sap-nav-mod-active");
       }
     }
-  }, []);
-
-  const cancelPlainHover = useCallback(() => {
-    if (plainHoverTimerRef.current) {
-      clearTimeout(plainHoverTimerRef.current);
-      plainHoverTimerRef.current = null;
-    }
-    plainHoverAbortRef.current?.abort();
-    plainHoverAbortRef.current = null;
-    plainHoverSeqRef.current += 1;
-    plainHoverKeyRef.current = "";
   }, []);
 
   const clearHover = useCallback(() => {
-    cancelPlainHover();
     hoverKeyRef.current = "";
     setTokenCssHighlight(null);
     setHoverTarget(null);
-  }, [cancelPlainHover]);
+  }, []);
 
   const scrollToLine = useCallback(
-    (line: number): boolean => highlightLineInPierreContainer(containerRef.current, line),
+    (line: number) => highlightLineInPierreContainer(containerRef.current, line),
     [containerRef],
   );
 
   const performNavigation = useCallback(
     async (target: PierreCodeHoverTarget): Promise<boolean> => {
-      const current = latestPropsRef.current;
-      if (!current.enabled || !current.nav || !current.apiClient || !current.workspaceId) {
-        return false;
-      }
+      const cur = propsRef.current;
+      if (!cur.enabled || !cur.nav || !cur.apiClient || !cur.workspaceId) return false;
       navAbortRef.current?.abort();
-      const controller = new AbortController();
-      navAbortRef.current = controller;
+      const ctrl = new AbortController();
+      navAbortRef.current = ctrl;
       setResolving(true);
       try {
         const action = await resolveHybridCodeNavigation({
@@ -470,156 +317,120 @@ export function usePierreCodeNavigation({
           line: target.line,
           lineText: target.lineText,
           token: target.token,
-          apiClient: current.apiClient,
-          workspaceId: current.workspaceId,
-          profileId: current.profileId,
-          targetEnv: current.targetEnv,
+          apiClient: cur.apiClient,
+          workspaceId: cur.workspaceId,
+          profileId: cur.profileId,
+          targetEnv: cur.targetEnv,
           objectType: target.file.objectType,
           objectName: target.file.objectName,
-          inDiff: current.inDiff,
-          signal: controller.signal,
+          inDiff: cur.inDiff,
+          signal: ctrl.signal,
         });
-        if (controller.signal.aborted) return false;
-        const origin: SapNavigationEntryInput | undefined = current.originEntry
-          ? {
-              ...current.originEntry,
-              line: target.line,
-              scrollTop: containerRef.current?.scrollTop,
-            }
+        if (ctrl.signal.aborted) return false;
+        const origin: SapNavigationEntryInput = cur.originEntry
+          ? { ...cur.originEntry, line: target.line, scrollTop: containerRef.current?.scrollTop }
           : {
-              kind: current.inDiff ? "diff" : "source",
+              kind: cur.inDiff ? "diff" : "source",
               file: target.file.relativePath ?? target.file.filename,
               objectType: target.file.objectType,
               objectName: target.file.objectName,
               method: target.file.method,
               line: target.line,
               scrollTop: containerRef.current?.scrollTop,
-              targetEnv: current.targetEnv,
+              targetEnv: cur.targetEnv,
               label: target.file.objectName ?? target.file.filename,
             };
         return await executeCodeNavigationAction(action, {
-          workspaceId: current.workspaceId,
-          apiClient: current.apiClient,
-          nav: current.nav,
+          workspaceId: cur.workspaceId,
+          apiClient: cur.apiClient,
+          nav: cur.nav,
           originEntry: origin,
-          targetEnv: current.targetEnv,
-          profileId: current.profileId,
-          inDiff: current.inDiff,
-          onJumpToLine: (line, col) => {
-            if (current.onJumpToLine) {
-              current.onJumpToLine(line, col);
-            } else {
-              highlightLineInPierreContainer(containerRef.current, line);
-            }
-          },
-          onStatusMessage: showTransientStatus,
+          targetEnv: cur.targetEnv,
+          profileId: cur.profileId,
+          inDiff: cur.inDiff,
+          onJumpToLine: (line, col) =>
+            cur.onJumpToLine
+              ? cur.onJumpToLine(line, col)
+              : highlightLineInPierreContainer(containerRef.current, line),
+          onStatusMessage: showStatus,
         });
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") return false;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return false;
         return false;
       } finally {
-        if (navAbortRef.current === controller) {
+        if (navAbortRef.current === ctrl) {
           navAbortRef.current = null;
           setResolving(false);
         }
       }
     },
-    [containerRef, showTransientStatus],
+    [containerRef, showStatus],
   );
 
-  const navigateActiveToken = useCallback(async (): Promise<boolean> => {
+  const navigateActiveToken = useCallback(async () => {
     const active = lastTargetRef.current;
-    if (!active) return false;
-    return performNavigation(active);
+    return active ? performNavigation(active) : false;
   }, [performNavigation]);
 
-  const inspectPointerEvent = useCallback(
-    (
-      root: ParentNode,
-      event: MouseEvent,
-      opts?: { readonly updateHover?: boolean | undefined },
-    ): PierreCodeHoverTarget | null => {
-      const current = latestPropsRef.current;
-      if (!current.enabled) return null;
-
-      const composedTarget =
-        (typeof event.composedPath === "function" ? event.composedPath()[0] : event.target) ??
-        event.target;
-      const targetEl =
-        composedTarget instanceof Element
-          ? composedTarget
-          : composedTarget instanceof Node
-            ? composedTarget.parentElement
-            : null;
+  const inspectPointer = useCallback(
+    (root: ParentNode, event: MouseEvent, updateHover: boolean) => {
+      const cur = propsRef.current;
+      if (!cur.enabled) return null;
+      const raw = (event.composedPath?.()[0] ?? event.target) as Node | null;
+      const targetEl = raw instanceof Element ? raw : (raw?.parentElement ?? null);
       const row = targetEl?.closest?.("[data-line]") ?? null;
-      if (!row) return null;
-
-      const lineNumber = Number(row.getAttribute("data-line"));
-      if (!Number.isFinite(lineNumber) || lineNumber < 1) return null;
-
-      const file = current.resolveFileForNode(root instanceof ShadowRoot ? root.host : row);
+      const lineNumber = Number(row?.getAttribute("data-line"));
+      if (!row || !Number.isFinite(lineNumber) || lineNumber < 1) return null;
+      const file = cur.resolveFileForNode(root instanceof ShadowRoot ? root.host : row);
       if (!file) return null;
 
-      const side = rowSideOf(row);
-      const codeContainer = findRowCodeContainer(row);
+      const lineType = row.getAttribute("data-line-type");
+      const side: "additions" | "deletions" | "context" =
+        lineType === "change-deletion" ||
+        (row.closest("[data-deletions]") && !row.closest("[data-additions]"))
+          ? "deletions"
+          : lineType === "change-addition"
+            ? "additions"
+            : "context";
+      const codeEl =
+        row.querySelector("[data-column-content]") ??
+        row.querySelector("[data-line-content]") ??
+        row;
       const caret = getCaretFromPoint(
         root instanceof ShadowRoot ? root : document,
         event.clientX,
         event.clientY,
       );
+      const located = findColumnInRow(codeEl, caret, event.clientX, event.clientY);
+      const fallbackLines = side === "deletions" ? file.deletionLines : file.lines;
+      const lineText = located?.text || fallbackLines?.[lineNumber - 1] || codeEl.textContent || "";
+      if (!lineText) return null;
 
-      let lineText = "";
-      let col1Based = 1;
-      if (caret && codeContainer.contains(caret.node)) {
-        const computed = computeOffsetInRow(codeContainer, caret.node, caret.offset);
-        if (computed) {
-          lineText = computed.text;
-          col1Based = computed.col1Based;
-        }
-      }
-      if (!lineText) {
-        const geometric = findColumnByGeometry(codeContainer, event.clientX, event.clientY);
-        if (geometric) {
-          lineText = geometric.text;
-          col1Based = geometric.col1Based;
-        }
-      }
-      if (!lineText) {
-        const fallbackLines = side === "deletions" ? file.deletionLines : file.lines;
-        lineText = fallbackLines?.[lineNumber - 1] ?? codeContainer.textContent ?? "";
-        if (!lineText) return null;
-      }
-
-      const token = extractAbapTokenAtColumn(lineText, col1Based);
+      const token = extractAbapTokenAtColumn(lineText, located?.col1Based ?? 1);
       if (!token) return null;
-
-      const range = createRangeForColumns(codeContainer, token.startCol, token.endCol);
+      const range = createRangeForColumns(codeEl, token.startCol, token.endCol);
       const rect = range?.getBoundingClientRect() ?? targetEl?.getBoundingClientRect();
       if (!rect) return null;
 
-      const anchorRect: SapCodeNavigationAnchorRect = {
-        left: rect.left,
-        top: rect.top,
-        width: rect.width || Math.max(24, token.rawToken.length * 7.5),
-        height: rect.height || 18,
-      };
-      const optimisticPreview = buildOptimisticNavigationPreview(token, {
-        inDiff: current.inDiff,
-        targetEnv: current.targetEnv,
-      });
       const candidate: PierreCodeHoverTarget = {
         file,
         line: lineNumber,
         side,
         lineText,
         token,
-        preview: optimisticPreview,
-        anchorRect,
+        preview: buildOptimisticNavigationPreview(token, {
+          inDiff: cur.inDiff,
+          targetEnv: cur.targetEnv,
+        }),
+        anchorRect: {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width || Math.max(24, token.rawToken.length * 7.5),
+          height: rect.height || 18,
+        },
       };
-
       lastTargetRef.current = candidate;
-
-      if (opts?.updateHover) {
+      if (updateHover) {
         setTokenCssHighlight(range);
         const key = `${file.filename}:${side}:${lineNumber}:${token.startCol}:${token.endCol}`;
         if (hoverKeyRef.current !== key) {
@@ -627,336 +438,110 @@ export function usePierreCodeNavigation({
           setHoverTarget(candidate);
         }
       }
-
       return candidate;
     },
     [],
   );
 
-  const schedulePlainHover = useCallback(
-    (root: ParentNode, event: MouseEvent) => {
-      const current = latestPropsRef.current;
-      if (!current.enabled) return;
-
-      const composedTarget =
-        (typeof event.composedPath === "function" ? event.composedPath()[0] : event.target) ??
-        event.target;
-      const targetEl =
-        composedTarget instanceof Element
-          ? composedTarget
-          : composedTarget instanceof Node
-            ? composedTarget.parentElement
-            : null;
-      const row = targetEl?.closest?.("[data-line]") ?? null;
-      if (!row) {
-        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
-        return;
-      }
-
-      const lineNumber = Number(row.getAttribute("data-line"));
-      if (!Number.isFinite(lineNumber) || lineNumber < 1) {
-        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
-        return;
-      }
-
-      const file = current.resolveFileForNode(root instanceof ShadowRoot ? root.host : row);
-      if (!file) {
-        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
-        return;
-      }
-
-      const side = rowSideOf(row);
-      const codeContainer = findRowCodeContainer(row);
-      const caret = getCaretFromPoint(
-        root instanceof ShadowRoot ? root : document,
-        event.clientX,
-        event.clientY,
-      );
-
-      let lineText = "";
-      let col1Based = 1;
-      if (caret && codeContainer.contains(caret.node)) {
-        const computed = computeOffsetInRow(codeContainer, caret.node, caret.offset);
-        if (computed) {
-          lineText = computed.text;
-          col1Based = computed.col1Based;
-        }
-      }
-      if (!lineText) {
-        const geometric = findColumnByGeometry(codeContainer, event.clientX, event.clientY);
-        if (geometric) {
-          lineText = geometric.text;
-          col1Based = geometric.col1Based;
-        }
-      }
-      if (!lineText) {
-        const fallbackLines = side === "deletions" ? file.deletionLines : file.lines;
-        lineText = fallbackLines?.[lineNumber - 1] ?? codeContainer.textContent ?? "";
-      }
-      if (!lineText) {
-        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
-        return;
-      }
-
-      const decodeTarget = detectHoverDecodeTarget(lineText, col1Based, {
-        objectType: file.objectType,
-        objectName: file.objectName,
-      });
-      const token = decodeTarget ? null : extractAbapTokenAtColumn(lineText, col1Based);
-
-      if (!decodeTarget && !token) {
-        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
-        return;
-      }
-
-      const startCol = decodeTarget ? decodeTarget.startCol : token!.startCol;
-      const endCol = decodeTarget ? decodeTarget.endCol : token!.endCol;
-      const rawToken = decodeTarget ? decodeTarget.rawToken : token!.rawToken;
-      const hoverKey = `plain:${file.filename}:${side}:${lineNumber}:${startCol}:${endCol}`;
-      if (plainHoverKeyRef.current === hoverKey) return;
-
-      cancelPlainHover();
-      plainHoverKeyRef.current = hoverKey;
-      const seq = plainHoverSeqRef.current;
-
-      const range = createRangeForColumns(codeContainer, startCol, endCol);
-      const rect = range?.getBoundingClientRect() ?? targetEl?.getBoundingClientRect();
-      if (!rect) return;
-
-      const anchorRect: SapCodeNavigationAnchorRect = {
-        left: rect.left,
-        top: rect.top,
-        width: rect.width || Math.max(24, rawToken.length * 7.5),
-        height: rect.height || 18,
-      };
-
-      const syntheticToken: ExtractedAbapToken = token ?? {
-        symbol: rawToken,
-        rawToken,
-        startCol,
-        endCol,
-        resolveCol: startCol,
-        kindHint: "identifier",
-        preferDdic: false,
-      };
-
-      plainHoverTimerRef.current = setTimeout(
-        () => {
-          plainHoverTimerRef.current = null;
-          if (plainHoverSeqRef.current !== seq || modActiveRef.current) return;
-          const latest = latestPropsRef.current;
-          if (!latest.enabled) return;
-
-          const controller = new AbortController();
-          plainHoverAbortRef.current = controller;
-
-          const resolveCard = async (): Promise<SapRichHoverCard | null> => {
-            if (decodeTarget) {
-              return decodeAbapHoverTarget({
-                target: decodeTarget,
-                apiClient: latest.apiClient,
-                workspaceId: latest.workspaceId,
-                profileId: latest.profileId,
-                targetEnv: latest.targetEnv,
-                cache: latest.hoverDecodeCache,
-                signal: controller.signal,
-              });
-            }
-
-            if (!token) return null;
-            const fallbackLines = side === "deletions" ? file.deletionLines : file.lines;
-            const localFallback = findLocalDeclarationFallback(fallbackLines, token.symbol);
-            return buildRichHoverCard({
-              localFallback,
-              canNavigate: Boolean(latest.nav && latest.apiClient && latest.workspaceId),
-            });
-          };
-
-          void resolveCard()
-            .then((card) => {
-              if (
-                !card ||
-                controller.signal.aborted ||
-                plainHoverSeqRef.current !== seq ||
-                modActiveRef.current
-              ) {
-                return;
-              }
-              const basePreview = buildOptimisticNavigationPreview(syntheticToken, {
-                inDiff: latest.inDiff,
-                targetEnv: latest.targetEnv,
-              });
-              setHoverTarget({
-                file,
-                line: lineNumber,
-                side,
-                lineText,
-                token: syntheticToken,
-                preview: { ...basePreview, richCard: card },
-                richCard: card,
-                anchorRect,
-              });
-            })
-            .catch(() => {
-              // Ignore aborted or failed hover lookups.
-            });
-        },
-        Math.max(0, current.hoverDebounceMs),
-      );
-    },
-    [cancelPlainHover, clearHover],
-  );
-
   const attachRoot = useCallback(
     (root: ParentNode | null) => {
-      if (!root || attachedRootsRef.current.has(root)) return;
-
-      const onMouseMove = (event: Event) => {
-        const mouse = event as MouseEvent;
-        const modHeld = mouse.metaKey || mouse.ctrlKey;
-        setModifierVisualState(modHeld);
-        if (!modHeld) {
-          // Track hovered token silently so pressing F12 jumps even without holding Cmd/Ctrl.
-          inspectPointerEvent(root, mouse, { updateHover: false });
-          if (hoverKeyRef.current) {
-            hoverKeyRef.current = "";
-            setTokenCssHighlight(null);
-            setHoverTarget(null);
-          }
-          schedulePlainHover(root, mouse);
+      if (!root || rootsRef.current.has(root)) return;
+      const onMove = (e: Event) => {
+        const m = e as MouseEvent;
+        const mod = m.metaKey || m.ctrlKey;
+        setModVisual(mod);
+        if (!mod) {
+          inspectPointer(root, m, false);
+          if (hoverKeyRef.current) clearHover();
           return;
         }
-        cancelPlainHover();
-        const matched = inspectPointerEvent(root, mouse, { updateHover: true });
-        if (!matched) clearHover();
+        if (!inspectPointer(root, m, true)) clearHover();
       };
-
-      const onMouseLeave = () => {
-        clearHover();
-      };
-
-      const onScroll = () => {
-        clearHover();
-      };
-
-      const onClick = (event: Event) => {
-        const mouse = event as MouseEvent;
-        if (!(mouse.metaKey || mouse.ctrlKey)) return;
-        const target = inspectPointerEvent(root, mouse, { updateHover: false });
+      const onClick = (e: Event) => {
+        const m = e as MouseEvent;
+        if (!(m.metaKey || m.ctrlKey)) return;
+        const target = inspectPointer(root, m, false);
         if (!target) return;
-        mouse.preventDefault();
-        mouse.stopPropagation();
+        m.preventDefault();
+        m.stopPropagation();
         clearHover();
         void performNavigation(target);
       };
-
-      root.addEventListener("mousemove", onMouseMove);
-      root.addEventListener("mouseleave", onMouseLeave);
-      root.addEventListener("scroll", onScroll, true);
+      root.addEventListener("mousemove", onMove);
+      root.addEventListener("mouseleave", clearHover);
+      root.addEventListener("scroll", clearHover, true);
       root.addEventListener("click", onClick, true);
-
-      attachedRootsRef.current.add(root);
+      rootsRef.current.add(root);
       cleanupsRef.current.set(root, () => {
-        root.removeEventListener("mousemove", onMouseMove);
-        root.removeEventListener("mouseleave", onMouseLeave);
-        root.removeEventListener("scroll", onScroll, true);
+        root.removeEventListener("mousemove", onMove);
+        root.removeEventListener("mouseleave", clearHover);
+        root.removeEventListener("scroll", clearHover, true);
         root.removeEventListener("click", onClick, true);
       });
     },
-    [
-      cancelPlainHover,
-      clearHover,
-      inspectPointerEvent,
-      performNavigation,
-      schedulePlainHover,
-      setModifierVisualState,
-    ],
+    [clearHover, inspectPointer, performNavigation, setModVisual],
   );
 
   const attachShadowRoot = useCallback(
-    (hostElement: HTMLElement | null) => {
-      if (!hostElement) return;
-      const root: ParentNode = hostElement.shadowRoot ?? hostElement;
-      attachRoot(root);
-      if (highlightLine && highlightLine > 0) {
+    (host: HTMLElement | null) => {
+      if (!host) return;
+      attachRoot(host.shadowRoot ?? host);
+      if (highlightLine && highlightLine > 0)
         highlightLineInPierreContainer(containerRef.current, highlightLine);
-      }
     },
     [attachRoot, containerRef, highlightLine],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches container fallback listeners and global Cmd/Ctrl/F12 keyboard listeners for code navigation
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches container fallback listeners and global Cmd/Ctrl/F12 keyboard listeners
   useEffect(() => {
     if (!enabled) return;
     const container = containerRef.current;
     if (container) {
       attachRoot(container);
       for (const host of container.querySelectorAll("diffs-container")) {
-        if (host instanceof HTMLElement) {
-          attachShadowRoot(host);
-        }
+        if (host instanceof HTMLElement) attachShadowRoot(host);
       }
     }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Meta" || event.key === "Control") {
-        setModifierVisualState(true);
-        return;
-      }
-      if (
-        event.key === "F12" &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey
-      ) {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Meta" || e.key === "Control") return setModVisual(true);
+      if (e.key === "F12" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         const active = lastTargetRef.current;
-        if (!active) return;
-        const containerEl = containerRef.current;
-        const activeEl = document.activeElement;
-        const targetInContainer =
-          !containerEl ||
-          containerEl.contains(activeEl) ||
-          activeEl === document.body ||
-          hoverKeyRef.current.length > 0;
-        if (!targetInContainer) return;
-        event.preventDefault();
+        const el = containerRef.current;
+        const focused = document.activeElement;
+        if (
+          !active ||
+          (el && !el.contains(focused) && focused !== document.body && !hoverKeyRef.current)
+        )
+          return;
+        e.preventDefault();
         clearHover();
         void performNavigation(active);
       }
     };
-
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === "Meta" || event.key === "Control") {
-        setModifierVisualState(false);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Meta" || e.key === "Control") {
+        setModVisual(false);
         clearHover();
       }
     };
-
     const onBlur = () => {
-      setModifierVisualState(false);
+      setModVisual(false);
       clearHover();
     };
-
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
-
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       clearHover();
-      setModifierVisualState(false);
-      if (statusTimerRef.current) {
-        clearTimeout(statusTimerRef.current);
-        statusTimerRef.current = null;
-      }
-      for (const cleanup of cleanupsRef.current.values()) {
-        cleanup();
-      }
+      setModVisual(false);
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+      for (const fn of cleanupsRef.current.values()) fn();
       cleanupsRef.current.clear();
-      attachedRootsRef.current.clear();
+      rootsRef.current.clear();
       navAbortRef.current?.abort();
       navAbortRef.current = null;
     };
@@ -967,7 +552,7 @@ export function usePierreCodeNavigation({
     containerRef,
     enabled,
     performNavigation,
-    setModifierVisualState,
+    setModVisual,
   ]);
 
   return {

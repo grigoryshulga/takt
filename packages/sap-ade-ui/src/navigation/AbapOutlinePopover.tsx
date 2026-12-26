@@ -21,7 +21,7 @@ export interface AbapOutlinePopoverProps {
   readonly className?: string | undefined;
 }
 
-const KIND_BADGE_CLASSES: Readonly<Record<AbapOutlineKindBadge, string>> = {
+const KIND_BADGE_CLASSES: Record<AbapOutlineKindBadge, string> = {
   I: "border-info/30 bg-info/12 text-info-foreground",
   M: "border-[var(--sap-obj-clas)]/35 bg-[var(--sap-obj-clas-surface)] text-[var(--sap-obj-clas)]",
   A: "border-warning/35 bg-warning/12 text-warning-foreground",
@@ -33,8 +33,7 @@ const KIND_BADGE_CLASSES: Readonly<Record<AbapOutlineKindBadge, string>> = {
 };
 
 export function AbapOutlinePopover(props: AbapOutlinePopoverProps) {
-  if (!props.open) return null;
-  return <AbapOutlinePopoverDialog {...props} />;
+  return props.open ? <AbapOutlinePopoverDialog {...props} /> : null;
 }
 
 function AbapOutlinePopoverDialog({
@@ -49,44 +48,36 @@ function AbapOutlinePopoverDialog({
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(() => {
     if (activeLine === undefined) return 0;
-    const initialEntries = groupOutlineEntries(filterOutlineEntries(nodes, "")).flatMap(
-      (group) => group.entries,
+    const all = groupOutlineEntries(filterOutlineEntries(nodes, "")).flatMap((g) => g.entries);
+    const idx = all.findIndex(
+      (e) =>
+        e.line === activeLine ||
+        (e.endLine !== undefined && activeLine >= e.line && activeLine <= e.endLine),
     );
-    const matchIdx = initialEntries.findIndex(
-      (entry) =>
-        entry.line === activeLine ||
-        (entry.endLine !== undefined && activeLine >= entry.line && activeLine <= entry.endLine),
-    );
-    return matchIdx >= 0 ? matchIdx : 0;
+    return idx >= 0 ? idx : 0;
   });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const filteredEntries = useMemo(() => filterOutlineEntries(nodes, query), [nodes, query]);
-  const groups = useMemo(() => groupOutlineEntries(filteredEntries), [filteredEntries]);
-  const orderedEntries = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
-  const showDefImplBadge = useMemo(() => hasMergedDefAndImpl(nodes), [nodes]);
+  const groups = useMemo(
+    () => groupOutlineEntries(filterOutlineEntries(nodes, query)),
+    [nodes, query],
+  );
+  const ordered = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
+  const showDefImpl = useMemo(() => hasMergedDefAndImpl(nodes), [nodes]);
+  const activeIdx = ordered.length === 0 ? -1 : Math.min(selectedIndex, ordered.length - 1);
 
-  const safeSelectedIndex =
-    orderedEntries.length === 0 ? -1 : Math.min(selectedIndex, orderedEntries.length - 1);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input when the outline popover mounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input and handles outside clicks for the popover
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes popover on outside pointer click
-  useEffect(() => {
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!containerRef.current) return;
-      const target = event.target as Node;
-      if (containerRef.current.contains(target) || ignoreOutsideRef?.current?.contains(target)) {
+    const onPointer = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (containerRef.current?.contains(target) || ignoreOutsideRef?.current?.contains(target))
         return;
-      }
       onClose();
     };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
   }, [ignoreOutsideRef, onClose]);
 
   const selectEntry = (entry: AbapOutlineEntry) => {
@@ -94,37 +85,25 @@ function AbapOutlinePopoverDialog({
     onClose();
   };
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       onClose();
+    } else if (!ordered.length) {
       return;
-    }
-    if (orderedEntries.length === 0) return;
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setSelectedIndex((current) => (current + 1) % orderedEntries.length);
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setSelectedIndex((current) => (current - 1 + orderedEntries.length) % orderedEntries.length);
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      const target = orderedEntries[safeSelectedIndex];
-      if (target) {
-        selectEntry(target);
-      }
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setSelectedIndex(
+        (c) => (c + (e.key === "ArrowDown" ? 1 : -1) + ordered.length) % ordered.length,
+      );
+    } else if (e.key === "Enter" && ordered[activeIdx]) {
+      e.preventDefault();
+      selectEntry(ordered[activeIdx]!);
     }
   };
 
-  const entryIndexById = new Map<string, number>();
-  orderedEntries.forEach((entry, idx) => {
-    entryIndexById.set(entry.id, idx);
-  });
+  const indexById = new Map(ordered.map((e, i) => [e.id, i]));
 
   return (
     <div
@@ -134,7 +113,7 @@ function AbapOutlinePopoverDialog({
         className,
       )}
       data-slot="abap-outline-popover"
-      onKeyDown={handleKeyDown}
+      onKeyDown={onKeyDown}
       ref={containerRef}
       role="dialog"
     >
@@ -145,8 +124,8 @@ function AbapOutlinePopoverDialog({
           autoFocus
           className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground"
           data-slot="abap-outline-search"
-          onChange={(event) => {
-            setQuery(event.currentTarget.value);
+          onChange={(e) => {
+            setQuery(e.currentTarget.value);
             setSelectedIndex(0);
           }}
           placeholder="Фильтр символов..."
@@ -158,7 +137,7 @@ function AbapOutlinePopoverDialog({
           className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded border border-border/70 bg-muted/60 px-1.5 font-mono text-3xs text-muted-foreground tabular-nums"
           data-slot="abap-outline-count"
         >
-          {orderedEntries.length}
+          {ordered.length}
         </span>
       </div>
 
@@ -175,7 +154,7 @@ function AbapOutlinePopoverDialog({
           >
             Анализируем структуру символов...
           </div>
-        ) : orderedEntries.length === 0 ? (
+        ) : ordered.length === 0 ? (
           <div
             className="px-3 py-6 text-center text-muted-foreground text-xs"
             data-slot="abap-outline-empty"
@@ -189,8 +168,8 @@ function AbapOutlinePopoverDialog({
                 {group.label}
               </div>
               {group.entries.map((entry) => {
-                const flatIndex = entryIndexById.get(entry.id) ?? -1;
-                const isActive = flatIndex === safeSelectedIndex;
+                const idx = indexById.get(entry.id) ?? -1;
+                const isActive = idx === activeIdx;
                 return (
                   <button
                     aria-selected={isActive}
@@ -205,9 +184,7 @@ function AbapOutlinePopoverDialog({
                     data-slot="abap-outline-item"
                     key={entry.id}
                     onClick={() => selectEntry(entry)}
-                    onMouseEnter={() => {
-                      if (flatIndex >= 0) setSelectedIndex(flatIndex);
-                    }}
+                    onMouseEnter={() => idx >= 0 && setSelectedIndex(idx)}
                     role="option"
                     type="button"
                   >
@@ -235,14 +212,14 @@ function AbapOutlinePopoverDialog({
 
       <div className="flex items-center justify-between gap-2 border-border/60 border-t bg-muted/35 px-2.5 py-1.5 text-3xs text-muted-foreground">
         <span className="truncate">↑↓ навигация · ↵ к реализации · Esc закрыть</span>
-        {showDefImplBadge ? (
+        {showDefImpl && (
           <span
             className="shrink-0 font-medium font-mono text-3xs text-muted-foreground"
             data-slot="abap-outline-def-impl"
           >
             Def+Impl
           </span>
-        ) : null}
+        )}
       </div>
     </div>
   );
