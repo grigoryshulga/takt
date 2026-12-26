@@ -76,10 +76,29 @@ jobs:
           pnpm --filter @sap-ade/t3-adapter typecheck
           pnpm --filter @sap-ade/ui typecheck
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: packages/sap-ade-core/sidecar/go.sum
+
+      - name: Core contracts & skills parity
+        run: pnpm --filter @sap-ade/core run test:contracts
+
       - name: Ensure SAP ADE sidecar
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
+          RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+        run: |
+          args=(scripts/sap-ade/ensure-sidecar.mjs --target linux-x64)
+          if [ -n "$RELEASE_REF" ]; then
+            build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "$RELEASE_REF" || true)"
+            if [ -n "$build_version" ]; then
+              args+=(--version "$build_version")
+            fi
+          fi
+          node "${args[@]}"
 
       - name: Test SAP ADE packages
         run: |
@@ -241,11 +260,26 @@ jobs:
         shell: bash
         run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: packages/sap-ade-core/sidecar/go.sum
+
       - name: Ensure SAP ADE sidecar
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/sap-ade/ensure-sidecar.mjs --target ${{ matrix.sidecar_target }} --source github-release
+          RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+        run: |
+          args=(scripts/sap-ade/ensure-sidecar.mjs --target "${{ matrix.sidecar_target }}")
+          if [ -n "$RELEASE_REF" ]; then
+            build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "$RELEASE_REF" || true)"
+            if [ -n "$build_version" ]; then
+              args+=(--version "$build_version")
+            fi
+          fi
+          node "${args[@]}"
 
       - name: Verify SAP ADE sidecar packaging
         shell: bash
@@ -392,11 +426,26 @@ jobs:
           fi
           xcodebuild -version
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: packages/sap-ade-core/sidecar/go.sum
+
       - name: Ensure SAP ADE sidecar
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/sap-ade/ensure-sidecar.mjs --target darwin-arm64 --source github-release
+          RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+        run: |
+          args=(scripts/sap-ade/ensure-sidecar.mjs --target darwin-arm64)
+          if [ -n "$RELEASE_REF" ]; then
+            build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "$RELEASE_REF" || true)"
+            if [ -n "$build_version" ]; then
+              args+=(--version "$build_version")
+            fi
+          fi
+          node "${args[@]}"
 
       - name: Verify SAP ADE sidecar packaging
         shell: bash
@@ -513,11 +562,26 @@ jobs:
         if: steps.playwright_cache.outputs.cache-hit != 'true'
         run: scripts/node_modules/.bin/playwright-core install --only-shell chromium
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: packages/sap-ade-core/sidecar/go.sum
+
       - name: Ensure SAP ADE sidecar
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
         run: |
-          node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
+          args=(scripts/sap-ade/ensure-sidecar.mjs --target linux-x64)
+          if [ -n "$RELEASE_REF" ]; then
+            build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "$RELEASE_REF" || true)"
+            if [ -n "$build_version" ]; then
+              args+=(--version "$build_version")
+            fi
+          fi
+          node "${args[@]}"
           echo "SAP_ADE_REQUIRE_SIDECAR=1" >> "$GITHUB_ENV"
 
       - name: Verify SAP ADE sidecar packaging

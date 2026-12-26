@@ -11,7 +11,7 @@ Evergreen record of accepted architectural decisions, why they were made, and wh
 - **ADR-D2-05 — Dedicated SAP PR Renderer (`SapPrWorkspace`):** Reuse T3 Code's unified PR list, `sap://` references, thread binding, and right-panel tabs; switch to `SapPrWorkspace` at the single boundary `PullRequestDetailPanel`.
 - **ADR-D2-06 — Single Source of Truth per Entity:** No parallel stores or caches. Connection -> T3 `client-runtime`; threads -> T3 projection; right-panel tabs -> `rightPanelStore`; SAP PR domain state -> SAP store / sidecar; themes -> upstream theme system.
 
-## 2. `takt-core` Publication Reliability Invariants (`I-01`..`I-05`)
+## 2. Sidecar Publication Reliability Invariants (`I-01`..`I-05`)
 
 - **I-01 — Proven CTS/E071 Membership:** Marking a transportable object `merged` requires both a verified operation postcondition and positive CTS/E071 membership proof (strict `$TMP` exception only).
 - **I-02 — No Replay on `unknown`:** Any uncertain mutation outcome (`unknown`) forbids both automatic and manual replay until verified by reconciliation evidence.
@@ -37,8 +37,8 @@ Reject any MR that introduces any of the following:
 
 ## 3. Repository, Packaging & Security Decisions
 
-- **Single Issue Tracker:** All Takt issues live in the `takt` repository with `area::*` labels; legacy standalone skills and Orca plugin repos are retired (built-in skills live in `takt-core/sidecar/internal/agentmcp/skillsbundle`).
-- **No Committed Binaries:** Sidecar binaries under `bin/*` are never committed to Git; 3 Go sidecar targets (`linux-x64`, `win32-x64`, `darwin-arm64`) are built in CI and materialized on demand via `scripts/sap-ade/ensure-sidecar.mjs`.
+- **Single Issue Tracker & Monorepo:** All Takt code (T3 fork + Go sidecar + TS contracts + built-in skills in `packages/sap-ade-core/sidecar/internal/agentmcp/skillsbundle`) and issues live in the `takt` repository with `area::*` labels; `takt-core` is archived read-only after `v2.0.0`, and legacy standalone skills and Orca plugin repos are retired.
+- **No Committed Binaries:** Sidecar binaries under `packages/sap-ade-core/bin/*` are never committed to Git; `scripts/sap-ade/ensure-sidecar.mjs` builds the target locally from `packages/sap-ade-core/sidecar/` (cached by `sourceHash` in `.build-meta.json`) or reuses CI-built artifacts (`linux-x64`, `win32-x64`, `darwin-arm64`).
 - **Personal SAP Accountability:** Every user authenticates to SAP under personal credentials — never a shared service account.
 - **Read-Only Staging Gate:** Live Layer B QA runs only in an isolated staging home against a read-only `DEV` profile — never mutating SAP and never touching the working T3 Code database.
 - **Strict Public Anonymization:** Zero corporate domains, user logins, SAP SIDs, numeric client IDs, legacy test-tier aliases, or internal ticket keys in public docs, screenshots, issues, or user-facing release notes.
@@ -51,3 +51,9 @@ Reject any MR that introduces any of the following:
 - **ADR-V2-04 — Go-Only ABAP Parsing & ATC/Skills Architecture:** Parse ABAP exclusively in Go (`gotreesitter`) and enforce architecture/quality checks through SAP ATC and skills. **Forbids:** browser `@abaplint/core` bundles and a built-in `domain/architecture` engine.
 - **ADR-V2-05 — Thin Node Host + Thin SAP Transport Issue Tracker:** Keep `t3-adapter` thin (`~3K` LOC), owning only auth/keychain, Go sidecar supervision, and PR / Transport Tracker bridges while preserving thin `issue-tracker-sap-transport`. Go owns the SAP domain, settings, sync, and profile pool.
 - **ADR-V2-06 — Single Canonical Go `fakesaptest`:** Maintain one canonical Go `fakesaptest` simulator as the single source of SAP behavior across Go tests, E2E, and QA. **Forbids:** parallel JS/TS mock SAP servers.
+
+## 5. Monorepo & CI Decisions (`ADR-MONOREPO-01`)
+
+- **ADR-MONOREPO-01 — Unified `takt` Monorepo (`#309`):** Host the Go sidecar (`packages/sap-ade-core/sidecar/`), Go→TS contract generators (`cmd/gen-ts-rpc`, `cmd/export-mcp-contract`), embedded `skillsbundle`, and TypeScript contracts directly inside `takt`, archiving `takt-core` read-only after `v2.0.0`.
+  - **Requires:** Atomic single-commit Go + TS + UI changes; local sidecar materialization via `scripts/sap-ade/ensure-sidecar.mjs` with `sourceHash` caching (`packages/sap-ade-core/bin/<target>/.build-meta.json`) and CI artifact handoff (`sidecar:build` -> `sap-ade:test` / `sap-ade:e2e` / `sap-ade:package-linux`); `sidecar:go-test` (`go vet` + `go test -race`) and `@sap-ade/core` `test:contracts` in CI; GitHub Actions (`sap-ade-release.yml`) compiling the sidecar directly with `actions/setup-go` and `--version <semver>` from the tagged commit; opt-in GitLab MR pipelines (`ci::mr` label or `RUN_MR_CI=1`) with trunk-based `main` CI; and pre-tag Layer B staging QA on the candidate commit.
+  - **Forbids:** `sync-core.mjs`, `sidecar.lock.json`, separate `takt-core` release tags, cross-repo sidecar GitHub prereleases, or committing compiled binaries under `packages/sap-ade-core/bin/*`.

@@ -65,12 +65,26 @@ jobs:
         with:
           install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter !@t3tools/web --filter @t3tools/shared... --filter @t3tools/client-runtime... --filter @t3tools/issue-tracker-jira... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code... --filter @t3tools/scripts..."
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: packages/sap-ade-core/sidecar/go.sum
+
       - name: Ensure SAP ADE sidecar
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
+          node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64
           echo "SAP_ADE_REQUIRE_SIDECAR=1" >> "$GITHUB_ENV"
+
+      - name: Core contracts & skills parity
+        run: pnpm --filter @sap-ade/core run test:contracts
+
+      - name: Go sidecar vet & test
+        working-directory: packages/sap-ade-core/sidecar
+        run: |
+          go vet -mod=readonly ./...
+          go test -mod=readonly -buildvcs=false -count=1 ./...
 
       - name: Seam budget
         run: node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
@@ -198,11 +212,16 @@ jobs:
         if: steps.playwright_cache.outputs.cache-hit != 'true'
         run: scripts/node_modules/.bin/playwright-core install --only-shell chromium
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: packages/sap-ade-core/sidecar/go.sum
+
       - name: Ensure SAP ADE sidecar
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
+          node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64
           echo "SAP_ADE_REQUIRE_SIDECAR=1" >> "$GITHUB_ENV"
 
       - name: Check E2E scenario formatting

@@ -2,11 +2,13 @@
 # Isolated from the upstream GitHub workflows: it only runs for SAP ADE
 # branches, merge requests, and tags, and it needs no static credentials.
 workflow:
+  auto_cancel:
+    on_new_commit: interruptible
   rules:
     - if: $SAP_ADE_SYNC_RELEASE_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_LABELS =~ /ci::mr/ || $RUN_MR_CI == "1")
 
 default:
   interruptible: true
@@ -41,7 +43,7 @@ variables:
   GIT_DEPTH: "1"
   GIT_SUBMODULE_STRATEGY: "none"
   GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --no-tags"
-  GIT_CLEAN_FLAGS: "-ffdx -e .ci-cache/ -e node_modules/ -e **/node_modules/"
+  GIT_CLEAN_FLAGS: "-ffdx -e .ci-cache/ -e node_modules/ -e **/node_modules/ -e packages/sap-ade-core/bin/"
   PNPM_HOME: "${CI_PROJECT_DIR}/.ci-cache/pnpm-home"
   PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false"
   FF_USE_FASTZIP: "true"
@@ -81,7 +83,7 @@ variables:
         fi
       fi
       git checkout -q -f "$CI_COMMIT_SHA"
-      git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/'
+      git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/' -e 'packages/sap-ade-core/bin/'
       if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] \
          && [ "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" != "0000000000000000000000000000000000000000" ]; then
         if ! git rev-parse --verify "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" >/dev/null 2>&1; then
@@ -227,6 +229,148 @@ variables:
         fi
         rm -rf "$_part_dir"
       }
+
+# Shared Go cache configuration: disables slow S3 cache restore/save completely
+# and relies on warm-runner local disk preservation (.ci-cache/) + chunked parallel
+# zstd bundles in GitLab Generic Package Registry (package: ci-go-cache).
+.go-cache:
+  variables:
+    GIT_STRATEGY: none
+    CGO_ENABLED: "0"
+    GOPROXY: "https://goproxy.cn,https://goproxy.io,https://proxy.golang.org,direct"
+    GOMODCACHE: "${CI_PROJECT_DIR}/.ci-cache/go-mod"
+    GOCACHE: "${CI_PROJECT_DIR}/.ci-cache/go-build"
+  cache: []
+
+# POSIX/BusyBox-compatible chunked parallel zstd GPR cache helpers for Go jobs.
+.gpr-go-cache-helpers:
+  script:
+    - |
+      gpr_go_download_and_extract() {
+        _base_url="$1"
+        _dest_dir="$2"
+        _manifest_url="${_base_url}/manifest.txt"
+        if ! command -v curl >/dev/null 2>&1 || ! command -v zstd >/dev/null 2>&1; then
+          return 1
+        fi
+        _parts="$(curl -fsSL --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN:-}" "$_manifest_url" 2>/dev/null | tr -d '\r' || true)"
+        [ -n "$_parts" ] || return 1
+        _tmp_root="${TMPDIR:-/tmp}"
+        _dl_dir="${_tmp_root}/ci-go-cache-dl-${CI_JOB_ID:-0}-$$"
+        rm -rf "$_dl_dir" && mkdir -p "$_dl_dir" "$_dest_dir" || return 1
+        printf '%s\n' "$_parts" > "${_dl_dir}/manifest.txt"
+        while IFS= read -r _p; do
+          case "$_p" in
+            ''|*/*|*..*|*[!A-Za-z0-9._-]*)
+              echo "Invalid cache chunk name: $_p" >&2
+              rm -rf "$_dl_dir"
+              return 1
+              ;;
+          esac
+        done < "${_dl_dir}/manifest.txt"
+        if ! xargs -r -P 4 -I{} sh -c 'curl -fsSL --connect-timeout 5 --max-time 120 --header "JOB-TOKEN: $1" "$2/$3" -o "$4/$3"' _ "${CI_JOB_TOKEN:-}" "$_base_url" "{}" "$_dl_dir" < "${_dl_dir}/manifest.txt"; then
+          rm -rf "$_dl_dir"
+          return 1
+        fi
+        _ok=0
+        if (set -o pipefail; (while IFS= read -r _p; do cat "${_dl_dir}/${_p}" || exit 1; done < "${_dl_dir}/manifest.txt") | zstd -dc | tar -x -C "$_dest_dir"); then
+          _ok=1
+        fi
+        rm -rf "$_dl_dir"
+        [ "$_ok" -eq 1 ]
+      }
+      gpr_go_pack_and_upload_zstd() {
+        _base_url="$1"
+        _src_dir="$2"
+        shift 2
+        _manifest_url="${_base_url}/manifest.txt"
+        if ! command -v curl >/dev/null 2>&1 || ! command -v zstd >/dev/null 2>&1; then
+          echo "curl/zstd unavailable — skipping GPR cache upload (${_base_url##*/})"
+          return 1
+        fi
+        if [ "${FORCE_OVERWRITE:-0}" != "1" ]; then
+          if curl -fsI --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN:-}" "$_manifest_url" >/dev/null 2>&1; then
+            echo "GPR cache bundle already exists — skipping upload (${_base_url##*/})"
+            return 0
+          fi
+        fi
+        _tmp_root="${TMPDIR:-/tmp}"
+        _part_dir="${_tmp_root}/ci-go-cache-parts-${CI_JOB_ID:-0}-$$"
+        if ! (rm -rf "$_part_dir" && mkdir -p "$_part_dir"); then
+          echo "Failed to create temp dir — skipping GPR cache upload (${_base_url##*/})"
+          return 1
+        fi
+        _chunk_prefix="part-"
+        if [ "${FORCE_OVERWRITE:-0}" = "1" ]; then
+          _chunk_prefix="part-${CI_JOB_ID:-$$}-"
+        fi
+        if ! (set -o pipefail; tar -cf - -C "$_src_dir" "$@" | zstd -1 -T0 | split -b 50m - "${_part_dir}/${_chunk_prefix}"); then
+          echo "Cache archive build failed — skipping upload (${_base_url##*/})"
+          rm -rf "$_part_dir"
+          return 1
+        fi
+        (cd "$_part_dir" && for _f in "${_chunk_prefix}"*; do [ -f "$_f" ] && printf '%s\n' "$_f"; done | LC_ALL=C sort) > "${_part_dir}/manifest.txt"
+        if [ ! -s "${_part_dir}/manifest.txt" ]; then
+          echo "Cache archive empty — skipping upload (${_base_url##*/})"
+          rm -rf "$_part_dir"
+          return 1
+        fi
+        _uploaded=0
+        if xargs -r -P 4 -I{} sh -c 'curl -fsS --connect-timeout 5 --max-time 120 --header "JOB-TOKEN: $1" --upload-file "$4/$3" "$2/$3" >/dev/null' _ "${CI_JOB_TOKEN:-}" "$_base_url" "{}" "$_part_dir" < "${_part_dir}/manifest.txt"; then
+          if curl -fsS --connect-timeout 5 --max-time 30 \
+               --header "JOB-TOKEN: ${CI_JOB_TOKEN:-}" \
+               --upload-file "${_part_dir}/manifest.txt" \
+               "$_manifest_url" >/dev/null; then
+            echo "Uploaded parallel zstd cache bundle to GitLab GPR (${_base_url##*/})"
+            _uploaded=1
+          else
+            echo "Cache manifest upload skipped (${_base_url##*/})"
+          fi
+        else
+          echo "Cache bundle upload skipped (${_base_url##*/})"
+        fi
+        rm -rf "$_part_dir"
+        [ "$_uploaded" -eq 1 ]
+      }
+
+.gpr-go-cache-restore:
+  script:
+    - |
+      mkdir -p "$GOMODCACHE" "$GOCACHE"
+      GO_SUM_HASH="$(sha256sum packages/sap-ade-core/sidecar/go.sum | cut -c1-16)"
+      GO_MOD_STAMP="${GOMODCACHE}/.sum-hash"
+      GO_BUILD_CACHE_KEY="${GO_BUILD_CACHE_KEY:-v1-zstd-go-build-go125-main}"
+      GO_BUILD_CACHE_DIR_NAME="${GOCACHE##*/}"
+      GO_MOD_CACHE_BASE_URL="${CI_API_V4_URL:-}/projects/${CI_PROJECT_ID:-}/packages/generic/ci-go-cache/v1-zstd-go-mod-${GO_SUM_HASH}"
+      GO_BUILD_CACHE_BASE_URL="${CI_API_V4_URL:-}/projects/${CI_PROJECT_ID:-}/packages/generic/ci-go-cache/${GO_BUILD_CACHE_KEY}"
+      export GO_SUM_HASH GO_MOD_STAMP GO_BUILD_CACHE_KEY GO_BUILD_CACHE_DIR_NAME GO_MOD_CACHE_BASE_URL GO_BUILD_CACHE_BASE_URL
+
+      if [ "$(cat "$GO_MOD_STAMP" 2>/dev/null || true)" = "$GO_SUM_HASH" ] \
+         && [ -d "${GOMODCACHE}/cache/download" ]; then
+        echo "go-mod cache hit (local runner disk): ${GO_SUM_HASH}"
+      elif [ -n "${CI_API_V4_URL:-}" ] && [ -n "${CI_PROJECT_ID:-}" ] && [ -n "${CI_JOB_TOKEN:-}" ]; then
+        if gpr_go_download_and_extract "$GO_MOD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache"; then
+          printf '%s' "$GO_SUM_HASH" > "$GO_MOD_STAMP"
+          echo "go-mod cache hit (GitLab GPR): v1-zstd-go-mod-${GO_SUM_HASH}"
+        else
+          echo "go-mod cache miss (GitLab GPR): v1-zstd-go-mod-${GO_SUM_HASH} — falling back to go mod download"
+        fi
+      else
+        echo "go-mod cache miss (GPR unavailable) — falling back to go mod download"
+      fi
+
+      if [ -n "$(find "$GOCACHE" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true)" ]; then
+        echo "go-build cache hit (local runner disk): ${GOCACHE}"
+      elif [ -n "${CI_API_V4_URL:-}" ] && [ -n "${CI_PROJECT_ID:-}" ] && [ -n "${CI_JOB_TOKEN:-}" ]; then
+        if gpr_go_download_and_extract "$GO_BUILD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache"; then
+          echo "go-build cache hit (GitLab GPR): ${GO_BUILD_CACHE_KEY}"
+        else
+          rm -rf "${GOCACHE:?}"/* 2>/dev/null || true
+          echo "go-build cache miss (GitLab GPR): ${GO_BUILD_CACHE_KEY} — falling back to cold compile"
+        fi
+      else
+        echo "go-build cache miss (GPR unavailable) — falling back to cold compile"
+      fi
 
 .pnpm-setup:
   image: $NODE_IMAGE
@@ -387,14 +531,11 @@ sap-ade:gates:
         git remote set-url origin "$CI_REPOSITORY_URL"
       fi
       git sparse-checkout set --no-cone \
+        '/package.json' \
+        '/pnpm-workspace.yaml' \
         '/scripts/sap-ade/' \
         '/scripts/build-desktop-artifact.ts' \
-        '/packages/sap-ade-core/sidecar.lock.json' \
-        '/packages/sap-ade-core/bin/.gitignore' \
-        '/packages/sap-ade-core/bin/.gitkeep' \
-        '/packages/sap-ade-core/skills/takt-abap-coding.bundle.json' \
-        '/packages/sap-ade-core/LICENSE' \
-        '/packages/sap-ade-core/package.json' \
+        '/packages/sap-ade-core/' \
         '/packages/sap-ade-t3-adapter/scripts/sync-skills.mjs' \
         '/packages/sap-ade-t3-adapter/skills/takt-worktree/SKILL.md' \
         '/packages/sap-ade-t3-adapter/src/taktWorktreeSkill.generated.ts' \
@@ -415,7 +556,7 @@ sap-ade:gates:
         fi
       fi
       git checkout -q -f "$CI_COMMIT_SHA"
-      git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/'
+      git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/' -e 'packages/sap-ade-core/bin/'
       if ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; then
         depth=512
         while ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; do
@@ -445,11 +586,20 @@ sap-ade:gates:
           done
         fi
       fi
+    - |
+      if [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! "${PNPM_HOME}/node_modules/.bin/pnpm" --version >/dev/null 2>&1; then
+        rm -rf "${PNPM_HOME}"
+        mkdir -p "${PNPM_HOME}"
+        npm install --prefix "${PNPM_HOME}" --no-audit --no-fund "pnpm@${PNPM_VERSION}"
+        printf '%s' "${PNPM_VERSION}" > "${PNPM_HOME}/.version"
+      fi
+      export PATH="${PNPM_HOME}/bin:${PNPM_HOME}/node_modules/.bin:${PATH}"
   script:
     - node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/check-upstream-drift.mjs --upstream-base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/verify-desktop-packaging.mjs --json
     - node packages/sap-ade-t3-adapter/scripts/sync-skills.mjs --check
+    - pnpm --filter @sap-ade/core run test:contracts
     - |
       run_script_tests=1
       base_sha="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
@@ -459,7 +609,7 @@ sap-ade:gates:
          && git rev-parse --verify "${base_sha}^{commit}" >/dev/null 2>&1; then
         changed_files="$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null || git diff --name-only "${base_sha}" HEAD 2>/dev/null || true)"
         if [ -n "$changed_files" ]; then
-          if printf '%s\n' "$changed_files" | grep -qE '^(scripts/sap-ade/|packages/sap-ade-core/sidecar\.lock\.json$|packages/sap-ade-core/skills/|packages/sap-ade-t3-adapter/scripts/sync-skills\.mjs$|packages/sap-ade-t3-adapter/skills/|package\.json$|\.gitlab-ci\.yml$)'; then
+          if printf '%s\n' "$changed_files" | grep -qE '^(scripts/sap-ade/|packages/sap-ade-core/sidecar/go\.sum$|packages/sap-ade-core/scripts/|packages/sap-ade-core/skills/|packages/sap-ade-t3-adapter/scripts/sync-skills\.mjs$|packages/sap-ade-t3-adapter/skills/|package\.json$|\.gitlab-ci\.yml$)'; then
             run_script_tests=1
           else
             run_script_tests=0
@@ -472,13 +622,183 @@ sap-ade:gates:
         echo "Skipping scripts/sap-ade/*.test.mjs (no matching changes against ${base_sha})"
       fi
 
+# Builds the linux-x64 Go sidecar from packages/sap-ade-core/sidecar/ once per
+# pipeline and passes binary + .build-meta.json as artifacts to sap-ade:test,
+# sap-ade:e2e, and sap-ade:package-linux (so Node jobs need no Go or network).
+sidecar:build:
+  stage: gates
+  image: golang:1.25-alpine
+  tags:
+    - $LINUX_RUNNER_TAG
+  extends: .go-cache
+  needs: []
+  rules:
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
+      when: never
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: manual
+      allow_failure: true
+  before_script:
+    - apk add --no-cache git nodejs curl zstd
+    - !reference [.sparse-checkout, script]
+    - mkdir -p "$SAP_TEST_TMPDIR" "${CI_PROJECT_DIR}/.ci-cache"
+    - export TMPDIR="$SAP_TEST_TMPDIR"
+    - !reference [.gpr-go-cache-helpers, script]
+    - !reference [.gpr-go-cache-restore, script]
+  script:
+    - |
+      set -eu
+      version_args=""
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        build_ver="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "${CI_COMMIT_TAG}" || true)"
+        if [ -n "$build_ver" ]; then
+          version_args="--version ${build_ver}"
+        fi
+      fi
+      # shellcheck disable=SC2086
+      node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 $version_args
+    - |
+      set -eu
+      printf '%s' "$GO_SUM_HASH" > "$GO_MOD_STAMP"
+      if [ -n "${CI_API_V4_URL:-}" ] && [ -n "${CI_PROJECT_ID:-}" ] && [ -n "${CI_JOB_TOKEN:-}" ]; then
+        if [ -d "${GOMODCACHE}/cache/download" ]; then
+          (FORCE_OVERWRITE="${REFRESH_CI_CACHE:-0}" gpr_go_pack_and_upload_zstd "$GO_MOD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" "go-mod") || true
+        fi
+        if [ "${CI_COMMIT_BRANCH:-}" = "main" ] || [ "${REFRESH_CI_CACHE:-0}" = "1" ]; then
+          if [ -n "$(find "$GOCACHE" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true)" ]; then
+            GO_BUILD_SOURCE_HASH="$(git rev-parse HEAD:packages/sap-ade-core/sidecar 2>/dev/null || printf '%s' "$GO_SUM_HASH")"
+            _remote_build_hash="$(curl -fsSL --connect-timeout 5 --max-time 15 \
+              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+              "${GO_BUILD_CACHE_BASE_URL}/source-hash.txt" 2>/dev/null | tr -d '\r\n' || true)"
+            if [ "${REFRESH_CI_CACHE:-0}" = "1" ] \
+               || [ "$_remote_build_hash" != "$GO_BUILD_SOURCE_HASH" ] \
+               || ! curl -fsI --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${GO_BUILD_CACHE_BASE_URL}/manifest.txt" >/dev/null 2>&1; then
+              if (FORCE_OVERWRITE=1 gpr_go_pack_and_upload_zstd "$GO_BUILD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" "$GO_BUILD_CACHE_DIR_NAME"); then
+                _hash_file="${TMPDIR}/ci-go-build-hash-${CI_JOB_ID:-0}-$$.txt"
+                printf '%s\n' "$GO_BUILD_SOURCE_HASH" > "$_hash_file"
+                curl -fsS --connect-timeout 5 --max-time 15 \
+                  --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+                  --upload-file "$_hash_file" \
+                  "${GO_BUILD_CACHE_BASE_URL}/source-hash.txt" >/dev/null \
+                  || echo "go-build source-hash upload skipped"
+                rm -f "$_hash_file"
+              fi
+            fi
+          fi
+        fi
+      fi
+  artifacts:
+    name: "sap-ade-sidecar-linux-x64-${CI_COMMIT_SHORT_SHA}"
+    expire_in: 2 hours
+    paths:
+      - packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar
+      - packages/sap-ade-core/bin/linux-x64/.build-meta.json
+
+# Go sidecar static checks and race-detector test suite from packages/sap-ade-core/sidecar/.
+sidecar:go-test:
+  stage: test
+  image: golang:1.25-bookworm
+  tags:
+    - $LINUX_RUNNER_TAG
+  extends: .go-cache
+  needs: []
+  variables:
+    CGO_ENABLED: "1"
+    GOCACHE: "${CI_PROJECT_DIR}/.ci-cache/go-build-race"
+    GO_BUILD_CACHE_KEY: "v1-zstd-go-build-race-go125-bookworm-main"
+    SIDECAR_GO_RACE: "1"
+  rules:
+    - if: $SAP_ADE_SYNC_RELEASE_TAG
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - packages/sap-ade-core/sidecar/**/*
+        - packages/sap-ade-core/scripts/**/*
+        - packages/sap-ade-core/package.json
+        - .gitlab-ci.yml
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - packages/sap-ade-core/sidecar/**/*
+        - packages/sap-ade-core/scripts/**/*
+        - packages/sap-ade-core/package.json
+        - .gitlab-ci.yml
+  before_script:
+    - |
+      set -eu
+      _pkgs=""
+      command -v zstd >/dev/null 2>&1 || _pkgs="${_pkgs} zstd"
+      command -v curl >/dev/null 2>&1 || _pkgs="${_pkgs} curl"
+      command -v git >/dev/null 2>&1 || _pkgs="${_pkgs} git"
+      if [ -n "$_pkgs" ]; then
+        apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $_pkgs
+        rm -rf /var/lib/apt/lists/*
+      fi
+    - !reference [.sparse-checkout, script]
+    - mkdir -p "$SAP_TEST_TMPDIR" "${CI_PROJECT_DIR}/.ci-cache"
+    - export TMPDIR="$SAP_TEST_TMPDIR"
+    - !reference [.gpr-go-cache-helpers, script]
+    - !reference [.gpr-go-cache-restore, script]
+  script:
+    - 'echo "Runner CPUs=$(nproc) cgroup_cpu_max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo n/a) race=${SIDECAR_GO_RACE:-1}"'
+    - |
+      set -eu
+      (
+        cd packages/sap-ade-core/sidecar
+        go vet -mod=readonly ./...
+        if [ "${SIDECAR_GO_RACE:-1}" = "1" ]; then
+          CGO_ENABLED=1 go test -mod=readonly -buildvcs=false -race -timeout 15m -count=1 ./...
+        else
+          CGO_ENABLED=0 go test -mod=readonly -buildvcs=false -count=1 ./...
+        fi
+      )
+    - |
+      set -eu
+      printf '%s' "$GO_SUM_HASH" > "$GO_MOD_STAMP"
+      if [ -n "${CI_API_V4_URL:-}" ] && [ -n "${CI_PROJECT_ID:-}" ] && [ -n "${CI_JOB_TOKEN:-}" ]; then
+        if [ -d "${GOMODCACHE}/cache/download" ]; then
+          (FORCE_OVERWRITE="${REFRESH_CI_CACHE:-0}" gpr_go_pack_and_upload_zstd "$GO_MOD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" "go-mod") || true
+        fi
+        if [ "${CI_COMMIT_BRANCH:-}" = "main" ] || [ "${REFRESH_CI_CACHE:-0}" = "1" ]; then
+          if [ -n "$(find "$GOCACHE" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true)" ]; then
+            GO_BUILD_SOURCE_HASH="$(git rev-parse HEAD:packages/sap-ade-core/sidecar 2>/dev/null || printf '%s' "$GO_SUM_HASH")"
+            _remote_build_hash="$(curl -fsSL --connect-timeout 5 --max-time 15 \
+              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+              "${GO_BUILD_CACHE_BASE_URL}/source-hash.txt" 2>/dev/null | tr -d '\r\n' || true)"
+            if [ "${REFRESH_CI_CACHE:-0}" = "1" ] \
+               || [ "$_remote_build_hash" != "$GO_BUILD_SOURCE_HASH" ] \
+               || ! curl -fsI --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${GO_BUILD_CACHE_BASE_URL}/manifest.txt" >/dev/null 2>&1; then
+              if (FORCE_OVERWRITE=1 gpr_go_pack_and_upload_zstd "$GO_BUILD_CACHE_BASE_URL" "${CI_PROJECT_DIR}/.ci-cache" "$GO_BUILD_CACHE_DIR_NAME"); then
+                _hash_file="${TMPDIR}/ci-go-build-hash-${CI_JOB_ID:-0}-$$.txt"
+                printf '%s\n' "$GO_BUILD_SOURCE_HASH" > "$_hash_file"
+                curl -fsS --connect-timeout 5 --max-time 15 \
+                  --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+                  --upload-file "$_hash_file" \
+                  "${GO_BUILD_CACHE_BASE_URL}/source-hash.txt" >/dev/null \
+                  || echo "go-build source-hash upload skipped"
+                rm -f "$_hash_file"
+              fi
+            else
+              echo "go-build cache bundle up to date (${GO_BUILD_SOURCE_HASH}) — skipping upload"
+            fi
+          fi
+        fi
+      fi
+
 # SAP ADE typecheck, package tests, seam tests, lint, format, and scoped knip.
-# Runs in parallel with sap-ade:gates (needs: []). Excludes @t3tools/web (~550 MB),
-# apps/mobile, apps/marketing, apps/docs, infra/*, evals, and postinstalls.
+# Consumes the compiled linux-x64 sidecar artifact from sidecar:build. Excludes
+# @t3tools/web (~550 MB), apps/mobile, apps/marketing, apps/docs, infra/*, evals, and postinstalls.
 sap-ade:test:
   extends: .pnpm-setup
   stage: test
-  needs: []
+  needs:
+    - job: sidecar:build
+      artifacts: true
   # Skip S3 cache restore/save (~90-120s overhead per job);
   # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
   cache: []
@@ -606,7 +926,7 @@ sap-ade:test:
         run_docs_fmt=1
       fi
       if [ "$run_adapter" -eq 1 ] || [ "$run_server_seam" -eq 1 ]; then
-        node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
+        node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64
         export SAP_ADE_REQUIRE_SIDECAR=1
       else
         echo "Skipping ensure-sidecar.mjs (no adapter or server seam tests selected)"
@@ -920,7 +1240,9 @@ sap-ade:e2e:
   extends: .pnpm-setup
   image: $E2E_IMAGE
   stage: test
-  needs: []
+  needs:
+    - job: sidecar:build
+      artifacts: true
   allow_failure: false
   timeout: 30m
   # Skip S3 cache restore/save (~4m53s overhead per shard in baseline job 3610540);
@@ -1023,7 +1345,7 @@ sap-ade:e2e:
           echo "Vite E2E cache hit (GitLab GPR zstd bundle): ${VITE_E2E_CACHE_HASH}"
         fi
       fi
-    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64
     - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
       need_pw_install=0
@@ -1121,7 +1443,9 @@ sap-ade:build-e2e-image:
 sap-ade:package-linux:
   extends: .pnpm-setup
   stage: package
-  needs: []
+  needs:
+    - job: sidecar:build
+      artifacts: true
   variables:
     CI_CACHE_SCOPE: "package-linux"
     CI_CACHE_BUNDLE_NAME: "sap-ade-package-linux"
@@ -1162,7 +1486,7 @@ sap-ade:package-linux:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
-    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64
     - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
     - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
