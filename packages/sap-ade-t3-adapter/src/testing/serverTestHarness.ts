@@ -60,11 +60,6 @@ const handleRpc = (params) => {
   if (cfg.exitOnMethod && method === cfg.exitOnMethod) process.exit(1);
   if (method === "sap.custom.read") return { ok: true, data: { custom: true, echo: p } };
   if (method === "sap.create") return { ok: true, data: { created: true } };
-  if (method === "sap.attachmentOptions") {
-    const wsId = p.workspaceId ?? caller.workspaceId ?? "";
-    if (!wsId || caller.workspaceId !== wsId) return { ok: false, code: "rpc_error", error: "Open target worktree." };
-    return { ok: true, data: availableProfiles };
-  }
   if (method === "sap.attach") {
     const wsId = p.workspaceId ?? caller.workspaceId ?? "";
     const profileId = p.profileId ?? "";
@@ -117,7 +112,10 @@ const handleRpc = (params) => {
       ? { ok: true, data: { state: "unknown", diagnostic: "Unconfirmed state." } }
       : { ok: true, data: { state: "pending", notSubmitted: true, canPrepare: true, requestId: p.id, diagnostic: "Not submitted." } };
   }
-  if (method === "sap.settings") return { ok: true, data: { revision: 3, prWritingStyle: { mode: "inherit", customInstructions: "" }, profiles: [] } };
+  if (method === "sap.settings") {
+    if (p.workspaceId && caller.workspaceId !== p.workspaceId) return { ok: false, code: "rpc_error", error: "Open target worktree." };
+    return { ok: true, data: { revision: 3, prWritingStyle: { mode: "inherit", customInstructions: "" }, profiles: availableProfiles } };
+  }
   if (method === "sap.settingsSetPrWritingStyle") return { ok: true, data: { revision: 4, prWritingStyle: { mode: p.mode, customInstructions: p.customInstructions ?? "" } } };
   if (method === "sap.pr.merge") return { ok: true, data: { jobId: "job-merge-1" } };
   if (method === "sap.bindTransport") return { ok: true, data: { number: p.number ?? "DEVK900123", text: p.text ?? "LT-42 Fix", status: "D", total: 3 } };
@@ -211,7 +209,6 @@ rl.on("line", (line) => {
 
 export const DEFAULT_MOCK_MANIFEST = [
   { method: "sap.context", access: "read-only", stateful: false },
-  { method: "sap.attachmentOptions", access: "read-only", stateful: false },
   { method: "sap.custom.read", access: "read-only", stateful: false },
   { method: "sap.create", access: "operate", stateful: false },
   { method: "sap.attach", access: "operate", stateful: false },
