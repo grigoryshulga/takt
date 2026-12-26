@@ -426,13 +426,25 @@ export function createSapLinkDispatchContext(input: {
   readonly environmentId: EnvironmentId | null | undefined;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly cwd: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly readConnection?: SapLinkDispatchContext["readConnection"] | undefined;
+  readonly readActiveWorkspaceId?: SapLinkDispatchContext["readActiveWorkspaceId"] | undefined;
+  readonly readWorkspaceId?: SapLinkDispatchContext["readWorkspaceId"] | undefined;
+  readonly notify?: SapLinkDispatchContext["notify"] | undefined;
+  readonly createClient?: SapLinkDispatchContext["createClient"] | undefined;
 }): SapLinkDispatchContext {
   return {
-    ...input,
-    readConnection: readSapAdeConnection,
-    readActiveWorkspaceId: readSapActiveWorkspaceId,
-    readWorkspaceId: readSapWorkspaceId,
-    notify: notifySap,
+    environmentId: input.environmentId,
+    threadRef: input.threadRef,
+    cwd: input.cwd,
+    ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
+    ...(input.profileId !== undefined ? { profileId: input.profileId } : {}),
+    readConnection: input.readConnection ?? readSapAdeConnection,
+    readActiveWorkspaceId: input.readActiveWorkspaceId ?? readSapActiveWorkspaceId,
+    readWorkspaceId: input.readWorkspaceId ?? readSapWorkspaceId,
+    notify: input.notify ?? notifySap,
+    ...(input.createClient !== undefined ? { createClient: input.createClient } : {}),
     openPullRequests: (filter) => {
       void registeredSapRouter?.navigate({
         to: "/pull-requests",
