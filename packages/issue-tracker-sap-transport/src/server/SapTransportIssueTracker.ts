@@ -23,6 +23,7 @@ import {
   normalizeSapTransportScope,
   parseSapTransportIssueUrl,
   parseSapTransportKey,
+  safeTrim,
   sapTransportIssueUrl,
   type SapTransportDetail,
   type SapTransportListItem,
@@ -96,7 +97,7 @@ const fail = (op: string, reason: IssueTrackerError["reason"], detail: string, c
   });
 
 const normIso = (v: string | null | undefined, fb = FALLBACK_ISO): string => {
-  const t = v?.trim();
+  const t = safeTrim(v);
   if (!t) return fb;
   return Option.match(DateTime.make(t), {
     onNone: () => {
@@ -108,7 +109,7 @@ const normIso = (v: string | null | undefined, fb = FALLBACK_ISO): string => {
 };
 
 const toState = (status: string): IssueState => {
-  const u = status.trim().toUpperCase();
+  const u = safeTrim(status).toUpperCase();
   return u === "R" || u === "RELEASED" || u === "O"
     ? { category: "closed", name: "Выпущен (R)", closeReason: "completed" }
     : {
@@ -118,36 +119,33 @@ const toState = (status: string): IssueState => {
 };
 
 const reqLabel = (t: string, fb: string) =>
-  REQ_TYPES[t.trim().toUpperCase()] ?? (fb.trim() || "Workbench");
-export const isSapCopyTransportTitle = (title: string) => COPY_TITLE_RE.test(title.trim());
+  REQ_TYPES[safeTrim(t).toUpperCase()] ?? (safeTrim(fb) || "Workbench");
+export const isSapCopyTransportTitle = (title: string) => COPY_TITLE_RE.test(safeTrim(title));
 export const isSapCopyTransport = (i: {
   readonly requestType: string;
   readonly requestTypeLabel?: string;
   readonly title: string;
 }) =>
-  i.requestType.trim().toUpperCase() === "T" ||
-  i.requestTypeLabel?.trim().toLowerCase() === "transport of copies" ||
+  safeTrim(i.requestType).toUpperCase() === "T" ||
+  safeTrim(i.requestTypeLabel).toLowerCase() === "transport of copies" ||
   isSapCopyTransportTitle(i.title);
 export const queryExplicitlyAllowsCopyTransports = (q: string | undefined, key: string) =>
   Boolean(
-    q?.trim() &&
-    (normalizeSapTransportKey(q) === normalizeSapTransportKey(key) || COPY_QUERY_RE.test(q)),
+    safeTrim(q) &&
+    (normalizeSapTransportKey(safeTrim(q)) === normalizeSapTransportKey(key) ||
+      COPY_QUERY_RE.test(safeTrim(q))),
   );
 
 const normEnv = (raw: string): string => {
-  const u = raw.trim().toUpperCase();
+  const t = safeTrim(raw);
+  const u = t.toUpperCase();
   if (u === "PRD" || u === "PROD") return "PROD";
   if (u === "QAS" || u === "QA" || u === "TST" || u === "TEST") return "TEST";
-  return u === "DEV"
-    ? "DEV"
-    : raw
-        .trim()
-        .replace(/\bQAS\b/giu, "TEST")
-        .replace(/\bPRD\b/giu, "PROD");
+  return u === "DEV" ? "DEV" : t.replace(/\bQAS\b/giu, "TEST").replace(/\bPRD\b/giu, "PROD");
 };
 
 const scopeName = (e: SapTransportTrackerScope) =>
-  (e.label.trim() || e.system.trim() || e.scope.trim())
+  (safeTrim(e.label) || safeTrim(e.system) || safeTrim(e.scope))
     .replace(/\s*\(\s*\d{3}\s*\)|\s*\/\s*\d{3}\b/gu, "")
     .replace(/\bQAS\b/giu, "TEST")
     .replace(/\bPRD\b/giu, "PROD")
@@ -170,8 +168,9 @@ type SummarySource = Pick<
 >;
 
 function formatStmsLabel(i: Pick<SummarySource, "importHistory" | "stmsSummary" | "route">) {
-  if (i.stmsSummary?.trim()) {
-    const c = i.stmsSummary
+  const summary = safeTrim(i.stmsSummary);
+  if (summary) {
+    const c = summary
       .replace(/^STMS:\s*/iu, "")
       .replace(/\s*RC\s*=?\s*\d+/giu, "")
       .replace(/\bQAS\b/giu, "TEST")
@@ -188,7 +187,7 @@ function formatStmsLabel(i: Pick<SummarySource, "importHistory" | "stmsSummary" 
       ? i.importHistory.systems
           .filter((s) => s.maxRc !== null || s.status !== "pending")
           .map((s) => ({
-            env: normEnv(s.role.trim() || s.system.trim()),
+            env: normEnv(safeTrim(s.role) || safeTrim(s.system)),
             st:
               s.status === "error" || (s.maxRc !== null && s.maxRc >= 8)
                 ? ("error" as const)
@@ -205,7 +204,7 @@ function formatStmsLabel(i: Pick<SummarySource, "importHistory" | "stmsSummary" 
 function toSummary(scope: string, i: SummarySource): TrackerIssueSummary {
   const key = normalizeSapTransportKey(i.key);
   const state = toState(i.status);
-  const login = i.owner?.trim();
+  const login = safeTrim(i.owner);
   const actor = login ? { login, name: login, avatarUrl: null } : null;
   const updatedAt = normIso(i.updatedAt, normIso(i.createdAt));
   const seen = new Set<string>();
@@ -216,7 +215,7 @@ function toSummary(scope: string, i: SummarySource): TrackerIssueSummary {
     i.isOwn === false ? "Чужой" : null,
     formatStmsLabel(i),
   ]) {
-    const t = raw?.trim();
+    const t = safeTrim(raw);
     if (t && !seen.has(t.toLowerCase())) {
       seen.add(t.toLowerCase());
       labels.push({ name: t, color: null });
@@ -225,7 +224,7 @@ function toSummary(scope: string, i: SummarySource): TrackerIssueSummary {
   return {
     key,
     displayKey: key,
-    title: i.title.trim() || key,
+    title: safeTrim(i.title) || key,
     url: sapTransportIssueUrl(scope, key),
     author: actor,
     state,
@@ -238,26 +237,27 @@ function toSummary(scope: string, i: SummarySource): TrackerIssueSummary {
   };
 }
 
-const esc = (v: string) => v.replaceAll("|", "\\|").replaceAll(/\r?\n/gu, " ").trim();
+const esc = (v: unknown) => safeTrim(v).replaceAll("|", "\\|").replaceAll(/\r?\n/gu, " ").trim();
 const objLink = (o: SapTransportObjectRecord) => {
   if (!o.navigable) return "-";
-  const u = o.sapUri?.trim() ?? "";
+  const u = safeTrim(o.sapUri);
   if (u.startsWith("sap://")) return `[Открыть](${u})`;
-  const t = o.object.trim().toUpperCase();
-  const n = o.objName.trim().toUpperCase();
+  const t = safeTrim(o.object).toUpperCase();
+  const n = safeTrim(o.objName).toUpperCase();
   return t && n ? `[Открыть](sap://object/${encodeURIComponent(t)}/${encodeURIComponent(n)})` : "-";
 };
 
 export function renderSapTransportMarkdown(scope: string, d: SapTransportDetail): string {
-  const code = d.requestType.trim().toUpperCase();
-  const owner = d.owner.trim() || "-";
-  const viewer = d.viewer.trim().toUpperCase();
+  const code = safeTrim(d.requestType).toUpperCase();
+  const owner = safeTrim(d.owner) || "-";
+  const viewer = safeTrim(d.viewer).toUpperCase();
   const isOwn =
     typeof d.isOwn === "boolean"
       ? d.isOwn
       : Boolean(owner !== "-" && viewer && owner.toUpperCase() === viewer);
   const own = d.isOwn !== undefined || viewer ? (isOwn ? " (Мой запрос)" : " (Чужой запрос)") : "";
-  const objs = deduplicateSapTransportObjects(d.objects);
+  const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+  const objs = deduplicateSapTransportObjects(Array.isArray(d.objects) ? d.objects : []);
   const hasRoute = Boolean(d.route?.length);
   const hasHist = Boolean(d.importHistory?.available && d.importHistory.systems.length);
 
@@ -266,14 +266,14 @@ export function renderSapTransportMarkdown(scope: string, d: SapTransportDetail)
     `- **Владелец:** \`${owner}\`${own}`,
     `- **Тип:** ${reqLabel(d.requestType, d.requestTypeLabel)}${code ? ` (${code})` : ""}`,
     `- **Статус:** ${toState(d.status).name}`,
-    `- **Целевая система:** \`${d.targetSystem.trim() ? normEnv(d.targetSystem) : "-"}\``,
+    `- **Целевая система:** \`${safeTrim(d.targetSystem) ? normEnv(d.targetSystem) : "-"}\``,
     `- **Обновлён:** ${normIso(d.updatedAt, normIso(d.createdAt))}`,
     "",
     "## Подзадачи",
-    ...(d.tasks.length
-      ? d.tasks.map((t) => {
+    ...(tasks.length
+      ? tasks.map((t) => {
           const cnt = typeof t.objectCount === "number" ? t.objectCount : t.objects?.length;
-          return `- \`${normalizeSapTransportKey(t.number)}\` (${t.owner.trim() || "-"}, статус \`${t.status.trim().toUpperCase() || "D"}\`${cnt !== undefined ? `, ${cnt} об.` : ""}): ${t.description.trim() || "Без описания"}`;
+          return `- \`${normalizeSapTransportKey(t.number) || "-"}\` (${safeTrim(t.owner) || "-"}, статус \`${safeTrim(t.status).toUpperCase() || "D"}\`${cnt !== undefined ? `, ${cnt} об.` : ""}): ${safeTrim(t.description) || "Без описания"}`;
         })
       : ["_Подзадачи отсутствуют._"]),
     "",
@@ -284,7 +284,7 @@ export function renderSapTransportMarkdown(scope: string, d: SapTransportDetail)
           "| --- | --- | --- | --- | --- |",
           ...objs.map(
             (o) =>
-              `| \`${esc(o.object || "-")}\` | \`${esc(o.objName || "-")}\` | \`${esc(o.taskTrkorr ?? "") || "-"}\` | ${esc(o.description ?? "") || "-"} | ${objLink(o)} |`,
+              `| \`${esc(o.object) || "-"}\` | \`${esc(o.objName) || "-"}\` | \`${esc(o.taskTrkorr) || "-"}\` | ${esc(o.description) || "-"} | ${objLink(o)} |`,
           ),
           ...(d.objectsTruncated
             ? ["", "_Список объектов сокращён (показана часть записей)._"]
@@ -302,14 +302,14 @@ export function renderSapTransportMarkdown(scope: string, d: SapTransportDetail)
           ...(["DEV", "TEST", "PROD"] as const).map((env) => {
             const r = hasRoute ? d.route!.find((x) => normEnv(x.env) === env) : undefined;
             const h = !hasRoute
-              ? d.importHistory!.systems.find((x) => normEnv(x.role || x.system) === env)
+              ? d.importHistory!.systems.find((x) => normEnv(safeTrim(x.role) || x.system) === env)
               : undefined;
             const st = r ? (r.capabilityBlocked ? "pending" : r.state) : (h?.status ?? "pending");
             const note = r?.capabilityBlocked
-              ? r.note?.trim() || "STMS недоступен по настройкам профиля"
-              : r?.note?.trim();
+              ? safeTrim(r.note) || "STMS недоступен по настройкам профиля"
+              : safeTrim(r?.note);
             const rc = r ? r.rc : (h?.maxRc ?? null);
-            return `| ${env} | \`${esc((r?.system ?? h?.system ?? "").trim() || "-")}\` | ${note ? `${STMS_STATUS[st]} (${esc(note)})` : STMS_STATUS[st]} | ${rc === null ? "-" : `RC=${rc}`} | ${(r ? r.importedAt : h?.lastImportedAt)?.trim() || "-"} |`;
+            return `| ${env} | \`${esc(r?.system ?? h?.system) || "-"}\` | ${note ? `${STMS_STATUS[st]} (${esc(note)})` : STMS_STATUS[st]} | ${rc === null ? "-" : `RC=${rc}`} | ${safeTrim(r ? r.importedAt : h?.lastImportedAt) || "-"} |`;
           }),
         ]
       : ["_Данные STMS недоступны._"]),
@@ -349,7 +349,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
       const { scopes } = yield* reqCfg("probeCredential");
       return {
         account:
-          [...new Set(scopes.map((e) => e.user.trim()).filter(Boolean))].join(", ") || "SAP ADE",
+          [...new Set(scopes.map((e) => safeTrim(e.user)).filter(Boolean))].join(", ") || "SAP ADE",
         workspace: SAP_TRANSPORT_TRACKER_HOST,
         scopes: scopes.map((e) => ({
           key: normalizeSapTransportScope(e.scope),
@@ -359,13 +359,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
     }),
     getViewer: Effect.fn("SapTransportIssueTracker.getViewer")(function* () {
       const { scopes } = yield* reqCfg("getViewer");
-      return scopes.find((e) => e.user.trim())?.user.trim() ?? "SAP";
+      return scopes.map((e) => safeTrim(e.user)).find(Boolean) ?? "SAP";
     }),
     listIssues: Effect.fn("SapTransportIssueTracker.listIssues")(function* (input) {
       const { bridge } = yield* reqCfg("listIssues");
       const scope = normalizeSapTransportScope(input.scope);
-      const owner =
-        input.involvement === "all" && input.assignee?.trim() ? input.assignee.trim() : undefined;
+      const assignee = safeTrim(input.assignee);
+      const owner = input.involvement === "all" && assignee ? assignee : undefined;
       const page = yield* Effect.tryPromise({
         try: () =>
           bridge.listTransports({
@@ -381,9 +381,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
           }),
         catch: (e) => toTrackerErr("listIssues", e),
       });
-      const reqLabels = input.labels?.map((l) => l.trim().toLowerCase()) ?? [];
-      const wanted = input.assignee?.trim().toLowerCase() ?? "";
-      const needle = input.query?.trim().toLowerCase() ?? "";
+      const reqLabels = input.labels?.map((l) => safeTrim(l).toLowerCase()) ?? [];
+      const wanted = assignee.toLowerCase();
+      const needle = safeTrim(input.query).toLowerCase();
       const isCopyQ = COPY_QUERY_RE.test(needle);
       const items = page.items
         .filter(
@@ -434,7 +434,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
       return {
         ...toSummary(scope, detail),
         body: renderSapTransportMarkdown(scope, detail),
-        viewer: detail.viewer.trim() || null,
+        viewer: safeTrim(detail.viewer) || null,
         viewerPermissions: RO_PERMS,
         states: [],
         comments: [],
@@ -457,7 +457,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
       }
       if (!matched.writable || matched.env !== "DEV")
         return yield* fail("create", "failed", CREATE_DENIED);
-      const title = input.title.trim();
+      const title = safeTrim(input.title);
       if (!title)
         return yield* fail("create", "failed", "Укажите описание нового транспортного запроса.");
       const created = yield* Effect.tryPromise({

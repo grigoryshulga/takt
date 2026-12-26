@@ -320,4 +320,57 @@ describe("SapTransportIssueTracker", () => {
         ).toContain("_Данные STMS недоступны._");
       }),
   );
+
+  it.effect(
+    "handles partial or missing string fields without throwing undefined.trim() errors",
+    () =>
+      Effect.gen(function* () {
+        const partialItem = {
+          key: "DEVK900777",
+        } as unknown as SapTransportListItem;
+        const partialDetail = {
+          key: "DEVK900777",
+          tasks: [{}],
+          objects: [{}, { objName: "ZCL_PARTIAL" }],
+          importHistory: null,
+        } as unknown as SapTransportDetail;
+
+        installBridge({
+          listTransports: async () => ({
+            viewer: "",
+            items: [partialItem],
+            nextCursor: null,
+          }),
+          getTransport: async () => partialDetail,
+        });
+        const api = yield* make;
+
+        const listed = yield* api.listIssues({
+          cwd: "/w",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "dev-100",
+          state: "all",
+          involvement: "all",
+          sort: "updated",
+          limit: 20,
+        });
+        expect(listed.items[0]).toMatchObject({
+          key: "DEVK900777",
+          title: "DEVK900777",
+        });
+
+        const issue = yield* api.getIssue({
+          cwd: "/w",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "dev-100",
+          key: "DEVK900777",
+        });
+        expect(issue.title).toBe("DEVK900777");
+        expect(issue.body).toContain("## Подзадачи");
+        expect(issue.body).toContain("## Объекты (E071)");
+        expect(issue.body).not.toContain("undefined");
+
+        expect(deduplicateSapTransportObjects(partialDetail.objects)).toHaveLength(2);
+      }),
+  );
 });

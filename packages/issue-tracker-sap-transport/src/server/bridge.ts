@@ -179,15 +179,16 @@ export const registerActiveSapTransportTrackerBridge = (b: SapTransportTrackerBr
   activeBridge = b;
 };
 export const getActiveSapTransportTrackerBridge = () => activeBridge;
-export const normalizeSapTransportScope = (s: string) => s.trim().toLowerCase();
-export const normalizeSapTransportKey = (k: string) => k.trim().toUpperCase();
+export const safeTrim = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+export const normalizeSapTransportScope = (s: string) => safeTrim(s).toLowerCase();
+export const normalizeSapTransportKey = (k: string) => safeTrim(k).toUpperCase();
 export const isValidSapTransportKey = (k: string) => {
   const n = normalizeSapTransportKey(k);
   return n.length > 0 && !n.startsWith("$");
 };
 
 export function parseSapTransportKey(raw: string): string | null {
-  const t = raw.trim();
+  const t = safeTrim(raw);
   if (!t) return null;
   if (/^sap:\/\//iu.test(t)) {
     const m = /^sap:\/\/transport\/([^/?#]+)\/?$/iu.exec(t);
@@ -203,31 +204,34 @@ export function parseSapTransportKey(raw: string): string | null {
 }
 export const isSapTransportRequestKey = (raw: string) => parseSapTransportKey(raw) !== null;
 
-const isBlank = (v?: string) => !v?.trim() || v.trim() === "-";
+const isBlank = (v?: string) => {
+  const t = safeTrim(v);
+  return !t || t === "-";
+};
 const score = (o: SapTransportObjectRecord) =>
   (isBlank(o.object) ? 0 : 8) +
-  (o.taskTrkorr?.trim() ? 4 : 0) +
+  (safeTrim(o.taskTrkorr) ? 4 : 0) +
   (o.navigable ? 2 : 0) +
-  (o.sapUri?.trim() ? 1 : 0) +
-  (o.description?.trim() ? 1 : 0) +
+  (safeTrim(o.sapUri) ? 1 : 0) +
+  (safeTrim(o.description) ? 1 : 0) +
   (o.lockFlag ? 1 : 0);
 
 const mergeObj = (
   a: SapTransportObjectRecord,
   b: SapTransportObjectRecord,
-): SapTransportObjectRecord => ({
-  pgmid: a.pgmid.trim() || b.pgmid.trim() || "R3TR",
-  object: !isBlank(a.object) ? a.object.trim() : !isBlank(b.object) ? b.object.trim() : "",
-  objName: a.objName.trim() || b.objName.trim(),
-  description: a.description?.trim() || b.description?.trim() || undefined,
-  lockFlag: a.lockFlag || b.lockFlag ? true : (a.lockFlag ?? b.lockFlag),
-  sapUri: a.sapUri?.trim() || b.sapUri?.trim() || undefined,
-  taskTrkorr:
-    a.taskTrkorr?.trim() || b.taskTrkorr?.trim()
-      ? normalizeSapTransportKey((a.taskTrkorr?.trim() || b.taskTrkorr?.trim())!)
-      : undefined,
-  navigable: a.navigable || b.navigable ? true : (a.navigable ?? b.navigable),
-});
+): SapTransportObjectRecord => {
+  const taskTrkorr = safeTrim(a.taskTrkorr) || safeTrim(b.taskTrkorr);
+  return {
+    pgmid: safeTrim(a.pgmid) || safeTrim(b.pgmid) || "R3TR",
+    object: !isBlank(a.object) ? safeTrim(a.object) : !isBlank(b.object) ? safeTrim(b.object) : "",
+    objName: safeTrim(a.objName) || safeTrim(b.objName),
+    description: safeTrim(a.description) || safeTrim(b.description) || undefined,
+    lockFlag: a.lockFlag || b.lockFlag ? true : (a.lockFlag ?? b.lockFlag),
+    sapUri: safeTrim(a.sapUri) || safeTrim(b.sapUri) || undefined,
+    taskTrkorr: taskTrkorr ? normalizeSapTransportKey(taskTrkorr) : undefined,
+    navigable: a.navigable || b.navigable ? true : (a.navigable ?? b.navigable),
+  };
+};
 
 export function deduplicateSapTransportObjects(
   objects: ReadonlyArray<SapTransportObjectRecord>,
@@ -235,25 +239,25 @@ export function deduplicateSapTransportObjects(
   if (objects.length <= 1) return objects;
   const typed = new Set(
     objects
-      .filter((o) => o.objName.trim() && !isBlank(o.object))
-      .map((o) => o.objName.trim().toUpperCase()),
+      .filter((o) => safeTrim(o.objName) && !isBlank(o.object))
+      .map((o) => safeTrim(o.objName).toUpperCase()),
   );
   const fb = new Map<string, SapTransportObjectRecord>();
   const out = new Map<string, SapTransportObjectRecord>();
   for (const o of objects) {
-    const name = o.objName.trim().toUpperCase();
+    const name = safeTrim(o.objName).toUpperCase();
     const blank = isBlank(o.object);
     if (blank && name && typed.has(name)) {
       const p = fb.get(name);
       fb.set(name, p ? mergeObj(p, o) : o);
       continue;
     }
-    const key = `${blank ? "-" : o.object.trim().toUpperCase()}\0${name}`;
+    const key = `${blank ? "-" : safeTrim(o.object).toUpperCase()}\0${name}`;
     const p = out.get(key);
     out.set(key, !p ? o : score(o) > score(p) ? mergeObj(o, p) : mergeObj(p, o));
   }
   return [...out.values()].map((o) => {
-    const e = fb.get(o.objName.trim().toUpperCase());
+    const e = fb.get(safeTrim(o.objName).toUpperCase());
     return e ? mergeObj(o, e) : o;
   });
 }

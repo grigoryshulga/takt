@@ -1,8 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- temp fixture directories in transport tracker bridge tests
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import {
+  SAP_TRANSPORT_TRACKER_HOST,
+  registerActiveSapTransportTrackerBridge,
+} from "@t3tools/issue-tracker-sap-transport/server/bridge";
+import { make as makeSapTransportIssueTracker } from "@t3tools/issue-tracker-sap-transport/server/driver";
 import * as Effect from "effect/Effect";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "@effect/vitest";
 import type { SapAdeHostServicesShape } from "./hostServices.ts";
 import { createSapAdeWorkspacePort } from "./ports/workspaceT3.ts";
 import { createSapAdeProjectSettingsStore } from "./projectSettings.ts";
@@ -16,6 +21,7 @@ const tmpDir = () => {
   return d;
 };
 afterEach(() => {
+  registerActiveSapTransportTrackerBridge(null);
   for (const d of dirs.splice(0)) NodeFS.rmSync(d, { recursive: true, force: true });
 });
 
@@ -206,4 +212,234 @@ describe("transportTrackerBridge", () => {
     expect(published).toContain("sap.binding.changed");
     expect(calls).toContain("sap.transports.search");
   });
+
+  it.effect(
+    "normalizes Go v2.0 TransportSearchResult and TransportInspectResult through SapTransportIssueTracker without trim crash",
+    () =>
+      Effect.gen(function* () {
+        const dir = tmpDir();
+        const bridge = createSapTransportTrackerBridge({
+          goHost: {
+            rpcManifest: [
+              { method: "sap.transports.trackerScopes", access: "read-only" },
+              { method: "sap.transports.search", access: "read-only" },
+              { method: "sap.transports.inspect", access: "read-only" },
+            ],
+            settingsGetAll: async () => ({}),
+            rpcCall: async (method) => {
+              if (method === "sap.transports.trackerScopes") {
+                return {
+                  ok: true,
+                  data: {
+                    configured: true,
+                    scopes: [
+                      {
+                        scope: "dev-100",
+                        profileId: "prof-dev",
+                        system: "DEV",
+                        client: "100",
+                        label: "DEV (100)",
+                        user: "USER_A",
+                        env: "DEV",
+                        writable: true,
+                      },
+                    ],
+                  },
+                };
+              }
+              if (method === "sap.transports.search") {
+                return {
+                  ok: true,
+                  data: {
+                    viewer: "USER_A",
+                    env: "DEV",
+                    items: [
+                      {
+                        trkorr: "DEVK900005",
+                        description: "Sample description text",
+                        owner: "USER_A",
+                        status: "Modifiable",
+                        statusCode: "D",
+                        type: "workbench",
+                        requestType: "K",
+                        requestTypeLabel: "Workbench",
+                        targetSystem: "TST",
+                        createdAt: "2026-12-21T13:40:37Z",
+                        changedAt: "2026-12-21T13:45:00Z",
+                        isOwn: true,
+                        hasOwnTask: true,
+                        taskCount: 1,
+                        objectCount: 2,
+                      },
+                      {
+                        trkorr: "DEVK900002",
+                        description: "Released request",
+                        owner: "USER_B",
+                        status: "Released",
+                        statusCode: "R",
+                        type: "customizing",
+                        requestType: "",
+                        requestTypeLabel: "Customizing",
+                        targetSystem: "TST",
+                        createdAt: "2026-12-17",
+                        changedAt: "2026-12-18",
+                        isOwn: false,
+                        hasOwnTask: false,
+                        taskCount: 1,
+                        objectCount: 1,
+                      },
+                    ],
+                    total: 2,
+                    nextCursor: null,
+                    truncated: false,
+                  },
+                };
+              }
+              if (method === "sap.transports.inspect") {
+                return {
+                  ok: true,
+                  data: {
+                    viewer: "USER_A",
+                    env: "DEV",
+                    writable: true,
+                    trkorr: "DEVK900005",
+                    description: "Sample description text",
+                    owner: "USER_A",
+                    status: "Modifiable",
+                    statusCode: "D",
+                    type: "workbench",
+                    requestType: "K",
+                    requestTypeLabel: "Workbench",
+                    targetSystem: "TST",
+                    createdAt: "2026-12-21",
+                    changedAt: "2026-12-21",
+                    isOwn: true,
+                    tasks: [
+                      {
+                        trkorr: "DEVK900006",
+                        owner: "USER_A",
+                        status: "Modifiable",
+                        statusCode: "D",
+                        description: "Main subtask",
+                        isOwn: true,
+                        objectCount: 2,
+                        objects: [
+                          {
+                            pgmid: "R3TR",
+                            objectType: "CLAS",
+                            objectName: "ZCL_SAMPLE",
+                            lockFlag: true,
+                            sapUri: "sap://object/CLAS/ZCL_SAMPLE?view=overview",
+                            taskTrkorr: "DEVK900006",
+                            description: "Sample class",
+                            navigable: true,
+                          },
+                        ],
+                      },
+                    ],
+                    objects: [
+                      {
+                        pgmid: "R3TR",
+                        objectType: "CLAS",
+                        objectName: "ZCL_SAMPLE",
+                        lockFlag: true,
+                        sapUri: "sap://object/CLAS/ZCL_SAMPLE?view=overview",
+                        taskTrkorr: "DEVK900006",
+                        description: "Sample class",
+                        navigable: true,
+                      },
+                    ],
+                    objectCount: 1,
+                    objectsTruncated: false,
+                    route: [
+                      {
+                        env: "DEV",
+                        state: "ok",
+                        rc: 0,
+                        importedAt: "2026-12-21T10:00:00Z",
+                        system: "DEV",
+                        available: true,
+                        capabilityBlocked: false,
+                      },
+                      {
+                        env: "TEST",
+                        state: "pending",
+                        rc: null,
+                        importedAt: null,
+                        system: "TST",
+                        available: true,
+                        capabilityBlocked: false,
+                      },
+                    ],
+                    importHistory: {
+                      transport: "DEVK900005",
+                      available: true,
+                      systems: [],
+                    },
+                  },
+                };
+              }
+              return { ok: false, code: "not_found", error: "unknown" };
+            },
+          },
+          projectSettings: createSapAdeProjectSettingsStore({
+            filePath: NodePath.join(dir, "ps.json"),
+          }),
+          workspace: createSapAdeWorkspacePort({
+            projectStore: { list: async () => [] },
+            projectionStore: { listActiveThreads: async () => [] },
+            git: { createWorktree: async () => ({ worktreePath: dir, branch: "main" }) },
+            worktreesDir: dir,
+          }),
+          host: {
+            listActiveThreads: () => Effect.succeed([]),
+          } as unknown as SapAdeHostServicesShape,
+          getRoleProfile: () => "full",
+          publish: () => {},
+        });
+
+        registerActiveSapTransportTrackerBridge(bridge);
+        const tracker = yield* makeSapTransportIssueTracker;
+
+        const listed = yield* tracker.listIssues({
+          cwd: dir,
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "dev-100",
+          state: "all",
+          involvement: "all",
+          sort: "updated",
+          limit: 20,
+        });
+        expect(listed.items).toHaveLength(2);
+        expect(listed.items[0]).toMatchObject({
+          key: "DEVK900005",
+          title: "Sample description text",
+          state: { category: "open", name: "Открыт (D)" },
+          author: { login: "USER_A" },
+        });
+        expect(listed.items[1]).toMatchObject({
+          key: "DEVK900002",
+          title: "Released request",
+          state: { category: "closed", name: "Выпущен (R)" },
+        });
+
+        const issue = yield* tracker.getIssue({
+          cwd: dir,
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "dev-100",
+          key: "DEVK900005",
+        });
+        expect(issue.title).toBe("Sample description text");
+        expect(issue.state).toEqual({ category: "open", name: "Открыт (D)" });
+        expect(issue.author).toEqual({ login: "USER_A", name: "USER_A", avatarUrl: null });
+        expect(issue.labels.map((l) => l.name)).toContain("Workbench");
+        expect(issue.body).toContain("`DEVK900006`");
+        expect(issue.body).toContain("Main subtask");
+        expect(issue.body).toContain("`CLAS`");
+        expect(issue.body).toContain("`ZCL_SAMPLE`");
+        expect(issue.body).toContain("[Открыть](sap://object/CLAS/ZCL_SAMPLE?view=overview)");
+        expect(issue.body).toContain("Маршрут: `DEV -> TEST -> PROD`");
+        expect(issue.body).not.toContain("undefined");
+      }),
+  );
 });
