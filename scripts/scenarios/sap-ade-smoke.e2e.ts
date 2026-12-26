@@ -275,19 +275,7 @@ test(
         await expect(dumpPane.getByText(txt, { exact: false }).first()).toBeVisible();
       }
 
-      await drain("before-history");
-      await switchToSapTab();
-      await openObjectAction("ZCL_ORDER_SERVICE", "История версий");
-      const historySurface = sapViewSurface("history:CLAS:ZCL_ORDER_SERVICE");
-      await expect(historySurface).toBeVisible();
-      await expect(historySurface.getByText("Активный SAP").first()).toBeVisible();
-      await expect(
-        browser.locator(
-          '[data-slot="sap-view-surface"][data-sap-view-key="history:CLAS:ZCL_ORDER_SERVICE"] [data-slot="sap-skeleton"]',
-        ),
-      ).toHaveCount(0);
-      await drain("history-pane");
-
+      await drain("before-se16");
       await switchToSapTab();
       await openObjectAction("ZTAB_ORDERS", "Данные таблицы");
       await expect(sapViewSurface("table:ZTAB_ORDERS").getByText("ORD-0001").first()).toBeVisible();

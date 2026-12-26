@@ -473,19 +473,27 @@ export function ClassOverviewPane({
   const renderHier = () => (
     <div className="flex min-w-0 items-center gap-x-3 gap-y-1 text-2xs">
       {superClass ? (
-        <button
-          className="max-w-52 cursor-pointer truncate font-mono text-primary hover:underline"
-          onClick={() => onNavigateObject("CLAS", superClass)}
-          type="button"
-        >{`Суперкласс: ${superClass}`}</button>
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="shrink-0 text-muted-foreground">Суперкласс:</span>
+          <button
+            className="max-w-52 cursor-pointer truncate font-mono text-primary hover:underline"
+            onClick={() => onNavigateObject("CLAS", superClass)}
+            type="button"
+          >
+            {superClass}
+          </button>
+        </span>
       ) : null}
       {interfaces[0] ? (
         <span className="flex min-w-0 items-center gap-1">
+          <span className="shrink-0 text-muted-foreground">Интерфейсы:</span>
           <button
             className="max-w-52 cursor-pointer truncate font-mono text-primary hover:underline"
             onClick={() => onNavigateObject("INTF", interfaces[0]!.name)}
             type="button"
-          >{`Интерфейсы: ${interfaces[0]!.name}`}</button>
+          >
+            {interfaces[0]!.name}
+          </button>
           <button
             aria-label={`Только участники интерфейса ${interfaces[0]!.name}`}
             className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground"

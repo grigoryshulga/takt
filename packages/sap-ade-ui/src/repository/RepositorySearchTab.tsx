@@ -225,7 +225,7 @@ export function buildRepositoryMenuGroups(
       ? [
           {
             id: "open-table",
-            label: "Данные (SE16)",
+            label: "Данные таблицы",
             icon: Table2Icon,
             disabled,
             onSelect: () => h.openTable(entry),
@@ -540,7 +540,11 @@ export function buildRepositorySearchRequest(
   const query = parsed.query.trim();
   if (!query) return null;
   const effType =
-    parsed.type !== "all" ? parsed.type : nextType !== "all" && nextType !== "DDIC" ? nextType : "";
+    parsed.type !== "all"
+      ? parsed.type
+      : !parsed.typeGroup && nextType !== "all" && nextType !== "DDIC"
+        ? nextType
+        : "";
   const effTypeGroup: "" | "DDIC" =
     parsed.typeGroup ?? (parsed.type === "all" && nextType === "DDIC" ? "DDIC" : "");
   return {
