@@ -1,5 +1,9 @@
 import type {
   CoreFailure,
+  SapAtcGateAction,
+  SapAtcGateMode,
+  SapAtcGateThreshold,
+  SapLandscapeErrorCode,
   SapPrWritingStyleConfig,
   SapUiTopic,
   SecretProtectionStatus,
@@ -37,10 +41,7 @@ export type SapAdeRpcErrorCode =
   | "not_found"
   | "rpc_error"
   | "ENV_POLICY_DENIED"
-  | "LANDSCAPE_WRITE_FORBIDDEN"
-  | "LANDSCAPE_CAPABILITY_DENIED"
-  | "LANDSCAPE_ENV_NOT_CONFIGURED"
-  | "LANDSCAPE_ENV_UNKNOWN"
+  | SapLandscapeErrorCode
   | "ATC_GATE_BLOCKED"
   | "ATC_ACTION_REQUIRED"
   | "SAP_ATC_UNAVAILABLE"
@@ -133,11 +134,10 @@ export interface SapSidebarBindingSummary {
 
 export type SapBindingsSummaryMap = Readonly<Record<string, SapSidebarBindingSummary>>;
 
-export type SapAtcGateModeSetting = "off" | "warn" | "block";
-export type SapAtcGateThresholdSetting = "off" | "p1" | "p2" | "p3";
-export type SapAtcGateActionSetting = "warn" | "block";
-export type SapAtcGateThreshold = SapAtcGateThresholdSetting;
-export type SapAtcGateAction = SapAtcGateActionSetting;
+export type SapAtcGateModeSetting = SapAtcGateMode;
+export type SapAtcGateThresholdSetting = SapAtcGateThreshold;
+export type SapAtcGateActionSetting = SapAtcGateAction;
+export type { SapAtcGateAction, SapAtcGateThreshold };
 export type SapAbapUnitGateModeSetting = "off" | "warn" | "block";
 export type SapAutoGroupModeSetting = "jira_cts" | "jira" | "cts" | "off";
 export type SapAutoSettleTriggerSetting = "off" | "after_test" | "after_prod";
@@ -198,12 +198,7 @@ export interface SapProjectSettingsSetParams {
 
 export type SapDiagnosticsHostMode = "desktop" | "web" | "server";
 
-export type SapDiagnosticsSecretBackend =
-  | "keychain"
-  | "safeStorage"
-  | "1password"
-  | "file-0600"
-  | "none";
+export type SapDiagnosticsSecretBackend = SecretProtectionStatus["backend"];
 
 export type SapDiagnosticsEnvironment = "DEV" | "TEST" | "PRD";
 

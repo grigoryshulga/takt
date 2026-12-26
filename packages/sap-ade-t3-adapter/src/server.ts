@@ -234,6 +234,56 @@ const publishTo = (
 ) => {
   void Effect.runFork(PubSub.publish(pubsub, { topic, payload, timestamp: nowMs() }));
 };
+const syncMcpPlugins = (stateDir: string, enabled: boolean) =>
+  syncAntigravitySapAdeMcpPlugins({ stateDir, bridge: getActiveSapAdeMcpBridge(), enabled });
+const setAgentMcpAndSync = (stateDir: string, enabled: boolean) => {
+  setSapAdeMcpEnabled(enabled);
+  syncMcpPlugins(stateDir, enabled);
+};
+const callGoAs = (
+  goHost: SapAdeGoHostClient,
+  sessionId: string,
+  wsId: string,
+  threadId: string | undefined,
+  mut: boolean,
+  method: string,
+  params: Record<string, unknown>,
+) =>
+  runWithSapAdeRpcCaller(
+    {
+      sessionId,
+      canOperate: mut,
+      isMutating: mut,
+      caller: omitUndef({ workspaceId: wsId, threadId }),
+    },
+    () =>
+      goHost.rpcCall(
+        method,
+        params,
+        omitUndef({
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: wsId,
+          threadId,
+        }) as unknown as RpcCaller,
+      ),
+  );
+const findActiveThreadForPath = async (host: SapAdeHostServicesShape, canonicalPath: string) =>
+  (await runSafe(host.listActiveThreads(), [])).find(
+    (c) =>
+      !c.deletedAt &&
+      !c.archivedAt &&
+      c.worktreePath &&
+      canonicalWorkspacePath(c.worktreePath) === canonicalPath,
+  );
+const bodyErrorResp = (status: 400 | 413, kind: "SAP ADE" | "MCP") =>
+  failResp(
+    "rpc_error",
+    status === 413
+      ? `The ${kind} request body is too large.`
+      : `The ${kind} request body could not be read.`,
+    status,
+  );
 const jsonResp = (body: unknown, status = 200, headers?: Readonly<Record<string, string>>) =>
   HttpServerResponse.jsonUnsafe(body, {
     status,
@@ -467,13 +517,7 @@ const autoAttachNewWorktree = (
       let threadId = ev.threadId;
       let projectId = ev.projectId ?? ws.projectId;
       if (!threadId) {
-        const m = (await runSafe(rt.host.listActiveThreads(), [])).find(
-          (c) =>
-            !c.deletedAt &&
-            !c.archivedAt &&
-            c.worktreePath &&
-            canonicalWorkspacePath(c.worktreePath) === resPath,
-        );
+        const m = await findActiveThreadForPath(rt.host, resPath);
         if (m) {
           threadId = m.id;
           projectId ??= m.projectId;
@@ -489,26 +533,14 @@ const autoAttachNewWorktree = (
       if (!cfg.isSapRepository || !cfg.autoAttachWorktrees || !cfg.defaultProfileId)
         return "skipped";
 
-      const caller = omitUndef({
-        surface: "panel",
-        contributionId: "sap",
-        workspaceId: ws.id,
+      const ctxRes = await callGoAs(
+        rt.goHost,
+        "sap-ade-auto-attach",
+        ws.id,
         threadId,
-      }) as unknown as RpcCaller;
-      const callAs = (method: string, params: Record<string, unknown>, mut: boolean) =>
-        runWithSapAdeRpcCaller(
-          {
-            sessionId: "sap-ade-auto-attach",
-            canOperate: mut,
-            isMutating: mut,
-            caller: omitUndef({ workspaceId: ws.id, threadId }),
-          },
-          () => rt.goHost.rpcCall(method, params, caller),
-        );
-      const ctxRes = await callAs(
+        false,
         "sap.context",
         { workspaceId: ws.id, worktreePath: resPath },
-        false,
       );
       if (!ctxRes.ok) return "skipped";
       const status = classifySapContextBinding(ctxRes.data);
@@ -519,10 +551,14 @@ const autoAttachNewWorktree = (
       if (status === "detached" || rt.projectSettings.isWorktreeDetached(ws.id, resPath))
         return "skipped";
 
-      const att = await callAs(
+      const att = await callGoAs(
+        rt.goHost,
+        "sap-ade-auto-attach",
+        ws.id,
+        threadId,
+        true,
         "sap.attach",
         { workspaceId: ws.id, profileId: cfg.defaultProfileId },
-        true,
       );
       if (!att.ok) {
         rt.logAutoAttachWarning("SAP ADE auto-attach skipped: could not attach default profile.", {
@@ -639,12 +675,6 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       : (parseSapAdeMcpRoleProfile(env.SAP_ADE_MCP_ROLE_PROFILE) ?? undefined);
   let goMcpRoleProfile: SapAdeMcpRoleProfile | undefined;
   let refreshBridge: (() => void) | undefined;
-  const syncPlugins = (enabled: boolean) =>
-    syncAntigravitySapAdeMcpPlugins({
-      stateDir: host.stateDir,
-      bridge: getActiveSapAdeMcpBridge(),
-      enabled,
-    });
 
   const sidecar: SapAdeSidecarResolution = options.goHost
     ? { available: true, executable: options.goHost.executable, source: "configured" }
@@ -711,10 +741,8 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
         workspace,
         onUiEvent: (topic, payload) => {
           if (topic === "sap.settings.changed") {
-            if (typeof payload.agentMcp === "boolean") {
-              setSapAdeMcpEnabled(payload.agentMcp);
-              syncPlugins(payload.agentMcp);
-            }
+            if (typeof payload.agentMcp === "boolean")
+              setAgentMcpAndSync(host.stateDir, payload.agentMcp);
             const np = parseSapAdeMcpRoleProfile(payload.mcpRoleProfile);
             if (np && np !== goMcpRoleProfile) {
               goMcpRoleProfile = np;
@@ -908,12 +936,12 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
-      syncPlugins(isSapAdeMcpEnabled());
+      syncMcpPlugins(host.stateDir, isSapAdeMcpEnabled());
       registerActiveSapTransportTrackerBridge(trackerBridge);
       registerActiveSapPrBridge(prBridge);
       refreshBridge = () => {
         registerActiveSapAdeMcpBridge(buildBridge());
-        syncPlugins(isSapAdeMcpEnabled());
+        syncMcpPlugins(host.stateDir, isSapAdeMcpEnabled());
       };
     }),
     () =>
@@ -1159,32 +1187,18 @@ const linkBoundTransport = async (
         ? workspaceIdForPath(canonicalWorkspacePath(input.worktreePath))
         : undefined);
     if (!scope && wsId) {
-      const ctx = await runWithSapAdeRpcCaller(
-        {
-          sessionId: "sap-ade-issue-link",
-          canOperate: false,
-          isMutating: false,
-          caller: omitUndef({ workspaceId: wsId, threadId: input.threadId }),
-        },
-        () =>
-          rt.goHost
-            .rpcCall(
-              "sap.context",
-              omitUndef({
-                workspaceId: wsId,
-                worktreePath: input.worktreePath
-                  ? canonicalWorkspacePath(input.worktreePath)
-                  : undefined,
-              }),
-              omitUndef({
-                surface: "panel",
-                contributionId: "sap",
-                workspaceId: wsId,
-                threadId: input.threadId,
-              }) as unknown as RpcCaller,
-            )
-            .catch(() => null),
-      );
+      const ctx = await callGoAs(
+        rt.goHost,
+        "sap-ade-issue-link",
+        wsId,
+        input.threadId,
+        false,
+        "sap.context",
+        omitUndef({
+          workspaceId: wsId,
+          worktreePath: input.worktreePath ? canonicalWorkspacePath(input.worktreePath) : undefined,
+        }),
+      ).catch(() => null);
       if (ctx?.ok) scope = scopeOf(ctx.data);
     }
     await runSafe(
@@ -1416,12 +1430,7 @@ const invokeSapAdeRpc = async (
         rawParams as unknown as SapSyncImportParams,
       );
       if (!res.dryRun && res.changed) {
-        setSapAdeMcpEnabled(res.snapshot.settings.agentMcp);
-        syncAntigravitySapAdeMcpPlugins({
-          stateDir: rt.host.stateDir,
-          bridge: getActiveSapAdeMcpBridge(),
-          enabled: res.snapshot.settings.agentMcp,
-        });
+        setAgentMcpAndSync(rt.host.stateDir, res.snapshot.settings.agentMcp);
         publishTo(rt.pubsub, "sap.settings.changed", {
           key: "sync",
           revision: res.revisionAfter,
@@ -1551,14 +1560,7 @@ const invokeSapAdeRpc = async (
         : isRec(outcome.data) && typeof outcome.data.agentMcp === "boolean"
           ? outcome.data.agentMcp
           : undefined;
-    if (enabled !== undefined) {
-      setSapAdeMcpEnabled(enabled);
-      syncAntigravitySapAdeMcpPlugins({
-        stateDir: rt.host.stateDir,
-        bridge: getActiveSapAdeMcpBridge(),
-        enabled,
-      });
-    }
+    if (enabled !== undefined) setAgentMcpAndSync(rt.host.stateDir, enabled);
   } else if (method === "sap.settingsSetBugReporting") {
     publishTo(rt.pubsub, "sap.settings.changed", { scope: "bugReporting" });
   } else if (method === "sap.attach") {
@@ -1727,14 +1729,7 @@ const rpcRoute = (rt: SapAdeRuntime) =>
           { requiredScope: SAP_ADE_REQUIRED_OPERATE_SCOPE },
         );
       const body = yield* readJsonBody(req);
-      if (!body.ok)
-        return failResp(
-          "rpc_error",
-          body.status === 413
-            ? "The SAP ADE request body is too large."
-            : "The SAP ADE request body could not be read.",
-          body.status,
-        );
+      if (!body.ok) return bodyErrorResp(body.status, "SAP ADE");
       if (!isRec(body.value))
         return failResp("rpc_error", "The SAP ADE request body must be a JSON object.", 400);
 
@@ -1881,14 +1876,7 @@ const mcpRoute = (rt: SapAdeRuntime) =>
         return failResp("rpc_error", `Unsupported SAP ADE MCP role profile: ${rawProf}.`, 400);
 
       const body = yield* readJsonBody(req);
-      if (!body.ok)
-        return failResp(
-          "rpc_error",
-          body.status === 413
-            ? "The MCP request body is too large."
-            : "The MCP request body could not be read.",
-          body.status,
-        );
+      if (!body.ok) return bodyErrorResp(body.status, "MCP");
       if (!isRec(body.value))
         return failResp("rpc_error", "The MCP request body must be a JSON object.", 400);
       const msg = body.value as {

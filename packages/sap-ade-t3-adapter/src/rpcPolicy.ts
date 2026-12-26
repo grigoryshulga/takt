@@ -1,13 +1,13 @@
+import type { RpcAccessLevel, RpcManifestEntry } from "@sap-ade/core/ports";
+import { SAP_ADE_RPC_MANIFEST } from "@sap-ade/core/rpc-manifest";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
-export type SapAdeRpcAccess = "read-only" | "operate";
+export type SapAdeRpcAccess = RpcAccessLevel;
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-export interface SapAdeRpcManifestEntry {
-  readonly method: string;
-  readonly access: SapAdeRpcAccess;
+export type SapAdeRpcManifestEntry = Omit<RpcManifestEntry, "stateful"> & {
   readonly stateful?: boolean | undefined;
-}
+};
 export interface SapAdeRpcPolicyResolver {
   classify(method: string): SapAdeRpcAccess | "unknown";
   isStateful(method: string): boolean;
@@ -26,10 +26,7 @@ export const SAP_ADE_HOST_OWNED_RPC_MANIFEST: readonly SapAdeRpcManifestEntry[] 
 
 /** ADR-0003: Human-only SAP PR lifecycle mutations that an agent caller must NEVER invoke. */
 export const SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS: ReadonlySet<string> = new Set([
-  "sap.pr.merge",
-  "sap.pr.reconcile",
-  "sap.pr.resumeMerge",
-  "sap.pr.acceptSapState",
+  ...SAP_ADE_RPC_MANIFEST.groups.operateStateful,
   "sap.pr.syncBaseline",
 ]);
 export const SAP_ADE_HUMAN_ONLY_BINDING_RPC_METHODS: ReadonlySet<string> = new Set([

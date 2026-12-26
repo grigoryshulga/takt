@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- browser renderer timers outside Effect.
+import { SAP_ADE_RPC_MANIFEST } from "@sap-ade/core/rpc-manifest";
 import type {
   DiffSnapshotPayload,
   InspectorViewDocument,
@@ -165,11 +166,15 @@ const compact = (o: Record<string, unknown>) =>
 const pickStr = (r: Readonly<Record<string, unknown>>, keys: string) =>
   Object.fromEntries(keys.split(" ").flatMap((k) => (str(r[k]) ? [[k, str(r[k])!]] : [])));
 
-const SINGLEFLIGHT_READS = new Set(
-  "sap.context sap.binding.get sap.settings sap.settingsBranches sap.atc.variants sap.package.info sap.bridge.status sap.bugReports.list sap.repository.children sap.repository.search sap.repository.source sap.objectDetails sap.whereUsed sap.sourceSearch sap.classOverview sap.table.data sap.local.list sap.local.objectChanges sap.locks.status sap.collisions sap.transport sap.transport.importHistory sap.transports.inspect sap.transports.search sap.dumps.list sap.dumps.read sap.workspacePackages sap.transportOptions sap.bindings.summary sap.projectSettings.get sap.jobs.list sap.pr.list sap.pr.get sap.pr.activity sap.pr.diff sap.pr.diffFileContents".split(
+const NON_SINGLEFLIGHT_READS = new Set(
+  "sap.atc.check sap.audit.list sap.bugReports.checkGlab sap.bugReports.get sap.compare.envs sap.context.read sap.dataset.aggregate sap.dataset.distinct sap.dataset.export sap.dataset.meta sap.dataset.page sap.diff.readSnapshot sap.local.uncommitted sap.navigation.outline sap.navigation.resolve sap.navigation.typeMetadata sap.sync.exportSnapshot sap.transportPackages sap.transports.trackerGet sap.transports.trackerList sap.transports.trackerScopes".split(
     " ",
   ),
 );
+const SINGLEFLIGHT_READS = new Set<string>([
+  ...SAP_ADE_RPC_MANIFEST.groups.readOnly.filter((m) => !NON_SINGLEFLIGHT_READS.has(m)),
+  "sap.projectSettings.get",
+]);
 const SETTINGS_MUTATIONS = new Set(
   "sap.settings.save sap.settingsDetach sap.settingsSetAgentMcp sap.settingsSaveProfile sap.settingsSaveEnvironment sap.settingsDeleteEnvironment sap.settingsDuplicateProfile sap.settingsDeleteProfile sap.settingsImport sap.settingsSetDefault sap.settingsSetAdapter sap.settingsSetBugReporting sap.settingsSetPrWritingStyle".split(
     " ",
