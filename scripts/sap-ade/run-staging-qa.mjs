@@ -59,7 +59,7 @@ export async function buildDryRunPlan(
   const sidecar = {
     target: sc.target,
     binaryPath: sc.binaryPath,
-    lockVersion: sc.lockVersion,
+    expectedVersion: sc.expectedVersion,
     actualVersion: sc.actualVersion,
   };
   const head = {

@@ -257,7 +257,10 @@ const SCENARIOS = [
       const scOk =
         h?.goSidecar?.available === true &&
         String(h?.goSidecar?.executable ?? "").includes("sap-ade-sidecar");
-      check("Go sidecar matches lock", scOk && sidecar.actualVersion === sidecar.lockVersion);
+      check(
+        "Go sidecar matches @sap-ade/core version",
+        scOk && sidecar.actualVersion === sidecar.expectedVersion,
+      );
       const s = await ctx.rpc("sap.settings", {}, SETTINGS_CALLER);
       const profs = Array.isArray(s.data?.profiles) ? s.data.profiles : [];
       const nonDev = profs.some((p) =>

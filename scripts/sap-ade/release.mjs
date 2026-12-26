@@ -5,7 +5,6 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeReadlinePromises from "node:readline/promises";
 import * as RC from "./lib/releaseCommon.mjs";
-import * as SL from "./sidecar-lock.mjs";
 
 const [FS, Path, Proc, RL] = [NodeFS, NodePath, NodeProcess, NodeReadlinePromises];
 export const { formatReleaseTag, parseUpstreamBaseVersion, UsageError } = RC;
@@ -194,7 +193,7 @@ export const buildTagPushCommands = (tag, notesPath) => [
   ["push", "origin", tag],
   ["push", "github", tag],
 ];
-export const formatShipCommitMessage = (tag) => `chore(release): ${tag} [ci skip]`;
+export const formatShipCommitMessage = (tag) => `chore(release): ${tag}`;
 export function buildShipCommands({ tag, notesPath, commitMessage, filesToStage = [] }) {
   const t = buildTagPushCommands(tag, notesPath);
   return filesToStage.length
@@ -236,56 +235,17 @@ export function assertTagRefPolicy({ branch, headSha, originMainSha }) {
   );
 }
 
-export function validateReleaseSidecarLock(repoRoot = RC.REPO_ROOT) {
+export function readCorePackageVersion(repoRoot = RC.REPO_ROOT) {
+  const pkgPath = Path.join(repoRoot, "packages/sap-ade-core/package.json");
+  let pkg;
   try {
-    return SL.readSidecarLock(Path.join(repoRoot, SL.SIDECAR_LOCK_RELATIVE_PATH));
+    pkg = JSON.parse(FS.readFileSync(pkgPath, "utf8"));
   } catch (e) {
-    if (e instanceof SL.SidecarLockError)
-      throw new UsageError(`Invalid sidecar lock: ${e.message}`);
-    throw e;
+    throw new UsageError(`Cannot read ${pkgPath}: ${RC.errMsg(e)}`, { cause: e });
   }
-}
-
-export function verifySidecarGithubAssets(lock, o = {}) {
-  const spawnGh = o.spawnGh ?? ((a) => RC.spawnUtf8("gh", a, { cwd: RC.REPO_ROOT }));
-  RC.failIf(!lock || typeof lock !== "object" || typeof lock.targets !== "object", "Invalid lock.");
-  const [repo, tag] = [
-    SL.resolveGithubRepo({ githubRepo: o.githubRepo, env: o.env ?? Proc.env }),
-    lock.githubReleaseTag,
-  ];
-  const r = spawnGh(["release", "view", tag, "--repo", repo, "--json", "assets"]);
-  RC.failIf(
-    Boolean(r.error) || r.status !== 0,
-    `Could not verify GitHub release ${tag}: ${r.error?.message || (r.stderr || r.stdout || "").trim()}`,
-    Error,
-  );
-  const assets = Array.isArray(JSON.parse(r.stdout || "{}").assets)
-    ? JSON.parse(r.stdout || "{}").assets
-    : [];
-  const problems = [];
-  for (const t of SL.SIDECAR_TARGETS) {
-    const tl = lock.targets[t];
-    const a = tl && assets.find((e) => e?.name === tl.packageFileName);
-    if (!tl) problems.push(`lock target ${t} missing`);
-    else if (!a) problems.push(`missing asset ${tl.packageFileName}`);
-    else {
-      if (typeof a.size === "number" && a.size !== tl.size)
-        problems.push(`${a.name} size mismatch`);
-      const dig =
-        typeof a.digest === "string" ? a.digest.toLowerCase().replace(/^sha256:/, "") : "";
-      if (dig && dig !== tl.sha256) problems.push(`${a.name} digest mismatch`);
-    }
-  }
-  RC.failIf(problems.length > 0, `Release ${tag} in ${repo}: ${problems.join("; ")}`, Error);
-  return {
-    ok: true,
-    repo,
-    tag,
-    assets: SL.SIDECAR_TARGETS.map((t) => ({
-      name: lock.targets[t].packageFileName,
-      size: lock.targets[t].size,
-    })),
-  };
+  const ver = typeof pkg?.version === "string" ? pkg.version.trim() : "";
+  RC.failIf(!RC.FULL_SEMVER_RE.test(ver), `Invalid @sap-ade/core version in ${pkgPath}: "${ver}".`);
+  return ver;
 }
 
 const assertMainSynced = (branch = "main") => {
@@ -305,10 +265,15 @@ async function resolveNextVersion(c, fallback) {
 }
 
 async function runStatus() {
-  const [br, last, up] = [curBranch() || "(detached)", latestTag(), parseUpstreamBaseVersion()];
+  const [br, last, up, coreVer] = [
+    curBranch() || "(detached)",
+    latestTag(),
+    parseUpstreamBaseVersion(),
+    readCorePackageVersion(),
+  ];
   const feed = `${RC.DEFAULT_GITLAB_API_URL}/projects/${RC.DEFAULT_GITLAB_PROJECT_ID}/packages/generic/${RC.DEFAULT_PACKAGE_NAME}/${RC.DEFAULT_FEED_CHANNEL}`;
   out(
-    `Branch: ${br}\nBase: v${up} | Latest: ${last ?? "(none)"} | Ahead: ${listCommits(last ?? `v${up}`).length}\nFeed: ${feed}\n\n`,
+    `Branch: ${br}\nBase: v${up} | Sidecar: v${coreVer} | Latest: ${last ?? "(none)"} | Ahead: ${listCommits(last ?? `v${up}`).length}\nFeed: ${feed}\n\n`,
   );
   for (const m of ["latest-linux.yml", "latest.yml"]) {
     try {
@@ -373,9 +338,8 @@ async function runTag(c) {
   const notesPath = notesPathFor(ver);
   RC.failIf(!FS.existsSync(notesPath), `Missing release notes: ${notesPath}`);
   RC.failIf(Boolean(runGit(["tag", "--list", tag]).stdout.trim()), `Tag "${tag}" exists locally.`);
-  const lock = validateReleaseSidecarLock();
+  readCorePackageVersion();
   if (!c.dryRun) {
-    verifySidecarGithubAssets(lock);
     assertMainSynced(br);
   }
   if (!(
@@ -475,7 +439,7 @@ async function runShip(c) {
       commits: loadRange().commits,
     });
   const nextCl = writeCl ? insertChangelogEntry(prevCl, clEntry, ver) : prevCl;
-  const lock = validateReleaseSidecarLock();
+  const coreVersion = readCorePackageVersion();
   const filesToStage = [...(writeNotes ? [relNotes] : []), ...(writeCl ? ["CHANGELOG.md"] : [])];
   const cmds = buildShipCommands({
     tag,
@@ -488,16 +452,15 @@ async function runShip(c) {
     ? `origin main, origin ${tag}, github ${tag}`
     : `origin ${tag}, github ${tag}`;
   out(
-    `${pre}Release plan for ${tag}:\n  Branch: ${br} (v${up}) | Sidecar: v${lock.version}\n  Notes: ${notesSrc} -> ${relNotes}\n  Push refs: ${refs}\n${cmds.map((a) => `  ${pre}git ${a.join(" ")}`).join("\n")}\n`,
+    `${pre}Release plan for ${tag}:\n  Branch: ${br} (v${up}) | Sidecar: v${coreVersion}\n  Notes: ${notesSrc} -> ${relNotes}\n  Push refs: ${refs}\n${cmds.map((a) => `  ${pre}git ${a.join(" ")}`).join("\n")}\n`,
   );
   if (c.dryRun) return;
   RC.failIf(!c.yes, `Refusing to ship ${tag} without --yes.`);
   assertMainSynced();
-  verifySidecarGithubAssets(lock);
   if (writeNotes) RC.writeText(targetNotes, notes);
   if (writeCl) RC.writeText(clPath, nextCl);
   for (const args of cmds) runGit(args, { inherit: true });
-  out(`\nShipped ${tag}: committed [ci skip], tagged, and pushed.\n`);
+  out(`\nShipped ${tag}: committed, tagged, and pushed.\n`);
 }
 
 export function parseUserFacingReleaseNotes(md) {
@@ -639,7 +602,7 @@ export async function renderDocsFiles(o) {
   const { summary, bullets } = parseUserFacingReleaseNotes(FS.readFileSync(notesPath, "utf8"));
   let sidecarVersion;
   try {
-    sidecarVersion = validateReleaseSidecarLock(repoRoot).version;
+    sidecarVersion = readCorePackageVersion(repoRoot);
   } catch {}
   const rels = [
     "docs/.vitepress/theme/releaseMeta.ts",

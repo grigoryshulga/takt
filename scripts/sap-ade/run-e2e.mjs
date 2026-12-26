@@ -21,7 +21,7 @@ export const buildMissingSidecarMessage = (
   sidecarPath,
   { platform = NodeProcess.platform, arch = NodeProcess.arch } = {},
 ) =>
-  `SAP ADE E2E requires the real compiled Go sidecar at ${sidecarPath} (or SAP_ADE_SIDECAR_PATH).\nFetch it with: node scripts/sap-ade/ensure-sidecar.mjs --target ${platform}-${arch} --source auto\nOr build it locally: node scripts/sap-ade/ensure-sidecar.mjs --target ${platform}-${arch} --source local-build\n`;
+  `SAP ADE E2E requires the real compiled Go sidecar at ${sidecarPath} (or SAP_ADE_SIDECAR_PATH).\nBuild it locally: node scripts/sap-ade/ensure-sidecar.mjs --target ${platform}-${arch}\n`;
 
 export function discoverSapAdeE2eSpecs(scriptsDir = SCRIPTS_DIR) {
   const dir = NodePath.join(scriptsDir, "scenarios");

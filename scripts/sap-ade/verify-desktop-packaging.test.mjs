@@ -16,40 +16,7 @@ const REAL_REPO_ROOT = NodePath.resolve(
 );
 
 const sha256 = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-
 const LINUX_BYTES = Buffer.from("fixture-linux-sidecar-binary", "utf8");
-const DARWIN_BYTES = Buffer.from("fixture-darwin-sidecar-binary", "utf8");
-const WIN_BYTES = Buffer.from("fixture-win-sidecar-binary", "utf8");
-
-const makeLock = (overrides = {}) => ({
-  schemaVersion: 1,
-  version: "1.3.4",
-  sourceHash: "c".repeat(64),
-  packageName: "takt-core-sidecar",
-  gitlabProjectPath: "agents/sap-ade/takt-core",
-  githubReleaseTag: "takt-core-sidecar-v1.3.4",
-  targets: {
-    "darwin-arm64": {
-      file: "darwin-arm64/sap-ade-sidecar",
-      packageFileName: "sap-ade-sidecar-darwin-arm64",
-      sha256: sha256(DARWIN_BYTES),
-      size: DARWIN_BYTES.length,
-    },
-    "linux-x64": {
-      file: "linux-x64/sap-ade-sidecar",
-      packageFileName: "sap-ade-sidecar-linux-x64",
-      sha256: sha256(LINUX_BYTES),
-      size: LINUX_BYTES.length,
-    },
-    "win32-x64": {
-      file: "win32-x64/sap-ade-sidecar.exe",
-      packageFileName: "sap-ade-sidecar-win32-x64.exe",
-      sha256: sha256(WIN_BYTES),
-      size: WIN_BYTES.length,
-    },
-  },
-  ...overrides,
-});
 
 const copyFile = (root, relativePath) => {
   const source = NodePath.join(REAL_REPO_ROOT, relativePath);
@@ -65,8 +32,6 @@ const writeFile = (root, relativePath, contents, mode) => {
   if (mode !== undefined) NodeFS.chmodSync(filePath, mode);
   return filePath;
 };
-
-const DEFAULT_LOCK = makeLock();
 
 const PACKAGING_TEMPLATE = createGitTemplate({
   prefix: "sap-ade-packaging-tpl-",
@@ -84,11 +49,6 @@ const PACKAGING_TEMPLATE = createGitTemplate({
     }
     writeFile(root, "packages/sap-ade-core/bin/.gitkeep", "");
     writeFile(root, "packages/sap-ade-core/bin/.gitignore", "*\n!.gitignore\n!.gitkeep\n");
-    writeFile(
-      root,
-      "packages/sap-ade-core/sidecar.lock.json",
-      `${JSON.stringify(DEFAULT_LOCK, null, 2)}\n`,
-    );
     runTemplateGit(root, ["add", "."]);
   },
 });
@@ -100,14 +60,6 @@ NodeTest.after(() => {
 const createFixture = (root, options = {}) => {
   if (options.gitignore !== undefined) {
     writeFile(root, "packages/sap-ade-core/bin/.gitignore", options.gitignore);
-  }
-  const lock = options.lock ?? DEFAULT_LOCK;
-  if (options.lock !== undefined) {
-    writeFile(
-      root,
-      "packages/sap-ade-core/sidecar.lock.json",
-      `${JSON.stringify(lock, null, 2)}\n`,
-    );
   }
   if (options.desktopResourceSource !== undefined) {
     writeFile(root, "scripts/sap-ade/desktop-resource.ts", options.desktopResourceSource);
@@ -125,9 +77,9 @@ const createFixture = (root, options = {}) => {
       { cwd: root, encoding: "utf8" },
     );
     if (forceAdd.status !== 0) throw new Error(`git add -f failed: ${forceAdd.stderr}`);
-    return { lock, binaryPath };
+    return { binaryPath };
   }
-  return { lock };
+  return {};
 };
 
 const checkByName = (report, name) => report.checks.find((entry) => entry.name === name);
@@ -142,7 +94,7 @@ const withFixture = (prefix, options, fn) => {
   }
 };
 
-NodeTest.test("static packaging checks pass for a valid 3-target checkout", () => {
+NodeTest.test("static packaging checks pass for a valid 3-target monorepo checkout", () => {
   withFixture("sap-ade-packaging-static-", {}, (root) => {
     const report = runPackagingChecks({ repoRoot: root });
     NodeAssert.equal(report.ok, true, JSON.stringify(report.failures));
@@ -154,7 +106,6 @@ NodeTest.test("static packaging checks pass for a valid 3-target checkout", () =
       "binary:.gitkeep",
       "binary:.gitignore",
       "sidecar-no-tracked-binaries",
-      "sidecar-lock",
       "sidecar-path-parity",
       "license:sap-ade-core",
       "license:sap-ade-t3-adapter",
@@ -163,8 +114,6 @@ NodeTest.test("static packaging checks pass for a valid 3-target checkout", () =
       NodeAssert.ok(names.includes(name), `expected check ${name}`);
     }
     NodeAssert.equal(names.includes("binary:linux-x64"), false);
-    const lockCheck = checkByName(report, "sidecar-lock");
-    NodeAssert.deepEqual(lockCheck.detail.targets, ["darwin-arm64", "linux-x64", "win32-x64"]);
   });
 });
 
@@ -193,44 +142,6 @@ NodeTest.test(
   },
 );
 
-NodeTest.test("static packaging fails on malformed sidecar.lock.json fields", () => {
-  const mutations = [
-    (lock) => {
-      delete lock.targets["linux-x64"];
-    },
-    (lock) => {
-      lock.targets["linux-x64"].sha256 = "abc";
-    },
-    (lock) => {
-      lock.targets["linux-x64"].size = 0;
-    },
-    (lock) => {
-      lock.githubReleaseTag = "wrong-tag";
-    },
-    (lock) => {
-      lock.packageName = "other-package";
-    },
-    (lock) => {
-      lock.sourceHash = "not-a-sha";
-    },
-  ];
-  for (const mutate of mutations) {
-    withFixture("sap-ade-packaging-lock-", {}, (root) => {
-      const lock = makeLock();
-      mutate(lock);
-      writeFile(
-        root,
-        "packages/sap-ade-core/sidecar.lock.json",
-        `${JSON.stringify(lock, null, 2)}\n`,
-      );
-      const report = runPackagingChecks({ repoRoot: root });
-      NodeAssert.equal(report.ok, false);
-      const failure = checkByName(report, "sidecar-lock");
-      NodeAssert.equal(failure.ok, false);
-    });
-  }
-});
-
 NodeTest.test("static packaging rejects unsupported desktop-resource targets", () => {
   withFixture("sap-ade-packaging-desktop-resource-", {}, (root) => {
     const real = NodeFS.readFileSync(
@@ -250,8 +161,8 @@ NodeTest.test("static packaging rejects unsupported desktop-resource targets", (
   });
 });
 
-NodeTest.test("binary mode verifies one target binary size, executable bit, and lock hash", () => {
-  withFixture("sap-ade-packaging-binary-", {}, (root, fixture) => {
+NodeTest.test("binary mode verifies presence, non-empty size, and executable bit", () => {
+  withFixture("sap-ade-packaging-binary-", {}, (root) => {
     const binaryPath = NodePath.join(root, "packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar");
     NodeFS.mkdirSync(NodePath.dirname(binaryPath), { recursive: true });
     NodeFS.writeFileSync(binaryPath, LINUX_BYTES, { mode: 0o755 });
@@ -265,27 +176,18 @@ NodeTest.test("binary mode verifies one target binary size, executable bit, and 
     NodeAssert.equal(valid.ok, true, JSON.stringify(valid.failures));
     NodeAssert.equal(valid.mode, "binary");
     const binaryCheck = checkByName(valid, "binary:linux-x64");
-    NodeAssert.equal(binaryCheck.detail.sha256, fixture.lock.targets["linux-x64"].sha256);
+    NodeAssert.equal(binaryCheck.detail.sha256, sha256(LINUX_BYTES));
     NodeAssert.equal(binaryCheck.detail.bytes, LINUX_BYTES.length);
 
-    // Tampered content: fails strict lock verification but passes --allow-local-build.
-    const tampered = Buffer.concat([Buffer.from("X"), LINUX_BYTES.subarray(1)]);
-    NodeFS.writeFileSync(binaryPath, tampered, { mode: 0o755 });
-    const strict = runPackagingChecks({
+    // Empty binary fails.
+    NodeFS.writeFileSync(binaryPath, Buffer.alloc(0), { mode: 0o755 });
+    const empty = runPackagingChecks({
       repoRoot: root,
       requireBinary: true,
       target: "linux-x64",
     });
-    NodeAssert.equal(strict.ok, false);
-    NodeAssert.match(checkByName(strict, "binary:linux-x64").error, /SHA-256 mismatch/);
-    const local = runPackagingChecks({
-      repoRoot: root,
-      requireBinary: true,
-      target: "linux-x64",
-      allowLocalBuild: true,
-    });
-    NodeAssert.equal(local.ok, true, JSON.stringify(local.failures));
-    NodeAssert.equal(checkByName(local, "binary:linux-x64").detail.localBuild, true);
+    NodeAssert.equal(empty.ok, false);
+    NodeAssert.match(checkByName(empty, "binary:linux-x64").error, /empty/);
 
     // Missing executable bit fails on Unix.
     if (NodeProcess.platform !== "win32") {

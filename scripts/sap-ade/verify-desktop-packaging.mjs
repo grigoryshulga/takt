@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-// Verifies SAP ADE desktop packaging invariants (staging layout, no tracked binaries, lockfile, licenses).
+// Verifies SAP ADE desktop packaging invariants (staging layout, no tracked binaries, licenses).
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
+import {
+  SORTED_TARGETS,
+  targetSpec,
+} from "../../packages/sap-ade-core/scripts/sidecar-release-lib.mjs";
 import * as RC from "./lib/releaseCommon.mjs";
-import * as SL from "./sidecar-lock.mjs";
 
 const [FS, Path, Proc] = [NodeFS, NodePath, NodeProcess];
 const BIN_REL = Path.join("packages", "sap-ade-core", "bin");
@@ -110,7 +113,7 @@ export function runPackagingChecks({
     const req = [
       'NodePath.join(repoRoot, "packages", "sap-ade-core", "bin")',
       'to: "sap-ade/bin"',
-      ...SL.SIDECAR_TARGETS.map((t) => `"${t}"`),
+      ...SORTED_TARGETS.map((t) => `"${t}"`),
     ];
     const miss = req.filter((s) => !helper.includes(s));
     must(miss.length > 0, `desktop-resource.ts missing: ${miss.join(" | ")}`);
@@ -164,20 +167,6 @@ export function runPackagingChecks({
     return { tracked };
   });
 
-  let lock;
-  run("sidecar-lock", () => {
-    try {
-      lock = SL.readSidecarLock(Path.join(repoRoot, "packages/sap-ade-core/sidecar.lock.json"));
-    } catch (e) {
-      throw e instanceof SL.SidecarLockError ? new Error(e.message, { cause: e }) : e;
-    }
-    return {
-      version: lock.version,
-      sourceHash: lock.sourceHash,
-      targets: Object.keys(lock.targets).sort(),
-      githubReleaseTag: lock.githubReleaseTag,
-    };
-  });
   run("sidecar-path-parity", () => {
     const src = readText(repoRoot, "packages/sap-ade-t3-adapter/src/sidecarPath.ts").replace(
       /\s+/g,
@@ -215,10 +204,12 @@ export function runPackagingChecks({
   if (requireBinary) {
     const sel = target ?? `${Proc.platform}-${Proc.arch}`;
     run(`binary:${sel}`, () => {
-      must(!lock, "Cannot verify sidecar binary because sidecar.lock.json is invalid.");
-      const tl = lock.targets[sel];
-      must(!tl, `Unsupported sidecar target "${sel}". Supports: ${SL.SIDECAR_TARGETS.join(", ")}.`);
-      const p = Path.join(binDir, ...tl.file.split("/"));
+      must(
+        !SORTED_TARGETS.includes(sel),
+        `Unsupported sidecar target "${sel}". Supports: ${SORTED_TARGETS.join(", ")}.`,
+      );
+      const spec = targetSpec(sel);
+      const p = Path.join(binDir, ...spec.relPath.split("/"));
       const rel = Path.relative(repoRoot, p);
       let st;
       try {
@@ -231,17 +222,13 @@ export function runPackagingChecks({
         !sel.startsWith("win32-") && (st.mode & 0o111) === 0,
         `Binary is not executable: ${rel}`,
       );
-      if (allowLocalBuild) return { path: rel, bytes: st.size, localBuild: true };
-      must(
-        st.size !== tl.size,
-        `Sidecar binary size mismatch for ${rel}: expected ${tl.size}, got ${st.size}`,
-      );
-      const sha256 = SL.hashFileSha256(p);
-      must(
-        sha256 !== tl.sha256,
-        `Sidecar binary SHA-256 mismatch for ${rel}: expected ${tl.sha256}, got ${sha256}`,
-      );
-      return { path: rel, bytes: st.size, sha256 };
+      const sha256 = RC.hashFileSha256(p);
+      return {
+        path: rel,
+        bytes: st.size,
+        sha256,
+        ...(allowLocalBuild ? { localBuild: true } : {}),
+      };
     });
   }
   const failures = checks.filter((c) => !c.ok);

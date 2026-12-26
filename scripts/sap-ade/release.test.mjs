@@ -113,122 +113,6 @@ NodeTest.test("buildTagPushCommands pushes only the release tag without main", (
   NodeAssert.equal(githubPush.includes("main"), false);
 });
 
-const makeSidecarLock = () => ({
-  schemaVersion: 1,
-  version: "1.3.4",
-  sourceHash: "d".repeat(64),
-  packageName: "takt-core-sidecar",
-  gitlabProjectPath: "agents/sap-ade/takt-core",
-  githubReleaseTag: "takt-core-sidecar-v1.3.4",
-  targets: {
-    "darwin-arm64": {
-      file: "darwin-arm64/sap-ade-sidecar",
-      packageFileName: "sap-ade-sidecar-darwin-arm64",
-      sha256: "1".repeat(64),
-      size: 10,
-    },
-    "linux-x64": {
-      file: "linux-x64/sap-ade-sidecar",
-      packageFileName: "sap-ade-sidecar-linux-x64",
-      sha256: "2".repeat(64),
-      size: 20,
-    },
-    "win32-x64": {
-      file: "win32-x64/sap-ade-sidecar.exe",
-      packageFileName: "sap-ade-sidecar-win32-x64.exe",
-      sha256: "3".repeat(64),
-      size: 30,
-    },
-  },
-});
-
-NodeTest.test(
-  "verifySidecarGithubAssets requires all 3 target assets with matching sizes and digests",
-  async () => {
-    const { verifySidecarGithubAssets } = await import("./release.mjs");
-    const lock = makeSidecarLock();
-    const calls = [];
-    const spawnGh = (args) => {
-      calls.push(args);
-      return {
-        status: 0,
-        stdout: JSON.stringify({
-          assets: [
-            {
-              name: "sap-ade-sidecar-darwin-arm64",
-              size: 10,
-              digest: `sha256:${"1".repeat(64)}`,
-            },
-            {
-              name: "sap-ade-sidecar-linux-x64",
-              size: 20,
-              digest: `sha256:${"2".repeat(64)}`,
-            },
-            {
-              name: "sap-ade-sidecar-win32-x64.exe",
-              size: 30,
-              digest: `sha256:${"3".repeat(64)}`,
-            },
-          ],
-        }),
-        stderr: "",
-      };
-    };
-    const result = verifySidecarGithubAssets(lock, {
-      githubRepo: "owner/repo",
-      env: {},
-      spawnGh,
-    });
-    NodeAssert.equal(result.ok, true);
-    NodeAssert.equal(result.tag, "takt-core-sidecar-v1.3.4");
-    NodeAssert.equal(result.assets.length, 3);
-    NodeAssert.deepEqual(calls[0], [
-      "release",
-      "view",
-      "takt-core-sidecar-v1.3.4",
-      "--repo",
-      "owner/repo",
-      "--json",
-      "assets",
-    ]);
-
-    const missing = verifySidecarGithubAssets.bind(null, lock, {
-      githubRepo: "owner/repo",
-      env: {},
-      spawnGh: () => ({
-        status: 0,
-        stdout: JSON.stringify({ assets: [{ name: "sap-ade-sidecar-linux-x64", size: 20 }] }),
-        stderr: "",
-      }),
-    });
-    NodeAssert.throws(missing, /missing asset/);
-
-    const mismatch = verifySidecarGithubAssets.bind(null, lock, {
-      githubRepo: "owner/repo",
-      env: {},
-      spawnGh: () => ({
-        status: 0,
-        stdout: JSON.stringify({
-          assets: [
-            { name: "sap-ade-sidecar-darwin-arm64", size: 11 },
-            { name: "sap-ade-sidecar-linux-x64", size: 20 },
-            { name: "sap-ade-sidecar-win32-x64.exe", size: 30 },
-          ],
-        }),
-        stderr: "",
-      }),
-    });
-    NodeAssert.throws(mismatch, /size mismatch/);
-
-    const failed = verifySidecarGithubAssets.bind(null, lock, {
-      githubRepo: "owner/repo",
-      env: {},
-      spawnGh: () => ({ status: 1, stdout: "", stderr: "release not found" }),
-    });
-    NodeAssert.throws(failed, /Could not verify GitHub release/);
-  },
-);
-
 NodeTest.test("parseArgs supports ship command with --notes, --yes, and --dry-run", () => {
   const parsed = parseArgs([
     "ship",
@@ -273,10 +157,10 @@ NodeTest.test("checkReleaseNotesHygiene allows clean notes and catches sensitive
   ]);
 });
 
-NodeTest.test("buildShipCommands commits with [ci skip] and never pushes main to github", () => {
+NodeTest.test("buildShipCommands omits [ci skip] and never pushes main to github", () => {
   const tag = "sap-ade-v1.5.0-t3.0.1.16";
   const commitMessage = formatShipCommitMessage(tag);
-  NodeAssert.equal(commitMessage, "chore(release): sap-ade-v1.5.0-t3.0.1.16 [ci skip]");
+  NodeAssert.equal(commitMessage, "chore(release): sap-ade-v1.5.0-t3.0.1.16");
 
   const commands = buildShipCommands({
     tag,
@@ -287,7 +171,7 @@ NodeTest.test("buildShipCommands commits with [ci skip] and never pushes main to
 
   NodeAssert.deepEqual(commands, [
     ["add", "--", "docs/sap-ade/releases/1.5.0.md", "CHANGELOG.md"],
-    ["commit", "-m", "chore(release): sap-ade-v1.5.0-t3.0.1.16 [ci skip]"],
+    ["commit", "-m", "chore(release): sap-ade-v1.5.0-t3.0.1.16"],
     ["tag", "-a", tag, "-F", "/tmp/docs/sap-ade/releases/1.5.0.md"],
     ["push", "origin", "main"],
     ["push", "origin", tag],
@@ -343,7 +227,7 @@ NodeTest.test(
         dryRun.stdout,
         /\[dry-run\] Release plan for sap-ade-v9\.9\.9-t3\.0\.1\.16:/,
       );
-      NodeAssert.match(dryRun.stdout, /\[ci skip\]/);
+      NodeAssert.doesNotMatch(dryRun.stdout, /\[ci skip\]/);
       NodeAssert.match(
         dryRun.stdout,
         /origin main, origin sap-ade-v9\.9\.9-t3\.0\.1\.16, github sap-ade-v9\.9\.9-t3\.0\.1\.16/,

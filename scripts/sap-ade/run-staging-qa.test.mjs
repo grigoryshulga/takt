@@ -1,6 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -596,7 +595,7 @@ NodeTest.describe("report.json schema & dry-run end-to-end", () => {
       const fakeSourceHome = NodePath.join(dir, "source-home");
       const outDir = NodePath.join(dir, "out");
 
-      // Create fake clean git repo with node_modules/.bin/vp and a synthetic sidecar matching sidecar.lock.json.
+      // Create fake clean git repo with node_modules/.bin/vp and a synthetic sidecar matching @sap-ade/core version.
       NodeFS.mkdirSync(NodePath.join(fakeRepo, "node_modules", ".bin"), { recursive: true });
       const vpPath = NodePath.join(fakeRepo, "node_modules", ".bin", "vp");
       NodeFS.writeFileSync(vpPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -614,39 +613,14 @@ NodeTest.describe("report.json schema & dry-run end-to-end", () => {
       NodeFS.mkdirSync(NodePath.dirname(sidecarBinPath), { recursive: true });
       const sidecarScript = "#!/bin/sh\necho 'sap-ade-sidecar 1.5.0'\n";
       NodeFS.writeFileSync(sidecarBinPath, sidecarScript, { mode: 0o755 });
-      const sidecarBytes = NodeFS.readFileSync(sidecarBinPath);
-      const sidecarSha = NodeCrypto.createHash("sha256").update(sidecarBytes).digest("hex");
-
-      const makeTargetEntry = (t) => {
-        const file = `${t}/${t.startsWith("win32-") ? "sap-ade-sidecar.exe" : "sap-ade-sidecar"}`;
-        const pkg = `sap-ade-sidecar-${t}${t.startsWith("win32-") ? ".exe" : ""}`;
-        return {
-          file,
-          packageFileName: pkg,
-          sha256: t === target ? sidecarSha : "0".repeat(64),
-          size: t === target ? sidecarBytes.byteLength : 1234,
-        };
-      };
 
       NodeFS.writeFileSync(
         NodePath.join(fakeRepo, "package.json"),
         JSON.stringify({ name: "fake-takt", version: "1.5.0" }),
       );
       NodeFS.writeFileSync(
-        NodePath.join(fakeRepo, "packages", "sap-ade-core", "sidecar.lock.json"),
-        JSON.stringify({
-          schemaVersion: 1,
-          version: "1.5.0",
-          sourceHash: "a".repeat(64),
-          packageName: "takt-core-sidecar",
-          gitlabProjectPath: "agents/sap-ade/takt-core",
-          githubReleaseTag: "takt-core-sidecar-v1.5.0",
-          targets: {
-            "darwin-arm64": makeTargetEntry("darwin-arm64"),
-            "linux-x64": makeTargetEntry("linux-x64"),
-            "win32-x64": makeTargetEntry("win32-x64"),
-          },
-        }),
+        NodePath.join(fakeRepo, "packages", "sap-ade-core", "package.json"),
+        JSON.stringify({ name: "@sap-ade/core", version: "1.5.0" }),
       );
       NodeFS.writeFileSync(
         NodePath.join(fakeRepo, ".gitignore"),

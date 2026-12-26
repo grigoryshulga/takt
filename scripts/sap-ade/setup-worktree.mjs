@@ -200,7 +200,7 @@ async function main() {
     FS.mkdirSync(Path.dirname(dst), { recursive: true });
     FS.symlinkSync(src, dst);
   }
-  const sc = RC.spawnUtf8(Proc.execPath, [ENSURE_SIDECAR, "--source", "auto", "--json"], {
+  const sc = RC.spawnUtf8(Proc.execPath, [ENSURE_SIDECAR, "--json"], {
     cwd: wt,
     env: childEnv,
   });
@@ -223,7 +223,7 @@ async function main() {
       (sc.stderr || sc.stdout || "").trim().split("\n").slice(-3).join("\n") ||
       "ensure-sidecar failed";
     Proc.stderr.write(
-      `Sidecar bootstrap skipped: ${err}\n  Run later: node scripts/sap-ade/ensure-sidecar.mjs --source auto\n`,
+      `Sidecar bootstrap skipped: ${err}\n  Run later: node scripts/sap-ade/ensure-sidecar.mjs\n`,
     );
   }
   const lines = [

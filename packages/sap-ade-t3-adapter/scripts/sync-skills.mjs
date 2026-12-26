@@ -85,7 +85,7 @@ const formatTsStringLiteral = (value) => {
 const renderTaktAbapCodingSkill = () => {
   if (!NodeFS.existsSync(taktAbapCodingBundlePath)) {
     throw new Error(
-      `Missing takt-abap-coding bundle at ${taktAbapCodingBundlePath}. Run: node scripts/sap-ade/sync-core.mjs --skills-only`,
+      `Missing takt-abap-coding bundle at ${taktAbapCodingBundlePath}. Run: pnpm --filter @sap-ade/core run skills:sync`,
     );
   }
   let parsed;

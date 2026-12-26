@@ -88,7 +88,7 @@ NodeTest.describe("parseDriftGuardArgs", () => {
 NodeTest.describe("isIsolatedPath", () => {
   NodeTest.it("recognizes isolated SAP ADE and fork paths", () => {
     NodeAssert.equal(isIsolatedPath("packages/sap-ade-ui/src/App.tsx"), true);
-    NodeAssert.equal(isIsolatedPath("packages/sap-ade-core/sidecar.lock.json"), true);
+    NodeAssert.equal(isIsolatedPath("packages/sap-ade-core/package.json"), true);
     NodeAssert.equal(isIsolatedPath("packages/source-control-sap/src/index.ts"), true);
     NodeAssert.equal(isIsolatedPath("packages/issue-tracker-sap-transport/src/index.ts"), true);
     NodeAssert.equal(isIsolatedPath("apps/web/src/sapAde.tsx"), true);
