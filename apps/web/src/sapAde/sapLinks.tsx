@@ -76,7 +76,12 @@ export type SapParsedLink =
       readonly objectType?: string | undefined;
       readonly objectName?: string | undefined;
     }
-  | { readonly kind: "transport"; readonly trkorr: string; readonly tab: "transports" | "objects" }
+  | {
+      readonly kind: "transport";
+      readonly trkorr: string;
+      readonly tab: "transports" | "objects";
+      readonly profile?: string | undefined;
+    }
   | { readonly kind: "fm"; readonly functionName: string; readonly profile?: string | undefined }
   | {
       readonly kind: "where-used";
@@ -99,6 +104,8 @@ export interface SapLinkDispatchContext {
   readonly environmentId: EnvironmentId | null | undefined;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly cwd: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
   readonly readConnection: (environmentId: EnvironmentId) => SapConnectionConfig | null;
   readonly readActiveWorkspaceId: (environmentId: EnvironmentId) => string | null;
   readonly readWorkspaceId: (
@@ -299,6 +306,7 @@ export function parseSapUri(href: string): SapParsedLink | null {
           kind: "transport",
           trkorr,
           tab: segments[2]?.toLowerCase() === "objects" ? "objects" : "transports",
+          ...(profile ? { profile } : {}),
         }
       : null;
   }
@@ -365,7 +373,17 @@ export function parseSapUri(href: string): SapParsedLink | null {
   return null;
 }
 
-async function resolveProfileOverride(
+const PROFILE_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+function formatProfileNotFoundMessage(requestedProfile: string): string {
+  const trimmed = requestedProfile.trim();
+  if (!trimmed || PROFILE_UUID_RE.test(trimmed)) {
+    return "Профиль SAP для этой ссылки не найден или не подтверждён в настройках.";
+  }
+  return `Профиль SAP «${trimmed}» не найден или не подтверждён в настройках.`;
+}
+
+export async function resolveSapProfileOverride(
   client: SapApiClient,
   environmentId: string,
   workspaceId: string,
@@ -385,15 +403,17 @@ async function resolveProfileOverride(
     cached && cached.expiresAt > Date.now()
       ? cached.profiles
       : await loadVerifiedProfiles(client, workspaceId).then((p) => {
-          verifiedProfilesCache.set(key, {
-            profiles: p,
-            expiresAt: Date.now() + VERIFIED_PROFILES_CACHE_TTL_MS,
-          });
+          if (p.length > 0) {
+            verifiedProfilesCache.set(key, {
+              profiles: p,
+              expiresAt: Date.now() + VERIFIED_PROFILES_CACHE_TTL_MS,
+            });
+          }
           return p;
         });
   const matched = matchSapProfileQuery(profiles, requestedProfile);
   if (!matched)
-    return { ok: false as const, message: `Профиль SAP «${requestedProfile}» не найден.` };
+    return { ok: false as const, message: formatProfileNotFoundMessage(requestedProfile) };
   // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- SAP profile mandant number, not an RPC client
   const sapClient = matched.client;
   return {
@@ -428,7 +448,7 @@ export async function dispatchSapLink(
     context.notify({
       title: "SAP ADE",
       body: "Откройте тред с Git-worktree, привязанным к SAP.",
-      tone: "info",
+      tone: "error",
     });
     return;
   }
@@ -442,28 +462,29 @@ export async function dispatchSapLink(
     return;
   }
 
+  const explicitWorkspaceId = context.workspaceId?.trim() || null;
   let workspaceId =
-    context.readActiveWorkspaceId(environmentId) ??
-    findSapBindingByWorktreePath(environmentId, context.cwd)?.workspaceId ??
-    null;
+    explicitWorkspaceId ??
+    (context.cwd
+      ? (findSapBindingByWorktreePath(environmentId, context.cwd)?.workspaceId ?? null)
+      : null);
   if (!workspaceId && context.cwd)
     workspaceId = await context.readWorkspaceId(
       connection,
       context.cwd,
       context.threadRef?.threadId,
     );
+  if (!workspaceId) workspaceId = context.readActiveWorkspaceId(environmentId) ?? null;
   if (!workspaceId) {
     context.notify({
       title: "SAP ADE",
-      body: "Откройте тред с Git-worktree, привязанным к SAP.",
-      tone: "info",
+      body: "Не удалось определить SAP workspace. Откройте тред с Git-worktree, привязанным к SAP.",
+      tone: "error",
     });
     return;
   }
 
-  if (context.threadRef) bindSapWorkspaceThread(workspaceId, context.threadRef);
   const store = useSapStore.getState();
-  store.setActiveWorkspace(workspaceId);
   const client = (context.createClient ?? createSapApiClient)(connection);
   const makeCaller = (
     contributionId: SapContributionId,
@@ -476,16 +497,21 @@ export async function dispatchSapLink(
   });
 
   try {
-    const resolved = await resolveProfileOverride(
+    const requestedProfile =
+      (("profile" in parsed ? parsed.profile : undefined) ?? context.profileId)?.trim() ||
+      undefined;
+    const resolved = await resolveSapProfileOverride(
       client,
       environmentId,
       workspaceId,
-      "profile" in parsed ? parsed.profile : undefined,
+      requestedProfile,
     );
     if (!resolved.ok) {
       context.notify({ title: "SAP ADE", body: resolved.message, tone: "error" });
       return;
     }
+    if (context.threadRef) bindSapWorkspaceThread(workspaceId, context.threadRef);
+    store.setActiveWorkspace(workspaceId);
     const profileId = resolved.profileId;
     const profileMeta = profileId
       ? {
@@ -635,13 +661,24 @@ export async function dispatchSapLink(
         return;
       }
       case "transport": {
-        openMainSapSurface();
         const th = hydration?.kind === "transport" ? hydration : undefined;
-        store.openTransport(workspaceId, {
+        const opened = store.openTransport(workspaceId, {
           trkorr: parsed.trkorr,
           ...(profileId ? { profileId } : {}),
           ...(th?.initialInspect ? { initialInspect: th.initialInspect } : {}),
         });
+        if (!opened) {
+          context.notify({
+            title: "SAP ADE",
+            body: `Не удалось открыть транспорт ${parsed.trkorr}.`,
+            tone: "error",
+          });
+          openMainSapSurface();
+          return;
+        }
+        if (!context.threadRef) {
+          openMainSapSurface();
+        }
         return;
       }
       case "fm":

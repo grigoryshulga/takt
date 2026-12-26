@@ -1,16 +1,41 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useSapStore } from "@sap-ade/ui/store";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { useRightPanelStore } from "../rightPanelStore";
 import {
   dispatchSapLink,
+  invalidateVerifiedProfilesCache,
   isSapMarkdownHref,
   mapWhereUsedRpcHits,
   parseSapUri,
   type SapLinkDispatchContext,
 } from "./sapLinks";
 
+const UUID_MISSING_PROFILE = "550e8400-e29b-41d4-a716-446655440000";
+
+function makeClient(profiles: readonly Record<string, unknown>[] = []) {
+  const calls: string[] = [];
+  const client = {
+    request: async (method: string) => {
+      calls.push(method);
+      if (method === "sap.settings") return { profiles };
+      if (method === "sap.classOverview") return { name: "ZCL_DEMO", methods: [] };
+      if (method === "sap.whereUsed") return { hits: [{ objectType: "PROG", objectName: "ZREP" }] };
+      return {};
+    },
+  };
+  return { calls, client: client as never };
+}
+
 describe("sapLinks", () => {
+  beforeEach(() => {
+    invalidateVerifiedProfilesCache();
+    useRightPanelStore.setState({ byThreadKey: {} });
+    useSapStore.setState({ activeWorkspaceId: null, byWorkspaceId: {} });
+  });
+
   it("parses active sap:// links and rejects retired legacy diff links", () => {
     expect(isSapMarkdownHref("sap://table/MARA?maxRows=50")).toBe(true);
     expect(parseSapUri("sap://table/MARA?mode=struct")).toMatchObject({
@@ -31,7 +56,7 @@ describe("sapLinks", () => {
   });
 
   it("switches right panel locally without calling retired sap.view.open* RPCs", async () => {
-    const calls: string[] = [];
+    const { calls, client } = makeClient();
     const ctx: SapLinkDispatchContext = {
       environmentId: EnvironmentId.make("env-1"),
       threadRef: { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("t-1") },
@@ -40,16 +65,7 @@ describe("sapLinks", () => {
       readActiveWorkspaceId: () => "ws-1",
       readWorkspaceId: async () => "ws-1",
       notify: vi.fn(),
-      createClient: () =>
-        ({
-          request: async (method: string) => {
-            calls.push(method);
-            if (method === "sap.classOverview") return { name: "ZCL_DEMO", methods: [] };
-            if (method === "sap.whereUsed")
-              return { hits: [{ objectType: "PROG", objectName: "ZREP" }] };
-            return {};
-          },
-        }) as never,
+      createClient: () => client,
     };
 
     await dispatchSapLink(parseSapUri("sap://table/MARA")!, ctx);
@@ -68,5 +84,196 @@ describe("sapLinks", () => {
     ]);
     expect(hits).toHaveLength(1);
     expect(hits[0]?.objectName).toBe("ZREP");
+  });
+
+  it("opens CTS tab directly without opening an empty main SAP tab when SAP tab was never mounted (scenario 1)", async () => {
+    const envId = EnvironmentId.make("env-tr-1");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-tr-1") };
+    const { client } = makeClient([
+      { id: "prof-dev", label: "DEV", system: "DEV", client: "100", baseUrl: "https://sap.local" },
+    ]);
+    const notify = vi.fn();
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      workspaceId: "ws-pr",
+      profileId: "prof-dev",
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => null,
+      readWorkspaceId: async () => null,
+      notify,
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://transport/DEVK900142")!, ctx);
+
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    expect(panel?.isOpen).toBe(true);
+    expect(panel?.surfaces.some((s) => s.kind === "sap")).toBe(false);
+    expect(panel?.surfaces).toEqual([
+      expect.objectContaining({
+        id: "sap-view:transport:DEVK900142@prof-dev",
+        kind: "sap-view",
+        title: "CTS DEVK900142",
+      }),
+    ]);
+    expect(panel?.activeSurfaceId).toBe("sap-view:transport:DEVK900142@prof-dev");
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-pr"]?.openViews["transport:DEVK900142@prof-dev"],
+    ).toBeDefined();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("prefers explicit context.workspaceId over another active SAP workspace (scenario 2)", async () => {
+    const envId = EnvironmentId.make("env-tr-2");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-tr-2") };
+    const { client } = makeClient();
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      workspaceId: "ws-pr",
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => "ws-other",
+      readWorkspaceId: async () => "ws-other",
+      notify: vi.fn(),
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://transport/DEVK900142")!, ctx);
+
+    expect(useSapStore.getState().activeWorkspaceId).toBe("ws-pr");
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-pr"]?.openViews["transport:DEVK900142"],
+    ).toBeDefined();
+    expect(useSapStore.getState().byWorkspaceId["ws-other"]).toBeUndefined();
+  });
+
+  it("propagates context.profileId when PR profile differs from active profile (scenario 5)", async () => {
+    const envId = EnvironmentId.make("env-tr-5");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-tr-5") };
+    const { client } = makeClient([
+      {
+        id: "prof-active",
+        label: "DEV",
+        system: "DEV",
+        client: "100",
+        baseUrl: "https://sap.local",
+      },
+      { id: "prof-pr", label: "TEST", system: "TEST", client: "200", baseUrl: "https://sap.local" },
+    ]);
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      workspaceId: "ws-pr",
+      profileId: "prof-pr",
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => "ws-pr",
+      readWorkspaceId: async () => "ws-pr",
+      notify: vi.fn(),
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://transport/DEVK900142")!, ctx);
+
+    const view =
+      useSapStore.getState().byWorkspaceId["ws-pr"]?.openViews["transport:DEVK900142@prof-pr"];
+    expect(view).toMatchObject({ kind: "transport", trkorr: "DEVK900142", profileId: "prof-pr" });
+  });
+
+  it("focuses existing CTS tab without duplicating on repeated click (scenario 6)", async () => {
+    const envId = EnvironmentId.make("env-tr-6");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-tr-6") };
+    const { client } = makeClient();
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      workspaceId: "ws-pr",
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => null,
+      readWorkspaceId: async () => null,
+      notify: vi.fn(),
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://transport/DEVK900142")!, ctx);
+    useRightPanelStore.getState().open(threadRef, "files");
+    expect(
+      useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]?.activeSurfaceId,
+    ).not.toBe("sap-view:transport:DEVK900142");
+
+    await dispatchSapLink(parseSapUri("sap://transport/DEVK900142")!, ctx);
+
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    const transportTabs =
+      panel?.surfaces.filter((s) => s.id === "sap-view:transport:DEVK900142") ?? [];
+    expect(transportTabs).toHaveLength(1);
+    expect(panel?.activeSurfaceId).toBe("sap-view:transport:DEVK900142");
+  });
+
+  it("notifies without raw UUID and does not switch active workspace on profile resolution failure (scenario 7)", async () => {
+    const envId = EnvironmentId.make("env-tr-7");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-tr-7") };
+    useSapStore.getState().setActiveWorkspace("ws-existing");
+    const { client } = makeClient([
+      { id: "prof-dev", label: "DEV", system: "DEV", client: "100", baseUrl: "https://sap.local" },
+    ]);
+    const notify = vi.fn();
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      workspaceId: "ws-pr",
+      profileId: UUID_MISSING_PROFILE,
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => "ws-existing",
+      readWorkspaceId: async () => "ws-existing",
+      notify,
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://transport/DEVK900142")!, ctx);
+
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "error",
+        body: expect.any(String),
+      }),
+    );
+    const body = String(notify.mock.calls[0]?.[0]?.body ?? "");
+    expect(body).not.toContain(UUID_MISSING_PROFILE);
+    expect(useSapStore.getState().activeWorkspaceId).toBe("ws-existing");
+    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toBeUndefined();
+  });
+
+  it("notifies explicitly without touching any foreign workspace when workspaceId is missing (scenario 8)", async () => {
+    const envId = EnvironmentId.make("env-tr-8");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-tr-8") };
+    const { client } = makeClient();
+    const notify = vi.fn();
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => null,
+      readWorkspaceId: async () => null,
+      notify,
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://transport/DEVK900142")!, ctx);
+
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "error",
+        body: expect.any(String),
+      }),
+    );
+    expect(useSapStore.getState().activeWorkspaceId).toBeNull();
+    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toBeUndefined();
   });
 });
