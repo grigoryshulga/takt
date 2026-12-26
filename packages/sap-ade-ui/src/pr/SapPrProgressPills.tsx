@@ -13,41 +13,6 @@ import { useOptionalSapHost } from "../host/SapHostContext";
 import { deriveRecoveryPresentation } from "./deriveRecoveryPresentation";
 import { formatStackLayerBadge, summarizePrChecks } from "./sapPrFormatting";
 
-export interface SapPrProgressLabels {
-  readonly publishing?: ((counter: string) => string) | undefined;
-  readonly publishingFallback?: string | undefined;
-  readonly reconciling?: string | undefined;
-  readonly reconcilingCompact?: string | undefined;
-  readonly checkpointPending?: string | undefined;
-  readonly checkpointPendingCompact?: string | undefined;
-  readonly merged?: string | undefined;
-  readonly attention?: ((counter: string) => string) | undefined;
-  readonly attentionFallback?: string | undefined;
-  readonly closed?: string | undefined;
-  readonly checksRunning?: ((counter: string) => string) | undefined;
-  readonly checksRunningFallback?: string | undefined;
-  readonly checksFailed?: ((passed: number, total: number, failed: number) => string) | undefined;
-  readonly checksFailedCompact?:
-    | ((passed: number, total: number, failed: number) => string)
-    | undefined;
-  readonly open?: string | undefined;
-  readonly resume?: ((remaining: number) => string) | undefined;
-  readonly resuming?: string | undefined;
-  readonly openAction?: string | undefined;
-}
-
-export interface SapPrProgressLookupProps {
-  readonly environmentId?: string | undefined;
-  readonly pr?: SapPullRequest | null | undefined;
-  readonly job?: SapBackgroundJob | null | undefined;
-  readonly prId?: string | undefined;
-  readonly repository?: string | undefined;
-  readonly profileId?: string | undefined;
-  readonly prNumber?: number | undefined;
-  readonly className?: string | undefined;
-  readonly labels?: SapPrProgressLabels | undefined;
-}
-
 const DEFAULT_LABELS = {
   publishing: (c: string) => `Публикация ${c}`,
   publishingFallback: "Публикация…",
@@ -70,17 +35,33 @@ const DEFAULT_LABELS = {
   openAction: "Открыть",
 };
 
-type PillIconKind = "spinner" | "check" | "warning" | null;
-interface PillDescriptor {
-  readonly text: string;
-  readonly compactText: string;
-  readonly headerText: string;
-  readonly tooltipText: string;
-  readonly counter?: string | undefined;
-  readonly toneClass: string;
-  readonly badgeClass: string;
-  readonly icon: PillIconKind;
+export type SapPrProgressLabels = {
+  readonly [K in keyof typeof DEFAULT_LABELS]?: (typeof DEFAULT_LABELS)[K] | undefined;
+};
+export interface SapPrProgressLookupProps {
+  readonly environmentId?: string | undefined;
+  readonly pr?: SapPullRequest | null | undefined;
+  readonly job?: SapBackgroundJob | null | undefined;
+  readonly prId?: string | undefined;
+  readonly repository?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly className?: string | undefined;
+  readonly labels?: SapPrProgressLabels | undefined;
 }
+
+type PillIconKind = "spinner" | "check" | "warning" | null;
+type ToneKey = "info" | "success" | "warning" | "error" | "muted";
+const TONES: Record<ToneKey, readonly [string, string]> = {
+  info: ["text-info-foreground", "border-border/60 bg-muted/50 text-info-foreground"],
+  success: ["text-success-foreground", "border-success/30 bg-success/8 text-success-foreground"],
+  warning: [
+    "text-warning-foreground",
+    "border-warning/30 bg-warning-surface/50 text-warning-foreground",
+  ],
+  error: ["text-error-foreground", "border-error/30 bg-error-surface/50 text-error-foreground"],
+  muted: ["text-muted-foreground", "border-border/60 bg-muted/50 text-muted-foreground"],
+};
 
 function useResolvedPrAndJob(props: SapPrProgressLookupProps) {
   const host = useOptionalSapHost();
@@ -89,14 +70,13 @@ function useResolvedPrAndJob(props: SapPrProgressLookupProps) {
     if (props.pr) return null;
     if (props.prId)
       return selectSapPrById(s, props.prId, envId ? { environmentId: envId } : undefined);
-    if (props.prNumber !== undefined) {
-      return selectSapPrByNumber(s, props.prNumber, {
-        ...(envId ? { environmentId: envId } : {}),
-        repository: props.repository,
-        profileId: props.profileId,
-      });
-    }
-    return null;
+    return props.prNumber !== undefined
+      ? selectSapPrByNumber(s, props.prNumber, {
+          ...(envId ? { environmentId: envId } : {}),
+          repository: props.repository,
+          profileId: props.profileId,
+        })
+      : null;
   });
   const pr = props.pr ?? storePr;
   const storeJob = useSapStore((s) =>
@@ -113,121 +93,94 @@ function useResolvedPrAndJob(props: SapPrProgressLookupProps) {
   return { pr, job: props.job !== undefined ? props.job : storeJob };
 }
 
-function PillIcon({ kind }: { readonly kind: PillIconKind }) {
-  if (kind === "spinner")
-    return <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 sap-spinner" />;
-  if (kind === "check") return <CheckIcon aria-hidden className="size-3.5 shrink-0" />;
-  if (kind === "warning") return <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0" />;
-  return null;
-}
+const PillIcon = ({ kind }: { readonly kind: PillIconKind }) =>
+  kind === "spinner" ? (
+    <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 sap-spinner" />
+  ) : kind === "check" ? (
+    <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+  ) : kind === "warning" ? (
+    <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0" />
+  ) : null;
 
-const INFO_BADGE = "border-border/60 bg-muted/50 text-info-foreground";
-const MUTED_BADGE = "border-border/60 bg-muted/50 text-muted-foreground";
+const mergeLabels = (labels?: SapPrProgressLabels): typeof DEFAULT_LABELS =>
+  labels
+    ? {
+        ...DEFAULT_LABELS,
+        ...Object.fromEntries(Object.entries(labels).filter(([, v]) => v !== undefined)),
+      }
+    : DEFAULT_LABELS;
 
-function mergeLabels(labels?: SapPrProgressLabels): typeof DEFAULT_LABELS {
-  if (!labels) return DEFAULT_LABELS;
-  const out = { ...DEFAULT_LABELS };
-  for (const [k, v] of Object.entries(labels)) {
-    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
-  }
-  return out;
-}
+const mkPill = (
+  text: string,
+  tone: ToneKey,
+  icon: PillIconKind,
+  extra?: {
+    compactText?: string | undefined;
+    headerText?: string | undefined;
+    tooltipText?: string | undefined;
+    counter?: string | undefined;
+  },
+) => ({
+  text,
+  compactText: extra?.compactText ?? text,
+  headerText: extra?.headerText ?? text,
+  tooltipText: extra?.tooltipText ?? text,
+  counter: extra?.counter,
+  toneClass: TONES[tone][0],
+  badgeClass: TONES[tone][1],
+  icon,
+});
 
 function describePrProgress(
   pr: SapPullRequest,
   job: SapBackgroundJob | null,
   labels?: SapPrProgressLabels,
-  precomputedRecovery?: ReturnType<typeof deriveRecoveryPresentation>,
-): PillDescriptor {
+  precomputed?: ReturnType<typeof deriveRecoveryPresentation>,
+) {
   const l = mergeLabels(labels);
-  const completed = job?.completedSteps ?? pr.mergeJob?.completedSteps ?? 0;
-  const total = job?.totalSteps ?? pr.mergeJob?.totalSteps ?? 0;
+  const [completed, total] = [
+    job?.completedSteps ?? pr.mergeJob?.completedSteps ?? 0,
+    job?.totalSteps ?? pr.mergeJob?.totalSteps ?? 0,
+  ];
   const stepCounter = total > 0 ? `${completed}/${total}` : "";
 
   if (pr.state === "merging") {
     const text = stepCounter ? l.publishing(stepCounter) : l.publishingFallback;
-    return {
-      text,
+    return mkPill(text, "info", "spinner", {
       compactText: stepCounter || text,
-      headerText: text,
-      tooltipText: text,
       counter: stepCounter || undefined,
-      toneClass: "text-info-foreground",
-      badgeClass: INFO_BADGE,
-      icon: "spinner",
-    };
+    });
   }
-  if (pr.state === "reconciling") {
-    return {
-      text: l.reconciling,
+  if (pr.state === "reconciling")
+    return mkPill(l.reconciling, "info", "spinner", {
       compactText: l.reconcilingCompact,
       headerText: l.reconcilingCompact,
-      tooltipText: l.reconciling,
-      toneClass: "text-info-foreground",
-      badgeClass: INFO_BADGE,
-      icon: "spinner",
-    };
-  }
-  if (pr.state === "checkpoint_pending") {
-    return {
-      text: l.checkpointPending,
+    });
+  if (pr.state === "checkpoint_pending")
+    return mkPill(l.checkpointPending, "info", "spinner", {
       compactText: l.checkpointPendingCompact,
       headerText: l.checkpointPendingCompact,
-      tooltipText: l.checkpointPending,
-      toneClass: "text-info-foreground",
-      badgeClass: INFO_BADGE,
-      icon: "spinner",
-    };
-  }
-  if (pr.state === "merged") {
-    return {
-      text: l.merged,
-      compactText: l.merged,
-      headerText: l.merged,
-      tooltipText: l.merged,
-      toneClass: "text-success-foreground",
-      badgeClass: "border-success/30 bg-success/8 text-success-foreground",
-      icon: "check",
-    };
-  }
-  const recovery =
-    precomputedRecovery ??
+    });
+  if (pr.state === "merged") return mkPill(l.merged, "success", "check");
+  const rec =
+    precomputed ??
     (pr.state === "needs_attention" || pr.state === "open"
       ? deriveRecoveryPresentation(pr, job)
       : null);
-  if (pr.state === "needs_attention" || (pr.state === "open" && recovery?.hasSafetyBlock)) {
-    const rec = recovery ?? deriveRecoveryPresentation(pr, job);
-    const totalCount = rec.recordedCount + rec.remainingCount + rec.unknownCount || total;
-    const counter = totalCount > 0 ? `${rec.recordedCount}/${totalCount}` : "";
+  if (pr.state === "needs_attention" || (pr.state === "open" && rec?.hasSafetyBlock)) {
+    const r = rec ?? deriveRecoveryPresentation(pr, job);
+    const totalCount = r.recordedCount + r.remainingCount + r.unknownCount || total;
+    const counter = totalCount > 0 ? `${r.recordedCount}/${totalCount}` : "";
     const text = counter ? l.attention(counter) : l.attentionFallback;
     const tooltipText =
-      rec.unknownCount > 0
-        ? `${text} (неизвестно: ${rec.unknownCount})`
-        : rec.isTransportUnresolved
+      r.unknownCount > 0
+        ? `${text} (неизвестно: ${r.unknownCount})`
+        : r.isTransportUnresolved
           ? `${text} (транспорт не подтверждён)`
           : text;
-    return {
-      text,
-      compactText: text,
-      headerText: text,
-      tooltipText,
-      counter: counter || undefined,
-      toneClass: "text-warning-foreground",
-      badgeClass: "border-warning/30 bg-warning-surface/50 text-warning-foreground",
-      icon: "warning",
-    };
+    return mkPill(text, "warning", "warning", { tooltipText, counter: counter || undefined });
   }
-  if (pr.state === "closed") {
-    return {
-      text: l.closed,
-      compactText: l.closed,
-      headerText: l.closed,
-      tooltipText: l.closed,
-      toneClass: "text-muted-foreground",
-      badgeClass: MUTED_BADGE,
-      icon: null,
-    };
-  }
+  if (pr.state === "closed") return mkPill(l.closed, "muted", null);
   const checks = summarizePrChecks(pr.checks);
   if (
     checks.hasActive ||
@@ -235,47 +188,28 @@ function describePrProgress(
   ) {
     const counter = checks.total > 0 ? `${checks.completed}/${checks.total}` : "";
     const text = counter ? l.checksRunning(counter) : l.checksRunningFallback;
-    return {
-      text,
+    return mkPill(text, "info", "spinner", {
       compactText: counter || text,
-      headerText: text,
-      tooltipText: text,
       counter: counter || undefined,
-      toneClass: "text-info-foreground",
-      badgeClass: INFO_BADGE,
-      icon: "spinner",
-    };
+    });
   }
   if (checks.failed.length > 0) {
     const passed = Math.max(0, checks.completed - checks.failed.length);
     const headerText = l.checksFailedCompact(passed, checks.total, checks.failed.length);
     const tooltipText = l.checksFailed(passed, checks.total, checks.failed.length);
-    return {
-      text: tooltipText,
+    return mkPill(tooltipText, "error", "warning", {
       compactText: headerText,
       headerText,
       tooltipText,
       counter: checks.total > 0 ? `${passed}/${checks.total}` : undefined,
-      toneClass: "text-error-foreground",
-      badgeClass: "border-error/30 bg-error-surface/50 text-error-foreground",
-      icon: "warning",
-    };
+    });
   }
-  return {
-    text: l.open,
-    compactText: l.open,
-    headerText: l.open,
-    tooltipText: l.open,
-    toneClass: "text-muted-foreground",
-    badgeClass: MUTED_BADGE,
-    icon: null,
-  };
+  return mkPill(l.open, "muted", null);
 }
 
 function StackLayerTag({ pr }: { readonly pr: SapPullRequest }) {
   const badge = formatStackLayerBadge(pr);
-  if (!badge) return null;
-  return (
+  return badge ? (
     <span
       className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground"
       data-slot="sap-pr-stack-layer"
@@ -283,7 +217,7 @@ function StackLayerTag({ pr }: { readonly pr: SapPullRequest }) {
       <LayersIcon aria-hidden className="size-3 shrink-0" />
       <span>{badge}</span>
     </span>
-  );
+  ) : null;
 }
 
 export function SapPrRowProgressPill(props: SapPrProgressLookupProps) {
@@ -326,7 +260,6 @@ export function SapPrHeaderProgressBadge({
     async (target: SapPullRequest) => void (await onActionClick?.(target, "resume")),
   );
   if (!pr) return null;
-
   const recovery = deriveRecoveryPresentation(pr, job);
   const d = describePrProgress(pr, job, labels, recovery);
   const l = mergeLabels(labels);

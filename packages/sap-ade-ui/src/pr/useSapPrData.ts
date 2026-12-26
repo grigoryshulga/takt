@@ -52,19 +52,28 @@ type ReadOpts = Pick<SapRequestOptions, "signal" | "timeoutMs">;
 type RpcKey = Parameters<SapApiClient["request"]>[0];
 type MutRes = Opt<{ pr: Rpc.SapPullRequest; job: Rpc.SapBackgroundJob }>;
 type Gate<T> = { readonly inFlight: Map<string, Promise<T>>; readonly lastAt: Map<string, number> };
+type MutOpts<T extends MutRes> = {
+  noMethod?: boolean;
+  rawParams?: boolean;
+  refresh?: boolean;
+  mapPr?: (r: T) => Rpc.SapPullRequest | undefined;
+  fmtErr?: (e: unknown) => string;
+  onOk?: (t: SapPrOperationTarget) => void;
+};
 
 const mkGate = <T>(): Gate<T> => ({ inFlight: new Map(), lastAt: new Map() });
 // Shared singleflight and cooldown maps (ADR-D2-06).
-const detailGate = mkGate<Rpc.SapPullRequest | null>();
-const workspaceGate = mkGate<readonly Rpc.SapPullRequest[]>();
-const invalidateGate = mkGate<void>();
-
-export function resetSapPrCoordinatorCachesForTests(): void {
+const [detailGate, workspaceGate, invalidateGate] = [
+  mkGate<Rpc.SapPullRequest | null>(),
+  mkGate<readonly Rpc.SapPullRequest[]>(),
+  mkGate<void>(),
+];
+export const resetSapPrCoordinatorCachesForTests = () => {
   for (const g of [detailGate, workspaceGate, invalidateGate]) {
     g.inFlight.clear();
     g.lastAt.clear();
   }
-}
+};
 
 const errMsg = (e: unknown, fb: string) =>
   e instanceof Error && e.message.trim() ? e.message : fb;
@@ -92,13 +101,14 @@ const needClient = (
 };
 function callPr<R>(
   c: SapApiClient,
-  method: keyof SapApiClient | null,
+  name: string | null,
   rpc: RpcKey,
   params: Record<string, unknown>,
   opts: SapRequestOptions,
 ): Promise<R> {
-  const fn = method
-    ? (c[method] as ((p: unknown, o: SapRequestOptions) => Promise<R>) | undefined)
+  const key = name ? (`pr${name[0]!.toUpperCase()}${name.slice(1)}` as keyof SapApiClient) : null;
+  const fn = key
+    ? (c[key] as ((p: unknown, o: SapRequestOptions) => Promise<R>) | undefined)
     : undefined;
   return fn ? fn.call(c, params, opts) : (c.request(rpc, params as never, opts) as Promise<R>);
 }
@@ -122,26 +132,26 @@ function runGated<T>(
 }
 
 export function invalidateSapPrNative(
-  environmentId: string,
-  reference?: SapPrNativeReference,
-  options?: Opt<{
+  envId: string,
+  ref?: SapPrNativeReference,
+  opts?: Opt<{
     force: boolean;
-    invalidateNative: (environmentId: string, reference?: SapPrNativeReference) => Promise<void>;
+    invalidateNative: (envId: string, ref?: SapPrNativeReference) => Promise<void>;
   }>,
 ): Promise<void> {
-  if (!options?.invalidateNative) return Promise.resolve();
-  const key = reference
-    ? `${environmentId}:${reference.projectId}:${(reference.host ?? "").toLowerCase()}:${reference.repository.toLowerCase()}#${reference.number}`
-    : `${environmentId}:*`;
+  if (!opts?.invalidateNative) return Promise.resolve();
+  const key = ref
+    ? `${envId}:${ref.projectId}:${(ref.host ?? "").toLowerCase()}:${ref.repository.toLowerCase()}#${ref.number}`
+    : `${envId}:*`;
   return runGated(
     invalidateGate,
     key,
     400,
-    options.force,
+    opts.force,
     () => undefined,
     async (clear) => {
       try {
-        await options.invalidateNative!(environmentId, reference);
+        await opts.invalidateNative!(envId, ref);
       } catch (e) {
         clear();
         throw e;
@@ -152,7 +162,7 @@ export function invalidateSapPrNative(
 
 async function fetchPrAndJobs<R>(
   client: SapApiClient,
-  environmentId: string,
+  envId: string,
   wsId: string | undefined,
   rpc: RpcKey,
   params: Record<string, unknown>,
@@ -169,14 +179,14 @@ async function fetchPrAndJobs<R>(
   ]);
   const store = useSapStore.getState();
   const { prs, out } = extract(res);
-  if (prs.length > 0) store.hydratePrs(prs, { environmentId });
-  if (Array.isArray(jobsRes?.jobs)) store.hydrateJobs(jobsRes.jobs, { environmentId });
+  if (prs.length) store.hydratePrs(prs, { environmentId: envId });
+  if (Array.isArray(jobsRes?.jobs)) store.hydrateJobs(jobsRes.jobs, { environmentId: envId });
   if (failed) clear();
   return out;
 }
 
 export function hydrateSapPrDetailCore(
-  environmentId: string,
+  envId: string,
   repository: string,
   prNumber: number,
   options: Opt<{ workspaceId: string; force: boolean }> & {
@@ -186,27 +196,28 @@ export function hydrateSapPrDetailCore(
     >;
   },
 ): Promise<Rpc.SapPullRequest | null> {
-  const client = getClient(environmentId, options.deps);
+  const client = getClient(envId, options.deps);
   if (!client) return Promise.resolve(null);
   return runGated(
     detailGate,
-    `${environmentId}:${repository.toLowerCase()}#${prNumber}`,
+    `${envId}:${repository.toLowerCase()}#${prNumber}`,
     5_000,
     options.force,
-    () => selectSapPrByNumber(useSapStore.getState(), prNumber, { environmentId, repository }),
+    () =>
+      selectSapPrByNumber(useSapStore.getState(), prNumber, { environmentId: envId, repository }),
     (clear) => {
       const ex = selectSapPrByNumber(useSapStore.getState(), prNumber, {
-        environmentId,
+        environmentId: envId,
         repository,
       });
       const wsId =
         options.workspaceId ??
         ex?.workspaceId ??
-        options.deps.readActiveWorkspaceId?.(environmentId) ??
+        options.deps.readActiveWorkspaceId?.(envId) ??
         undefined;
       return fetchPrAndJobs(
         client,
-        environmentId,
+        envId,
         wsId,
         "sap.pr.get",
         { prNumber, ...def({ prId: ex?.id, workspaceId: wsId }) },
@@ -221,27 +232,27 @@ export function hydrateSapPrDetailCore(
 }
 
 export function hydrateWorkspaceSapPrsCore(
-  environmentId: string,
-  workspaceId: string | undefined,
+  envId: string,
+  wsId: string | undefined,
   options: Opt<{ force: boolean }> & {
     readonly deps: Pick<SapPrCoordinatorDeps, "readConnection" | "createClient">;
   },
 ): Promise<readonly Rpc.SapPullRequest[]> {
-  const client = getClient(environmentId, options.deps);
+  const client = getClient(envId, options.deps);
   if (!client) return Promise.resolve([]);
   return runGated(
     workspaceGate,
-    `${environmentId}:${workspaceId ?? "*"}`,
+    `${envId}:${wsId ?? "*"}`,
     5_000,
     options.force,
     () => [],
     (clear) =>
       fetchPrAndJobs(
         client,
-        environmentId,
-        workspaceId,
+        envId,
+        wsId,
         "sap.pr.list",
-        { ...def({ workspaceId }), includeClosed: true },
+        { ...def({ workspaceId: wsId }), includeClosed: true },
         (r) => {
           const prs = extractSapPrList(r as Rpc.SapPrListResult | null);
           return { prs, out: prs };
@@ -251,28 +262,55 @@ export function hydrateWorkspaceSapPrsCore(
   );
 }
 
+const NON_EMPTY = new Set([
+  "commitOid",
+  "expectedHeadCommitOid",
+  "transport",
+  "reason",
+  "variant",
+  "workspaceRoot",
+]);
+const SKIP = new Set([
+  "environmentId",
+  "pr",
+  "reference",
+  "threadId",
+  "deps",
+  "errorTitle",
+  "errorFallback",
+]);
+function extractParams(t: SapPrOperationTarget): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(t)) {
+    if (SKIP.has(k) || v === undefined) continue;
+    const key = k === "reviewThreadId" ? "threadId" : k;
+    if (NON_EMPTY.has(k) && typeof v === "string") {
+      const trimmed = k === "variant" ? v.trim() : v;
+      if (trimmed) out[key] = trimmed;
+    } else out[key] = v;
+  }
+  return out;
+}
+
 async function runMut<T extends MutRes>(
   t: SapPrOperationTarget,
-  method: keyof SapApiClient | null,
-  rpc: RpcKey,
-  params: Record<string, unknown>,
-  msgs: readonly [string, string, string],
-  opts?: {
-    rawParams?: boolean;
-    refresh?: boolean;
-    mapPr?: (r: T) => Rpc.SapPullRequest | undefined;
-    fmtErr?: (e: unknown) => string;
-    onOk?: () => void;
-  },
+  name: string,
+  errTitle: string,
+  opts?: MutOpts<T>,
+  fallback?: string,
 ): Promise<T> {
-  const client = needClient(t.environmentId, t.deps, msgs[0], opts?.fmtErr);
+  const client = needClient(t.environmentId, t.deps, errTitle, opts?.fmtErr);
+  const extra = extractParams(t);
   const base = { prId: t.pr.id, prNumber: t.pr.number, workspaceId: t.pr.workspaceId };
+  const params = opts?.rawParams
+    ? def({ prId: t.pr.id, profileId: t.pr.profileId || undefined, ...extra })
+    : { ...base, ...extra };
   try {
     const res = await callPr<T>(
       client,
-      method,
-      rpc,
-      opts?.rawParams ? def(params) : { ...base, ...def(params) },
+      opts?.noMethod ? null : name,
+      `sap.pr.${name}` as RpcKey,
+      params,
       {
         caller: makeHumanSapCaller(t.pr.workspaceId, t.threadId),
       },
@@ -293,137 +331,72 @@ async function runMut<T extends MutRes>(
       force: true,
       invalidateNative: t.deps.invalidateNative,
     });
-    opts?.onOk?.();
+    opts?.onOk?.(t);
     return res;
   } catch (error) {
     const msg = opts?.fmtErr?.(error);
-    t.deps.notifyError?.(msgs[1], msg ? new Error(msg) : error, msg ?? msgs[2]);
+    t.deps.notifyError?.(errTitle, msg ? new Error(msg) : error, msg ?? fallback ?? errTitle);
     throw error;
   }
 }
 
-const runRead = <T>(
-  t: SapPrOperationTarget,
-  method: keyof SapApiClient,
-  rpc: RpcKey,
-  extra: Record<string, unknown>,
-  title: string,
-  o?: ReadOpts,
-): Promise<T> =>
-  callPr<T>(
-    needClient(t.environmentId, t.deps, title),
-    method,
-    rpc,
-    { prId: t.pr.id, prNumber: t.pr.number, workspaceId: t.pr.workspaceId, ...def(extra) },
-    { ...o, caller: makeHumanSapCaller(t.pr.workspaceId, t.threadId) },
-  );
+const mkMut =
+  <E extends object, R extends MutRes>(name: string, errTitle: string, opts?: MutOpts<R>) =>
+  (t: Tgt<E>) =>
+    runMut<R>(t, name, errTitle, opts);
+const mkRead =
+  <E extends object, R>(name: string, title: string) =>
+  (t: Tgt<E>, o?: ReadOpts) =>
+    callPr<R>(
+      needClient(t.environmentId, t.deps, title),
+      name,
+      `sap.pr.${name}` as RpcKey,
+      { prId: t.pr.id, prNumber: t.pr.number, workspaceId: t.pr.workspaceId, ...extractParams(t) },
+      { ...o, caller: makeHumanSapCaller(t.pr.workspaceId, t.threadId) },
+    );
 
-export const loadSapPrActivityCore = (t: Tgt<Opt<{ limit: number }>>, o?: ReadOpts) =>
-  runRead<Rpc.SapPrActivityResult>(
-    t,
-    "prActivity",
-    "sap.pr.activity",
-    { limit: t.limit },
-    "Загрузка активности SAP PR",
-    o,
-  );
-export const loadSapPrDiffCore = (t: Tgt<Opt<{ commitOid: string }>>, o?: ReadOpts) =>
-  runRead<Rpc.SapPrDiffResult>(
-    t,
-    "prDiff",
-    "sap.pr.diff",
-    { commitOid: t.commitOid || undefined },
-    "Загрузка diff SAP PR",
-    o,
-  );
-export const loadSapPrDiffFileContentsCore = (
-  t: Tgt<{ readonly path: string } & Opt<{ commitOid: string }>>,
-  o?: ReadOpts,
-) =>
-  runRead<Rpc.SapPrDiffFileContentsResult>(
-    t,
-    "prDiffFileContents",
-    "sap.pr.diffFileContents",
-    { path: t.path, commitOid: t.commitOid || undefined },
-    "Загрузка файла diff SAP PR",
-    o,
-  );
-export const commentSapPrCore = (t: Tgt<{ readonly body: string }>) =>
-  runMut<Rpc.SapPrCommentResult>(
-    t,
-    "prComment",
-    "sap.pr.comment",
-    { body: t.body },
-    [
-      "Комментарий SAP PR",
-      "Не удалось отправить комментарий",
-      "Ошибка добавления комментария к PR.",
-    ],
-    { refresh: true },
-  );
-export const submitSapPrReviewCore = (
-  t: Tgt<
-    { readonly verdict: Rpc.SapPrReviewVerdict } & Opt<{
-      body: string;
-      commitOid: string;
-      comments: readonly Rpc.SapPrReviewInlineInput[];
-    }>
-  >,
-) =>
-  runMut<Rpc.SapPrSubmitReviewResult>(
-    t,
-    "prSubmitReview",
-    "sap.pr.submitReview",
-    { verdict: t.verdict, body: t.body, commitOid: t.commitOid || undefined, comments: t.comments },
-    ["Отправка ревью SAP PR", "Не удалось отправить ревью SAP PR", "Ошибка отправки ревью."],
-    {
-      refresh: true,
-      mapPr: (r) =>
-        r.pr && r.threads?.length && !r.pr.reviewThreads?.length
-          ? { ...r.pr, reviewThreads: r.threads }
-          : r.pr,
-    },
-  );
-export const replySapPrThreadCore = (
-  t: Tgt<
-    { readonly reviewThreadId: string; readonly body: string } & Opt<{
-      resolve: boolean;
-      commitOid: string;
-    }>
-  >,
-) =>
-  runMut<Rpc.SapPrReplyThreadResult>(
-    t,
-    "prReplyThread",
-    "sap.pr.replyThread",
-    {
-      threadId: t.reviewThreadId,
-      body: t.body,
-      resolve: t.resolve,
-      commitOid: t.commitOid || undefined,
-    },
-    [
-      "Ответ в обсуждении SAP PR",
-      "Не удалось ответить в обсуждении",
-      "Ошибка ответа в треде ревью.",
-    ],
-    { refresh: true },
-  );
-export const resolveSapPrThreadCore = (
-  t: Tgt<{ readonly reviewThreadId: string; readonly resolved: boolean }>,
-) =>
-  runMut<Rpc.SapPrResolveThreadResult>(
-    t,
-    "prResolveThread",
-    "sap.pr.resolveThread",
-    { threadId: t.reviewThreadId, resolved: t.resolved },
-    [
-      "Статус обсуждения SAP PR",
-      "Не удалось обновить статус обсуждения",
-      "Ошибка изменения статуса треда ревью.",
-    ],
-    { refresh: true },
-  );
+export const loadSapPrActivityCore = mkRead<Opt<{ limit: number }>, Rpc.SapPrActivityResult>(
+  "activity",
+  "Загрузка активности SAP PR",
+);
+export const loadSapPrDiffCore = mkRead<Opt<{ commitOid: string }>, Rpc.SapPrDiffResult>(
+  "diff",
+  "Загрузка diff SAP PR",
+);
+export const loadSapPrDiffFileContentsCore = mkRead<
+  { readonly path: string } & Opt<{ commitOid: string }>,
+  Rpc.SapPrDiffFileContentsResult
+>("diffFileContents", "Загрузка файла diff SAP PR");
+export const commentSapPrCore = mkMut<{ readonly body: string }, Rpc.SapPrCommentResult>(
+  "comment",
+  "Не удалось отправить комментарий",
+  { refresh: true },
+);
+export const submitSapPrReviewCore = mkMut<
+  { readonly verdict: Rpc.SapPrReviewVerdict } & Opt<{
+    body: string;
+    commitOid: string;
+    comments: readonly Rpc.SapPrReviewInlineInput[];
+  }>,
+  Rpc.SapPrSubmitReviewResult
+>("submitReview", "Не удалось отправить ревью SAP PR", {
+  refresh: true,
+  mapPr: (r) =>
+    r.pr && r.threads?.length && !r.pr.reviewThreads?.length
+      ? { ...r.pr, reviewThreads: r.threads }
+      : r.pr,
+});
+export const replySapPrThreadCore = mkMut<
+  { readonly reviewThreadId: string; readonly body: string } & Opt<{
+    resolve: boolean;
+    commitOid: string;
+  }>,
+  Rpc.SapPrReplyThreadResult
+>("replyThread", "Не удалось ответить в обсуждении", { refresh: true });
+export const resolveSapPrThreadCore = mkMut<
+  { readonly reviewThreadId: string; readonly resolved: boolean },
+  Rpc.SapPrResolveThreadResult
+>("resolveThread", "Не удалось обновить статус обсуждения", { refresh: true });
 export const updateSapPrCore = (
   t: Tgt<
     Opt<{
@@ -436,116 +409,62 @@ export const updateSapPrCore = (
       errorFallback: string;
     }>
   >,
-) => {
-  const title = t.errorTitle ?? "Не удалось обновить SAP PR";
-  return runMut<Rpc.SapPrUpdateResult>(
-    t,
-    "prUpdate",
-    "sap.pr.update",
-    {
-      title: t.title,
-      body: t.body,
-      isDraft: t.isDraft,
-      transport: t.transport,
-      dependsOn: t.dependsOn,
-    },
-    [title, title, t.errorFallback ?? "Ошибка обновления SAP PR."],
-  );
-};
-export const closeSapPrCore = (t: Tgt<Opt<{ reason: string }>>) =>
-  runMut<Rpc.SapPrCloseResult>(t, "prClose", "sap.pr.close", { reason: t.reason }, [
-    "Закрытие SAP PR",
-    "Не удалось закрыть SAP PR",
-    "Ошибка закрытия PR.",
-  ]);
-/** Unmount-safe human-only SAP PR merge (ADR-0003: never binds to a component AbortSignal). */
-export const mergeSapPrCore = (
-  t: Tgt<Opt<{ expectedHeadCommitOid: string; transport: string; force: boolean }>>,
 ) =>
-  runMut<Rpc.SapPrMergeResult>(
+  runMut<Rpc.SapPrUpdateResult>(
     t,
-    "prMerge",
-    "sap.pr.merge",
-    {
-      expectedHeadCommitOid: t.expectedHeadCommitOid || undefined,
-      transport: t.transport || undefined,
-      force: t.force,
-    },
-    ["Публикация SAP PR", "Не удалось запустить публикацию SAP PR", "Ошибка публикации в SAP."],
+    "update",
+    t.errorTitle ?? "Не удалось обновить SAP PR",
+    undefined,
+    t.errorFallback ?? "Ошибка обновления SAP PR.",
   );
+export const closeSapPrCore = mkMut<Opt<{ reason: string }>, Rpc.SapPrCloseResult>(
+  "close",
+  "Не удалось закрыть SAP PR",
+);
+/** Unmount-safe human-only SAP PR merge (ADR-0003: never binds to a component AbortSignal). */
+export const mergeSapPrCore = mkMut<
+  Opt<{ expectedHeadCommitOid: string; transport: string; force: boolean }>,
+  Rpc.SapPrMergeResult
+>("merge", "Не удалось запустить публикацию SAP PR");
 /** Unmount-safe human-only SAP PR resume merge (ADR-0003: survives tab/thread switches). */
-export const resumeSapPrMergeCore = (t: Tgt<Opt<{ fromStep: number }>>) =>
-  runMut<Rpc.SapPrResumeMergeResult>(
-    t,
-    "prResumeMerge",
-    "sap.pr.resumeMerge",
-    { fromStep: t.fromStep },
-    ["Доливка SAP PR", "Не удалось продолжить публикацию SAP PR", "Ошибка доливки в SAP."],
-  );
-export const acceptSapPrStateCore = (t: Tgt<Opt<{ reason: string }>>) =>
-  runMut<Rpc.SapPrAcceptSapStateResult>(
-    t,
-    "prAcceptSapState",
-    "sap.pr.acceptSapState",
-    { reason: t.reason || undefined },
-    [
-      "Принятие состояния SAP",
-      "Не удалось принять состояние SAP",
-      "Ошибка принятия состояния SAP.",
-    ],
-  );
-export const syncSapPrBaselineCore = (t: Tgt<Opt<{ workspaceRoot: string }>>) =>
-  runMut<Rpc.SapPrSyncBaselineResult>(
-    t,
-    "prSyncBaseline",
-    "sap.pr.syncBaseline",
-    {
-      prId: t.pr.id,
-      profileId: t.pr.profileId || undefined,
-      workspaceRoot: t.workspaceRoot || undefined,
-    },
-    [
-      "Не удалось синхронизировать с SAP",
-      "Не удалось синхронизировать с SAP",
-      "Не удалось синхронизировать с SAP",
-    ],
-    {
-      rawParams: true,
-      refresh: true,
-      mapPr: (r) => extractSapPr(r) ?? undefined,
-      fmtErr: formatReadableSapPrSyncError,
-      onOk: () =>
-        t.deps.notifySuccess?.(
-          "База синхронизирована с SAP",
-          "Проверка ETag обновлена. Можно повторить слияние PR.",
-        ),
-    },
-  );
-export const reconcileSapPrCore = (t: SapPrOperationTarget) =>
-  runMut<Rpc.SapPrReconcileResult>(t, "prReconcile", "sap.pr.reconcile", {}, [
-    "Сверка SAP PR",
-    "Не удалось выполнить сверку с SAP",
-    "Ошибка сверки с SAP.",
-  ]);
-export const recheckSapPrCore = (t: Tgt<Opt<{ checks: readonly Rpc.SapPrCheckName[] }>>) =>
-  runMut<Rpc.SapPrRecheckResult>(t, "prRecheck", "sap.pr.recheck", { checks: t.checks }, [
-    "Повторная проверка SAP PR",
-    "Не удалось перезапустить проверки",
-    "Ошибка повторной проверки.",
-  ]);
-export const rerunSapPrPostAtcCore = (t: Tgt<Opt<{ variant: string }>>) =>
-  runMut<Rpc.SapPrPostAtcRerunResult>(
-    t,
-    null,
-    "sap.pr.postAtcRerun",
-    { variant: t.variant?.trim() || undefined },
-    [
-      "Повторный запуск post-ATC",
-      "Не удалось перезапустить post-ATC",
-      "Ошибка повторного запуска post-ATC.",
-    ],
-    { mapPr: (r) => extractSapPr(r) ?? undefined },
-  );
+export const resumeSapPrMergeCore = mkMut<Opt<{ fromStep: number }>, Rpc.SapPrResumeMergeResult>(
+  "resumeMerge",
+  "Не удалось продолжить публикацию SAP PR",
+);
+export const acceptSapPrStateCore = mkMut<Opt<{ reason: string }>, Rpc.SapPrAcceptSapStateResult>(
+  "acceptSapState",
+  "Не удалось принять состояние SAP",
+);
+export const syncSapPrBaselineCore = mkMut<
+  Opt<{ workspaceRoot: string }>,
+  Rpc.SapPrSyncBaselineResult
+>("syncBaseline", "Не удалось синхронизировать с SAP", {
+  rawParams: true,
+  refresh: true,
+  mapPr: (r) => extractSapPr(r) ?? undefined,
+  fmtErr: formatReadableSapPrSyncError,
+  onOk: (t) =>
+    t.deps.notifySuccess?.(
+      "База синхронизирована с SAP",
+      "Проверка ETag обновлена. Можно повторить слияние PR.",
+    ),
+});
+export const reconcileSapPrCore = mkMut<object, Rpc.SapPrReconcileResult>(
+  "reconcile",
+  "Не удалось выполнить сверку с SAP",
+);
+export const recheckSapPrCore = mkMut<
+  Opt<{ checks: readonly Rpc.SapPrCheckName[] }>,
+  Rpc.SapPrRecheckResult
+>("recheck", "Не удалось перезапустить проверки");
+export const rerunSapPrPostAtcCore = mkMut<Opt<{ variant: string }>, Rpc.SapPrPostAtcRerunResult>(
+  "postAtcRerun",
+  "Не удалось перезапустить post-ATC",
+  {
+    noMethod: true,
+    mapPr: (r) => extractSapPr(r) ?? undefined,
+  },
+);
 export const detachSapPrDependencyCore = (t: SapPrOperationTarget) =>
   updateSapPrCore({
     ...t,
@@ -599,20 +518,16 @@ export const createSapPrCoordinatorDepsFromHost = (host: SapHostAdapter): SapPrC
 
 export function useSapPrState(lookup: SapPrLookup): SapPrViewState | null {
   const host = useSapHost();
-  const environmentId = lookup.environmentId ?? host.environment.environmentId ?? undefined;
-  const scoped: SapPrLookup = { ...lookup, ...(environmentId ? { environmentId } : {}) };
-  const pr = useSapStore((s) => (environmentId ? selectSapPrRecord(s, scoped) : null));
-  const activeJob = useSapStore((s) =>
-    environmentId ? selectSapPrActiveJob(s, scoped, pr) : null,
-  );
-  return pr ? buildSapPrViewState(pr, activeJob, environmentId) : null;
+  const envId = lookup.environmentId ?? host.environment.environmentId ?? undefined;
+  const scoped: SapPrLookup = { ...lookup, ...(envId ? { environmentId: envId } : {}) };
+  const pr = useSapStore((s) => (envId ? selectSapPrRecord(s, scoped) : null));
+  const activeJob = useSapStore((s) => (envId ? selectSapPrActiveJob(s, scoped, pr) : null));
+  return pr ? buildSapPrViewState(pr, activeJob, envId) : null;
 }
-export function useSapPrJobs(
-  prId: string | null | undefined,
-  explicitEnvironmentId?: string,
-): readonly Rpc.SapBackgroundJob[] {
+
+export function useSapPrJobs(prId: string | null | undefined, explicitEnvId?: string) {
   const host = useSapHost();
-  const envId = explicitEnvironmentId ?? host.environment.environmentId ?? undefined;
+  const envId = explicitEnvId ?? host.environment.environmentId ?? undefined;
   return useSapStore(useShallow((s) => (envId ? selectSapPrJobs(s, prId, envId) : [])));
 }
 
@@ -628,12 +543,10 @@ type OpInput<F extends (t: never) => unknown> = Omit<Parameters<F>[0], keyof Sap
 export function useSapPrOperations(input: UseSapPrOperationsInput) {
   const host = useSapHost();
   const environmentId = input.environmentId ?? host.environment.environmentId ?? null;
-  const hostRef = useRef(host);
-  const inputRef = useRef(input);
+  const ref = useRef({ host, input });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest host/target refs before child effects run
   useLayoutEffect(() => {
-    hostRef.current = host;
-    inputRef.current = input;
+    ref.current = { host, input };
   }, [host, input]);
 
   const isConnected =
@@ -644,7 +557,7 @@ export function useSapPrOperations(input: UseSapPrOperationsInput) {
 
   return useMemo(() => {
     const req = (): SapPrOperationTarget => {
-      const [cur, h] = [inputRef.current, hostRef.current];
+      const { input: cur, host: h } = ref.current;
       const envId = cur.environmentId ?? h.environment.environmentId;
       if (!envId) throw new Error("Окружение SAP ADE не выбрано.");
       if (!cur.pr) throw new Error("Данные SAP PR ещё не загружены.");
@@ -656,60 +569,57 @@ export function useSapPrOperations(input: UseSapPrOperationsInput) {
         deps: createSapPrCoordinatorDepsFromHost(h),
       };
     };
+    const sig = (s?: AbortSignal) => (s ? { signal: s } : undefined);
     return {
       environmentId,
       isConnected,
       canOperate,
       hydrate: async (
-        opts?: Opt<{ force: boolean; repository: string; prNumber: number; workspaceId: string }>,
+        o?: Opt<{ force: boolean; repository: string; prNumber: number; workspaceId: string }>,
       ) => {
-        const [cur, h] = [inputRef.current, hostRef.current];
-        const envId = cur.environmentId ?? h.environment.environmentId;
-        const repo = opts?.repository ?? cur.pr?.repository ?? cur.reference?.repository;
-        const prNumber = opts?.prNumber ?? cur.pr?.number ?? cur.reference?.number;
-        return !envId || !repo || prNumber === undefined
+        const { input: c, host: h } = ref.current;
+        const envId = c.environmentId ?? h.environment.environmentId;
+        const [repo, num] = [
+          o?.repository ?? c.pr?.repository ?? c.reference?.repository,
+          o?.prNumber ?? c.pr?.number ?? c.reference?.number,
+        ];
+        return !envId || !repo || num === undefined
           ? null
-          : hydrateSapPrDetailCore(envId, repo, prNumber, {
-              workspaceId: opts?.workspaceId ?? cur.pr?.workspaceId,
-              force: opts?.force,
+          : hydrateSapPrDetailCore(envId, repo, num, {
+              workspaceId: o?.workspaceId ?? c.pr?.workspaceId,
+              force: o?.force,
               deps: createSapPrCoordinatorDepsFromHost(h),
             });
       },
-      hydrateWorkspace: async (wsId?: string, opts?: Opt<{ force: boolean }>) => {
-        const [cur, h] = [inputRef.current, hostRef.current];
-        const envId = cur.environmentId ?? h.environment.environmentId;
+      hydrateWorkspace: async (wsId?: string, o?: Opt<{ force: boolean }>) => {
+        const { input: c, host: h } = ref.current;
+        const envId = c.environmentId ?? h.environment.environmentId;
         return envId
-          ? hydrateWorkspaceSapPrsCore(envId, wsId ?? cur.pr?.workspaceId, {
-              force: opts?.force,
+          ? hydrateWorkspaceSapPrsCore(envId, wsId ?? c.pr?.workspaceId, {
+              force: o?.force,
               deps: createSapPrCoordinatorDepsFromHost(h),
             })
           : [];
       },
-      invalidate: async (opts?: Opt<{ force: boolean }>) => {
-        const [cur, h] = [inputRef.current, hostRef.current];
-        const envId = cur.environmentId ?? h.environment.environmentId;
+      invalidate: async (o?: Opt<{ force: boolean }>) => {
+        const { input: c, host: h } = ref.current;
+        const envId = c.environmentId ?? h.environment.environmentId;
         if (envId)
-          await invalidateSapPrNative(envId, cur.reference, {
-            force: opts?.force,
+          await invalidateSapPrNative(envId, c.reference, {
+            force: o?.force,
             invalidateNative: h.environment.invalidateNative,
           });
       },
       loadActivity: (p?: Opt<{ limit: number; signal: AbortSignal }>) =>
-        loadSapPrActivityCore(
-          { ...req(), limit: p?.limit },
-          p?.signal ? { signal: p.signal } : undefined,
-        ),
+        loadSapPrActivityCore({ ...req(), limit: p?.limit }, sig(p?.signal)),
       loadDiff: (p?: Opt<{ commitOid: string; signal: AbortSignal }>) =>
-        loadSapPrDiffCore(
-          { ...req(), commitOid: p?.commitOid },
-          p?.signal ? { signal: p.signal } : undefined,
-        ),
+        loadSapPrDiffCore({ ...req(), commitOid: p?.commitOid }, sig(p?.signal)),
       loadDiffFileContents: (
         p: { readonly path: string } & Opt<{ commitOid: string; signal: AbortSignal }>,
       ) =>
         loadSapPrDiffFileContentsCore(
           { ...req(), path: p.path, commitOid: p.commitOid },
-          p?.signal ? { signal: p.signal } : undefined,
+          sig(p.signal),
         ),
       addComment: (body: string) => commentSapPrCore({ ...req(), body }),
       submitReview: (r: OpInput<typeof submitSapPrReviewCore>) =>
@@ -747,10 +657,10 @@ export function useSapPrOperations(input: UseSapPrOperationsInput) {
 export type SapPrOperations = ReturnType<typeof useSapPrOperations>;
 
 function useScopedAsync<T, A extends unknown[]>(
-  scopeKey: string,
+  key: string,
   enabled: boolean,
   fetcher: (signal: AbortSignal, ...args: A) => Promise<T>,
-  fallbackError: string,
+  fallback: string,
 ) {
   const [snap, setSnap] = useState<{
     key: string;
@@ -758,69 +668,59 @@ function useScopedAsync<T, A extends unknown[]>(
     loading: boolean;
     error: string | null;
   }>({ key: "", data: null, loading: false, error: null });
-  const abortRef = useRef<AbortController | null>(null);
-  const seqRef = useRef(0);
-  const keyRef = useRef(scopeKey);
+  const ref = useRef<{ ctrl: AbortController | null; seq: number; key: string }>({
+    ctrl: null,
+    seq: 0,
+    key,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks active scope key for async response freshness
   useLayoutEffect(() => {
-    keyRef.current = scopeKey;
-  }, [scopeKey]);
+    ref.current.key = key;
+  }, [key]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight fetch on unmount or scope key change
   useEffect(
     () => () => {
-      abortRef.current?.abort();
-      abortRef.current = null;
-      setSnap((p) => (p.key === scopeKey && p.loading ? { ...p, loading: false } : p));
+      ref.current.ctrl?.abort();
+      ref.current.ctrl = null;
+      setSnap((p) => (p.key === key && p.loading ? { ...p, loading: false } : p));
     },
-    [scopeKey],
+    [key],
   );
   const run = useCallback(
     async (...args: A): Promise<T | null> => {
-      if (!scopeKey || !enabled) return null;
-      const [targetKey, seq, ctrl] = [scopeKey, ++seqRef.current, new AbortController()];
-      abortRef.current?.abort();
-      abortRef.current = ctrl;
-      setSnap((p) => ({
-        key: targetKey,
-        data: p.key === targetKey ? p.data : null,
-        loading: true,
-        error: null,
-      }));
+      if (!key || !enabled) return null;
+      const [seq, ctrl] = [++ref.current.seq, new AbortController()];
+      ref.current.ctrl?.abort();
+      ref.current.ctrl = ctrl;
+      setSnap((p) => ({ key, data: p.key === key ? p.data : null, loading: true, error: null }));
       try {
         const data = await fetcher(ctrl.signal, ...args);
-        if (seqRef.current !== seq || keyRef.current !== targetKey) return null;
-        if (ctrl.signal.aborted) {
-          setSnap((p) => (p.key === targetKey && p.loading ? { ...p, loading: false } : p));
-          return null;
-        }
-        setSnap({ key: targetKey, data, loading: false, error: null });
-        return data;
-      } catch (error) {
-        if (seqRef.current !== seq || keyRef.current !== targetKey) return null;
+        if (ref.current.seq !== seq || ref.current.key !== key) return null;
         setSnap((p) =>
           ctrl.signal.aborted
-            ? p.key === targetKey && p.loading
-              ? { ...p, loading: false }
-              : p
+            ? { ...p, loading: false }
+            : { key, data, loading: false, error: null },
+        );
+        return ctrl.signal.aborted ? null : data;
+      } catch (e) {
+        if (ref.current.seq !== seq || ref.current.key !== key) return null;
+        setSnap((p) =>
+          ctrl.signal.aborted
+            ? { ...p, loading: false }
             : {
-                key: targetKey,
-                data: p.key === targetKey ? p.data : null,
+                key,
+                data: p.key === key ? p.data : null,
                 loading: false,
-                error: errMsg(error, fallbackError),
+                error: errMsg(e, fallback),
               },
         );
         return null;
       }
     },
-    [enabled, fallbackError, fetcher, scopeKey],
+    [enabled, fallback, fetcher, key],
   );
-  const active = snap.key === scopeKey ? snap : null;
-  return {
-    data: active?.data ?? null,
-    loading: active?.loading ?? false,
-    error: active?.error ?? null,
-    run,
-  };
+  const a = snap.key === key ? snap : null;
+  return { data: a?.data ?? null, loading: a?.loading ?? false, error: a?.error ?? null, run };
 }
 
 export interface UseSapPrWorkspaceDataInput extends Opt<{
@@ -860,7 +760,6 @@ export function useSapPrWorkspaceData(input: UseSapPrWorkspaceDataInput) {
   const prKey = environmentId
     ? `${environmentId}:${input.repository.toLowerCase()}#${input.prNumber}`
     : "";
-  const diffKey = prKey ? `${prKey}@${input.commitOid ?? "head"}` : "";
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const hostRef = useRef(host);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest host adapter for cold hydration
@@ -874,9 +773,7 @@ export function useSapPrWorkspaceData(input: UseSapPrWorkspaceDataInput) {
     void hydrateSapPrDetailCore(environmentId, input.repository, input.prNumber, {
       workspaceId: input.workspaceId,
       deps: createSapPrCoordinatorDepsFromHost(hostRef.current),
-    }).finally(() => {
-      if (!cancelled) setSettledKey(prKey);
-    });
+    }).finally(() => !cancelled && setSettledKey(prKey));
     return () => {
       cancelled = true;
     };
@@ -892,19 +789,22 @@ export function useSapPrWorkspaceData(input: UseSapPrWorkspaceDataInput) {
 
   const hasPr = view !== null;
   const { loadDiff, loadActivity } = operations;
-  const fetchDiff = useCallback(
-    (signal: AbortSignal) => loadDiff({ commitOid: input.commitOid, signal }),
-    [input.commitOid, loadDiff],
+  const diffState = useScopedAsync(
+    prKey ? `${prKey}@${input.commitOid ?? "head"}` : "",
+    hasPr,
+    useCallback(
+      (signal: AbortSignal) => loadDiff({ commitOid: input.commitOid, signal }),
+      [input.commitOid, loadDiff],
+    ),
+    "Не удалось загрузить diff SAP PR.",
   );
-  const fetchActivity = useCallback(
-    (signal: AbortSignal, limit?: number) => loadActivity({ limit, signal }),
-    [loadActivity],
-  );
-  const diffState = useScopedAsync(diffKey, hasPr, fetchDiff, "Не удалось загрузить diff SAP PR.");
   const activityState = useScopedAsync(
     prKey,
     hasPr,
-    fetchActivity,
+    useCallback(
+      (signal: AbortSignal, limit?: number) => loadActivity({ limit, signal }),
+      [loadActivity],
+    ),
     "Не удалось загрузить активность SAP PR.",
   );
 

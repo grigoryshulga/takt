@@ -1,10 +1,8 @@
 import { AlertTriangleIcon, CheckCircle2Icon, ClockIcon, HelpCircleIcon } from "lucide-react";
 import type { SapPrRecoveryBlock } from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
-import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
-import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   TRANSPORT_UNRESOLVED_HINT,
   isReconcileUnknownReason,
@@ -12,16 +10,15 @@ import {
   isTransportUnresolvedReason,
   resolveCtsBlockKind,
 } from "./deriveRecoveryPresentation";
+import { PrActionBtn } from "./prUiPrimitives";
 import { makeCanonicalEnvProfile } from "./sapPrFormatting";
 
 export type SapPrRecoveryStepStatus = "recorded" | "remaining" | "conflict" | "unknown";
-
 export interface SapPrRecoveryStepItem {
   readonly id: string;
   readonly label: string;
   readonly status: SapPrRecoveryStepStatus;
 }
-
 export interface SapPrRecoveryCardProps {
   readonly sourceSystem: string;
   readonly environment: string;
@@ -89,66 +86,49 @@ export function SapPrRecoveryCard({
   onAcceptSapState,
   className,
 }: SapPrRecoveryCardProps) {
-  const reconcileAction = useAsyncAction(async () => void (await onReconcile?.()));
-  const resumeAction = useAsyncAction(async () => void (await onResume?.()));
-  const acceptAction = useAsyncAction(async () => void (await onAcceptSapState?.()));
-
-  const activeBlock: SapPrRecoveryBlock | null =
+  const blk: SapPrRecoveryBlock | null =
     recoveryBlock === true
       ? { active: true, reason: "pending_publication" }
       : recoveryBlock && typeof recoveryBlock === "object" && recoveryBlock.active === true
         ? recoveryBlock
         : null;
-  const recCount =
-    recordedCount ??
-    activeBlock?.recordedSteps ??
-    steps.filter((s) => s.status === "recorded").length;
-  const remCount =
-    remainingCount ??
-    activeBlock?.remainingSteps ??
-    steps.filter((s) => s.status === "remaining").length;
-  const unkCount = Math.max(
-    unknownCount ?? 0,
-    activeBlock?.unknownSteps ?? 0,
-    steps.filter((s) => s.status === "unknown").length,
-  );
-
-  const isTransportUnresolved =
+  const countOf = (st: SapPrRecoveryStepStatus) => steps.filter((s) => s.status === st).length;
+  const rec = recordedCount ?? blk?.recordedSteps ?? countOf("recorded");
+  const rem = remainingCount ?? blk?.remainingSteps ?? countOf("remaining");
+  const unk = Math.max(unknownCount ?? 0, blk?.unknownSteps ?? 0, countOf("unknown"));
+  const reasons = [conflictReason, blk?.errorCode];
+  const isTrUnres =
     pendingTransportCreate ||
-    activeBlock?.reason === "transport_unresolved" ||
-    isTransportUnresolvedReason(conflictReason) ||
-    isTransportUnresolvedReason(activeBlock?.errorCode);
-  const ctsKind =
-    activeBlock?.reason === "cts_missing" || activeBlock?.reason === "cts_unknown"
-      ? activeBlock.reason
-      : (resolveCtsBlockKind(conflictReason) ?? resolveCtsBlockKind(activeBlock?.errorCode));
+    blk?.reason === "transport_unresolved" ||
+    reasons.some(isTransportUnresolvedReason);
+  const cts =
+    blk?.reason === "cts_missing" || blk?.reason === "cts_unknown"
+      ? blk.reason
+      : (resolveCtsBlockKind(conflictReason) ?? resolveCtsBlockKind(blk?.errorCode));
   const hasUnknown =
-    unkCount > 0 ||
-    activeBlock?.reason === "unknown_mutation" ||
+    unk > 0 ||
+    blk?.reason === "unknown_mutation" ||
     outcome === "unknown" ||
-    isReconcileUnknownReason(conflictReason) ||
-    isReconcileUnknownReason(activeBlock?.errorCode);
+    reasons.some(isReconcileUnknownReason);
   const hasConflict =
     outcome === "conflict" ||
-    activeBlock?.reason === "conflict" ||
+    blk?.reason === "conflict" ||
     steps.some((s) => s.status === "conflict");
-  const hasSafetyBlock =
+  const blocked =
     hasUnknown ||
-    activeBlock !== null ||
+    blk !== null ||
     isRecoveryRequiredReason(conflictReason) ||
-    isTransportUnresolved ||
-    ctsKind !== null;
-  const canResume =
-    Boolean(onResume) && !fatalUnsupported && !hasSafetyBlock && !hasConflict && remCount > 0;
-  const hint = transportHint ?? (isTransportUnresolved ? TRANSPORT_UNRESOLVED_HINT : undefined);
-
-  const heading = isTransportUnresolved
+    isTrUnres ||
+    cts !== null;
+  const canResume = Boolean(onResume) && !fatalUnsupported && !blocked && !hasConflict && rem > 0;
+  const hint = transportHint ?? (isTrUnres ? TRANSPORT_UNRESOLVED_HINT : undefined);
+  const heading = isTrUnres
     ? "Не удалось подтвердить создание транспорта"
-    : ctsKind === "cts_missing"
+    : cts === "cts_missing"
       ? "Не подтверждено включение в транспорт CTS"
-      : ctsKind === "cts_unknown"
+      : cts === "cts_unknown"
         ? "Статус транспорта CTS неизвестен"
-        : hasSafetyBlock
+        : blocked
           ? "Требуется сверка с SAP"
           : hasConflict
             ? "Конфликт публикации"
@@ -158,7 +138,7 @@ export function SapPrRecoveryCard({
     <SapCard className={cn("flex min-w-0 flex-col gap-2.5", className)} padding="sm" tone="default">
       <div
         className="flex min-w-0 flex-col gap-2.5"
-        data-recovery-blocked={hasSafetyBlock ? "true" : "false"}
+        data-recovery-blocked={blocked ? "true" : "false"}
         data-slot="sap-pr-recovery-card"
       >
         <div className="flex min-w-0 items-center justify-between gap-2">
@@ -168,30 +148,27 @@ export function SapPrRecoveryCard({
           </div>
           <SapTargetBadge hideDot profile={makeCanonicalEnvProfile(environment)} />
         </div>
-
         <p className="text-xs text-muted-foreground leading-relaxed">
-          {hasSafetyBlock
+          {blocked
             ? `Исходная система ${sourceSystem}. Автоповтор и продолжение скрыты до проверки состояния в SAP.`
             : `Исходная система ${sourceSystem}. Выполненные шаги не будут записаны повторно.`}
         </p>
-
-        {(unkCount > 0 || (hasSafetyBlock && (recCount > 0 || remCount > 0))) && (
+        {(unk > 0 || (blocked && (rec > 0 || rem > 0))) && (
           <div
             className="flex flex-wrap items-center gap-1.5 text-2xs tabular-nums"
             data-slot="sap-pr-recovery-counts"
           >
-            {recCount > 0 && (
-              <span className="rounded-sm border border-info/30 bg-info/8 px-2 py-0.5 text-info-foreground dark:bg-info/16">{`Записано: ${recCount}`}</span>
+            {rec > 0 && (
+              <span className="rounded-sm border border-info/30 bg-info/8 px-2 py-0.5 text-info-foreground dark:bg-info/16">{`Записано: ${rec}`}</span>
             )}
-            {remCount > 0 && (
-              <span className="rounded-sm border border-border/60 bg-background/70 px-2 py-0.5 text-muted-foreground">{`Осталось: ${remCount}`}</span>
+            {rem > 0 && (
+              <span className="rounded-sm border border-border/60 bg-background/70 px-2 py-0.5 text-muted-foreground">{`Осталось: ${rem}`}</span>
             )}
-            {unkCount > 0 && (
-              <span className="rounded-sm border border-warning/35 bg-warning/10 px-2 py-0.5 text-warning-foreground dark:bg-warning/18">{`Неизвестно: ${unkCount}`}</span>
+            {unk > 0 && (
+              <span className="rounded-sm border border-warning/35 bg-warning/10 px-2 py-0.5 text-warning-foreground dark:bg-warning/18">{`Неизвестно: ${unk}`}</span>
             )}
           </div>
         )}
-
         {conflictReason && (
           <p
             className="break-words text-xs text-warning-foreground"
@@ -205,24 +182,23 @@ export function SapPrRecoveryCard({
             {hint}
           </p>
         )}
-
         {steps.length > 0 && (
           <div className="flex flex-col gap-1.5" data-slot="sap-pr-recovery-steps" role="list">
-            {steps.map((step, i) => {
-              const st = STEP_STYLE[step.status];
+            {steps.map((s, i) => {
+              const st = STEP_STYLE[s.status];
               return (
                 <div
                   className={cn(
                     "flex min-w-0 items-center justify-between gap-2 rounded-sm border px-2.5 py-1.5 text-xs",
                     st.cls,
                   )}
-                  data-step-status={step.status}
-                  key={step.id}
+                  data-step-status={s.status}
+                  key={s.id}
                   role="listitem"
                 >
                   <div className="flex min-w-0 items-center gap-1.5 text-foreground">
                     <st.Icon aria-hidden className={cn("size-3.5 shrink-0", st.iconCls)} />
-                    <span className="truncate">{`${i + 1}. ${step.label}`}</span>
+                    <span className="truncate">{`${i + 1}. ${s.label}`}</span>
                   </div>
                   <span className="shrink-0 font-medium text-2xs">{st.label}</span>
                 </div>
@@ -230,46 +206,32 @@ export function SapPrRecoveryCard({
             })}
           </div>
         )}
-
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           {onReconcile && (
-            <SapButton
-              actionStatus={reconcileAction.status}
-              data-slot="sap-pr-recovery-reconcile"
-              onClick={() => void reconcileAction.run()}
-              pending={reconcileAction.pending}
+            <PrActionBtn
+              dataSlot="sap-pr-recovery-reconcile"
+              label="Сверить с SAP"
+              onRun={onReconcile}
               pendingLabel="Сверяем…"
-              size="compact"
-              variant={hasSafetyBlock || !canResume ? "default" : "outline"}
-            >
-              Сверить с SAP
-            </SapButton>
+              variant={blocked || !canResume ? "default" : "outline"}
+            />
           )}
           {canResume && (
-            <SapButton
-              actionStatus={resumeAction.status}
-              data-slot="sap-pr-recovery-resume"
-              onClick={() => void resumeAction.run()}
-              pending={resumeAction.pending}
+            <PrActionBtn
+              dataSlot="sap-pr-recovery-resume"
+              label="Продолжить остаток"
+              onRun={onResume!}
               pendingLabel="Доливаем…"
-              size="compact"
               variant="default"
-            >
-              Продолжить остаток
-            </SapButton>
+            />
           )}
           {onAcceptSapState && (
-            <SapButton
-              actionStatus={acceptAction.status}
-              data-slot="sap-pr-recovery-accept"
-              onClick={() => void acceptAction.run()}
-              pending={acceptAction.pending}
+            <PrActionBtn
+              dataSlot="sap-pr-recovery-accept"
+              label="Принять состояние SAP"
+              onRun={onAcceptSapState}
               pendingLabel="Принимаем…"
-              size="compact"
-              variant="outline"
-            >
-              Принять состояние SAP
-            </SapButton>
+            />
           )}
         </div>
       </div>

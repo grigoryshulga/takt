@@ -1,11 +1,8 @@
 import type { FileDiff } from "@pierre/diffs/react";
 import {
   ArrowLeftIcon,
-  CheckIcon,
   ChevronDownIcon,
-  CircleIcon,
   GitCompareArrowsIcon,
-  LoaderCircleIcon,
   MessageSquareIcon,
   MessageSquareTextIcon,
   MoreHorizontalIcon,
@@ -13,7 +10,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { buildAtcFixActionEvent, requestAtcCheck } from "../atc/atcModel";
 import { formatSapTransportUri } from "../core/chatBridge";
 import type { SapApiClient } from "../core/sapApiClient";
@@ -55,6 +52,7 @@ import {
   type NormalizedAbapUnitMethod,
 } from "../inspector/abapUnitModel";
 import { deriveRecoveryPresentation } from "./deriveRecoveryPresentation";
+import { formatRecoveryStepLabel, PrActionBtn, PrCheckStatusIcon } from "./prUiPrimitives";
 import {
   isSapTestClassPath,
   parseSapDiffObjectLabel,
@@ -68,7 +66,6 @@ import {
   formatCheckDisplayName,
   formatSapPrEnv,
   formatSapPrTime,
-  humanizeLimuMethodText,
   makeCanonicalEnvProfile,
   resolveActorDisplayName,
   resolvePrTransportCode,
@@ -90,53 +87,52 @@ import {
 import { useSapPrWorkspaceData } from "./useSapPrData";
 
 export type SapPrWorkspaceTab = "summary" | "code" | "commits" | "tests";
+type Opt<T> = { readonly [K in keyof T]?: T[K] | undefined };
 
-export interface SapPrWorkspaceProps {
-  readonly environmentId?: string | undefined;
+export interface SapPrWorkspaceProps extends Opt<{
+  environmentId: string;
+  workspaceId: string;
+  reference: SapPrNativeReference;
+  threadId: string;
+  initialTab: SapPrWorkspaceTab;
+  onTabChange: (tab: SapPrWorkspaceTab) => void;
+  onBack: () => void;
+  onOpenParentPr: (parentPrNumber: number) => void;
+  onOpenAtcFinding: (finding: SapAtcFinding) => void;
+  onActed: (action: "merge" | "review" | "close" | "reconcile" | "sync") => void;
+  autoRunChecks: boolean;
+  initialDiff: SapPrDiffResult | null;
+  initialAtcResult: SapAtcCheckResult | null;
+  initialUnitResult: SapUnitRunResult | null;
+  atcLoadingOverride: boolean;
+  atcErrorOverride: string | null;
+  unitLoadingOverride: boolean;
+  unitProgressOverride: SapPrUnitRunProgress | null;
+  unitErrorOverride: string | null;
+  versionCompare: SapPrVersionCompareCardProps | null;
+  outlineNodesByPath: Readonly<Record<string, readonly AbapMethodOutlineNode[]>>;
+  onUpdateInlineComment: (input: {
+    readonly threadId: string;
+    readonly commentId: string;
+    readonly body: string;
+  }) => Promise<void> | void;
+  onDeleteInlineComment: (input: {
+    readonly threadId: string;
+    readonly commentId: string;
+  }) => Promise<void> | void;
+  FileDiffComponent: typeof FileDiff;
+  className: string;
+}> {
   readonly repository: string;
   readonly prNumber: number;
-  readonly workspaceId?: string | undefined;
-  readonly reference?: SapPrNativeReference | undefined;
-  readonly threadId?: string | undefined;
-  readonly initialTab?: SapPrWorkspaceTab | undefined;
-  readonly onTabChange?: ((tab: SapPrWorkspaceTab) => void) | undefined;
-  readonly onBack?: (() => void) | undefined;
-  readonly onOpenParentPr?: ((parentPrNumber: number) => void) | undefined;
-  readonly onOpenAtcFinding?: ((finding: SapAtcFinding) => void) | undefined;
-  readonly onActed?:
-    | ((action: "merge" | "review" | "close" | "reconcile" | "sync") => void)
-    | undefined;
-  readonly autoRunChecks?: boolean | undefined;
-  readonly initialDiff?: SapPrDiffResult | null | undefined;
-  readonly initialAtcResult?: SapAtcCheckResult | null | undefined;
-  readonly initialUnitResult?: SapUnitRunResult | null | undefined;
-  readonly atcLoadingOverride?: boolean | undefined;
-  readonly atcErrorOverride?: string | null | undefined;
-  readonly unitLoadingOverride?: boolean | undefined;
-  readonly unitProgressOverride?: SapPrUnitRunProgress | null | undefined;
-  readonly unitErrorOverride?: string | null | undefined;
-  readonly versionCompare?: SapPrVersionCompareCardProps | null | undefined;
-  readonly outlineNodesByPath?:
-    | Readonly<Record<string, readonly AbapMethodOutlineNode[]>>
-    | undefined;
-  readonly onUpdateInlineComment?:
-    | ((input: {
-        readonly threadId: string;
-        readonly commentId: string;
-        readonly body: string;
-      }) => Promise<void> | void)
-    | undefined;
-  readonly onDeleteInlineComment?:
-    | ((input: { readonly threadId: string; readonly commentId: string }) => Promise<void> | void)
-    | undefined;
-  readonly FileDiffComponent?: typeof FileDiff | undefined;
-  readonly className?: string | undefined;
 }
 
 const filesCountRu = (n: number) => {
-  const a = Math.abs(Math.trunc(n));
-  const m100 = a % 100;
-  const m10 = a % 10;
+  const [a, m100, m10] = [
+    Math.abs(Math.trunc(n)),
+    Math.abs(Math.trunc(n)) % 100,
+    Math.abs(Math.trunc(n)) % 10,
+  ];
   return m100 >= 11 && m100 <= 14
     ? `${a} файлов`
     : m10 === 1
@@ -145,17 +141,15 @@ const filesCountRu = (n: number) => {
         ? `${a} файла`
         : `${a} файлов`;
 };
-
-const cleanProfileLabel = (profileId: string | undefined, baseEnv: "DEV" | "TEST" | "PRD") =>
-  profileId
+const cleanProfileLabel = (id: string | undefined, env: "DEV" | "TEST" | "PRD") =>
+  id
     ?.trim()
     .replace(/\s*\/\s*\d{3}\b/g, "")
     .replace(/\s*\(\d{3}\)/g, "")
     .replace(/\bQAS\b/gi, "TEST")
-    .trim() || baseEnv;
-
+    .trim() || env;
 const reviewBadgeOf = (
-  decision: string | undefined,
+  decision?: string,
 ): { label: string; variant: "success" | "warning" | "secondary" } => {
   const d = (decision ?? "").trim().toLowerCase();
   if (d === "approve" || d === "approved") return { label: "Одобрено", variant: "success" };
@@ -164,36 +158,25 @@ const reviewBadgeOf = (
   return { label: "Ожидает ревью", variant: "secondary" };
 };
 
-function stepLabel(step: Readonly<Record<string, unknown>>, idx: number): string {
-  for (const k of ["label", "title", "summary", "operation"]) {
-    if (typeof step[k] === "string" && step[k].trim())
-      return humanizeLimuMethodText(step[k].trim()).replace(/\s*[·•]\s*/g, " ");
-  }
-  const parts = [step.kind, step.target ?? step.objectName].filter(
-    (v): v is string => typeof v === "string" && v.trim().length > 0,
-  );
-  return humanizeLimuMethodText(parts.join(" ")).replace(/\s*[·•]\s*/g, " ") || `Шаг ${idx + 1}`;
-}
-
 function buildRecoverySteps(
-  recovery: ReturnType<typeof deriveRecoveryPresentation>,
+  r: ReturnType<typeof deriveRecoveryPresentation>,
 ): readonly SapPrRecoveryStepItem[] {
   const items: SapPrRecoveryStepItem[] = [
-    ...recovery.recordedItems.map((s, i) => ({
+    ...r.recordedItems.map((s, i) => ({
       id: typeof s.id === "string" ? s.id : `rec-${i}`,
-      label: stepLabel(s, i),
+      label: formatRecoveryStepLabel(s, i, true),
       status: "recorded" as const,
     })),
-    ...recovery.remainingItems.map((s, i) => ({
+    ...r.remainingItems.map((s, i) => ({
       id: typeof s.id === "string" ? s.id : `rem-${i}`,
-      label: stepLabel(s, recovery.recordedItems.length + i),
-      status: recovery.kind === "conflict" ? ("conflict" as const) : ("remaining" as const),
+      label: formatRecoveryStepLabel(s, r.recordedItems.length + i, true),
+      status: r.kind === "conflict" ? ("conflict" as const) : ("remaining" as const),
     })),
   ];
-  if (recovery.unknownCount > 0 && !items.some((i) => i.status === "unknown")) {
+  if (r.unknownCount > 0 && !items.some((i) => i.status === "unknown")) {
     items.push({
       id: "unknown-outcome",
-      label: `Неподтверждённые шаги (${recovery.unknownCount})`,
+      label: `Неподтверждённые шаги (${r.unknownCount})`,
       status: "unknown",
     });
   }
@@ -229,8 +212,8 @@ function extractVersionLines(patch: string, max = 60): SapPrVersionDiffLine[] {
 function useAbortableCheck<T>(
   initial: T | null | undefined,
   envId: string | null | undefined,
-  workspaceId: string,
-  fallbackError: string,
+  wsId: string,
+  fallback: string,
   onStart: () => void,
 ) {
   const host = useSapHost();
@@ -238,93 +221,63 @@ function useAbortableCheck<T>(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
-  const seqRef = useRef(0);
-
+  const ref = useRef<{ ctrl: AbortController | null; seq: number }>({ ctrl: null, seq: 0 });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight check RPC on unmount
   useEffect(
     () => () => {
-      seqRef.current += 1;
-      abortRef.current?.abort();
-      abortRef.current = null;
+      ref.current.seq += 1;
+      ref.current.ctrl?.abort();
+      ref.current.ctrl = null;
     },
     [],
   );
-
   const run = useCallback(
     async (exec: (client: SapApiClient, signal: AbortSignal) => Promise<T>) => {
-      if (!envId || !workspaceId) return;
+      if (!envId || !wsId) return;
       const conn = host.environment.readConnection(envId);
       if (!conn) {
         setDismissed(false);
         setError("Подключение к серверу SAP ADE недоступно.");
         return;
       }
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      const seq = ++seqRef.current;
+      ref.current.ctrl?.abort();
+      const [ctrl, seq] = [new AbortController(), ++ref.current.seq];
+      ref.current.ctrl = ctrl;
       setLoading(true);
       setError(null);
       setDismissed(false);
       onStart();
       try {
         const res = await exec(host.environment.createClient(conn), ctrl.signal);
-        if (!ctrl.signal.aborted && seqRef.current === seq) setResult(res);
+        if (!ctrl.signal.aborted && ref.current.seq === seq) setResult(res);
       } catch (e) {
-        if (!ctrl.signal.aborted && seqRef.current === seq) {
-          setError(e instanceof Error && e.message.trim() ? e.message.trim() : fallbackError);
-        }
+        if (!ctrl.signal.aborted && ref.current.seq === seq)
+          setError(e instanceof Error && e.message.trim() ? e.message.trim() : fallback);
       } finally {
-        if (seqRef.current === seq) {
-          abortRef.current = null;
+        if (ref.current.seq === seq) {
+          ref.current.ctrl = null;
           setLoading(false);
         }
       }
     },
-    [envId, fallbackError, host.environment, onStart, workspaceId],
+    [envId, fallback, host.environment, onStart, wsId],
   );
-
   return { result, loading, error, dismissed, dismiss: () => setDismissed(true), run };
 }
 
 export function SapPrWorkspace(props: SapPrWorkspaceProps) {
   const host = useSapHost();
-  const scopeKey = `${props.environmentId ?? host.environment.environmentId ?? ""}:${props.repository}#${props.prNumber}`;
-  return <SapPrWorkspaceBody key={scopeKey} {...props} />;
+  return (
+    <SapPrWorkspaceBody
+      key={`${props.environmentId ?? host.environment.environmentId ?? ""}:${props.repository}#${props.prNumber}`}
+      {...props}
+    />
+  );
 }
 
-function SapPrWorkspaceBody({
-  environmentId,
-  repository,
-  prNumber,
-  workspaceId,
-  reference,
-  threadId,
-  initialTab = "code",
-  onTabChange,
-  onBack,
-  onOpenParentPr,
-  onOpenAtcFinding,
-  onActed,
-  autoRunChecks = false,
-  initialDiff,
-  initialAtcResult,
-  initialUnitResult,
-  atcLoadingOverride,
-  atcErrorOverride,
-  unitLoadingOverride,
-  unitProgressOverride,
-  unitErrorOverride,
-  versionCompare,
-  outlineNodesByPath,
-  onUpdateInlineComment,
-  onDeleteInlineComment,
-  FileDiffComponent,
-  className,
-}: SapPrWorkspaceProps) {
+function SapPrWorkspaceBody(p: SapPrWorkspaceProps) {
   const host = useSapHost();
-  const [activeTab, setActiveTab] = useState<SapPrWorkspaceTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<SapPrWorkspaceTab>(p.initialTab ?? "code");
   const [selectedCommitOid, setSelectedCommitOid] = useState<string | null>(null);
   const [focusedMethodName, setFocusedMethodName] = useState<string | null>(null);
   const [jumpTarget, setJumpTarget] = useState<SapPrCodeJumpTarget | null>(null);
@@ -337,39 +290,37 @@ function SapPrWorkspaceBody({
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false);
   const [cleanBannerDismissed, setCleanBannerDismissed] = useState(false);
 
-  const versionAbortRef = useRef<AbortController | null>(null);
-  const versionSeqRef = useRef(0);
+  const vRef = useRef<{ ctrl: AbortController | null; seq: number }>({ ctrl: null, seq: 0 });
   const lastDiffKeyRef = useRef<string | null>(null);
   const autoRunKeyRef = useRef<string | null>(null);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight version compare RPC on unmount
   useEffect(
     () => () => {
-      versionSeqRef.current += 1;
-      versionAbortRef.current?.abort();
-      versionAbortRef.current = null;
+      vRef.current.seq += 1;
+      vRef.current.ctrl?.abort();
+      vRef.current.ctrl = null;
     },
     [],
   );
 
   const data = useSapPrWorkspaceData({
-    environmentId,
-    repository,
-    prNumber,
-    workspaceId,
-    reference,
-    threadId,
+    environmentId: p.environmentId,
+    repository: p.repository,
+    prNumber: p.prNumber,
+    workspaceId: p.workspaceId,
+    reference: p.reference,
+    threadId: p.threadId,
     commitOid: selectedCommitOid ?? undefined,
-    autoHydrate: initialDiff === undefined,
+    autoHydrate: p.initialDiff === undefined,
   });
 
   const pr = data.view?.pr ?? null;
   const activeJob = data.view?.activeJob ?? null;
-  const resolvedEnvId = data.environmentId ?? environmentId ?? host.environment.environmentId;
+  const resolvedEnvId = data.environmentId ?? p.environmentId ?? host.environment.environmentId;
   const prDraftKey = buildSapPrReviewDraftKey({
     environmentId: resolvedEnvId,
-    repository,
-    prNumber,
+    repository: p.repository,
+    prNumber: p.prNumber,
   });
   const pendingDrafts = useSapStore(
     (s) => s.sapPrReviewDraftsByKey[prDraftKey] ?? EMPTY_SAP_PR_REVIEW_DRAFTS,
@@ -379,14 +330,13 @@ function SapPrWorkspaceBody({
   const removeDraft = useSapStore((s) => s.removeSapPrReviewDraft);
   const removeDrafts = useSapStore((s) => s.removeSapPrReviewDrafts);
 
-  const resolvedWsId = workspaceId ?? pr?.workspaceId ?? "";
-  const patch = (initialDiff !== undefined ? initialDiff : data.diff)?.patch ?? "";
+  const resolvedWsId = p.workspaceId ?? pr?.workspaceId ?? "";
+  const patch = (p.initialDiff !== undefined ? p.initialDiff : data.diff)?.patch ?? "";
   const parsedFiles = useMemo(() => parseSapPatchFiles(patch), [patch]);
   const baseEnv = formatSapPrEnv(pr?.baseEnv);
   const transport = pr ? resolvePrTransportCode(pr, activeJob) : undefined;
-  const linkedThreadId = threadId ?? pr?.ownerThreadId ?? undefined;
+  const linkedThreadId = p.threadId ?? pr?.ownerThreadId ?? undefined;
   const hasOwnerThread = Boolean(linkedThreadId?.trim());
-
   const showWorkspaceSkeleton = useDelayedLoading(data.loading && !pr, {
     delayMs: 150,
     minVisibleMs: 250,
@@ -401,14 +351,16 @@ function SapPrWorkspaceBody({
       pr && staleState === "foreign-lock" ? resolveSapPrForeignLockDetails(pr, activeJob) : [],
     [activeJob, pr, staleState],
   );
-  const isForeignLock = staleState === "foreign-lock";
-  const hasSafetyBlock = recovery?.hasSafetyBlock === true;
+  const [isForeignLock, hasSafetyBlock] = [
+    staleState === "foreign-lock",
+    recovery?.hasSafetyBlock === true,
+  ];
 
   const targetObject = useMemo(() => {
     for (const f of parsedFiles) {
-      const p = parseSapDiffObjectLabel(f.name || f.prevName || "");
-      if (p.kind === "sap-object" && !p.part)
-        return { objectType: p.objectType, objectName: p.name };
+      const parsed = parseSapDiffObjectLabel(f.name || f.prevName || "");
+      if (parsed.kind === "sap-object" && !parsed.part)
+        return { objectType: parsed.objectType, objectName: parsed.name };
     }
     const first = parsedFiles[0]
       ? parseSapDiffObjectLabel(parsedFiles[0].name || parsedFiles[0].prevName || "")
@@ -418,49 +370,48 @@ function SapPrWorkspaceBody({
     const touched = pr?.commits.flatMap((c) => c.touchedObjects ?? [])[0];
     return {
       objectType: touched?.objectType || "CLAS",
-      objectName: touched?.objectName || `PR_${prNumber}`,
+      objectName: touched?.objectName || `PR_${p.prNumber}`,
     };
-  }, [parsedFiles, pr?.commits, prNumber]);
+  }, [parsedFiles, pr?.commits, p.prNumber]);
 
   const unitRpcType = unitObjectRpcType(targetObject.objectType);
   const unitTestable = unitRpcType !== null;
   const resetCleanBanner = useCallback(() => setCleanBannerDismissed(false), []);
   const atc = useAbortableCheck<SapAtcCheckResult>(
-    initialAtcResult,
+    p.initialAtcResult,
     resolvedEnvId,
     resolvedWsId,
     "Ошибка запуска ATC в SAP.",
     resetCleanBanner,
   );
   const unit = useAbortableCheck<SapUnitRunResult>(
-    initialUnitResult,
+    p.initialUnitResult,
     resolvedEnvId,
     resolvedWsId,
     "Ошибка запуска ABAP Unit в SAP.",
     resetCleanBanner,
   );
 
-  const effAtcLoading = atcLoadingOverride ?? atc.loading;
+  const effAtcLoading = p.atcLoadingOverride ?? atc.loading;
   const effAtcError = atc.dismissed
     ? null
-    : atcErrorOverride !== undefined
-      ? atcErrorOverride
+    : p.atcErrorOverride !== undefined
+      ? p.atcErrorOverride
       : atc.error;
-  const effUnitLoading = unitLoadingOverride ?? unit.loading;
+  const effUnitLoading = p.unitLoadingOverride ?? unit.loading;
   const effUnitError = unit.dismissed
     ? null
-    : unitErrorOverride !== undefined
-      ? unitErrorOverride
+    : p.unitErrorOverride !== undefined
+      ? p.unitErrorOverride
       : unit.error;
 
   const selectTab = useCallback(
     (next: SapPrWorkspaceTab) => {
       setActiveTab(next);
-      onTabChange?.(next);
+      p.onTabChange?.(next);
     },
-    [onTabChange],
+    [p],
   );
-
   const runAtc = useCallback(
     () =>
       atc.run((client, signal) =>
@@ -469,16 +420,14 @@ function SapPrWorkspaceBody({
           {
             workspaceId: resolvedWsId,
             scopeKind: "object",
-            objectType: targetObject.objectType,
-            objectName: targetObject.objectName,
+            ...targetObject,
             profileId: pr?.profileId,
           },
-          { signal, threadId },
+          { signal, threadId: p.threadId },
         ),
       ),
-    [atc, pr?.profileId, resolvedWsId, targetObject, threadId],
+    [atc, p.threadId, pr?.profileId, resolvedWsId, targetObject],
   );
-
   const runUnit = useCallback(
     () =>
       unitRpcType
@@ -498,21 +447,21 @@ function SapPrWorkspaceBody({
                   surface: "panel",
                   contributionId: "sap",
                   workspaceId: resolvedWsId,
-                  ...(threadId ? { threadId } : {}),
+                  ...(p.threadId ? { threadId: p.threadId } : {}),
                 },
               },
             ),
           )
         : Promise.resolve(),
-    [resolvedWsId, targetObject.objectName, threadId, unit, unitRpcType],
+    [p.threadId, resolvedWsId, targetObject.objectName, unit, unitRpcType],
   );
 
   const { refreshDiff } = data;
-  const diffKey = `${resolvedEnvId ?? ""}:${repository}#${prNumber}@${selectedCommitOid ?? "head"}`;
+  const diffKey = `${resolvedEnvId ?? ""}:${p.repository}#${p.prNumber}@${selectedCommitOid ?? "head"}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches PR diff once per PR/commit scope in live RPC mode
   useEffect(() => {
     if (
-      initialDiff !== undefined ||
+      p.initialDiff !== undefined ||
       !pr ||
       data.diff ||
       data.diffLoading ||
@@ -530,20 +479,20 @@ function SapPrWorkspaceBody({
     return () => {
       cancelled = true;
     };
-  }, [data.diff, data.diffError, data.diffLoading, diffKey, initialDiff, pr, refreshDiff]);
+  }, [data.diff, data.diffError, data.diffLoading, diffKey, p.initialDiff, pr, refreshDiff]);
 
   const autoRunKey = `${resolvedEnvId ?? ""}:${resolvedWsId}:${targetObject.objectType}:${targetObject.objectName}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers independent ATC and ABAP Unit checks once per target object
   useEffect(() => {
     if (
-      !autoRunChecks ||
+      !p.autoRunChecks ||
       !resolvedWsId ||
       !resolvedEnvId ||
-      (initialDiff === undefined && !patch && !data.diffError)
+      (p.initialDiff === undefined && !patch && !data.diffError)
     )
       return;
     if (
-      (targetObject.objectName === `PR_${prNumber}` && !pr) ||
+      (targetObject.objectName === `PR_${p.prNumber}` && !pr) ||
       autoRunKeyRef.current === autoRunKey
     )
       return;
@@ -551,22 +500,22 @@ function SapPrWorkspaceBody({
     queueMicrotask(() => {
       if (cancelled || autoRunKeyRef.current === autoRunKey) return;
       autoRunKeyRef.current = autoRunKey;
-      if (initialAtcResult === undefined) void runAtc();
-      if (initialUnitResult === undefined && unitTestable) void runUnit();
+      if (p.initialAtcResult === undefined) void runAtc();
+      if (p.initialUnitResult === undefined && unitTestable) void runUnit();
     });
     return () => {
       cancelled = true;
     };
   }, [
-    autoRunChecks,
     autoRunKey,
     data.diffError,
-    initialAtcResult,
-    initialDiff,
-    initialUnitResult,
+    p.autoRunChecks,
+    p.initialAtcResult,
+    p.initialDiff,
+    p.initialUnitResult,
+    p.prNumber,
     patch,
     pr,
-    prNumber,
     resolvedEnvId,
     resolvedWsId,
     runAtc,
@@ -594,7 +543,7 @@ function SapPrWorkspaceBody({
       title: "Публикация запущена",
       description: `PR #${pr.number} отправлен на публикацию в ${baseEnv}.`,
     });
-    onActed?.("merge");
+    p.onActed?.("merge");
   });
   const reconcileAction = useAsyncAction(async () => {
     if (!pr || !data.canOperate) return;
@@ -604,7 +553,7 @@ function SapPrWorkspaceBody({
       title: "Сверка выполнена",
       description: `Состояние PR #${pr.number} проверено в SAP.`,
     });
-    onActed?.("reconcile");
+    p.onActed?.("reconcile");
   });
   const closeAction = useAsyncAction(async () => {
     if (!pr || !data.canOperate) return;
@@ -615,43 +564,43 @@ function SapPrWorkspaceBody({
       title: `PR #${pr.number} закрыт`,
       description: "Изменения не были опубликованы в SAP.",
     });
-    onActed?.("close");
+    p.onActed?.("close");
   });
-  const recheckAction = useAsyncAction(async () => {
-    if (pr && data.canOperate) await data.operations.recheck();
-  });
-  const retryHydrateAction = useAsyncAction(
-    async () =>
-      void (await data.operations.hydrate({ force: true, repository, prNumber, workspaceId })),
-  );
 
   const handleOpenVersionCompare = useCallback(async () => {
     selectTab("summary");
     setVersionCompareOpen(true);
-    if (versionCompare !== undefined) return;
+    if (p.versionCompare !== undefined) return;
+    const unavail = (fromLabel: string, toLabel: string): SapPrVersionCompareCardProps => ({
+      fromLabel,
+      toLabel,
+      systemLabel: baseEnv,
+      errorCode: "PR_ARCHIVE_VERSION_UNAVAILABLE",
+    });
     if (!pr || pr.commits.length < 2) {
-      setVersionCompareState({
-        fromLabel: pr?.commits[0]?.oid.slice(0, 7) ?? "base",
-        toLabel: pr?.headCommitOid?.slice(0, 7) ?? "head",
-        systemLabel: baseEnv,
-        errorCode: "PR_ARCHIVE_VERSION_UNAVAILABLE",
-      });
+      setVersionCompareState(
+        unavail(
+          pr?.commits[0]?.oid.slice(0, 7) ?? "base",
+          pr?.headCommitOid?.slice(0, 7) ?? "head",
+        ),
+      );
       return;
     }
     const sorted = [...pr.commits].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-    const fromLabel = sorted[sorted.length - 2]!.oid.slice(0, 7);
-    const latest = sorted[sorted.length - 1]!;
+    const [fromLabel, latest] = [
+      sorted[sorted.length - 2]!.oid.slice(0, 7),
+      sorted[sorted.length - 1]!,
+    ];
     const toLabel = latest.oid.slice(0, 7);
-    versionAbortRef.current?.abort();
-    const ctrl = new AbortController();
-    versionAbortRef.current = ctrl;
-    const seq = ++versionSeqRef.current;
+    vRef.current.ctrl?.abort();
+    const [ctrl, seq] = [new AbortController(), ++vRef.current.seq];
+    vRef.current.ctrl = ctrl;
     try {
       const diffRes = await data.operations.loadDiff({
         commitOid: latest.oid,
         signal: ctrl.signal,
       });
-      if (ctrl.signal.aborted || versionSeqRef.current !== seq) return;
+      if (ctrl.signal.aborted || vRef.current.seq !== seq) return;
       const lines = extractVersionLines(diffRes.patch);
       setVersionCompareState(
         lines.length
@@ -662,26 +611,15 @@ function SapPrWorkspaceBody({
               lines,
               provenance: `Источник: архивный дифф коммита ${toLabel}`,
             }
-          : {
-              fromLabel,
-              toLabel,
-              systemLabel: baseEnv,
-              errorCode: "PR_ARCHIVE_VERSION_UNAVAILABLE",
-            },
+          : unavail(fromLabel, toLabel),
       );
     } catch {
-      if (!ctrl.signal.aborted && versionSeqRef.current === seq) {
-        setVersionCompareState({
-          fromLabel,
-          toLabel,
-          systemLabel: baseEnv,
-          errorCode: "PR_ARCHIVE_VERSION_UNAVAILABLE",
-        });
-      }
+      if (!ctrl.signal.aborted && vRef.current.seq === seq)
+        setVersionCompareState(unavail(fromLabel, toLabel));
     } finally {
-      if (versionSeqRef.current === seq) versionAbortRef.current = null;
+      if (vRef.current.seq === seq) vRef.current.ctrl = null;
     }
-  }, [baseEnv, data.operations, pr, selectTab, versionCompare]);
+  }, [baseEnv, data.operations, p.versionCompare, pr, selectTab]);
 
   const normalizedUnit = useMemo(
     () => (unit.result ? normalizeAbapUnitResult(unit.result, targetObject) : null),
@@ -689,21 +627,21 @@ function SapPrWorkspaceBody({
   );
   const targetMethodByTestKey = useMemo(() => {
     const out = new Map<string, string>();
-    if (!normalizedUnit || parsedFiles.length === 0) return out;
+    if (!normalizedUnit || !parsedFiles.length) return out;
     for (const file of parsedFiles) {
       const path = file.name || file.prevName || "";
       if (isSapTestClassPath(path)) continue;
       const matched = matchUnitTestsToMethods({
         anchors: extractAbapMethodAnchors({
           fileDiff: file,
-          outlineNodes: outlineNodesByPath?.[path],
+          outlineNodes: p.outlineNodesByPath?.[path],
         }),
         unitResult: normalizedUnit,
       });
       for (const [k, v] of matched.targetMethodByTestKey) out.set(k, v);
     }
     return out;
-  }, [normalizedUnit, outlineNodesByPath, parsedFiles]);
+  }, [normalizedUnit, p.outlineNodesByPath, parsedFiles]);
 
   const dispatchCustom = useCallback(
     async (title: string, markdown: string) => {
@@ -718,7 +656,6 @@ function SapPrWorkspaceBody({
     },
     [baseEnv, host.agent],
   );
-
   const handleFixPrWithAgent = useCallback(
     (target: SapPullRequest) => {
       const reason =
@@ -736,7 +673,6 @@ function SapPrWorkspaceBody({
     },
     [dispatchCustom],
   );
-
   const handleSubmitReview = useCallback(
     async (input: {
       readonly verdict: "approve" | "comment" | "request-changes";
@@ -748,23 +684,25 @@ function SapPrWorkspaceBody({
       await data.operations.submitReview({
         verdict: input.verdict,
         ...(input.body ? { body: input.body } : {}),
-        ...(drafts.length > 0
+        ...(drafts.length
           ? { comments: drafts.map(({ path, line, side, body }) => ({ path, line, side, body })) }
           : {}),
       });
-      if (drafts.length > 0)
+      if (drafts.length)
         removeDrafts(
           prDraftKey,
           drafts.map((d) => d.id),
         );
-      onActed?.("review");
+      p.onActed?.("review");
     },
-    [data.operations, onActed, pr, prDraftKey, removeDrafts],
+    [data.operations, p, pr, prDraftKey, removeDrafts],
   );
 
-  const passedTests = normalizedUnit?.summary.passed ?? 0;
-  const totalTests = normalizedUnit?.summary.total ?? 0;
-  const failedTests = normalizedUnit?.summary.failed ?? 0;
+  const [passedTests, totalTests, failedTests] = [
+    normalizedUnit?.summary.passed ?? 0,
+    normalizedUnit?.summary.total ?? 0,
+    normalizedUnit?.summary.failed ?? 0,
+  ];
   const unitFailed = unit.result?.passed === false || (unit.result?.failureCount ?? 0) > 0;
   const failedBadge =
     failedTests > 0 ? failedTests : unitFailed ? (unit.result?.failureCount ?? 0) : 0;
@@ -848,16 +786,28 @@ function SapPrWorkspaceBody({
     recovery !== null &&
     (pr.state === "needs_attention" || hasSafetyBlock);
   const showMergeBanner = pr !== null && !showStaleBanner && !showRecoveryCard;
-  const effVersionCompare = versionCompare !== undefined ? versionCompare : versionCompareState;
+  const effVersionCompare = p.versionCompare !== undefined ? p.versionCompare : versionCompareState;
   const op = (fn: () => Promise<unknown>) =>
     data.canOperate ? async () => void (await fn()) : undefined;
-
   const openTransportLink = (e: React.MouseEvent) => {
     if (transportHref && host.navigation.openLink) {
       e.preventDefault();
       void host.navigation.openLink(transportHref);
     }
   };
+  const renderReviewPopover = (trigger: ReactElement, controlled?: boolean) =>
+    pr && pr.state !== "closed" ? (
+      <SapPrReviewPopover
+        disabled={!data.canOperate}
+        hasOwnerThread={hasOwnerThread}
+        onOpenChange={controlled ? setReviewPopoverOpen : undefined}
+        onRemoveDraft={(id) => removeDraft(prDraftKey, id)}
+        onSubmitReview={handleSubmitReview}
+        open={controlled ? reviewPopoverOpen : undefined}
+        pendingDrafts={pendingDrafts}
+        trigger={trigger}
+      />
+    ) : null;
 
   const checksContent = (
     <div className="flex min-w-0 flex-col gap-2 text-xs" data-slot="sap-pr-overview-checks">
@@ -866,27 +816,18 @@ function SapPrWorkspaceBody({
       ) : (
         <div className="flex flex-col divide-y divide-border/50">
           {prChecks.map((c, i) => {
-            const ok = c.status === "success";
-            const run = c.status === "running" || c.status === "pending";
-            const fail = c.status === "failure" || c.status === "action-required";
+            const [ok, run, fail] = [
+              c.status === "success",
+              c.status === "running" || c.status === "pending",
+              c.status === "failure" || c.status === "action-required",
+            ];
             return (
               <div
                 className="flex min-w-0 items-center justify-between gap-2 py-1.5"
                 key={c.id ?? c.kind ?? c.name ?? i}
               >
                 <span className="inline-flex min-w-0 items-center gap-1.5">
-                  {ok ? (
-                    <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
-                  ) : run ? (
-                    <LoaderCircleIcon
-                      aria-hidden
-                      className="size-3.5 shrink-0 sap-spinner text-info-foreground"
-                    />
-                  ) : fail ? (
-                    <XCircleIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />
-                  ) : (
-                    <CircleIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
+                  <PrCheckStatusIcon colored status={c.status} />
                   <span className="truncate text-foreground">{formatCheckDisplayName(c)}</span>
                 </span>
                 <span
@@ -950,18 +891,14 @@ function SapPrWorkspaceBody({
       )}
       {pr && data.canOperate && (
         <div className="pt-0.5">
-          <SapButton
-            actionStatus={recheckAction.status}
-            data-slot="sap-pr-overview-recheck"
-            onClick={() => void recheckAction.run()}
-            pending={recheckAction.pending}
+          <PrActionBtn
+            dataSlot="sap-pr-overview-recheck"
+            icon={<RefreshCwIcon aria-hidden className="size-3" />}
+            label="Перепроверить"
+            onRun={() => void data.operations.recheck()}
             pendingLabel="Проверяем…"
             size="xs"
-            variant="outline"
-          >
-            <RefreshCwIcon aria-hidden className="size-3" />
-            <span>Перепроверить</span>
-          </SapButton>
+          />
         </div>
       )}
     </div>
@@ -983,27 +920,28 @@ function SapPrWorkspaceBody({
     </SapButton>
   );
 
+  const hasContent = pr || p.initialDiff !== undefined;
+
   return (
     <div
       className={cn(
         "@container/pr-workspace flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground",
-        className,
+        p.className,
       )}
       data-slot="sap-pr-workspace"
     >
-      {/* Zone A: Single-Row Subheader */}
       <header
         className="@container/pr-header flex h-10 min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2 border-border/60 border-b px-3"
         data-slot="sap-pr-zone-a"
       >
         <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
-          {onBack && (
+          {p.onBack && (
             <SapIconButton
               aria-label="Назад к списку PR"
               className="shrink-0"
               icon={ArrowLeftIcon}
               label="Назад к списку PR"
-              onClick={onBack}
+              onClick={p.onBack}
               size="icon-sm"
             />
           )}
@@ -1011,7 +949,7 @@ function SapPrWorkspaceBody({
           <span
             className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums"
             data-slot="sap-pr-number"
-          >{`#${prNumber}`}</span>
+          >{`#${p.prNumber}`}</span>
           <SapTargetBadge hideDot profile={makeCanonicalEnvProfile(baseEnv)} />
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
@@ -1074,13 +1012,12 @@ function SapPrWorkspaceBody({
         </div>
       )}
 
-      {/* Zone B: Header Body */}
       <div
         className="flex min-w-0 shrink-0 flex-col gap-1 border-border/60 border-b px-3 py-2"
         data-slot="sap-pr-zone-b"
       >
         <h2 className="line-clamp-2 min-w-0 font-semibold text-foreground text-sm leading-snug">
-          {pr?.title ?? `SAP PR #${prNumber}`}
+          {pr?.title ?? `SAP PR #${p.prNumber}`}
         </h2>
         <div
           className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-2xs text-muted-foreground"
@@ -1114,7 +1051,6 @@ function SapPrWorkspaceBody({
         </div>
       </div>
 
-      {/* Zone C: Active Status / Recovery Banner */}
       {(showStaleBanner || showMergeBanner) && pr && (
         <div className="shrink-0" data-slot="sap-pr-zone-c">
           {showStaleBanner ? (
@@ -1126,7 +1062,7 @@ function SapPrWorkspaceBody({
                 }
                 onSync={async () => {
                   await data.operations.syncBaseline();
-                  onActed?.("sync");
+                  p.onActed?.("sync");
                 }}
                 state={staleState === "foreign-lock" ? "foreign-lock" : "sync-conflict"}
               />
@@ -1157,8 +1093,8 @@ function SapPrWorkspaceBody({
                   : undefined
               }
               onFixWithAgent={host.agent.dispatchAction ? handleFixPrWithAgent : undefined}
-              onOpenAtcFinding={onOpenAtcFinding}
-              onOpenParentPr={onOpenParentPr}
+              onOpenAtcFinding={p.onOpenAtcFinding}
+              onOpenParentPr={p.onOpenParentPr}
               onOpenTransport={(tr) => void host.navigation.openLink?.(formatSapTransportUri(tr))}
               onPostAtcRerun={
                 data.canOperate
@@ -1174,7 +1110,7 @@ function SapPrWorkspaceBody({
                 data.canOperate
                   ? async () => {
                       await data.operations.reconcile();
-                      onActed?.("reconcile");
+                      p.onActed?.("reconcile");
                     }
                   : undefined
               }
@@ -1185,7 +1121,6 @@ function SapPrWorkspaceBody({
         </div>
       )}
 
-      {/* Zone D: Tab Navigation + Panels */}
       <nav
         aria-label="Навигация SAP PR"
         className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-border/60 border-b px-3 py-1"
@@ -1196,17 +1131,12 @@ function SapPrWorkspaceBody({
           className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
           role="tablist"
         >
-          {(
-            [
-              ["summary", "Обзор"],
-              ["code", "Код"],
-              ["commits", "Коммиты"],
-            ] as const
-          ).map(([id, label]) => (
+          {(["summary", "code", "commits", "tests"] as const).map((id) => (
             <button
               aria-selected={activeTab === id}
               className={cn(
                 "shrink-0 cursor-pointer rounded-md px-2.5 py-1 font-medium text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                id === "tests" && "inline-flex items-center gap-1.5 tabular-nums",
                 activeTab === id
                   ? "bg-accent text-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -1217,74 +1147,58 @@ function SapPrWorkspaceBody({
               role="tab"
               type="button"
             >
-              {label}
+              {id === "tests" ? (
+                <>
+                  <span className="hidden @[440px]:inline">
+                    {totalTests > 0 ? `Тесты ${passedTests}/${totalTests}` : "Тесты"}
+                  </span>
+                  <span className="@[440px]:hidden">Тесты</span>
+                  {(failedBadge > 0 || unitFailed) && (
+                    <span
+                      className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-error-surface px-1 font-mono font-semibold text-3xs text-error-foreground leading-none"
+                      data-slot="sap-pr-tab-tests-failed-badge"
+                    >
+                      {failedBadge > 0 ? `×${failedBadge}` : "×"}
+                    </span>
+                  )}
+                </>
+              ) : id === "summary" ? (
+                "Обзор"
+              ) : id === "code" ? (
+                "Код"
+              ) : (
+                "Коммиты"
+              )}
             </button>
           ))}
-          <button
-            aria-selected={activeTab === "tests"}
-            className={cn(
-              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              activeTab === "tests"
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-            )}
-            data-slot="sap-pr-tab-tests"
-            onClick={() => selectTab("tests")}
-            role="tab"
-            type="button"
+        </div>
+        {renderReviewPopover(
+          <SapButton
+            aria-label={pendingDrafts.length ? `Ревью (${pendingDrafts.length})` : "Ревью"}
+            className="shrink-0"
+            data-slot="sap-pr-review-trigger"
+            disabled={!data.canOperate}
+            size="xs"
+            variant={pendingDrafts.length ? "secondary" : "outline"}
           >
-            <span className="hidden @[440px]:inline">
-              {totalTests > 0 ? `Тесты ${passedTests}/${totalTests}` : "Тесты"}
+            <MessageSquareTextIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="hidden tabular-nums @[26rem]/pr-workspace:inline">
+              {pendingDrafts.length ? `Ревью (${pendingDrafts.length})` : "Ревью"}
             </span>
-            <span className="@[440px]:hidden">Тесты</span>
-            {(failedBadge > 0 || unitFailed) && (
+            {pendingDrafts.length > 0 && (
               <span
-                className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-error-surface px-1 font-mono font-semibold text-3xs text-error-foreground leading-none"
-                data-slot="sap-pr-tab-tests-failed-badge"
+                className="font-mono text-2xs tabular-nums @[26rem]/pr-workspace:hidden"
+                data-slot="sap-pr-review-draft-count"
               >
-                {failedBadge > 0 ? `×${failedBadge}` : "×"}
+                {pendingDrafts.length}
               </span>
             )}
-          </button>
-        </div>
-
-        {pr && pr.state !== "closed" && (
-          <SapPrReviewPopover
-            disabled={!data.canOperate}
-            hasOwnerThread={hasOwnerThread}
-            onOpenChange={setReviewPopoverOpen}
-            onRemoveDraft={(id) => removeDraft(prDraftKey, id)}
-            onSubmitReview={handleSubmitReview}
-            open={reviewPopoverOpen}
-            pendingDrafts={pendingDrafts}
-            trigger={
-              <SapButton
-                aria-label={pendingDrafts.length > 0 ? `Ревью (${pendingDrafts.length})` : "Ревью"}
-                className="shrink-0"
-                data-slot="sap-pr-review-trigger"
-                disabled={!data.canOperate}
-                size="xs"
-                variant={pendingDrafts.length > 0 ? "secondary" : "outline"}
-              >
-                <MessageSquareTextIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="hidden tabular-nums @[26rem]/pr-workspace:inline">
-                  {pendingDrafts.length > 0 ? `Ревью (${pendingDrafts.length})` : "Ревью"}
-                </span>
-                {pendingDrafts.length > 0 && (
-                  <span
-                    className="font-mono text-2xs tabular-nums @[26rem]/pr-workspace:hidden"
-                    data-slot="sap-pr-review-draft-count"
-                  >
-                    {pendingDrafts.length}
-                  </span>
-                )}
-              </SapButton>
-            }
-          />
+          </SapButton>,
+          true,
         )}
       </nav>
 
-      {!pr && initialDiff === undefined && (
+      {!pr && p.initialDiff === undefined && (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {showWorkspaceSkeleton ? (
             <div className="p-3" data-slot="sap-pr-workspace-skeleton">
@@ -1293,19 +1207,23 @@ function SapPrWorkspaceBody({
           ) : !data.loading ? (
             <SapEmptyState
               action={
-                <SapButton
-                  onClick={() => void retryHydrateAction.run()}
-                  pending={retryHydrateAction.pending}
+                <PrActionBtn
+                  label="Повторить"
+                  onRun={() =>
+                    void data.operations.hydrate({
+                      force: true,
+                      repository: p.repository,
+                      prNumber: p.prNumber,
+                      workspaceId: p.workspaceId,
+                    })
+                  }
                   pendingLabel={data.isConnected ? "Загрузка…" : "Подключение…"}
                   size="xs"
-                  variant="outline"
-                >
-                  Повторить
-                </SapButton>
+                />
               }
               description={
                 data.isConnected
-                  ? `Не удалось загрузить данные SAP PR #${prNumber}.`
+                  ? `Не удалось загрузить данные SAP PR #${p.prNumber}.`
                   : "Проверьте подключение к серверу SAP ADE и повторите загрузку."
               }
               title={data.isConnected ? "PR не найден" : "Нет подключения к SAP ADE"}
@@ -1314,7 +1232,7 @@ function SapPrWorkspaceBody({
         </div>
       )}
 
-      {(pr || initialDiff !== undefined) && activeTab === "summary" && (
+      {hasContent && activeTab === "summary" && (
         <div
           className="min-h-0 min-w-0 flex-1 overflow-y-auto"
           data-slot="sap-pr-summary-tab"
@@ -1334,13 +1252,12 @@ function SapPrWorkspaceBody({
                   <p className="text-muted-foreground text-xs">Описание не указано.</p>
                 )}
               </section>
-
               <section className="flex min-w-0 flex-col @[64rem]/pr-workspace:hidden">
                 <button
                   aria-expanded={checksSectionOpen}
                   className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1 text-left font-medium text-muted-foreground text-xs transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   data-slot="sap-pr-narrow-checks-toggle"
-                  onClick={() => setChecksSectionOpen((p) => !p)}
+                  onClick={() => setChecksSectionOpen((v) => !v)}
                   type="button"
                 >
                   <span className="min-w-0 truncate">Проверки</span>
@@ -1364,7 +1281,6 @@ function SapPrWorkspaceBody({
                 </button>
                 {checksSectionOpen && <div className="pt-1.5">{checksContent}</div>}
               </section>
-
               {showRecoveryCard && pr && recovery && (
                 <SapPrRecoveryCard
                   conflictReason={
@@ -1379,7 +1295,7 @@ function SapPrWorkspaceBody({
                     data.canOperate
                       ? async () => {
                           await data.operations.reconcile();
-                          onActed?.("reconcile");
+                          p.onActed?.("reconcile");
                         }
                       : undefined
                   }
@@ -1397,11 +1313,10 @@ function SapPrWorkspaceBody({
                   unknownCount={recovery.unknownCount}
                 />
               )}
-
-              {(versionCompareOpen || Boolean(versionCompare)) && effVersionCompare && (
+              {(versionCompareOpen || Boolean(p.versionCompare)) && effVersionCompare && (
                 <div className="relative min-w-0" data-slot="sap-pr-version-compare-wrapper">
                   <SapPrVersionCompareCard {...effVersionCompare} />
-                  {versionCompare === undefined && (
+                  {p.versionCompare === undefined && (
                     <SapIconButton
                       aria-label="Скрыть сравнение версий"
                       className="absolute right-2 top-2"
@@ -1413,7 +1328,6 @@ function SapPrWorkspaceBody({
                   )}
                 </div>
               )}
-
               {data.activityError && (
                 <SapAlert size="compact" title="Не удалось загрузить активность" tone="danger">
                   {data.activityError}
@@ -1426,7 +1340,6 @@ function SapPrWorkspaceBody({
                 }
               />
             </div>
-
             <aside
               aria-label="Метаданные SAP PR"
               className="hidden min-w-0 flex-col gap-4 border-border/60 border-l p-4 @[64rem]/pr-workspace:sticky @[64rem]/pr-workspace:top-0 @[64rem]/pr-workspace:flex @[64rem]/pr-workspace:self-start"
@@ -1477,24 +1390,15 @@ function SapPrWorkspaceBody({
                     {reviewDecision.label}
                   </SapBadge>
                 </div>
-                {pr && pr.state !== "closed" && (
-                  <SapPrReviewPopover
-                    disabled={!data.canOperate}
-                    hasOwnerThread={hasOwnerThread}
-                    onRemoveDraft={(id) => removeDraft(prDraftKey, id)}
-                    onSubmitReview={handleSubmitReview}
-                    pendingDrafts={pendingDrafts}
-                    trigger={
-                      <SapButton disabled={!data.canOperate} size="xs" variant="outline">
-                        <MessageSquareTextIcon aria-hidden className="size-3.5" />
-                        <span>
-                          {pendingDrafts.length > 0
-                            ? `Оставить ревью (${pendingDrafts.length})`
-                            : "Оставить ревью"}
-                        </span>
-                      </SapButton>
-                    }
-                  />
+                {renderReviewPopover(
+                  <SapButton disabled={!data.canOperate} size="xs" variant="outline">
+                    <MessageSquareTextIcon aria-hidden className="size-3.5" />
+                    <span>
+                      {pendingDrafts.length
+                        ? `Оставить ревью (${pendingDrafts.length})`
+                        : "Оставить ревью"}
+                    </span>
+                  </SapButton>,
                 )}
               </section>
             </aside>
@@ -1502,7 +1406,7 @@ function SapPrWorkspaceBody({
         </div>
       )}
 
-      {(pr || initialDiff !== undefined) && activeTab === "code" && (
+      {hasContent && activeTab === "code" && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col" role="tabpanel">
           <SapPrCodeTab
             atcError={effAtcError}
@@ -1512,13 +1416,13 @@ function SapPrWorkspaceBody({
             commits={data.view?.commits ?? []}
             diffScopeKey={prDraftKey}
             error={data.diffError}
-            FileDiffComponent={FileDiffComponent}
+            FileDiffComponent={p.FileDiffComponent}
             hideTestFiles={hideTestFiles}
             jumpTarget={jumpTarget}
-            loading={initialDiff === undefined ? data.diffLoading : false}
+            loading={p.initialDiff === undefined ? data.diffLoading : false}
             onAddReviewDraft={pr ? (i) => addDraft(prDraftKey, i) : undefined}
             onClearCommitFilter={() => setSelectedCommitOid(null)}
-            onDeleteInlineComment={data.operations.deleteInlineComment ?? onDeleteInlineComment}
+            onDeleteInlineComment={data.operations.deleteInlineComment ?? p.onDeleteInlineComment}
             onDismissAtcError={atc.dismiss}
             onDismissCleanRunBanner={() => setCleanBannerDismissed(true)}
             onFixAtcWithAgent={async (f: MappedDiffAtcFinding) =>
@@ -1538,10 +1442,10 @@ function SapPrWorkspaceBody({
             onHideTestFilesChange={setHideTestFiles}
             onLoadDiffFileContents={
               pr
-                ? (p) =>
+                ? (i) =>
                     data.operations.loadDiffFileContents({
-                      path: p.path,
-                      ...(p.commitOid ? { commitOid: p.commitOid } : {}),
+                      path: i.path,
+                      ...(i.commitOid ? { commitOid: i.commitOid } : {}),
                     })
                 : undefined
             }
@@ -1565,11 +1469,11 @@ function SapPrWorkspaceBody({
               setFocusedMethodName(b.methodName);
               selectTab("tests");
             }}
-            onUpdateInlineComment={data.operations.updateInlineComment ?? onUpdateInlineComment}
+            onUpdateInlineComment={data.operations.updateInlineComment ?? p.onUpdateInlineComment}
             onUpdateReviewDraft={
               pr ? ({ id, body }) => updateDraft(prDraftKey, id, body) : undefined
             }
-            outlineNodesByPath={outlineNodesByPath}
+            outlineNodesByPath={p.outlineNodesByPath}
             patch={patch}
             pendingReviewComments={pendingDrafts}
             reviewThreads={data.view?.reviewThreads ?? []}
@@ -1579,7 +1483,7 @@ function SapPrWorkspaceBody({
         </div>
       )}
 
-      {(pr || initialDiff !== undefined) && activeTab === "commits" && (
+      {hasContent && activeTab === "commits" && (
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" role="tabpanel">
           <SapPrCommitsTab
             commits={data.view?.commits ?? []}
@@ -1593,7 +1497,7 @@ function SapPrWorkspaceBody({
         </div>
       )}
 
-      {(pr || initialDiff !== undefined) && activeTab === "tests" && (
+      {hasContent && activeTab === "tests" && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col" role="tabpanel">
           <SapPrTestsTab
             baseEnv={baseEnv}
@@ -1621,7 +1525,7 @@ function SapPrWorkspaceBody({
                   `Прогон ABAP Unit для ${targetObject.objectType} ${targetObject.objectName} завершился с ошибкой.`,
                   ...(normalizedUnit.warning ? [`Предупреждение: ${normalizedUnit.warning}`] : []),
                   ...(msg ? [`Сообщение: ${msg}`] : []),
-                  ...(normalizedUnit.details.length > 0
+                  ...(normalizedUnit.details.length
                     ? ["Подробности:", ...normalizedUnit.details.map((d) => `- ${d}`)]
                     : []),
                   "Проверь причину, исправь проблему и повтори прогон ABAP Unit.",
@@ -1639,16 +1543,16 @@ function SapPrWorkspaceBody({
               ))
             }
             onOpenSourceLine={(t) => {
-              setJumpTarget((p) => ({
+              setJumpTarget((prev) => ({
                 objectName: t.objectName ?? targetObject.objectName,
                 line: t.line,
-                nonce: (p?.nonce ?? 0) + 1,
+                nonce: (prev?.nonce ?? 0) + 1,
               }));
               selectTab("code");
             }}
             onRerunTest={() => runUnit()}
             onRunAll={runUnit}
-            progress={unitProgressOverride}
+            progress={p.unitProgressOverride}
             showCleanRunBanner={showCleanBanner}
             targetMethodByTestKey={targetMethodByTestKey}
             unitResult={unit.result}

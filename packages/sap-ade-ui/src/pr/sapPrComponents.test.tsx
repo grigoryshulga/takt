@@ -7,7 +7,7 @@ import {
 import { SapWorkflowSettingsSections } from "../settings/SapWorkflowSettingsSections";
 import { SapPrChatAnchorCard } from "./SapPrChatAnchorCard";
 import { SapPrCommitsTab } from "./SapPrCommitsTab";
-import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
+import { SapPrMergeStatusBanner, type SapPrMergeStatusBannerProps } from "./SapPrMergeStatusBanner";
 import { SapPrHeaderProgressBadge, SapPrRowProgressPill } from "./SapPrProgressPills";
 import {
   RAW_TAILWIND_COLORS,
@@ -78,7 +78,7 @@ const stackPr = (overrides: Parameters<typeof makePr>[0] = {}) =>
     ...overrides,
   });
 
-const mergeJob = (overrides: Parameters<typeof makeJob>[0] = {}) =>
+const mergeJob = (over: Parameters<typeof makeJob>[0] = {}) =>
   makeJob({
     id: "job-merge-2",
     prId: "pr-id-2",
@@ -86,8 +86,10 @@ const mergeJob = (overrides: Parameters<typeof makeJob>[0] = {}) =>
     completedSteps: 2,
     totalSteps: 5,
     pct: 40,
-    ...overrides,
+    ...over,
   });
+const banner = (props: SapPrMergeStatusBannerProps) =>
+  renderWithHost(<SapPrMergeStatusBanner {...props} />);
 
 describe("SAP PR flat UI components", () => {
   it("SapPrChatAnchorCard: renders all PR states with 0 ABAP objects, 0 mandants, and 1px border", () => {
@@ -128,7 +130,6 @@ describe("SAP PR flat UI components", () => {
     expect(htmls[4]).toContain("разблокирован PR#3");
     expect(htmls[5]).toContain("Записано 3 из 5, ошибка активации");
     expect(htmls[6]).toContain("Закрыт");
-
     const all = htmls.join("");
     expect(all).not.toContain("ZCL_WM_PICKING_ORDER");
     expect(all).not.toContain("/100");
@@ -138,101 +139,83 @@ describe("SAP PR flat UI components", () => {
 
   it("SapPrMergeStatusBanner: renders lifecycle, stack, checks, recovery blocks, domain errors, and foreign locks", () => {
     expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner
-          activeJob={mergeJob({
-            phase: "resuming",
-            completedSteps: 3,
-            resumeAttempt: 2,
-            maxResumeAttempts: 3,
-          })}
-          pr={stackPr({ state: "merging" })}
-        />,
-      ),
+      banner({
+        activeJob: mergeJob({
+          phase: "resuming",
+          completedSteps: 3,
+          resumeAttempt: 2,
+          maxResumeAttempts: 3,
+        }),
+        pr: stackPr({ state: "merging" }),
+      }),
     ).toContain("Продолжаем публикацию (3/5 · попытка 2/3)");
+    expect(banner({ pr: stackPr({ state: "reconciling" }) })).toContain("Сверка с SAP и CTS…");
     expect(
-      renderWithHost(<SapPrMergeStatusBanner pr={stackPr({ state: "reconciling" })} />),
-    ).toContain("Сверка с SAP и CTS…");
-    expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner
-          onReconcile={noop}
-          pr={stackPr({
-            state: "checkpoint_pending",
-            pendingCheckpoint: { confirmedAt: "2026-12-25T10:00:00Z", lastError: "git locked" },
-          })}
-        />,
-      ),
+      banner({
+        onReconcile: noop,
+        pr: stackPr({
+          state: "checkpoint_pending",
+          pendingCheckpoint: { confirmedAt: "2026-12-25T10:00:00Z", lastError: "git locked" },
+        }),
+      }),
     ).toContain("Завершить чекпоинт");
     expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner
-          childPrNumbers={[3]}
-          onOpenTransport={noop}
-          pr={stackPr({ state: "merged" })}
-        />,
-      ),
+      banner({ childPrNumbers: [3], onOpenTransport: noop, pr: stackPr({ state: "merged" }) }),
     ).toContain("Разблокирован дочерний PR #3");
 
-    const attention = renderWithHost(
-      <SapPrMergeStatusBanner
-        onAcceptSapState={noop}
-        onFixWithAgent={noop}
-        onReconcile={noop}
-        onResumeMerge={noop}
-        pr={stackPr({
-          state: "needs_attention",
-          reconcileReport: {
-            checkedAt: "2026-12-16T08:28:00Z",
-            recordedSteps: 3,
-            remainingSteps: 2,
-            conflictReason: "ошибка активации",
-          },
-        })}
-      />,
-    );
+    const attention = banner({
+      onAcceptSapState: noop,
+      onFixWithAgent: noop,
+      onReconcile: noop,
+      onResumeMerge: noop,
+      pr: stackPr({
+        state: "needs_attention",
+        reconcileReport: {
+          checkedAt: "2026-12-16T08:28:00Z",
+          recordedSteps: 3,
+          remainingSteps: 2,
+          conflictReason: "ошибка активации",
+        },
+      }),
+    });
     expect(attention).toContain("Долить оставшиеся (2)");
     expect(attention).toContain("Принять состояние SAP");
 
-    const parentClosed = renderWithHost(
-      <SapPrMergeStatusBanner
-        onDetachDependency={noop}
-        onRebindDependency={noop}
-        pr={stackPr({
-          stack: {
-            base: "DEV",
-            layers: [],
-            membership: {
-              prId: "pr-id-2",
-              rootPrId: "pr-id-1",
-              depth: 2,
-              totalInChain: 2,
-              parentPrNumber: 1,
-              parentState: "closed",
-              blockedByParent: true,
-            },
+    const parentClosed = banner({
+      onDetachDependency: noop,
+      onRebindDependency: noop,
+      pr: stackPr({
+        stack: {
+          base: "DEV",
+          layers: [],
+          membership: {
+            prId: "pr-id-2",
+            rootPrId: "pr-id-1",
+            depth: 2,
+            totalInChain: 2,
+            parentPrNumber: 1,
+            parentState: "closed",
+            blockedByParent: true,
           },
-        })}
-      />,
-    );
+        },
+      }),
+    });
     expect(parentClosed).toContain("Родительский PR #1 закрыт без публикации");
     expect(parentClosed).toContain("Отвязать зависимость");
 
-    const checksFailed = renderWithHost(
-      <SapPrMergeStatusBanner
-        onRecheck={noop}
-        pr={stackPr({
+    expect(
+      banner({
+        onRecheck: noop,
+        pr: stackPr({
           checks: [
             { kind: "preflight", status: "success" },
             { kind: "syntax", status: "failure", summary: "2 ошибки" },
             { kind: "atc", status: "failure" },
           ],
-        })}
-      />,
-    );
-    expect(checksFailed).toContain("Не пройдена 1 из 2: Синтаксис (2 ошибки)");
+        }),
+      }),
+    ).toContain("Не пройдена 1 из 2: Синтаксис (2 ошибки)");
 
-    // Fatal unsupported hides Долить
     const fatalPr = stackPr({
       state: "needs_attention",
       reconcileReport: {
@@ -244,64 +227,53 @@ describe("SAP PR flat UI components", () => {
       },
     });
     expect(hasFatalUnsupportedPrError(fatalPr)).toBe(true);
-    expect(
-      renderWithHost(
-        <SapPrMergeStatusBanner onFixWithAgent={noop} onResumeMerge={noop} pr={fatalPr} />,
-      ),
-    ).not.toContain("Долить оставшиеся");
-
-    // Domain error never masked as SAP недоступен; no duplicate publish CTA
-    const domainErr = renderWithHost(
-      <SapPrMergeStatusBanner
-        pr={stackPr({
-          mergeJob: {
-            jobId: "j",
-            state: "failed",
-            completedSteps: 0,
-            totalSteps: 2,
-            errorCode: "THREAD_REQUIRED",
-            errorMessage: "Нет профиля",
-          },
-        })}
-      />,
+    expect(banner({ onFixWithAgent: noop, onResumeMerge: noop, pr: fatalPr })).not.toContain(
+      "Долить оставшиеся",
     );
+
+    const domainErr = banner({
+      pr: stackPr({
+        mergeJob: {
+          jobId: "j",
+          state: "failed",
+          completedSteps: 0,
+          totalSteps: 2,
+          errorCode: "THREAD_REQUIRED",
+          errorMessage: "Нет профиля",
+        },
+      }),
+    });
     expect(domainErr).toContain("Публикация не выполнена");
     expect(domainErr).not.toContain("SAP недоступен");
     expect(domainErr).not.toContain("Опубликовать в SAP");
 
-    // Unknown steps & transport_unresolved hide resume/retry
-    const unknown = renderWithHost(
-      <SapPrMergeStatusBanner
-        onAcceptSapState={noop}
-        onReconcile={noop}
-        onResumeMerge={noop}
-        pr={stackPr({
-          state: "needs_attention",
-          reconcileReport: {
-            checkedAt: "2026-12-23T06:05:00Z",
-            recordedSteps: 2,
-            remainingSteps: 3,
-            unknownSteps: 1,
-            conflictReason: "RECONCILE_UNKNOWN",
-          },
-        })}
-      />,
-    );
+    const unknown = banner({
+      onAcceptSapState: noop,
+      onReconcile: noop,
+      onResumeMerge: noop,
+      pr: stackPr({
+        state: "needs_attention",
+        reconcileReport: {
+          checkedAt: "2026-12-23T06:05:00Z",
+          recordedSteps: 2,
+          remainingSteps: 3,
+          unknownSteps: 1,
+          conflictReason: "RECONCILE_UNKNOWN",
+        },
+      }),
+    });
     expect(unknown).toContain('data-recovery-kind="unknown_mutation"');
     expect(unknown).not.toContain("Долить оставшиеся");
 
-    // Foreign lock humanizes LIMU METH
-    const lock = renderWithHost(
-      <SapPrMergeStatusBanner
-        pr={stackPr({
-          reasons: {
-            blockedReason: "LOCKED_BY_OTHER_TRANSPORT",
-            foreignTransport: "DEVK900999",
-            lockConflicts: [{ objectName: "ZCL_DEMO", part: "LIMU METH RUN" }],
-          },
-        })}
-      />,
-    );
+    const lock = banner({
+      pr: stackPr({
+        reasons: {
+          blockedReason: "LOCKED_BY_OTHER_TRANSPORT",
+          foreignTransport: "DEVK900999",
+          lockConflicts: [{ objectName: "ZCL_DEMO", part: "LIMU METH RUN" }],
+        },
+      }),
+    });
     expect(lock).toContain("ZCL_DEMO · RUN");
     expect(lock).not.toContain("LIMU METH");
   });
@@ -314,8 +286,7 @@ describe("SAP PR flat UI components", () => {
     expect(commitsHtml).toContain("ZCL_WM_PICKING_ORDER");
     expect(renderWithHost(<SapPrCommitsTab commits={[]} />)).toContain("Коммитов пока нет");
 
-    const pr = stackPr({ state: "merging" });
-    const job = mergeJob();
+    const [pr, job] = [stackPr({ state: "merging" }), mergeJob()];
     useSapStore.getState().hydratePrs([pr]);
     useSapStore.getState().hydrateJobs([job]);
     expect(renderWithHost(<SapPrRowProgressPill job={job} pr={pr} />)).toContain("Публикация 2/5");

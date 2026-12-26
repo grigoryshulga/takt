@@ -18,7 +18,6 @@ import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn } from "../core/ui/cn";
-import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   filterUnitClasses,
   formatCleanRunBannerText,
@@ -28,91 +27,70 @@ import {
   type AbapUnitFilterMode,
   type NormalizedAbapUnitMethod,
 } from "../inspector/abapUnitModel";
+import { PrActionBtn } from "./prUiPrimitives";
 import { makeCanonicalEnvProfile } from "./sapPrFormatting";
 
+type Opt<T> = { readonly [K in keyof T]?: T[K] | undefined };
 export interface SapPrUnitRunProgress {
   readonly completed: number;
   readonly total: number;
   readonly activeMethodKey?: string | undefined;
   readonly phaseLabel?: string | undefined;
 }
-
-export interface SapPrTestsTabProps {
+export interface SapPrTestsTabProps extends Opt<{
+  unitSupported: boolean;
+  progress: SapPrUnitRunProgress | null;
+  error: string | null;
+  onDismissError: () => void;
+  showCleanRunBanner: boolean;
+  onDismissCleanRunBanner: () => void;
+  targetMethodByTestKey: ReadonlyMap<string, string>;
+  focusedMethodName: string | null;
+  onRerunTest: (method: NormalizedAbapUnitMethod) => Promise<void> | void;
+  onFixWithAgent: (method: NormalizedAbapUnitMethod) => Promise<void> | void;
+  onFixRunWithAgent: () => Promise<void> | void;
+  onCreateTestsWithAgent: () => Promise<void> | void;
+  onOpenSourceLine: (target: {
+    readonly objectName?: string | undefined;
+    readonly method: string;
+    readonly line: number;
+  }) => void;
+  className: string;
+}> {
   readonly objectType: string;
   readonly objectName: string;
   readonly baseEnv: string;
   readonly unitResult: SapUnitRunResult | null;
   readonly loading: boolean;
-  readonly unitSupported?: boolean | undefined;
-  readonly progress?: SapPrUnitRunProgress | null | undefined;
-  readonly error?: string | null | undefined;
-  readonly onDismissError?: (() => void) | undefined;
-  readonly showCleanRunBanner?: boolean | undefined;
-  readonly onDismissCleanRunBanner?: (() => void) | undefined;
-  readonly targetMethodByTestKey?: ReadonlyMap<string, string> | undefined;
-  readonly focusedMethodName?: string | null | undefined;
   readonly onRunAll: () => Promise<void> | void;
-  readonly onRerunTest?: ((method: NormalizedAbapUnitMethod) => Promise<void> | void) | undefined;
-  readonly onFixWithAgent?:
-    | ((method: NormalizedAbapUnitMethod) => Promise<void> | void)
-    | undefined;
-  readonly onFixRunWithAgent?: (() => Promise<void> | void) | undefined;
-  readonly onCreateTestsWithAgent?: (() => Promise<void> | void) | undefined;
-  readonly onOpenSourceLine?:
-    | ((target: {
-        readonly objectName?: string | undefined;
-        readonly method: string;
-        readonly line: number;
-      }) => void)
-    | undefined;
-  readonly className?: string | undefined;
 }
 
 const normKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, "");
-
 function matchesFocus(
-  method: NormalizedAbapUnitMethod,
-  focused: string | null | undefined,
+  m: NormalizedAbapUnitMethod,
+  focused?: string | null,
   map?: ReadonlyMap<string, string>,
-): boolean {
+) {
   if (!focused?.trim()) return false;
-  const f = normKey(focused);
-  const mapped = map?.get(method.key);
+  const [f, mapped] = [normKey(focused), map?.get(m.key)];
   if (mapped && normKey(mapped) === f) return true;
-  const m = normKey(method.name);
-  return m === f || m.includes(f);
+  const n = normKey(m.name);
+  return n === f || n.includes(f);
 }
 
-export function SapPrTestsTab({
-  objectType,
-  objectName,
-  baseEnv,
-  unitResult,
-  loading,
-  unitSupported = true,
-  progress,
-  error,
-  onDismissError,
-  showCleanRunBanner = false,
-  onDismissCleanRunBanner,
-  targetMethodByTestKey,
-  focusedMethodName,
-  onRunAll,
-  onRerunTest,
-  onFixWithAgent,
-  onFixRunWithAgent,
-  onCreateTestsWithAgent,
-  onOpenSourceLine,
-  className,
-}: SapPrTestsTabProps) {
+export function SapPrTestsTab(p: SapPrTestsTabProps) {
+  const {
+    objectType,
+    objectName,
+    baseEnv,
+    unitResult,
+    loading,
+    unitSupported = true,
+    showCleanRunBanner = false,
+    onRunAll,
+  } = p;
   const [filter, setFilter] = useState<AbapUnitFilterMode>("all");
   const [expandedMap, setExpandedMap] = useState<Readonly<Record<string, boolean>>>({});
-  const createAction = useAsyncAction(async () => void (await onCreateTestsWithAgent?.()), {
-    resetDelayMs: 1800,
-  });
-  const fixRunAction = useAsyncAction(async () => void (await onFixRunWithAgent?.()), {
-    resetDelayMs: 1800,
-  });
 
   const norm = normalizeAbapUnitResult(unitResult, { objectType, objectName });
   const visibleClasses = filterUnitClasses(norm.testClasses, filter);
@@ -122,36 +100,71 @@ export function SapPrTestsTab({
   const showDiag =
     unitSupported &&
     !loading &&
-    !error &&
+    !p.error &&
     unitResult !== null &&
-    (Boolean(norm.warning || diagMsg || norm.details.length > 0) ||
-      (explicitFailure && (norm.testClasses.length === 0 || norm.failedMethods.length === 0)));
-
+    (Boolean(norm.warning || diagMsg || norm.details.length) ||
+      (explicitFailure && (!norm.testClasses.length || !norm.failedMethods.length)));
   const progressTotal =
-    progress?.total && progress.total > 0 ? progress.total : Math.max(totalCount, 1);
-  const progressDone = progress ? Math.min(progressTotal, Math.max(0, progress.completed)) : 0;
+    p.progress?.total && p.progress.total > 0 ? p.progress.total : Math.max(totalCount, 1);
+  const progressDone = p.progress ? Math.min(progressTotal, Math.max(0, p.progress.completed)) : 0;
   const skeletonCount =
-    loading && progress && progress.total > norm.allMethods.length
-      ? Math.min(4, Math.max(1, progress.total - norm.allMethods.length))
-      : loading && norm.allMethods.length === 0
+    loading && p.progress && p.progress.total > norm.allMethods.length
+      ? Math.min(4, Math.max(1, p.progress.total - norm.allMethods.length))
+      : loading && !norm.allMethods.length
         ? 3
         : 0;
-
   const isExpanded = (m: NormalizedAbapUnitMethod) =>
     expandedMap[m.key] ??
     (m.status === "failed"
-      ? focusedMethodName
-        ? matchesFocus(m, focusedMethodName, targetMethodByTestKey)
+      ? p.focusedMethodName
+        ? matchesFocus(m, p.focusedMethodName, p.targetMethodByTestKey)
         : true
       : false);
-
   const diagCounts = new Map<string, number>();
+
+  const emptyState =
+    !loading && !p.error
+      ? !unitSupported && !unitResult
+        ? {
+            title: `ABAP Unit не поддерживается для ${objectType.trim().toUpperCase() || "OBJECT"}`,
+            desc: "Выберите класс, программу или группу функций для запуска тестов.",
+          }
+        : unitSupported && unitResult && !norm.testsFound
+          ? {
+              title: "Тесты ABAP Unit не найдены",
+              desc: "Для этого класса не найдено локальных тест-классов.",
+              action: p.onCreateTestsWithAgent ? (
+                <PrActionBtn
+                  dataSlot="sap-pr-create-tests-with-agent"
+                  icon={<SparklesIcon aria-hidden className="size-3" />}
+                  label="Создать тесты с агентом"
+                  onRun={p.onCreateTestsWithAgent}
+                  pendingLabel="Отправка…"
+                  resetDelayMs={1800}
+                  size="xs"
+                  successLabel="Отправлено"
+                />
+              ) : undefined,
+            }
+          : unitSupported && !unitResult
+            ? {
+                title: "Тесты ещё не запускались",
+                desc: "Запустите прогон ABAP Unit, чтобы увидеть результаты по методам.",
+                action: (
+                  <SapButton onClick={() => void onRunAll()} size="xs" variant="outline">
+                    <PlayIcon aria-hidden className="size-3" />
+                    <span>Запустить все</span>
+                  </SapButton>
+                ),
+              }
+            : null
+      : null;
 
   return (
     <div
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground",
-        className,
+        p.className,
       )}
       data-slot="sap-pr-tests-tab"
     >
@@ -166,7 +179,6 @@ export function SapPrTestsTab({
           </span>
           <SapTargetBadge hideDot profile={makeCanonicalEnvProfile(baseEnv)} />
         </div>
-
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <div
             aria-label="Фильтр тестов ABAP Unit"
@@ -201,15 +213,14 @@ export function SapPrTestsTab({
               </button>
             ))}
           </div>
-
           <SapButton
             data-slot="sap-pr-tests-run-all"
             disabled={loading || !unitSupported}
             onClick={() => void onRunAll()}
             pending={loading}
             pendingLabel={
-              progress?.total
-                ? `Выполняется ${progressDone}/${progress.total}...`
+              p.progress?.total
+                ? `Выполняется ${progressDone}/${p.progress.total}...`
                 : "Выполняется..."
             }
             size="xs"
@@ -226,9 +237,9 @@ export function SapPrTestsTab({
           <SapPhasedProgressBar
             completedSteps={progressDone}
             label={
-              progress?.phaseLabel ||
-              (progress?.total
-                ? `Выполнение ABAP Unit ${progressDone}/${progress.total}`
+              p.progress?.phaseLabel ||
+              (p.progress?.total
+                ? `Выполнение ABAP Unit ${progressDone}/${p.progress.total}`
                 : "Запуск тестов ABAP Unit")
             }
             state="running"
@@ -239,7 +250,7 @@ export function SapPrTestsTab({
       )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-        {error && (
+        {p.error && (
           <div className="px-3 pt-2.5">
             <SapAlert
               action={
@@ -253,12 +264,12 @@ export function SapPrTestsTab({
                   <span>Повторить запуск</span>
                 </SapButton>
               }
-              onDismiss={onDismissError}
+              onDismiss={p.onDismissError}
               size="compact"
               title="Не удалось запустить ABAP Unit"
               tone="danger"
             >
-              <span className="break-words">{error}</span>
+              <span className="break-words">{p.error}</span>
             </SapAlert>
           </div>
         )}
@@ -266,7 +277,7 @@ export function SapPrTestsTab({
         {showCleanRunBanner &&
           unitSupported &&
           !loading &&
-          !error &&
+          !p.error &&
           !explicitFailure &&
           !norm.warning &&
           failedCount === 0 &&
@@ -275,7 +286,7 @@ export function SapPrTestsTab({
               <SapAlert
                 autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
                 dismissKey={`clean-run-tests:${passedCount}`}
-                onDismiss={onDismissCleanRunBanner}
+                onDismiss={p.onDismissCleanRunBanner}
                 size="compact"
                 tone="success"
               >
@@ -298,20 +309,17 @@ export function SapPrTestsTab({
                     <RefreshCwIcon aria-hidden className="size-3" />
                     <span>Повторить запуск</span>
                   </SapButton>
-                  {explicitFailure && onFixRunWithAgent && (
-                    <SapButton
-                      actionStatus={fixRunAction.status}
-                      data-slot="sap-pr-tests-diagnostic-fix"
-                      onClick={() => void fixRunAction.run()}
-                      pending={fixRunAction.pending}
+                  {explicitFailure && p.onFixRunWithAgent && (
+                    <PrActionBtn
+                      dataSlot="sap-pr-tests-diagnostic-fix"
+                      icon={<SparklesIcon aria-hidden className="size-3" />}
+                      label="Исправить с агентом"
+                      onRun={p.onFixRunWithAgent}
                       pendingLabel="Отправка…"
+                      resetDelayMs={1800}
                       size="xs"
                       successLabel="Отправлено"
-                      variant="outline"
-                    >
-                      <SparklesIcon aria-hidden className="size-3" />
-                      <span>Исправить с агентом</span>
-                    </SapButton>
+                    />
                   )}
                 </div>
               }
@@ -326,7 +334,7 @@ export function SapPrTestsTab({
               <div className="flex min-w-0 flex-col gap-1">
                 {norm.warning && <p className="min-w-0 break-words">{norm.warning}</p>}
                 {diagMsg && <p className="min-w-0 break-words">{diagMsg}</p>}
-                {!norm.warning && !diagMsg && norm.details.length === 0 && (
+                {!norm.warning && !diagMsg && !norm.details.length && (
                   <p className="min-w-0 break-words">
                     SAP вернул неуспешный статус прогона без списка выполненных тест-методов.
                   </p>
@@ -352,50 +360,12 @@ export function SapPrTestsTab({
           </div>
         )}
 
-        {!unitSupported && !loading && !error && !unitResult && (
+        {emptyState && (
           <SapEmptyState
-            description="Выберите класс, программу или группу функций для запуска тестов."
+            action={emptyState.action}
+            description={emptyState.desc}
             icon={FlaskConicalIcon}
-            title={`ABAP Unit не поддерживается для ${objectType.trim().toUpperCase() || "OBJECT"}`}
-          />
-        )}
-
-        {unitSupported && !loading && !error && unitResult && !norm.testsFound && (
-          <SapEmptyState
-            action={
-              onCreateTestsWithAgent ? (
-                <SapButton
-                  actionStatus={createAction.status}
-                  data-slot="sap-pr-create-tests-with-agent"
-                  onClick={() => void createAction.run()}
-                  pending={createAction.pending}
-                  pendingLabel="Отправка…"
-                  size="xs"
-                  successLabel="Отправлено"
-                  variant="outline"
-                >
-                  <SparklesIcon aria-hidden className="size-3" />
-                  <span>Создать тесты с агентом</span>
-                </SapButton>
-              ) : undefined
-            }
-            description="Для этого класса не найдено локальных тест-классов."
-            icon={FlaskConicalIcon}
-            title="Тесты ABAP Unit не найдены"
-          />
-        )}
-
-        {unitSupported && !loading && !error && !unitResult && (
-          <SapEmptyState
-            action={
-              <SapButton onClick={() => void onRunAll()} size="xs" variant="outline">
-                <PlayIcon aria-hidden className="size-3" />
-                <span>Запустить все</span>
-              </SapButton>
-            }
-            description="Запустите прогон ABAP Unit, чтобы увидеть результаты по методам."
-            icon={FlaskConicalIcon}
-            title="Тесты ещё не запускались"
+            title={emptyState.title}
           />
         )}
 
@@ -403,8 +373,9 @@ export function SapPrTestsTab({
           <div className="divide-y divide-border/50" data-slot="sap-pr-tests-list">
             {visibleClasses.map((cls) => {
               const s = summarizeUnitClass(cls);
-              const dur = formatUnitDurationRu(s.durationMs);
-              const suffix = dur ? ` ${dur}` : "";
+              const suffix = formatUnitDurationRu(s.durationMs)
+                ? ` ${formatUnitDurationRu(s.durationMs)}`
+                : "";
               return (
                 <section
                   className="min-w-0"
@@ -430,16 +401,18 @@ export function SapPrTestsTab({
                       <UnitMethodRow
                         clsName={cls.name}
                         expanded={isExpanded(m)}
-                        isActiveRunning={progress?.activeMethodKey === m.key}
-                        isFocused={matchesFocus(m, focusedMethodName, targetMethodByTestKey)}
+                        isActiveRunning={p.progress?.activeMethodKey === m.key}
+                        isFocused={matchesFocus(m, p.focusedMethodName, p.targetMethodByTestKey)}
                         key={m.key}
                         method={m}
                         objectName={m.objectName ?? objectName}
-                        onFixWithAgent={onFixWithAgent}
-                        onOpenSourceLine={onOpenSourceLine}
-                        onRerunTest={onRerunTest}
-                        onToggle={() => setExpandedMap((p) => ({ ...p, [m.key]: !isExpanded(m) }))}
-                        targetMethod={targetMethodByTestKey?.get(m.key)}
+                        onFixWithAgent={p.onFixWithAgent}
+                        onOpenSourceLine={p.onOpenSourceLine}
+                        onRerunTest={p.onRerunTest}
+                        onToggle={() =>
+                          setExpandedMap((prev) => ({ ...prev, [m.key]: !isExpanded(m) }))
+                        }
+                        targetMethod={p.targetMethodByTestKey?.get(m.key)}
                       />
                     ))}
                   </div>
@@ -464,10 +437,10 @@ export function SapPrTestsTab({
         )}
 
         {!loading &&
-          !error &&
+          !p.error &&
           unitResult &&
           norm.testsFound &&
-          visibleClasses.length === 0 &&
+          !visibleClasses.length &&
           norm.allMethods.length > 0 && (
             <div
               className="px-3 py-6 text-center text-xs text-muted-foreground"
@@ -506,14 +479,9 @@ function UnitMethodRow({
   readonly onRerunTest?: SapPrTestsTabProps["onRerunTest"];
   readonly onFixWithAgent?: SapPrTestsTabProps["onFixWithAgent"];
 }) {
-  const rerunAction = useAsyncAction(async () => void (await onRerunTest?.(method)));
-  const fixAction = useAsyncAction(async () => void (await onFixWithAgent?.(method)), {
-    resetDelayMs: 1800,
-  });
   const isFailed = method.status === "failed";
   const duration = formatUnitDurationRu(method.durationMs);
   const locMethod = targetMethod ?? method.name;
-
   return (
     <div
       className={cn(
@@ -619,32 +587,26 @@ function UnitMethodRow({
             )}
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {onRerunTest && (
-                <SapButton
-                  data-slot="sap-pr-unit-rerun-test"
-                  onClick={() => void rerunAction.run()}
-                  pending={rerunAction.pending}
+                <PrActionBtn
+                  dataSlot="sap-pr-unit-rerun-test"
+                  icon={<RefreshCwIcon aria-hidden className="size-3" />}
+                  label="Повторить тест"
+                  onRun={() => onRerunTest(method)}
                   pendingLabel="Запуск…"
                   size="xs"
-                  variant="outline"
-                >
-                  <RefreshCwIcon aria-hidden className="size-3" />
-                  <span>Повторить тест</span>
-                </SapButton>
+                />
               )}
               {onFixWithAgent && (
-                <SapButton
-                  actionStatus={fixAction.status}
-                  data-slot="sap-pr-unit-fix-with-agent"
-                  onClick={() => void fixAction.run()}
-                  pending={fixAction.pending}
+                <PrActionBtn
+                  dataSlot="sap-pr-unit-fix-with-agent"
+                  icon={<SparklesIcon aria-hidden className="size-3" />}
+                  label="Исправить с агентом"
+                  onRun={() => onFixWithAgent(method)}
                   pendingLabel="Отправка…"
+                  resetDelayMs={1800}
                   size="xs"
                   successLabel="Отправлено"
-                  variant="outline"
-                >
-                  <SparklesIcon aria-hidden className="size-3" />
-                  <span>Исправить с агентом</span>
-                </SapButton>
+                />
               )}
             </div>
           </div>

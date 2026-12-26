@@ -23,14 +23,19 @@ import type {
   SapPullRequest,
 } from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
-import { SapButton, type SapButtonSize, type SapButtonVariant } from "../core/ui/SapButton";
+import { SapButton } from "../core/ui/SapButton";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
-import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   deriveRecoveryPresentation,
   type RecoveryActionId,
   type RecoveryBadge,
 } from "./deriveRecoveryPresentation";
+import {
+  formatRecoveryStepLabel,
+  PrActionBtn,
+  PrCheckStatusIcon,
+  PrForeignLockList,
+} from "./prUiPrimitives";
 import {
   formatSapPrForeignLockSummary,
   resolveSapPrForeignLockDetails,
@@ -104,70 +109,6 @@ const lockHeading = (s: SapPrForeignLockSummary) =>
       : "Заблокированные методы"
     : "Заблокированный объект";
 
-function stepLabel(step: Readonly<Record<string, unknown>>, idx: number): string {
-  for (const k of ["label", "title", "summary", "operation"])
-    if (typeof step[k] === "string" && step[k].trim())
-      return humanizeLimuMethodText(step[k].trim());
-  const parts = [step.kind, step.target ?? step.objectName]
-    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-    .map((v) => v.trim());
-  return humanizeLimuMethodText(parts.join(" ")) || `Шаг ${idx + 1}`;
-}
-
-function ActionBtn({
-  onRun,
-  label,
-  pendingLabel,
-  size = "compact",
-  variant = "outline",
-}: {
-  readonly onRun: () => Promise<void> | void;
-  readonly label: string;
-  readonly pendingLabel: string;
-  readonly size?: SapButtonSize;
-  readonly variant?: SapButtonVariant;
-}) {
-  const act = useAsyncAction(async () => void (await onRun()));
-  return (
-    <SapButton
-      actionStatus={act.status}
-      onClick={() => void act.run()}
-      pending={act.pending}
-      pendingLabel={pendingLabel}
-      size={size}
-      variant={variant}
-    >
-      {label}
-    </SapButton>
-  );
-}
-
-function ForeignLockList({ summary }: { readonly summary: SapPrForeignLockSummary }) {
-  return (
-    <div
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs leading-relaxed"
-      data-slot="sap-pr-foreign-lock-details"
-    >
-      {summary.details.map((d, i) => (
-        <span
-          className="inline-flex max-w-full min-w-0 flex-wrap items-baseline"
-          key={`${d.objectName ?? ""}:${d.method ?? ""}:${d.transport ?? ""}`}
-        >
-          <span className="min-w-0 break-words font-mono font-medium">{d.label}</span>
-          {d.transport && (
-            <span className="ml-1 shrink-0 font-mono text-muted-foreground tabular-nums">{`(запрос ${d.transport})`}</span>
-          )}
-          {i < summary.details.length - 1 && (
-            <span aria-hidden className="text-muted-foreground">
-              ,
-            </span>
-          )}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 function ExpandableSteps({
   recorded,
   remaining,
@@ -219,14 +160,14 @@ function ExpandableSteps({
                 "flex items-center gap-2 px-2.5 py-1.5",
                 rec ? "text-success-foreground" : "text-muted-foreground",
               )}
-              key={`${rec ? "rec" : "rem"}:${typeof s.id === "string" ? s.id : stepLabel(s, i)}`}
+              key={`${rec ? "rec" : "rem"}:${typeof s.id === "string" ? s.id : formatRecoveryStepLabel(s, i)}`}
             >
               {rec ? (
                 <CheckIcon aria-hidden className="size-3.5 shrink-0" />
               ) : (
                 <CircleIcon aria-hidden className="size-3.5 shrink-0" />
               )}
-              <span className="truncate">{stepLabel(s, i)}</span>
+              <span className="truncate">{formatRecoveryStepLabel(s, i)}</span>
             </div>
           ))}
         </div>
@@ -258,14 +199,17 @@ export function SapPrMergeStatusBanner({
   const env = formatSapPrEnv(pr.baseEnv);
   const transport = resolvePrTransportCode(pr, activeJob);
   const mj = pr.mergeJob ?? pr.lastMergeJob;
-  const completedSteps = activeJob?.completedSteps ?? mj?.completedSteps ?? 0;
-  const totalSteps = activeJob?.totalSteps ?? mj?.totalSteps ?? 0;
-  const resumeAttempt = activeJob?.resumeAttempt ?? mj?.resumeAttempt;
-  const maxResumeAttempts = activeJob?.maxResumeAttempts ?? mj?.maxResumeAttempts;
+  const [completedSteps, totalSteps] = [
+    activeJob?.completedSteps ?? mj?.completedSteps ?? 0,
+    activeJob?.totalSteps ?? mj?.totalSteps ?? 0,
+  ];
+  const [resumeAttempt, maxResumeAttempts] = [
+    activeJob?.resumeAttempt ?? mj?.resumeAttempt,
+    activeJob?.maxResumeAttempts ?? mj?.maxResumeAttempts,
+  ];
   const isResuming =
     pr.state === "merging" &&
     (activeJob?.phase === "resuming" || mj?.phase === "resuming" || (resumeAttempt ?? 0) > 0);
-
   const recovery = deriveRecoveryPresentation(pr, activeJob);
   const staleState = recovery.hasSafetyBlock ? "none" : resolveSapPrStaleBannerState(pr, activeJob);
   const foreignLock =
@@ -286,14 +230,12 @@ export function SapPrMergeStatusBanner({
     parentPrNumber !== undefined &&
     !isParentClosed &&
     Boolean(mem?.blockedByParent);
-
   const childIds = mem?.childPrIds;
   const resolvedChildren = childPrNumbers?.length
     ? childPrNumbers
     : pr.stack?.layers && childIds?.length
       ? pr.stack.layers.filter((l) => childIds.includes(l.prId)).map((l) => l.prNumber)
       : [];
-
   const checkSummary = summarizePrChecks(pr.checks);
   const checksJobActive =
     activeJob?.kind === "pr_checks" &&
@@ -332,7 +274,7 @@ export function SapPrMergeStatusBanner({
     const m = actionMeta[id];
     return m.cb
       ? [
-          <ActionBtn
+          <PrActionBtn
             key={id}
             label={m.label}
             onRun={() => m.cb!(pr)}
@@ -344,7 +286,7 @@ export function SapPrMergeStatusBanner({
   });
 
   const blocks: ReactNode[] = [];
-  const pushStrip = (kind: string, cls: string, body: ReactNode, extra?: Record<string, string>) =>
+  const push = (kind: string, cls: string, body: ReactNode, extra?: Record<string, string>) =>
     blocks.push(
       <div
         className={cn("border-b border-border/60 px-3", cls)}
@@ -355,23 +297,28 @@ export function SapPrMergeStatusBanner({
         {body}
       </div>,
     );
+  const trRight = transport && (
+    <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+      {transport}
+    </span>
+  );
 
   if (shouldShowPendingTransportHint(pr)) {
-    pushStrip(
+    push(
       "empty-draft",
       "flex flex-wrap items-center justify-between gap-2 bg-muted/35 py-2 text-xs text-muted-foreground",
       <span data-slot="sap-pr-empty-draft-hint">{EMPTY_DRAFT_TRANSPORT_HINT}</span>,
     );
   }
 
-  // 1. Primary lifecycle strip
   if (pr.state === "merging" && isResuming) {
     const parts = [
       totalSteps > 0 ? `${completedSteps}/${totalSteps}` : "",
       resumeAttempt && maxResumeAttempts ? `попытка ${resumeAttempt}/${maxResumeAttempts}` : "",
     ].filter(Boolean);
-    const heading =
-      parts.length > 0 ? `Продолжаем публикацию (${parts.join(" · ")})` : "Продолжаем публикацию…";
+    const heading = parts.length
+      ? `Продолжаем публикацию (${parts.join(" · ")})`
+      : "Продолжаем публикацию…";
     const pctVal = activeJob?.pct ?? mj?.pct;
     const pct = Math.min(
       100,
@@ -384,7 +331,7 @@ export function SapPrMergeStatusBanner({
             : 10,
       ),
     );
-    pushStrip(
+    push(
       "resuming",
       "flex flex-col gap-2 bg-info/8 py-2.5 dark:bg-info/16",
       <>
@@ -396,11 +343,7 @@ export function SapPrMergeStatusBanner({
             />
             <span className="truncate">{heading}</span>
           </div>
-          {transport && (
-            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-              {transport}
-            </span>
-          )}
+          {trRight}
         </div>
         <div
           aria-label={heading}
@@ -418,7 +361,7 @@ export function SapPrMergeStatusBanner({
       </>,
     );
   } else if (pr.state === "merging") {
-    pushStrip(
+    push(
       "merging",
       "bg-info/8 py-2.5 dark:bg-info/16",
       <SapPhasedProgressBar
@@ -438,48 +381,36 @@ export function SapPrMergeStatusBanner({
         variant="detail"
       />,
     );
-  } else if (pr.state === "reconciling") {
-    pushStrip(
-      "reconciling",
-      "flex flex-col gap-1 bg-info/8 py-2.5 dark:bg-info/16",
-      <>
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <div className="flex min-w-0 items-center gap-1.5 font-medium text-info-foreground">
-            <LoaderCircleIcon aria-hidden className="size-4 shrink-0 sap-spinner" />
-            <span>Сверка с SAP и CTS…</span>
-          </div>
-          <span className="shrink-0 text-2xs text-muted-foreground">после обрыва связи</span>
-        </div>
-        <div className="text-xs text-muted-foreground">
-          Проверяем фактическое состояние объектов в системе
-        </div>
-      </>,
-    );
-  } else if (pr.state === "checkpoint_pending") {
+  } else if (pr.state === "reconciling" || pr.state === "checkpoint_pending") {
+    const isRec = pr.state === "reconciling";
     const err = pr.pendingCheckpoint?.lastError?.trim();
-    pushStrip(
-      "checkpoint-pending",
-      "flex flex-col gap-2 bg-info/8 py-2.5 dark:bg-info/16",
+    push(
+      isRec ? "reconciling" : "checkpoint-pending",
+      cn("flex flex-col bg-info/8 py-2.5 dark:bg-info/16", isRec ? "gap-1" : "gap-2"),
       <>
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="flex min-w-0 items-center gap-1.5 font-medium text-info-foreground">
             <LoaderCircleIcon aria-hidden className="size-4 shrink-0 sap-spinner" />
-            <span>Публикация в SAP подтверждена · ожидание чекпоинта</span>
-          </div>
-          {transport && (
-            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-              {transport}
+            <span>
+              {isRec ? "Сверка с SAP и CTS…" : "Публикация в SAP подтверждена · ожидание чекпоинта"}
             </span>
+          </div>
+          {isRec ? (
+            <span className="shrink-0 text-2xs text-muted-foreground">после обрыва связи</span>
+          ) : (
+            trRight
           )}
         </div>
         <div className="text-xs text-muted-foreground">
-          {err
-            ? `Повторная публикация в SAP не требуется. Не удалось завершить локальный чекпоинт: ${err}`
-            : "Объекты уже опубликованы в SAP; ожидается завершение локального чекпоинта."}
+          {isRec
+            ? "Проверяем фактическое состояние объектов в системе"
+            : err
+              ? `Повторная публикация в SAP не требуется. Не удалось завершить локальный чекпоинт: ${err}`
+              : "Объекты уже опубликованы в SAP; ожидается завершение локального чекпоинта."}
         </div>
-        {onReconcile && (
+        {!isRec && onReconcile && (
           <div className="flex flex-wrap items-center gap-2">
-            <ActionBtn
+            <PrActionBtn
               label="Завершить чекпоинт"
               onRun={() => onReconcile(pr)}
               pendingLabel="Сверяем…"
@@ -489,7 +420,7 @@ export function SapPrMergeStatusBanner({
       </>,
     );
   } else if (pr.state === "open" && recovery.kind === "zero_mutation_retry") {
-    pushStrip(
+    push(
       "open-retry",
       "flex flex-wrap items-center justify-between gap-3 bg-muted/40 py-2.5",
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -504,17 +435,17 @@ export function SapPrMergeStatusBanner({
       </div>,
     );
   } else if (pr.state === "open" && foreignLock) {
-    pushStrip(
+    push(
       "foreign-lock",
       "flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 bg-muted/30 py-2 text-xs text-foreground",
       <>
         <span className="shrink-0 font-medium text-muted-foreground">{`${lockHeading(foreignLock)}:`}</span>
-        <ForeignLockList summary={foreignLock} />
+        <PrForeignLockList details={foreignLock.details} />
       </>,
     );
   } else if (recovery.hasSafetyBlock || pr.state === "needs_attention") {
     const isSafety = recovery.hasSafetyBlock;
-    pushStrip(
+    push(
       isSafety ? "recovery-blocked" : "needs-attention",
       "flex flex-col gap-2 bg-warning/8 py-2.5 dark:bg-warning/16",
       <>
@@ -533,11 +464,7 @@ export function SapPrMergeStatusBanner({
               {humanizeLimuMethodText(recovery.heading)}
             </span>
           </div>
-          {transport && (
-            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-              {transport}
-            </span>
-          )}
+          {trRight}
         </div>
         {isSafety && recovery.badges.length > 0 && (
           <div
@@ -571,7 +498,7 @@ export function SapPrMergeStatusBanner({
         {!isSafety && foreignLock && (
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-2xs text-foreground/90 leading-relaxed">
             <span className="font-medium text-warning-foreground">{`${lockHeading(foreignLock)}:`}</span>
-            <ForeignLockList summary={foreignLock} />
+            <PrForeignLockList details={foreignLock.details} />
           </div>
         )}
         <ExpandableSteps
@@ -594,7 +521,7 @@ export function SapPrMergeStatusBanner({
       { "data-recovery-kind": recovery.kind },
     );
   } else if (pr.state === "merged") {
-    pushStrip(
+    push(
       "merged",
       "flex flex-col gap-1 bg-success/8 py-2.5 dark:bg-success/16",
       <>
@@ -627,7 +554,6 @@ export function SapPrMergeStatusBanner({
     );
   }
 
-  // Post-ATC strip
   const postAtc = pr.postAtc;
   if (
     env === "DEV" &&
@@ -637,7 +563,7 @@ export function SapPrMergeStatusBanner({
         Boolean(postAtc) &&
         isPostAtcRenderable(postAtc))
   ) {
-    pushStrip(
+    push(
       "post-atc",
       cn("py-2.5", POST_ATC_CLS[postAtc?.status ?? "skipped"] ?? "bg-muted/20"),
       <PostAtcSummaryCard
@@ -658,9 +584,8 @@ export function SapPrMergeStatusBanner({
     );
   }
 
-  // 2. Stack dependency banners
   if (postAtcBlocker) {
-    pushStrip(
+    push(
       "stack-blocked",
       "flex flex-wrap items-center justify-between gap-2 bg-error/8 py-2 text-xs dark:bg-error/16",
       <>
@@ -675,14 +600,12 @@ export function SapPrMergeStatusBanner({
             onClick={() => onOpenParentPr(postAtcBlocker.prNumber)}
             size="xs"
             variant="outline"
-          >
-            {`Открыть PR #${postAtcBlocker.prNumber}`}
-          </SapButton>
+          >{`Открыть PR #${postAtcBlocker.prNumber}`}</SapButton>
         )}
       </>,
     );
   } else if (isParentClosed && parentPrNumber !== undefined) {
-    pushStrip(
+    push(
       "stack-parent-closed",
       "flex flex-wrap items-center justify-between gap-2 bg-warning/8 py-2 text-xs dark:bg-warning/16",
       <>
@@ -692,7 +615,7 @@ export function SapPrMergeStatusBanner({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {onDetachDependency && (
-            <ActionBtn
+            <PrActionBtn
               label="Отвязать зависимость"
               onRun={() => onDetachDependency(pr)}
               pendingLabel="Отвязываем…"
@@ -700,7 +623,7 @@ export function SapPrMergeStatusBanner({
             />
           )}
           {onRebindDependency && (
-            <ActionBtn
+            <PrActionBtn
               label="Перепривязать"
               onRun={() => onRebindDependency(pr)}
               pendingLabel="Перепривязываем…"
@@ -713,7 +636,7 @@ export function SapPrMergeStatusBanner({
     );
   } else if (isBlockedByParent && parentPrNumber !== undefined) {
     const layer = mem && mem.totalInChain > 1 ? ` (слой ${mem.depth} из ${mem.totalInChain})` : "";
-    pushStrip(
+    push(
       "stack-blocked",
       "flex flex-wrap items-center justify-between gap-2 bg-muted/35 py-2 text-xs",
       <>
@@ -730,7 +653,7 @@ export function SapPrMergeStatusBanner({
       </>,
     );
   } else if (pr.state === "open" && resolvedChildren.length > 0 && parentPrNumber === undefined) {
-    pushStrip(
+    push(
       "stack-root-hint",
       "flex items-center gap-1.5 bg-muted/25 py-1.5 text-xs text-muted-foreground",
       <>
@@ -740,10 +663,9 @@ export function SapPrMergeStatusBanner({
     );
   }
 
-  // 3. Background pr_checks banner (when open)
   if (pr.state === "open" && (checkSummary.hasActive || checksJobActive)) {
     const checks = visiblePrChecks(pr.checks);
-    pushStrip(
+    push(
       "checks-running",
       "flex flex-col gap-1.5 bg-muted/30 py-2 text-xs",
       <>
@@ -763,39 +685,27 @@ export function SapPrMergeStatusBanner({
         </div>
         {checks.length > 0 && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs">
-            {checks.map((c, idx) => {
-              const [done, run, fail] = [
-                c.status === "success",
-                c.status === "running",
-                c.status === "failure" || c.status === "action-required",
-              ];
-              return (
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1",
-                    done
-                      ? "text-success-foreground"
-                      : fail
-                        ? "text-error-foreground"
-                        : run
-                          ? "text-foreground"
-                          : "text-muted-foreground",
-                  )}
-                  key={c.id ?? c.kind ?? c.name ?? idx}
-                >
-                  {done ? (
-                    <CheckIcon aria-hidden className="size-3 shrink-0" />
-                  ) : run ? (
-                    <LoaderCircleIcon aria-hidden className="size-3 shrink-0 sap-spinner" />
-                  ) : fail ? (
-                    <XCircleIcon aria-hidden className="size-3 shrink-0" />
-                  ) : (
-                    <CircleIcon aria-hidden className="size-2.5 shrink-0 opacity-60" />
-                  )}
-                  <span>{formatCheckDisplayName(c)}</span>
-                </span>
-              );
-            })}
+            {checks.map((c, idx) => (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1",
+                  c.status === "success"
+                    ? "text-success-foreground"
+                    : c.status === "failure" || c.status === "action-required"
+                      ? "text-error-foreground"
+                      : c.status === "running"
+                        ? "text-foreground"
+                        : "text-muted-foreground",
+                )}
+                key={c.id ?? c.kind ?? c.name ?? idx}
+              >
+                <PrCheckStatusIcon
+                  sizeCls={c.status === "pending" ? "size-2.5" : "size-3"}
+                  status={c.status}
+                />
+                <span>{formatCheckDisplayName(c)}</span>
+              </span>
+            ))}
           </div>
         )}
       </>,
@@ -814,7 +724,7 @@ export function SapPrMergeStatusBanner({
             : formatCheckDisplayName(c),
         )
         .join(", ");
-      pushStrip(
+      push(
         "checks-failed",
         "flex flex-wrap items-center justify-between gap-2 bg-error/8 py-2 text-xs dark:bg-error/16",
         <>
@@ -823,7 +733,7 @@ export function SapPrMergeStatusBanner({
             <span className="truncate">{`${failed.length === 1 ? "Не пройдена" : "Не пройдено"} ${failed.length} из ${checkSummary.total}: ${names}`}</span>
           </div>
           {onRecheck && (
-            <ActionBtn
+            <PrActionBtn
               label="Перепроверить"
               onRun={() => onRecheck(pr)}
               pendingLabel="Проверяем…"

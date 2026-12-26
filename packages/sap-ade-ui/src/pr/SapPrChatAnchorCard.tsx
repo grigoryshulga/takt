@@ -31,72 +31,70 @@ const GLYPH_PATHS: Record<"open" | "merged" | "closed", string> = {
   open: "M4.5 5.25v5.5M8.5 3.5h1.25A1.75 1.75 0 0 1 11.5 5.25v5.5",
 };
 
-function SapPrGlyph({
+const SapPrGlyph = ({
   kind,
   className,
 }: {
   readonly kind: "open" | "merged" | "closed";
   readonly className?: string;
-}) {
-  return (
-    <svg
-      aria-hidden="true"
-      className={className}
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.75"
-      viewBox="0 0 16 16"
-    >
-      <circle cx="4.5" cy="3.5" r="1.75" />
-      <circle cx="4.5" cy="12.5" r="1.75" />
-      <circle cx="11.5" cy={kind === "merged" ? "11.5" : "12.5"} r="1.75" />
-      <path d={GLYPH_PATHS[kind]} />
-    </svg>
-  );
-}
+}) => (
+  <svg
+    aria-hidden="true"
+    className={className}
+    fill="none"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    strokeWidth="1.75"
+    viewBox="0 0 16 16"
+  >
+    <circle cx="4.5" cy="3.5" r="1.75" />
+    <circle cx="4.5" cy="12.5" r="1.75" />
+    <circle cx="11.5" cy={kind === "merged" ? "11.5" : "12.5"} r="1.75" />
+    <path d={GLYPH_PATHS[kind]} />
+  </svg>
+);
 
 function describePostAtc(pr: SapPullRequest) {
-  const postAtc = pr.postAtc;
-  if (pr.state === "closed" || !postAtc || !isPostAtcRenderable(postAtc)) return null;
-  const counts = formatPostAtcSummaryCounts(postAtc.summary, { onlyNonZero: true });
-  switch (postAtc.status) {
-    case "pending":
-    case "running":
-      return {
-        text: "Проверяем ATC…",
-        tone: "text-muted-foreground",
-        icon: (
-          <LoaderCircleIcon
-            aria-hidden
-            className="size-3 shrink-0 sap-spinner text-muted-foreground"
-          />
-        ),
-      };
-    case "passed":
-      return { text: "ATC пройдена", tone: "text-success-foreground", icon: null };
-    case "warning":
-      return {
-        text: counts ? `ATC: есть замечания · ${counts}` : "ATC: есть замечания",
-        tone: "text-warning-foreground",
-        icon: <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />,
-      };
-    case "action_required":
-      return {
-        text: counts ? `Требует исправления ATC · ${counts}` : "Требует исправления ATC",
-        tone: "text-error-foreground",
-        icon: <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />,
-      };
-    case "error":
-      return {
-        text: "ATC: ошибка проверки",
-        tone: "text-warning-foreground",
-        icon: <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />,
-      };
-    default:
-      return null;
-  }
+  const p = pr.postAtc;
+  if (pr.state === "closed" || !p || !isPostAtcRenderable(p)) return null;
+  const c = formatPostAtcSummaryCounts(p.summary, { onlyNonZero: true });
+  const warn = <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />;
+  const map: Record<string, { text: string; tone: string; icon: React.ReactNode }> = {
+    pending: {
+      text: "Проверяем ATC…",
+      tone: "text-muted-foreground",
+      icon: (
+        <LoaderCircleIcon
+          aria-hidden
+          className="size-3 shrink-0 sap-spinner text-muted-foreground"
+        />
+      ),
+    },
+    running: {
+      text: "Проверяем ATC…",
+      tone: "text-muted-foreground",
+      icon: (
+        <LoaderCircleIcon
+          aria-hidden
+          className="size-3 shrink-0 sap-spinner text-muted-foreground"
+        />
+      ),
+    },
+    passed: { text: "ATC пройдена", tone: "text-success-foreground", icon: null },
+    warning: {
+      text: c ? `ATC: есть замечания · ${c}` : "ATC: есть замечания",
+      tone: "text-warning-foreground",
+      icon: warn,
+    },
+    action_required: {
+      text: c ? `Требует исправления ATC · ${c}` : "Требует исправления ATC",
+      tone: "text-error-foreground",
+      icon: warn,
+    },
+    error: { text: "ATC: ошибка проверки", tone: "text-warning-foreground", icon: warn },
+  };
+  return map[p.status] ?? null;
 }
 
 export function SapPrChatAnchorCard({
@@ -106,12 +104,14 @@ export function SapPrChatAnchorCard({
   onOpenPr,
   className,
 }: SapPrChatAnchorCardProps) {
-  const env = formatSapPrEnv(pr.baseEnv);
-  const stackBadge = formatStackLayerBadge(pr);
-  const timestamp = formatSapPrTime(pr.updatedAt || pr.createdAt);
-  const transport = resolvePrTransportCode(pr, activeJob);
-  const totals = resolvePrDiffTotals(pr);
-  const checkSummary = summarizePrChecks(pr.checks);
+  const [env, stackBadge, timestamp, transport, totals, checkSummary] = [
+    formatSapPrEnv(pr.baseEnv),
+    formatStackLayerBadge(pr),
+    formatSapPrTime(pr.updatedAt || pr.createdAt),
+    resolvePrTransportCode(pr, activeJob),
+    resolvePrDiffTotals(pr),
+    summarizePrChecks(pr.checks),
+  ];
   const checksJobActive =
     activeJob?.kind === "pr_checks" &&
     (activeJob.state === "queued" || activeJob.state === "running");
@@ -122,17 +122,19 @@ export function SapPrChatAnchorCard({
     : pr.stack?.layers && childIds?.length
       ? pr.stack.layers.filter((l) => childIds.includes(l.prId)).map((l) => l.prNumber)
       : [];
-
-  const completedSteps = activeJob?.completedSteps ?? pr.mergeJob?.completedSteps ?? 0;
-  const totalSteps = activeJob?.totalSteps ?? pr.mergeJob?.totalSteps ?? 0;
-  const resumeAttempt = activeJob?.resumeAttempt ?? pr.mergeJob?.resumeAttempt;
-  const maxResumeAttempts = activeJob?.maxResumeAttempts ?? pr.mergeJob?.maxResumeAttempts;
+  const [completedSteps, totalSteps] = [
+    activeJob?.completedSteps ?? pr.mergeJob?.completedSteps ?? 0,
+    activeJob?.totalSteps ?? pr.mergeJob?.totalSteps ?? 0,
+  ];
+  const [resumeAttempt, maxResumeAttempts] = [
+    activeJob?.resumeAttempt ?? pr.mergeJob?.resumeAttempt,
+    activeJob?.maxResumeAttempts ?? pr.mergeJob?.maxResumeAttempts,
+  ];
   const isResuming =
     pr.state === "merging" &&
     (activeJob?.phase === "resuming" ||
       pr.mergeJob?.phase === "resuming" ||
       (resumeAttempt ?? 0) > 0);
-
   const postAtcCompact = describePostAtc(pr);
   const recovery = deriveRecoveryPresentation(pr, activeJob);
   const showOpenSafetyBlock = pr.state === "open" && recovery.hasSafetyBlock;
@@ -149,42 +151,35 @@ export function SapPrChatAnchorCard({
         label: recovery.isTransportUnresolved ? "Транспорт не подтверждён" : "Требуется сверка",
         tone: "text-warning-foreground",
       }
-    : pr.state === "merging"
-      ? {
+    : {
+        merging: {
           icon: spin,
           label: `${isResuming ? "Продолжаем" : "Публикация"}${totalSteps > 0 ? ` ${completedSteps}/${totalSteps}` : ""}${isResuming && resumeAttempt && maxResumeAttempts ? ` · попытка ${resumeAttempt}/${maxResumeAttempts}` : ""}`,
           tone: "text-info-foreground",
-        }
-      : pr.state === "reconciling"
-        ? { icon: spin, label: "Сверка с SAP…", tone: "text-info-foreground" }
-        : pr.state === "checkpoint_pending"
-          ? { icon: spin, label: "Ожидание чекпоинта", tone: "text-info-foreground" }
-          : pr.state === "merged"
-            ? {
-                icon: (
-                  <SapPrGlyph className="size-3.5 shrink-0 text-success-foreground" kind="merged" />
-                ),
-                label: "Опубликовано",
-                tone: "text-success-foreground",
-              }
-            : pr.state === "needs_attention"
-              ? { icon: warn, label: "Требует внимания", tone: "text-warning-foreground" }
-              : pr.state === "closed"
-                ? {
-                    icon: (
-                      <SapPrGlyph
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                        kind="closed"
-                      />
-                    ),
-                    label: "Закрыт",
-                    tone: "text-muted-foreground",
-                  }
-                : {
-                    icon: <SapPrGlyph className="size-3.5 shrink-0 text-foreground" kind="open" />,
-                    label: pr.isDraft ? "Черновик" : "Открыт",
-                    tone: "text-foreground",
-                  };
+        },
+        reconciling: { icon: spin, label: "Сверка с SAP…", tone: "text-info-foreground" },
+        checkpoint_pending: {
+          icon: spin,
+          label: "Ожидание чекпоинта",
+          tone: "text-info-foreground",
+        },
+        merged: {
+          icon: <SapPrGlyph className="size-3.5 shrink-0 text-success-foreground" kind="merged" />,
+          label: "Опубликовано",
+          tone: "text-success-foreground",
+        },
+        needs_attention: { icon: warn, label: "Требует внимания", tone: "text-warning-foreground" },
+        closed: {
+          icon: <SapPrGlyph className="size-3.5 shrink-0 text-muted-foreground" kind="closed" />,
+          label: "Закрыт",
+          tone: "text-muted-foreground",
+        },
+        open: {
+          icon: <SapPrGlyph className="size-3.5 shrink-0 text-foreground" kind="open" />,
+          label: pr.isDraft ? "Черновик" : "Открыт",
+          tone: "text-foreground",
+        },
+      }[pr.state];
 
   const totalAtt =
     recovery.recordedCount + recovery.remainingCount + recovery.unknownCount || totalSteps;
@@ -301,7 +296,7 @@ export function SapPrChatAnchorCard({
         </div>
       ) : pr.state === "merged" ? (
         <div className="text-xs text-muted-foreground">
-          {unlockedChildren.length > 0
+          {unlockedChildren.length
             ? `${formatCommitCountRu(pr.commits.length)}, разблокирован ${unlockedChildren.map((n) => `PR#${n}`).join(", ")}`
             : formatCommitCountRu(pr.commits.length)}
         </div>
