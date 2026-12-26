@@ -80,13 +80,6 @@ export async function requestInspectorOpenSource(
       ...(withPart && i.part ? { part: i.part } : {}),
     };
     const env = i.targetEnv && i.targetEnv !== "DEV" ? { targetEnv: i.targetEnv } : {};
-    if (i.viewId && !i.profileId && !env.targetEnv) {
-      return (await client.request(
-        "sap.view.openSource",
-        { viewId: i.viewId, object: i.object, ...extra },
-        { signal: i.signal, timeoutMs: 75_000 },
-      )) as { path?: string } | null;
-    }
     return (await client.request(
       "sap.repository.openSource",
       {
@@ -183,12 +176,6 @@ function InspectorSession({
     setError("");
     try {
       const object = { type: objectType, name: objectName };
-      if (line !== undefined && !document.profileId && targetEnv === "DEV") {
-        const local = await client
-          .request("sap.openLocal", { workspaceId, object }, { signal: ctrl.signal })
-          .catch(() => null);
-        if (!ctrl.signal.aborted && local?.path) return nav.openLocalFile(local.path, line);
-      }
       const res = await requestInspectorOpenSource(client, {
         workspaceId,
         viewId: document.viewId,

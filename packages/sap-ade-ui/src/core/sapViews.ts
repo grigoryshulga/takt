@@ -4,12 +4,11 @@ import {
   normalizeAbapObjectTarget,
   normalizeInspectorDocument,
   normalizeTableDocument,
-  normalizeUnitObjectType,
   objectTypeCode,
   type InspectorViewDocument,
   type TableViewDocument,
 } from "./models";
-import { SapRpcError, type SapApiClient } from "./sapApiClient";
+import type { SapApiClient } from "./sapApiClient";
 import type {
   SapAtcCheckResult,
   SapAtcScopeKind,
@@ -433,7 +432,6 @@ export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
 export const parseSapViewSurfaceId = (id: string): SapViewDescriptor | null =>
   typeof id === "string" && id.startsWith("sap-view:") ? parseSapViewKey(id.slice(9)) : null;
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const inFlight = new Map<string, Promise<SapOpenViewInput>>();
 const pending = new Map<
   string,
@@ -521,43 +519,6 @@ export async function restoreSapViewFromDescriptor(
       }
     });
   };
-  const openInsp = async (
-    kind: "class" | "whereUsed" | "fm" | "unit",
-    name: string,
-    objectType: string | undefined,
-    timeoutMs: number,
-    rethrow: boolean,
-  ): Promise<SapOpenViewInput | null> => {
-    try {
-      const res = await track(() =>
-        client.request(
-          "sap.view.openInspector",
-          { workspaceId, kind, name, ...opt({ objectType }) },
-          { signal, timeoutMs, caller },
-        ),
-      );
-      if (isObj(res.document) && ("viewKind" in res.document || "kind" in res.document)) {
-        return {
-          kind: "inspector",
-          document: {
-            ...normalizeInspectorDocument(
-              res.document as Partial<InspectorViewDocument>,
-              res.viewId,
-            ),
-            ...p,
-          },
-        };
-      }
-    } catch (e) {
-      if (
-        signal?.aborted ||
-        (rethrow && e instanceof SapRpcError && (!e.deterministicRejection || e.code === "timeout"))
-      )
-        throw e;
-    }
-    return null;
-  };
-
   switch (desc.kind) {
     case "history":
     case "ddic":
@@ -574,29 +535,29 @@ export async function restoreSapViewFromDescriptor(
     case "table": {
       const res = await track(() =>
         client.request(
-          "sap.view.openTable",
-          { workspaceId, name: desc.tableName, mode: "data", maxRows: 100, ...p },
+          "sap.table.data",
+          { workspaceId, name: desc.tableName, maxRows: 100, ...p },
           { signal, timeoutMs: 60_000, caller },
         ),
       );
-      const doc =
-        isObj(res.document) && ("tableName" in res.document || "table" in res.document)
-          ? normalizeTableDocument(res.document as Partial<TableViewDocument>, res.viewId)
-          : { tableName: desc.tableName, ...opt({ viewId: res.viewId }) };
       return {
         kind: "table",
-        document: { ...doc, tableName: doc.tableName || desc.tableName, ...p },
+        document: {
+          tableName: desc.tableName,
+          mode: "data",
+          maxRows: 100,
+          ...opt({ definition: res.definition, data: res.data, tooLarge: res.tooLarge }),
+          ...p,
+        },
       };
     }
     case "class": {
-      const opened = !desc.profileId
-        ? await openInsp("class", desc.objectName, desc.objectType, 60_000, true)
-        : null;
-      if (opened) return opened;
-      const overview = await client.request(
-        "sap.classOverview",
-        { workspaceId, name: desc.objectName, ...p },
-        { signal, timeoutMs: 60_000, caller },
+      const overview = await track(() =>
+        client.request(
+          "sap.classOverview",
+          { workspaceId, name: desc.objectName, ...p },
+          { signal, timeoutMs: 60_000, caller },
+        ),
       );
       return {
         kind: "inspector",
@@ -610,14 +571,12 @@ export async function restoreSapViewFromDescriptor(
       };
     }
     case "whereUsed": {
-      const opened = !desc.profileId
-        ? await openInsp("whereUsed", desc.objectName, desc.objectType, 90_000, true)
-        : null;
-      if (opened) return opened;
-      const res = await client.request(
-        "sap.whereUsed",
-        { workspaceId, name: desc.objectName, ...p },
-        { signal, timeoutMs: 90_000, caller },
+      const res = await track(() =>
+        client.request(
+          "sap.whereUsed",
+          { workspaceId, name: desc.objectName, ...p },
+          { signal, timeoutMs: 90_000, caller },
+        ),
       );
       const mkS = (s: {
         readonly snippet?: string | undefined;
@@ -654,36 +613,26 @@ export async function restoreSapViewFromDescriptor(
       };
     }
     case "fm":
-      return (
-        (await openInsp("fm", desc.functionName, "FUNC", 90_000, false)) ?? {
-          kind: "inspector",
-          document: {
-            viewKind: "fm",
-            objectType: "FUNC",
-            objectName: desc.functionName,
-            functionName: desc.functionName,
-            ...p,
-          },
-        }
-      );
+      return {
+        kind: "inspector",
+        document: {
+          viewKind: "fm",
+          objectType: "FUNC",
+          objectName: desc.functionName,
+          functionName: desc.functionName,
+          ...p,
+        },
+      };
     case "unit":
-      return (
-        (await openInsp(
-          "unit",
-          desc.objectName,
-          normalizeUnitObjectType(desc.objectType),
-          120_000,
-          false,
-        )) ?? {
-          kind: "inspector",
-          document: {
-            viewKind: "unit",
-            objectType: desc.objectType,
-            objectName: desc.objectName,
-            ...p,
-          },
-        }
-      );
+      return {
+        kind: "inspector",
+        document: {
+          viewKind: "unit",
+          objectType: desc.objectType,
+          objectName: desc.objectName,
+          ...p,
+        },
+      };
   }
 }
 

@@ -163,9 +163,9 @@ export function SapSyncSection({
         dryRun,
       })
       .then((res) => {
-        const clean = sanitizeSyncSnapshotForExport(res.snapshot);
+        const clean = res.snapshot ? sanitizeSyncSnapshotForExport(res.snapshot) : null;
         setImportRes({ ...res, snapshot: clean });
-        if (!dryRun) {
+        if (!dryRun && clean) {
           setExported(clean);
           setDraft(JSON.stringify(clean, null, 2));
           setCurRev(res.revisionAfter);

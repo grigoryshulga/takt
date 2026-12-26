@@ -16,13 +16,12 @@ import {
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
-  normalizeTableDocument,
   objectTypeCode,
   parseRepositoryQuery,
   type InspectorViewDocument,
   type TargetProfile,
 } from "../core/models";
-import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
+import type { SapApiClient } from "../core/sapApiClient";
 import { readSapWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -81,26 +80,6 @@ export async function openRepositoryObjectSource(
   const objectType = objectTypeCode(entry.type),
     line = opts?.line,
     profileId = opts?.profileId ?? undefined;
-  if (line !== undefined && !profileId) {
-    try {
-      const local = await client.request(
-        "sap.openLocal",
-        { workspaceId, object: { type: objectType, name: entry.name } },
-        {
-          ...(signal ? { signal } : {}),
-          timeoutMs: 30_000,
-          caller: { surface: "panel", contributionId: "sap", workspaceId },
-        },
-      );
-      if (signal?.aborted) return;
-      if (local?.path) {
-        nav.openLocalFile(local.path, line);
-        return;
-      }
-    } catch {
-      if (signal?.aborted) return;
-    }
-  }
   const res = (await client.request(
     "sap.repository.openSource",
     {
@@ -124,31 +103,13 @@ export async function openRepositoryObjectSource(
 }
 
 export async function openRepositoryObjectDiff(
-  client: SapApiClient,
-  workspaceId: string,
+  _client: SapApiClient,
+  _workspaceId: string,
   entry: { readonly type: string; readonly name: string },
-  nav: Pick<SapLaneNavigation, "openDiff">,
-  signal?: AbortSignal,
+  _nav: Pick<SapLaneNavigation, "openDiff">,
+  _signal?: AbortSignal,
 ): Promise<void> {
-  const opened = await client.request(
-    "sap.openDiff",
-    { workspaceId, object: { type: objectTypeCode(entry.type), name: entry.name } },
-    {
-      ...(signal ? { signal } : {}),
-      timeoutMs: 120_000,
-      caller: { surface: "panel", contributionId: "repository", workspaceId },
-    },
-  );
-  if (signal?.aborted) return;
-  const payload = await loadDiffSnapshotPayload(
-    client,
-    workspaceId,
-    { path: opened.path },
-    signal ? { signal } : undefined,
-  );
-  if (signal?.aborted) return;
-  if (!payload) throw new Error("Не удалось загрузить снимок Diff SAP.");
-  nav.openDiff(payload);
+  throw new Error(`Сравнение ${objectTypeCode(entry.type)} ${entry.name} доступно в SAP PR Diff.`);
 }
 
 export const structureDefinitionEntry = (entry: RepoEntry): RepoEntry => ({
@@ -172,11 +133,10 @@ export async function openRepositoryTableOrStructure(input: {
   }
   try {
     const res = await client.request(
-      "sap.view.openTable",
+      "sap.table.data",
       {
         workspaceId,
         name: entry.name,
-        mode: "data",
         maxRows: 100,
         ...(readProfileId ? { profileId: readProfileId } : {}),
       },
@@ -187,14 +147,15 @@ export async function openRepositoryTableOrStructure(input: {
       },
     );
     if (signal?.aborted) return;
-    nav.openTable(
-      res.document
-        ? normalizeTableDocument(
-            { ...res.document, ...(readProfileId ? { profileId: readProfileId } : {}) },
-            res.viewId,
-          )
-        : { tableName: entry.name, ...(readProfileId ? { profileId: readProfileId } : {}) },
-    );
+    nav.openTable({
+      tableName: entry.name,
+      mode: "data",
+      maxRows: 100,
+      ...(res.definition ? { definition: res.definition } : {}),
+      ...(res.data ? { data: res.data } : {}),
+      ...(res.tooLarge !== undefined ? { tooLarge: res.tooLarge } : {}),
+      ...(readProfileId ? { profileId: readProfileId } : {}),
+    });
   } catch (cause) {
     if (signal?.aborted) return;
     if (shouldRetryTableAsStructure(objectTypeCode(entry.type), cause)) {

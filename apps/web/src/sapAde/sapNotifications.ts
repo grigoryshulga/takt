@@ -528,7 +528,7 @@ export function startSapNotificationsWithAdapter(
       });
       return;
     }
-    if (event.topic === "sap.agent.changed" || event.topic === "sap.status.changed") {
+    if (event.topic === "sap.status.changed") {
       const [workspaceId, nextCount] = [asStr(p.workspaceId), asNum(p.pendingApprovals)];
       if (!workspaceId || nextCount === undefined) return;
       const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);

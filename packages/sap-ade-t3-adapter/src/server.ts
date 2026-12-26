@@ -1443,7 +1443,7 @@ const invokeSapAdeRpc = async (
             rt,
             "sap.settings",
             {},
-            { surface: caller.surface },
+            caller.surface !== undefined ? { surface: caller.surface } : {},
             AbortSignal.any([signal, AbortSignal.timeout(3_000)]),
           ).catch(() => null),
     ]);
@@ -1561,28 +1561,18 @@ const invokeSapAdeRpc = async (
     }
   } else if (method === "sap.settingsSetBugReporting") {
     publishTo(rt.pubsub, "sap.settings.changed", { scope: "bugReporting" });
-  } else if (method === "sap.create" || method === "sap.attach") {
+  } else if (method === "sap.attach") {
     const d = isRec(outcome.data) ? outcome.data : {};
     const rawWs =
-      (method === "sap.attach" ? str(params.workspaceId) : undefined) ??
+      str(params.workspaceId) ??
       str(d.workspaceId) ??
       (isRec(d.workspace) ? str(d.workspace.id) : undefined) ??
       caller.workspaceId;
     const ws = await resolveWorkspaceRef(rt, rawWs);
     if (ws) {
       rt.projectSettings.clearWorktreeDetached(ws.id, ws.path);
-      if (ws.path && (method === "sap.create" || isMaterializableWorkspace(ws)))
+      if (ws.path && isMaterializableWorkspace(ws))
         await materializeTaktWorktreeSkills(ws.path).catch(() => {});
-      if (method === "sap.create")
-        return {
-          ...outcome,
-          data: {
-            ...d,
-            workspaceId: ws.id,
-            ...(ws.path ? { worktreePath: ws.path } : {}),
-            branch: ws.branch ?? (typeof d.branch === "string" ? d.branch : null),
-          },
-        };
     } else if (rawWs) rt.projectSettings.clearWorktreeDetached(rawWs);
   } else if (method === "sap.settingsDetach") {
     const rawWs = str(params.workspaceId) ?? caller.workspaceId;
@@ -1699,52 +1689,6 @@ const invokeSapAdeRpc = async (
         transportText: text,
         hintData: d,
       });
-  } else if (
-    (method === "sap.operations.confirm" || method === "sap.publish.submit") &&
-    isRec(outcome.data) &&
-    !["error", "unknown", "stale", "dismissed"].includes(
-      String(outcome.data.state ?? "").toLowerCase(),
-    )
-  ) {
-    const trs = new Map<string, string>();
-    const scan = (rec: Record<string, unknown>) => {
-      const add = (n: unknown, t?: unknown) => {
-        const s = str(n)?.toUpperCase();
-        if (s && /^[A-Z0-9]{4,20}$/u.test(s) && !trs.has(s)) trs.set(s, str(t) ?? "");
-      };
-      if (isRec(rec.createdTransport))
-        add(
-          rec.createdTransport.number ?? rec.createdTransport.trkorr ?? rec.createdTransport.key,
-          rec.createdTransport.text ?? rec.createdTransport.description,
-        );
-      else add(rec.createdTransport, rec.text ?? rec.description);
-      for (const k of ["transport", "trkorr", "number"]) add(rec[k], rec.text ?? rec.description);
-      if (isRec(rec.result)) scan(rec.result);
-      if (isRec(rec.summary)) scan(rec.summary);
-      if (isRec(rec.params)) add(rec.params.transport, rec.params.text ?? rec.params.description);
-      if (Array.isArray(rec.steps))
-        for (const s of rec.steps)
-          if (
-            isRec(s) &&
-            !["error", "failed_preflight", "unattempted"].includes(String(s.state ?? ""))
-          )
-            scan(s);
-    };
-    scan(outcome.data);
-    if (trs.size > 0) {
-      const wsId = str(params.workspaceId) ?? str(outcome.data.workspaceId) ?? caller.workspaceId;
-      const ws = await resolveWorkspaceRef(rt, wsId);
-      for (const [number, text] of trs)
-        await linkBoundTransport(rt, {
-          threadId: callerThreadId,
-          projectId: ws?.projectId,
-          worktreePath: ws?.path,
-          workspaceId: ws?.id ?? wsId,
-          transportNumber: number,
-          transportText: text,
-          hintData: outcome.data,
-        });
-    }
   }
   return outcome;
 };

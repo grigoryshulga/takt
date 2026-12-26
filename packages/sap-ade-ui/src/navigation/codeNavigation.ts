@@ -514,26 +514,6 @@ export async function executeCodeNavigationAction(
   }
 
   try {
-    if (!ctx.profileId && (!env || env === "DEV")) {
-      try {
-        const local = await ctx.apiClient.request("sap.openLocal", {
-          workspaceId: ctx.workspaceId,
-          object: { type: code, name: action.objectName },
-        });
-        if (local?.path) {
-          ctx.nav.openLocalFile(local.path, action.line);
-          return rec({
-            kind: "file",
-            file: local.path,
-            objectType: code,
-            objectName: action.objectName,
-            line: action.line,
-          });
-        }
-      } catch {
-        /* fall back to repository snapshot */
-      }
-    }
     const remote = await ctx.apiClient.request("sap.repository.openSource", {
       workspaceId: ctx.workspaceId,
       object: { type: code, name: action.objectName },

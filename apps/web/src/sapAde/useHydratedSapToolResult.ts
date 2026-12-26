@@ -2,9 +2,6 @@ import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
-import { useStableCallback } from "~/hooks/useStableCallback";
-import { mcpAppEnvironment } from "~/state/mcpApps";
-import { useAtomCommand } from "~/state/use-atom-command";
 import { postSapRpcJson, readSapActiveWorkspaceId, readSapAdeConnection } from "./sapRuntime";
 
 export const SAP_SPILLOVER_EXPIRED_NOTICE =
@@ -71,26 +68,6 @@ function parseArtifactRecord(payload: unknown): ReadOutcome {
     : { status: "error" };
 }
 
-function parseMcpReadResult(toolResult: unknown): ReadOutcome {
-  if (!isObj(toolResult) || toolResult.isError === true) return { status: "error" };
-  let payload: unknown =
-    isObj(toolResult.structuredContent) &&
-    toolResult.structuredContent.structuredContentTruncated !== true
-      ? toolResult.structuredContent
-      : undefined;
-  if (payload === undefined && Array.isArray(toolResult.content)) {
-    for (const b of toolResult.content) {
-      if (isObj(b) && b.type === "text" && typeof b.text === "string" && b.text.trim()) {
-        try {
-          payload = JSON.parse(b.text.trim());
-          break;
-        } catch {}
-      }
-    }
-  }
-  return parseArtifactRecord(payload);
-}
-
 const mergeHydrated = (
   orig: McpAppCallToolResult | undefined,
   data: Record<string, unknown>,
@@ -125,15 +102,12 @@ export function useHydratedSapToolResult(
     readonly status: "hydrated" | "expired" | "error";
     readonly data?: Record<string, unknown>;
   } | null>(null);
-  const runCallTool = useStableCallback(
-    useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false }),
-  );
 
   const requestKey = cacheKey ? `${cacheKey}\0${retryCount}` : undefined;
   const cachedData = cacheKey ? hydratedCache.get(cacheKey) : undefined;
   const shouldHydrate = enabled && isSpilled && Boolean(filePath) && !cachedData;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches full spilled JSON artifact from sidecar RPC sap.context.read (with fallback to app-only MCP tool sap_ui_context_read)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches full spilled JSON artifact from sidecar RPC sap.context.read
   useEffect(() => {
     if (!shouldHydrate || !filePath || !cacheKey || !requestKey) return;
     let cancelled = false;
@@ -170,29 +144,6 @@ export function useHydratedSapToolResult(
         setAsyncState({ requestKey, status: "hydrated", data: rpcOutcome.data });
         return;
       }
-
-      const fb = await runCallTool({
-        environmentId: options.environmentId,
-        input: {
-          threadId: options.threadId,
-          itemId: options.itemId,
-          name: "sap_ui_context_read",
-          arguments: { filePath },
-        },
-      }).catch(() => null);
-      if (cancelled) return;
-      if (fb?._tag === "Success") {
-        const parsed = parseMcpReadResult(fb.value);
-        if (parsed.status === "ok") {
-          setCached(cacheKey, parsed.data);
-          setAsyncState({ requestKey, status: "hydrated", data: parsed.data });
-          return;
-        }
-        if (parsed.status === "expired") {
-          setAsyncState({ requestKey, status: "expired" });
-          return;
-        }
-      }
       setAsyncState({ requestKey, status: rpcOutcome.status === "expired" ? "expired" : "error" });
     })();
     return () => {
@@ -206,9 +157,7 @@ export function useHydratedSapToolResult(
     requestKey,
     options.environmentId,
     options.threadId,
-    options.itemId,
     options.cwd,
-    runCallTool,
   ]);
 
   const retry = () => {

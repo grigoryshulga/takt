@@ -23,6 +23,7 @@ const DEFAULT_GEN_SKILLS = [
   "taktAbapCodingSkill.generated.ts",
 ].map((n) => repo(`packages/sap-ade-t3-adapter/src/${n}`));
 const MCP_CONTRACT_FILE = "mcp-tools-contract.json";
+const RPC_MANIFEST_FILE = "rpc-manifest.generated.json";
 const PR_LIMITS = [
   ["steps", "maxItems", "prCommitMaxSteps", 100],
   ["paths", "maxItems", "prCommitMaxPaths", 200],
@@ -202,6 +203,27 @@ function syncContracts(sourceSrcDir, contractsDir, checkOnly, changed, removed) 
   } else if (checkOnly && FS.existsSync(dstC)) {
     expected.push(MCP_CONTRACT_FILE);
     parseC(dstC);
+  }
+  const [srcR, dstR] = [
+    Path.join(sourceSrcDir, RPC_MANIFEST_FILE),
+    Path.join(contractsDir, RPC_MANIFEST_FILE),
+  ];
+  if (FS.existsSync(srcR)) {
+    expected.push(RPC_MANIFEST_FILE);
+    const parsed = JSON.parse(FS.readFileSync(srcR, "utf8"));
+    let eq = false;
+    try {
+      eq = JSON.stringify(JSON.parse(FS.readFileSync(dstR, "utf8"))) === JSON.stringify(parsed);
+    } catch {}
+    if (!eq) {
+      changed.push(`src/contracts/${RPC_MANIFEST_FILE}`);
+      if (!checkOnly) {
+        FS.writeFileSync(dstR, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+        wrote = true;
+      }
+    }
+  } else if (checkOnly && FS.existsSync(dstR)) {
+    expected.push(RPC_MANIFEST_FILE);
   }
   for (const rel of RC.walkRelFiles(contractsDir)) {
     if (expected.includes(rel)) continue;

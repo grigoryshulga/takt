@@ -478,7 +478,7 @@ export function useWorktreeData({
       if (ev.topic === "sap.collision.ownershipChanged") {
         refs.current.pollReset?.();
         void refreshCollisions();
-      } else if (ev.topic === "sap.operations.changed") {
+      } else if (ev.topic === "sap.pr.changed") {
         refs.current.pollReset?.();
         if (timer !== null) clearTimeout(timer);
         timer = setTimeout(() => {

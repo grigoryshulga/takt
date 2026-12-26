@@ -221,23 +221,16 @@ export function ClassOverviewPane({
       setPending(true);
       setError(null);
       try {
-        const data =
-          document.viewId && !document.profileId && !nonDev
-            ? await client.request(
-                "sap.view.classOverview",
-                { viewId: document.viewId, name: objectName },
-                { signal: ctrl.signal, timeoutMs: 45_000 },
-              )
-            : await client.request(
-                "sap.classOverview",
-                {
-                  workspaceId,
-                  name: objectName,
-                  ...(document.profileId ? { profileId: document.profileId } : {}),
-                  ...(nonDev ? { targetEnv: nonDev } : {}),
-                },
-                { signal: ctrl.signal, timeoutMs: 45_000 },
-              );
+        const data = await client.request(
+          "sap.classOverview",
+          {
+            workspaceId,
+            name: objectName,
+            ...(document.profileId ? { profileId: document.profileId } : {}),
+            ...(nonDev ? { targetEnv: nonDev } : {}),
+          },
+          { signal: ctrl.signal, timeoutMs: 45_000 },
+        );
         if (!ctrl.signal.aborted) {
           setOverview(data);
           if (data) onOverviewLoaded?.(data);
@@ -254,7 +247,6 @@ export function ClassOverviewPane({
   }, [
     client,
     document.profileId,
-    document.viewId,
     objectName,
     onOverviewLoaded,
     reloadToken,

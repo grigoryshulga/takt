@@ -665,7 +665,7 @@ describe("SAP UI Geometry, Toolbar & Console Hygiene Gate (#296, #233)", () => {
       tooLarge: false,
     };
     const tableClient = makeClient((m) =>
-      m === "sap.table.data" ? maraResp : m === "sap.attachmentOptions" ? { profiles } : {},
+      m === "sap.table.data" ? maraResp : m === "sap.settings" ? { profiles } : {},
     );
     const nav = makeNav(true);
 

@@ -47,13 +47,16 @@ describe("sapApiClient HTTP & errors", () => {
       },
       { fetch: fetchMock },
     );
-    const out = await client.request("sap.local.allDiff", { workspaceId: "ws-1" });
+    const out = await client.request("sap.repository.openSource", {
+      workspaceId: "ws-1",
+      object: { type: "CLAS", name: "ZCL_DEMO" },
+    });
     expect(out.path).toBe("/tmp/a.diff");
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://takt.example/api/sap-ade/rpc/sap.local.allDiff?ticket=t1");
+    expect(url).toBe("https://takt.example/api/sap-ade/rpc/sap.repository.openSource?ticket=t1");
     expect(init?.credentials).toBe("same-origin");
     expect(JSON.parse(String(init?.body))).toEqual({
-      params: { workspaceId: "ws-1" },
+      params: { workspaceId: "ws-1", object: { type: "CLAS", name: "ZCL_DEMO" } },
       caller: {
         surface: "panel",
         contributionId: "sap",
@@ -238,27 +241,6 @@ describe("sapApiClient WebSocket", () => {
     });
     sockets[0]!.emit({
       type: "event",
-      topic: "sap.operations.progress",
-      payload: {
-        workspaceId: "ws-1",
-        planId: "p-1",
-        kind: "batch",
-        phase: "step_running",
-        state: "submitting",
-        stepIndex: 1,
-        totalSteps: 2,
-        pct: 50,
-      },
-      timestamp: 4,
-    });
-    sockets[0]!.emit({
-      type: "event",
-      topic: "sap.operations.progress",
-      payload: { workspaceId: "ws-1" },
-      timestamp: 5,
-    });
-    sockets[0]!.emit({
-      type: "event",
       topic: "sap.notification",
       payload: { body: "Done", tone: "success" },
       timestamp: 6,
@@ -266,7 +248,6 @@ describe("sapApiClient WebSocket", () => {
     expect(events.map((e) => e.topic)).toEqual([
       "sap.navigation",
       "sap.binding.changed",
-      "sap.operations.progress",
       "sap.notification",
     ]);
     sockets[0]!.drop();
@@ -276,10 +257,7 @@ describe("sapApiClient WebSocket", () => {
     expect(sockets).toHaveLength(2);
     sockets[1]!.emit({ type: "ready", canOperate: true, timestamp: 7 });
     expect(ready).toEqual([false, true]);
-    expect(events.slice(-2).map((e) => e.topic)).toEqual([
-      "sap.binding.changed",
-      "sap.operations.changed",
-    ]);
+    expect(events.slice(-1).map((e) => e.topic)).toEqual(["sap.binding.changed"]);
     u1();
     expect(sockets[1]!.closed).toBe(false);
     u2();

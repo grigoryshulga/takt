@@ -492,16 +492,6 @@ export function PostAtcSummaryCard(p: PostAtcSummaryCardProps) {
       if (p.onRetryExternal) {
         const out = await p.onRetryExternal(variant);
         if (out && typeof out === "object") apply(out.postAtc ?? out.pr?.postAtc, out.pr);
-      } else if (client && source === "publication" && entryId) {
-        apply(
-          (
-            await client.request("sap.publications.postAtcRerun", {
-              workspaceId: wsId || undefined,
-              entryId,
-              variant,
-            })
-          )?.postAtc,
-        );
       } else if (client && source === "pr" && pr) {
         const res = await client.request("sap.pr.postAtcRerun", {
           prId: pr.id || undefined,

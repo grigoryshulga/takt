@@ -554,19 +554,6 @@ export async function dispatchSapLink(
           return;
         }
         if (parsed.view === "source") {
-          if (!profileId) {
-            try {
-              const opened = await client.request(
-                "sap.openLocal",
-                { workspaceId, object: { type: parsed.objectType, name: parsed.objectName } },
-                { caller: makeCaller("sap") },
-              );
-              if (opened.path && context.threadRef) {
-                useRightPanelStore.getState().openFile(context.threadRef, opened.path);
-                return;
-              }
-            } catch {}
-          }
           const opened = await client.request(
             "sap.repository.openSource",
             {
@@ -636,19 +623,14 @@ export async function dispatchSapLink(
         return;
       }
       case "diff": {
-        const snapshot =
-          parsed.objectType && parsed.objectName
-            ? await client.request(
-                "sap.local.objectDiff",
-                { workspaceId, object: `${parsed.objectType}:${parsed.objectName}` },
-                { caller: makeCaller("sap-diff", "editor") },
-              )
-            : await loadDiffSnapshotPayload(
-                client,
-                workspaceId,
-                { token: parsed.id },
-                { caller: makeCaller("sap-diff", "editor") },
-              );
+        const snapshot = parsed.id
+          ? await loadDiffSnapshotPayload(
+              client,
+              workspaceId,
+              { token: parsed.id },
+              { caller: makeCaller("sap-diff", "editor") },
+            )
+          : null;
         if (snapshot) store.openDiff(workspaceId, snapshot as Parameters<typeof store.openDiff>[1]);
         return;
       }

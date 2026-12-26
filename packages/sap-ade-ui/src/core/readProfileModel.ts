@@ -3,27 +3,9 @@ import type { SapApiClient } from "./sapApiClient";
 
 export async function loadVerifiedProfiles(
   client: SapApiClient,
-  workspaceId: string,
+  _workspaceId: string,
   signal?: AbortSignal,
 ): Promise<readonly AvailableProfile[]> {
-  try {
-    const result = (await client.request(
-      "sap.attachmentOptions",
-      { workspaceId },
-      signal ? { signal } : undefined,
-    )) as unknown;
-    const raw = Array.isArray(result)
-      ? (result as readonly AvailableProfile[])
-      : result &&
-          typeof result === "object" &&
-          Array.isArray((result as { readonly profiles?: unknown }).profiles)
-        ? (result as { readonly profiles: readonly AvailableProfile[] }).profiles
-        : [];
-    const verified = raw.filter((profile) => profile.verification !== "unverified");
-    if (verified.length > 0) return verified;
-  } catch {
-    // Fall back to sap.settings when attachmentOptions is unavailable for a bound workspace.
-  }
   try {
     const settings = await client.request("sap.settings", {}, signal ? { signal } : undefined);
     const profiles = Array.isArray(settings?.profiles) ? settings.profiles : [];

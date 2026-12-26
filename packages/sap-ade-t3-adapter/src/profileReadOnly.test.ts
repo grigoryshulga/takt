@@ -8,7 +8,7 @@ import {
 describe("profileReadOnly", () => {
   it("validates override methods, rejects unverified profiles, and dispatches table/search/objectDetails", async () => {
     expect(isReadOnlyProfileOverrideMethod("sap.table.data")).toBe(true);
-    expect(isReadOnlyProfileOverrideMethod("sap.view.openTable")).toBe(true);
+    expect(isReadOnlyProfileOverrideMethod("sap.view.openTable")).toBe(false);
     expect(isReadOnlyProfileOverrideMethod("sap.operations.confirm")).toBe(false);
 
     const calls: string[] = [];

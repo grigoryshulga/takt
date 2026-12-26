@@ -46,18 +46,7 @@ export const isAgentCallerSurface = (caller: unknown): boolean =>
   typeof (caller as { readonly surface?: unknown }).surface === "string" &&
   (caller as { readonly surface: string }).surface.trim().toLowerCase() === "agent";
 
-const NEVER_STATEFUL_RPCS: ReadonlySet<string> = new Set([
-  "sap.agent.prepareReview",
-  "sap.agent.reviewDiff",
-  "sap.agent.reconcileReview",
-  "sap.publish.prepare",
-  "sap.publish.diff",
-  "sap.publish.reconcile",
-  "sap.source.prepare",
-  "sap.source.diff",
-  "sap.source.reconcile",
-  ...SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS,
-]);
+const NEVER_STATEFUL_RPCS: ReadonlySet<string> = SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS;
 
 /** Fail-closed policy before Go sidecar handshake: only host-owned RPCs are allowed. */
 export const createStaticSapAdeRpcPolicy = (): SapAdeRpcPolicyResolver =>

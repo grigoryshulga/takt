@@ -524,33 +524,23 @@ export async function openAtcFindingSource(input: {
   const type = input.finding.objectType.trim().toUpperCase() || "CLAS";
   const line = input.finding.line > 0 ? input.finding.line : undefined;
   if (!name) return;
-  const tryOpen = async (
-    method: "sap.openLocal" | "sap.repository.openSource",
-    contributionId: "sap" | "repository",
-    timeoutMs: number,
-  ) => {
-    try {
-      const res = await input.client.request(
-        method,
-        {
-          workspaceId: input.workspaceId,
-          object: { type, name },
-          ...(method === "sap.repository.openSource" && input.profileId
-            ? { profileId: input.profileId }
-            : {}),
-        },
-        {
-          signal: input.signal,
-          timeoutMs,
-          caller: { surface: "panel", contributionId, workspaceId: input.workspaceId },
-        },
-      );
-      return Boolean(res?.path && input.nav.openLocalFile(res.path, line) !== false);
-    } catch {
-      return Boolean(input.signal?.aborted);
-    }
-  };
-  if (!input.profileId && (await tryOpen("sap.openLocal", "sap", 25_000))) return;
-  if (await tryOpen("sap.repository.openSource", "repository", 45_000)) return;
+  try {
+    const res = await input.client.request(
+      "sap.repository.openSource",
+      {
+        workspaceId: input.workspaceId,
+        object: { type, name },
+        ...(input.profileId ? { profileId: input.profileId } : {}),
+      },
+      {
+        signal: input.signal,
+        timeoutMs: 45_000,
+        caller: { surface: "panel", contributionId: "repository", workspaceId: input.workspaceId },
+      },
+    );
+    if (res?.path && input.nav.openLocalFile(res.path, line) !== false) return;
+  } catch {
+    if (input.signal?.aborted) return;
+  }
   if (!input.signal?.aborted) input.nav.openObjectDefinition({ type, name });
 }

@@ -13,7 +13,7 @@ import type {
   SapAdeRpcResponse,
   SapAdeWsServerFrame,
   SapCallerContext,
-  SapOperationProgressEvent,
+  SapJobStatus,
   SapRpcMethodMap,
   SapServerEvent,
 } from "./sapRpcTypes";
@@ -166,7 +166,7 @@ const pickStr = (r: Readonly<Record<string, unknown>>, keys: string) =>
   Object.fromEntries(keys.split(" ").flatMap((k) => (str(r[k]) ? [[k, str(r[k])!]] : [])));
 
 const SINGLEFLIGHT_READS = new Set(
-  "sap.context sap.binding.get sap.settings sap.settingsBranches sap.creationOptions sap.attachmentOptions sap.atc.variants sap.operations.read sap.operations.list sap.operations.recovery.inspect sap.package.info sap.bridge.status sap.bugReports.list sap.repository.children sap.repository.search sap.repository.source sap.objectDetails sap.whereUsed sap.sourceSearch sap.classOverview sap.table.data sap.history.list sap.local.list sap.local.objectChanges sap.locks.status sap.collisions sap.transport sap.transport.importHistory sap.transports.inspect sap.transports.search sap.dumps.list sap.dumps.read sap.workspacePackages sap.transportOptions sap.bindings.summary sap.projectSettings.get sap.jobs.list sap.pr.list sap.pr.get sap.pr.activity sap.pr.diff sap.pr.diffFileContents".split(
+  "sap.context sap.binding.get sap.settings sap.settingsBranches sap.atc.variants sap.package.info sap.bridge.status sap.bugReports.list sap.repository.children sap.repository.search sap.repository.source sap.objectDetails sap.whereUsed sap.sourceSearch sap.classOverview sap.table.data sap.local.list sap.local.objectChanges sap.locks.status sap.collisions sap.transport sap.transport.importHistory sap.transports.inspect sap.transports.search sap.dumps.list sap.dumps.read sap.workspacePackages sap.transportOptions sap.bindings.summary sap.projectSettings.get sap.jobs.list sap.pr.list sap.pr.get sap.pr.activity sap.pr.diff sap.pr.diffFileContents".split(
     " ",
   ),
 );
@@ -275,13 +275,6 @@ async function resolveWsUrl(cfg: SapConnectionConfig): Promise<string> {
 type EventParser = (p: Readonly<Record<string, unknown>>, topic: string) => SapServerEvent | null;
 const EVENT_PARSERS: Readonly<Record<string, EventParser>> = {
   "sap.settings.changed": () => ({ topic: "sap.settings.changed" }),
-  "sap.operations.changed": (p) => ({
-    topic: "sap.operations.changed",
-    ...pickStr(p, "workspaceId"),
-    ...(p.removed === true ? { removed: true } : {}),
-  }),
-  "sap.agent.changed": (p) =>
-    str(p.workspaceId) ? { topic: "sap.agent.changed", workspaceId: str(p.workspaceId)! } : null,
   "sap.binding.changed": (p) =>
     ({
       topic: "sap.binding.changed",
@@ -342,47 +335,6 @@ const EVENT_PARSERS: Readonly<Record<string, EventParser>> = {
         unresolvedTransportCreation:
           num(p.unresolvedTransportCreation) ?? num(it?.unresolvedTransportCreation),
         canOperate: typeof canOp === "boolean" ? canOp : undefined,
-      }),
-    };
-  },
-  "sap.operations.progress": (p) => {
-    const [ws, planId, stepIndex, totalSteps, pct] = [
-      str(p.workspaceId),
-      str(p.planId),
-      num(p.stepIndex),
-      num(p.totalSteps),
-      num(p.pct),
-    ];
-    if (
-      !ws ||
-      !planId ||
-      stepIndex === undefined ||
-      totalSteps === undefined ||
-      pct === undefined ||
-      !inList(p.kind, "operation batch method source") ||
-      !inList(p.phase, "starting step_running step_done step_failed step_unknown settled") ||
-      !inList(p.state, "submitting confirmed partial_stopped failed_preflight unknown error")
-    )
-      return null;
-    const stepStates = Array.isArray(p.stepStates)
-      ? p.stepStates.filter((s) =>
-          inList(s, "pending running confirmed failed_preflight unknown unattempted"),
-        )
-      : undefined;
-    return {
-      topic: "sap.operations.progress",
-      workspaceId: ws,
-      planId,
-      kind: p.kind as SapOperationProgressEvent["kind"],
-      phase: p.phase as SapOperationProgressEvent["phase"],
-      state: p.state as SapOperationProgressEvent["state"],
-      stepIndex,
-      totalSteps,
-      pct,
-      ...pickStr(p, "objectName objectType errorMessage"),
-      ...compact({
-        stepStates,
-        task: p.task === null ? null : typeof p.task === "string" ? p.task : undefined,
       }),
     };
   },
@@ -454,7 +406,7 @@ const EVENT_PARSERS: Readonly<Record<string, EventParser>> = {
       topic: "sap.pr.mergeProgress",
       jobId,
       prId,
-      state: state as SapRpcMethodMap["sap.jobs.list"]["output"]["jobs"][number]["state"],
+      state: state as SapJobStatus,
       progress: {
         phase: str(prog.phase) ?? "executing",
         completedSteps: num(prog.completedSteps) ?? 0,
@@ -808,7 +760,6 @@ export function createSapApiClient(
       if (reconnected) {
         clearCache();
         emit({ topic: "sap.binding.changed" });
-        emit({ topic: "sap.operations.changed" });
       }
       connected = true;
       for (const fn of readyListeners) fn({ reconnected, canOperate: frame.canOperate === true });
