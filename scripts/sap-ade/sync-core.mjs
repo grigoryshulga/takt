@@ -140,15 +140,40 @@ export function validateMcpToolCatalogParity({
   checkToolsList(catalogTools, forbid, contract.limits, label);
 }
 
+// oxfmt strips redundant parens around object array element types: ({...})[] -> {...}[].
+function stripObjArrayParens(s) {
+  let out = "";
+  for (let i = 0; i < s.length;) {
+    if (s[i] === "(" && s[i + 1] === "{") {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < s.length; j += 1) {
+        if (s[j] === "{") depth += 1;
+        else if (s[j] === "}" && --depth === 0) break;
+      }
+      if (j < s.length && s[j + 1] === ")" && s[j + 2] === "[" && s[j + 3] === "]") {
+        out += `${stripObjArrayParens(s.slice(i + 1, j + 1))}[]`;
+        i = j + 4;
+        continue;
+      }
+    }
+    out += s[i];
+    i += 1;
+  }
+  return out;
+}
+
 const normDecl = (t) =>
-  t
-    .replace(/'/g, '"')
-    .replace(/;/g, "")
-    .replace(/,(\s*[})])/g, "$1")
-    .replace(/\s*([(){},:=|&<>])\s*/g, "$1")
-    .replace(/([:=])\|/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
+  stripObjArrayParens(
+    t
+      .replace(/'/g, '"')
+      .replace(/;/g, "")
+      .replace(/,(\s*[})])/g, "$1")
+      .replace(/\s*([(){},:=|&<>])\s*/g, "$1")
+      .replace(/([:=])\|/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
 
 function syncContracts(sourceSrcDir, contractsDir, checkOnly, changed, removed) {
   const decls = FS.existsSync(sourceSrcDir)
