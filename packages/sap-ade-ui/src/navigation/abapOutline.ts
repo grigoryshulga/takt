@@ -1,6 +1,7 @@
 import type { AbapOutlineNode, AbapSymbolKind, AbapSymbolVisibility } from "./abapOutlineTypes";
 import { isEditableShortcutTarget } from "./navigationHistory";
 
+type Opt<T> = T | undefined;
 export type AbapOutlineSectionId =
   | "public"
   | "protected"
@@ -11,50 +12,44 @@ export type AbapOutlineSectionId =
   | "events"
   | "interfaces"
   | "other";
-
 export type AbapOutlineKindBadge = "I" | "M" | "A" | "T" | "C" | "F" | "E" | "K";
-
 export interface AbapOutlineEntry {
   readonly id: string;
   readonly name: string;
   readonly kind: AbapSymbolKind;
   readonly badge: AbapOutlineKindBadge;
-  readonly visibility?: AbapSymbolVisibility | undefined;
+  readonly visibility?: Opt<AbapSymbolVisibility>;
   readonly sectionId: AbapOutlineSectionId;
   readonly sectionLabel: string;
   readonly line: number;
   readonly col: number;
-  readonly endLine?: number | undefined;
-  readonly definitionLine?: number | undefined;
-  readonly definitionEndLine?: number | undefined;
-  readonly implementationLine?: number | undefined;
-  readonly implementationEndLine?: number | undefined;
-  readonly parentName?: string | undefined;
-  readonly parentKind?: AbapSymbolKind | undefined;
+  readonly endLine?: Opt<number>;
+  readonly definitionLine?: Opt<number>;
+  readonly definitionEndLine?: Opt<number>;
+  readonly implementationLine?: Opt<number>;
+  readonly implementationEndLine?: Opt<number>;
+  readonly parentName?: Opt<string>;
+  readonly parentKind?: Opt<AbapSymbolKind>;
   readonly isInterfaceMethod: boolean;
   readonly hasDefAndImpl: boolean;
 }
-
 export interface AbapOutlineGroup {
   readonly id: AbapOutlineSectionId;
   readonly label: string;
   readonly entries: readonly AbapOutlineEntry[];
 }
-
 export interface AbapBreadcrumbSegment {
   readonly id: string;
   readonly label: string;
   readonly kind: "object" | "section" | "symbol";
-  readonly objectType?: string | undefined;
-  readonly line?: number | undefined;
-  readonly entry?: AbapOutlineEntry | undefined;
+  readonly objectType?: Opt<string>;
+  readonly line?: Opt<number>;
+  readonly entry?: Opt<AbapOutlineEntry>;
 }
-
 export interface AbapOutlineRootMeta {
-  readonly objectType?: string | undefined;
-  readonly objectName?: string | undefined;
+  readonly objectType?: Opt<string>;
+  readonly objectName?: Opt<string>;
 }
-
 export interface OutlineShortcutEventLike {
   readonly key: string;
   readonly metaKey: boolean;
@@ -64,37 +59,24 @@ export interface OutlineShortcutEventLike {
   readonly target: EventTarget | null;
 }
 
-const SECTION_LABELS: Record<AbapOutlineSectionId, string> = {
-  public: "Public section",
-  protected: "Protected section",
-  private: "Private section",
-  types_constants: "Types & constants",
-  forms: "Forms",
-  functions: "Functions",
-  events: "Events",
-  interfaces: "Interfaces",
-  other: "Other",
-};
-
-const COMPACT_SECTIONS: Partial<Record<AbapOutlineSectionId, string>> = {
-  public: "Public",
-  protected: "Protected",
-  private: "Private",
-  types_constants: "Types",
-};
-
-const SECTION_ORDER: readonly AbapOutlineSectionId[] = [
-  "public",
-  "protected",
-  "private",
-  "types_constants",
-  "forms",
-  "functions",
-  "events",
-  "interfaces",
-  "other",
+const SECTIONS: readonly (readonly [AbapOutlineSectionId, string, string?])[] = [
+  ["public", "Public section", "Public"],
+  ["protected", "Protected section", "Protected"],
+  ["private", "Private section", "Private"],
+  ["types_constants", "Types & constants", "Types"],
+  ["forms", "Forms"],
+  ["functions", "Functions"],
+  ["events", "Events"],
+  ["interfaces", "Interfaces"],
+  ["other", "Other"],
 ];
-
+const SEC_LABEL = Object.fromEntries(SECTIONS.map(([id, l]) => [id, l])) as Record<
+  AbapOutlineSectionId,
+  string
+>;
+const SEC_SHORT = Object.fromEntries(
+  SECTIONS.filter((s) => s[2]).map(([id, , s]) => [id, s]),
+) as Partial<Record<AbapOutlineSectionId, string>>;
 const KIND_BADGE: Partial<Record<AbapSymbolKind, AbapOutlineKindBadge>> = {
   alias: "I",
   attribute: "A",
@@ -105,112 +87,104 @@ const KIND_BADGE: Partial<Record<AbapSymbolKind, AbapOutlineKindBadge>> = {
   function: "F",
   event: "E",
 };
+const KIND_SEC: Partial<Record<AbapSymbolKind, AbapOutlineSectionId>> = {
+  type: "types_constants",
+  constant: "types_constants",
+  form: "forms",
+  function: "functions",
+  event: "events",
+  interface: "interfaces",
+};
+const VIS_SEC: Record<AbapSymbolVisibility, AbapOutlineSectionId> = {
+  PUBLIC: "public",
+  PROTECTED: "protected",
+  PRIVATE: "private",
+};
+const CONTAINERS = new Set<AbapSymbolKind>(["class", "interface", "program", "function"]);
 
-const CONTAINER_KINDS = new Set<AbapSymbolKind>(["class", "interface", "program", "function"]);
-
-export function getOutlineKindBadge(
-  node: Pick<AbapOutlineNode, "kind" | "name">,
-): AbapOutlineKindBadge {
-  if (node.kind === "method") return node.name.includes("~") ? "I" : "M";
-  return KIND_BADGE[node.kind] ?? "K";
-}
-
-function resolveSectionId(node: AbapOutlineNode): AbapOutlineSectionId {
-  if (node.kind === "type" || node.kind === "constant") return "types_constants";
-  if (node.kind === "form") return "forms";
-  if (node.kind === "function") return "functions";
-  if (node.kind === "event") return "events";
-  if (node.kind === "interface") return "interfaces";
-  if (node.visibility === "PUBLIC") return "public";
-  if (node.visibility === "PROTECTED") return "protected";
-  if (node.visibility === "PRIVATE") return "private";
-  return "other";
-}
+export const getOutlineKindBadge = (
+  n: Pick<AbapOutlineNode, "kind" | "name">,
+): AbapOutlineKindBadge =>
+  n.kind === "method" ? (n.name.includes("~") ? "I" : "M") : (KIND_BADGE[n.kind] ?? "K");
 
 function toEntry(
-  node: AbapOutlineNode,
-  index: number,
+  n: AbapOutlineNode,
+  i: number,
   parent?: Pick<AbapOutlineNode, "name" | "kind">,
 ): AbapOutlineEntry {
-  const sectionId = resolveSectionId(node);
-  const line = node.implementationLine ?? node.line;
+  const sectionId = KIND_SEC[n.kind] ?? (n.visibility ? VIS_SEC[n.visibility] : "other");
+  const line = n.implementationLine ?? n.line;
   return {
-    id: `${parent?.name ?? "root"}:${node.kind}:${node.name}:${line}:${index}`,
-    name: node.name.toUpperCase(),
-    kind: node.kind,
-    badge: getOutlineKindBadge(node),
-    ...(node.visibility ? { visibility: node.visibility } : {}),
+    id: `${parent?.name ?? "root"}:${n.kind}:${n.name}:${line}:${i}`,
+    name: n.name.toUpperCase(),
+    kind: n.kind,
+    badge: getOutlineKindBadge(n),
+    ...(n.visibility ? { visibility: n.visibility } : {}),
     sectionId,
-    sectionLabel: SECTION_LABELS[sectionId],
+    sectionLabel: SEC_LABEL[sectionId],
     line,
-    col: node.col,
-    ...(node.endLine !== undefined ? { endLine: node.endLine } : {}),
-    ...(node.definitionLine !== undefined ? { definitionLine: node.definitionLine } : {}),
-    ...(node.definitionEndLine !== undefined ? { definitionEndLine: node.definitionEndLine } : {}),
-    ...(node.implementationLine !== undefined
-      ? { implementationLine: node.implementationLine }
-      : {}),
-    ...(node.implementationEndLine !== undefined
-      ? { implementationEndLine: node.implementationEndLine }
+    col: n.col,
+    ...(n.endLine !== undefined ? { endLine: n.endLine } : {}),
+    ...(n.definitionLine !== undefined ? { definitionLine: n.definitionLine } : {}),
+    ...(n.definitionEndLine !== undefined ? { definitionEndLine: n.definitionEndLine } : {}),
+    ...(n.implementationLine !== undefined ? { implementationLine: n.implementationLine } : {}),
+    ...(n.implementationEndLine !== undefined
+      ? { implementationEndLine: n.implementationEndLine }
       : {}),
     ...(parent ? { parentName: parent.name.toUpperCase(), parentKind: parent.kind } : {}),
-    isInterfaceMethod: node.kind === "method" && node.name.includes("~"),
+    isInterfaceMethod: n.kind === "method" && n.name.includes("~"),
     hasDefAndImpl:
-      node.definitionLine !== undefined &&
-      node.implementationLine !== undefined &&
-      node.definitionLine !== node.implementationLine,
+      n.definitionLine !== undefined &&
+      n.implementationLine !== undefined &&
+      n.definitionLine !== n.implementationLine,
   };
 }
 
 export function flattenOutlineEntries(
   nodes: readonly AbapOutlineNode[],
 ): readonly AbapOutlineEntry[] {
-  const entries: AbapOutlineEntry[] = [];
-  for (const node of nodes) {
-    if (CONTAINER_KINDS.has(node.kind) && node.children.length > 0) {
-      for (const child of node.children) entries.push(toEntry(child, entries.length, node));
-    } else {
-      entries.push(toEntry(node, entries.length));
-    }
+  const out: AbapOutlineEntry[] = [];
+  for (const n of nodes) {
+    if (CONTAINERS.has(n.kind) && n.children.length)
+      for (const c of n.children) out.push(toEntry(c, out.length, n));
+    else out.push(toEntry(n, out.length));
   }
-  return entries;
+  return out;
 }
 
 export function groupOutlineEntries(
   entries: readonly AbapOutlineEntry[],
 ): readonly AbapOutlineGroup[] {
   const buckets = new Map<AbapOutlineSectionId, AbapOutlineEntry[]>();
-  for (const entry of entries) {
-    const list = buckets.get(entry.sectionId);
-    if (list) list.push(entry);
-    else buckets.set(entry.sectionId, [entry]);
+  for (const e of entries) {
+    const l = buckets.get(e.sectionId);
+    if (l) l.push(e);
+    else buckets.set(e.sectionId, [e]);
   }
-  return SECTION_ORDER.flatMap((id) => {
-    const list = buckets.get(id);
-    return list?.length ? [{ id, label: SECTION_LABELS[id], entries: list }] : [];
+  return SECTIONS.flatMap(([id, label]) => {
+    const l = buckets.get(id);
+    return l?.length ? [{ id, label, entries: l }] : [];
   });
 }
 
-function scoreMatch(entry: AbapOutlineEntry, q: string): number {
-  const name = entry.name.toLowerCase();
+function score(e: AbapOutlineEntry, q: string): number {
+  const name = e.name.toLowerCase();
   if (name === q) return 1000;
   if (name.startsWith(q)) return 800;
   const tilde = name.indexOf("~");
   if (tilde >= 0 && name.slice(tilde + 1).startsWith(q)) return 750;
   const sub = name.indexOf(q);
   if (sub >= 0) return 600 - Math.min(100, sub);
-  if (`${entry.sectionLabel} ${entry.kind} ${entry.parentName ?? ""}`.toLowerCase().includes(q)) {
-    return 400;
-  }
-  let pos = 0;
-  let run = 0;
-  let maxRun = 0;
+  if (`${e.sectionLabel} ${e.kind} ${e.parentName ?? ""}`.toLowerCase().includes(q)) return 400;
+  let pos = 0,
+    run = 0,
+    maxRun = 0;
   for (const ch of q) {
-    const found = name.indexOf(ch, pos);
-    if (found < 0) return -1;
-    run = found === pos ? run + 1 : 1;
+    const f = name.indexOf(ch, pos);
+    if (f < 0) return -1;
+    run = f === pos ? run + 1 : 1;
     if (run > maxRun) maxRun = run;
-    pos = found + 1;
+    pos = f + 1;
   }
   return 210 + maxRun * 5 - Math.min(20, name.length - q.length);
 }
@@ -220,59 +194,40 @@ export function filterOutlineEntries(
   query: string,
 ): readonly AbapOutlineEntry[] {
   const entries =
-    input.length > 0 && "sectionId" in input[0]!
+    input.length && "sectionId" in input[0]!
       ? (input as readonly AbapOutlineEntry[])
       : flattenOutlineEntries(input as readonly AbapOutlineNode[]);
   const q = query.trim().toLowerCase();
   if (!q) return entries;
   return entries
-    .map((entry, index) => ({ entry, score: scoreMatch(entry, q), index }))
-    .filter((item) => item.score >= 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map((item) => item.entry);
+    .map((e, i) => ({ e, s: score(e, q), i }))
+    .filter((x) => x.s >= 0)
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.e);
 }
 
-export function hasMergedDefAndImpl(nodes: readonly AbapOutlineNode[]): boolean {
-  return nodes.some(
+export const hasMergedDefAndImpl = (nodes: readonly AbapOutlineNode[]): boolean =>
+  nodes.some(
     (n) =>
       (n.definitionLine !== undefined &&
         n.implementationLine !== undefined &&
         n.definitionLine !== n.implementationLine) ||
       hasMergedDefAndImpl(n.children),
   );
-}
 
-function entryMatchesLine(e: AbapOutlineEntry, line: number): boolean {
-  const implEnd = e.implementationEndLine ?? e.endLine;
-  if (
-    e.implementationLine !== undefined &&
-    implEnd !== undefined &&
-    line >= e.implementationLine &&
-    line <= implEnd
-  ) {
-    return true;
-  }
-  const defEnd = e.definitionEndLine ?? e.definitionLine;
-  if (
-    e.definitionLine !== undefined &&
-    defEnd !== undefined &&
-    line >= e.definitionLine &&
-    line <= defEnd
-  ) {
-    return true;
-  }
-  return e.endLine !== undefined && line >= e.line && line <= e.endLine;
-}
+const inRange = (l: number, a?: number, b?: number) =>
+  a !== undefined && b !== undefined && l >= a && l <= b;
 
-function findActiveEntry(
-  entries: readonly AbapOutlineEntry[],
-  line: number,
-): AbapOutlineEntry | undefined {
+function findActive(entries: readonly AbapOutlineEntry[], line: number): Opt<AbapOutlineEntry> {
   if (!entries.length || line < 1) return undefined;
-  let best: AbapOutlineEntry | undefined;
-  let bestSpan = Number.POSITIVE_INFINITY;
+  let best: Opt<AbapOutlineEntry>,
+    bestSpan = Infinity;
   for (const e of entries) {
-    if (!entryMatchesLine(e, line)) continue;
+    const matches =
+      inRange(line, e.implementationLine, e.implementationEndLine ?? e.endLine) ||
+      inRange(line, e.definitionLine, e.definitionEndLine ?? e.definitionLine) ||
+      inRange(line, e.line, e.endLine);
+    if (!matches) continue;
     const span =
       e.implementationLine !== undefined && e.implementationEndLine !== undefined
         ? e.implementationEndLine - e.implementationLine
@@ -285,17 +240,14 @@ function findActiveEntry(
     }
   }
   if (best) return best;
-
-  let nearest: AbapOutlineEntry | undefined;
-  let nearestLine = -1;
-  for (const e of entries) {
-    for (const c of [e.implementationLine, e.definitionLine, e.line]) {
-      if (c !== undefined && c <= line && c > nearestLine) {
-        nearestLine = c;
+  let nearest: Opt<AbapOutlineEntry>,
+    nearLine = -1;
+  for (const e of entries)
+    for (const c of [e.implementationLine, e.definitionLine, e.line])
+      if (c !== undefined && c <= line && c > nearLine) {
+        nearLine = c;
         nearest = e;
       }
-    }
-  }
   return nearest;
 }
 
@@ -304,15 +256,15 @@ export function resolveOutlineBreadcrumbs(
   currentLine: number,
   rootMeta?: AbapOutlineRootMeta,
 ): readonly AbapBreadcrumbSegment[] {
-  const entries = flattenOutlineEntries(nodes);
-  const active = findActiveEntry(entries, currentLine);
+  const active = findActive(flattenOutlineEntries(nodes), currentLine);
   const container = nodes.find((n) => n.kind === "class" || n.kind === "interface");
+  const k = nodes[0]?.kind;
   const inferred =
-    nodes[0]?.kind === "class"
+    k === "class"
       ? "CLAS"
-      : nodes[0]?.kind === "interface"
+      : k === "interface"
         ? "INTF"
-        : nodes[0]?.kind === "function"
+        : k === "function"
           ? "FUNC"
           : nodes[0]
             ? "PROG"
@@ -321,28 +273,25 @@ export function resolveOutlineBreadcrumbs(
   const rootName = (rootMeta?.objectName ?? active?.parentName ?? container?.name ?? "")
     .trim()
     .toUpperCase();
-
-  const segments: AbapBreadcrumbSegment[] = [];
-  if (rootName) {
-    segments.push({
+  const out: AbapBreadcrumbSegment[] = [];
+  if (rootName)
+    out.push({
       id: `object:${rootType}:${rootName}`,
       label: rootName,
       kind: "object",
       objectType: rootType,
       line: container?.line ?? 1,
     });
-  }
   if (active) {
-    const compact = COMPACT_SECTIONS[active.sectionId];
-    if (compact) {
-      segments.push({
+    const short = SEC_SHORT[active.sectionId];
+    if (short)
+      out.push({
         id: `section:${active.sectionId}`,
-        label: compact,
+        label: short,
         kind: "section",
         line: active.definitionLine ?? active.line,
       });
-    }
-    segments.push({
+    out.push({
       id: `symbol:${active.id}`,
       label: active.name,
       kind: "symbol",
@@ -350,18 +299,15 @@ export function resolveOutlineBreadcrumbs(
       entry: active,
     });
   }
-  return segments;
+  return out;
 }
 
-export function isOutlineShortcutEvent(
-  event: OutlineShortcutEventLike,
-  opts?: { readonly allowInEditable?: boolean | undefined },
-): boolean {
-  return (
-    !event.altKey &&
-    event.shiftKey &&
-    (event.metaKey || event.ctrlKey) &&
-    event.key.toLowerCase() === "o" &&
-    (Boolean(opts?.allowInEditable) || !isEditableShortcutTarget(event.target))
-  );
-}
+export const isOutlineShortcutEvent = (
+  e: OutlineShortcutEventLike,
+  opts?: { readonly allowInEditable?: Opt<boolean> },
+) =>
+  !e.altKey &&
+  e.shiftKey &&
+  (e.metaKey || e.ctrlKey) &&
+  e.key.toLowerCase() === "o" &&
+  (Boolean(opts?.allowInEditable) || !isEditableShortcutTarget(e.target));

@@ -19,8 +19,8 @@ import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import { useSapHost } from "../host/SapHostContext";
 import { pluralizeRu } from "../table/ColumnsPopover";
-import { DataExplorerGrid } from "./DataExplorerGrid";
-import { DataExplorerColumnsPopover } from "./DataExplorerPopovers";
+import { SapDataGrid, type SapDataGridColumn } from "../table/TableGrids";
+import { DataExplorerColumnsPopover, DataExplorerFilterPopover } from "./DataExplorerPopovers";
 import {
   DataExplorerEnvBadge,
   DataExplorerGroupByTab,
@@ -31,6 +31,7 @@ import type {
   SapDataExplorerSort,
   SapDataExplorerSurface,
   SapDataExplorerTab,
+  SapDatasetColumnSchema,
   SapDatasetExportFormat,
   SapDatasetFilter,
   SapDatasetMetadata,
@@ -41,12 +42,16 @@ import {
   buildPlanTableNames,
   clearDatasetColumnPrefs,
   findEmptyColumnNames,
+  formatCellValue,
   formatFilterChipParts,
   formatGroupedInteger,
   isCellValueEmpty,
+  isMonospaceColumn,
+  isNumericColumn,
   normalizeCanonicalDatasetEnv,
   readDatasetColumnPrefs,
   reconcileColumnPrefs,
+  reorderColumnList,
   resolveColumnLabel,
   triggerExportDownload,
   upsertColumnFilter,
@@ -54,20 +59,21 @@ import {
   writeDatasetColumnPrefs,
 } from "./utils";
 
+type Opt<T> = T | undefined;
 export interface SapDataExplorerProps {
   readonly client: SapApiClient;
   readonly datasetId: string;
-  readonly workspaceId?: string | null | undefined;
-  readonly workspaceRoot?: string | undefined;
-  readonly surface?: SapDataExplorerSurface | undefined;
-  readonly initialMeta?: SapDatasetMetadata | null | undefined;
-  readonly initialPage?: SapDatasetPageResult | null | undefined;
-  readonly initialTab?: SapDataExplorerTab | undefined;
-  readonly pageSize?: number | undefined;
-  readonly onOpenInPanel?: ((datasetId: string, title?: string) => void) | undefined;
-  readonly onOpenFullscreen?: (() => void) | undefined;
-  readonly onClose?: (() => void) | undefined;
-  readonly className?: string | undefined;
+  readonly workspaceId?: Opt<string | null>;
+  readonly workspaceRoot?: Opt<string>;
+  readonly surface?: Opt<SapDataExplorerSurface>;
+  readonly initialMeta?: Opt<SapDatasetMetadata | null>;
+  readonly initialPage?: Opt<SapDatasetPageResult | null>;
+  readonly initialTab?: Opt<SapDataExplorerTab>;
+  readonly pageSize?: Opt<number>;
+  readonly onOpenInPanel?: Opt<(datasetId: string, title?: string) => void>;
+  readonly onOpenFullscreen?: Opt<() => void>;
+  readonly onClose?: Opt<() => void>;
+  readonly className?: Opt<string>;
 }
 
 const DEFAULT_LIMIT: Readonly<Record<SapDataExplorerSurface, number>> = {
@@ -92,21 +98,39 @@ const CX = {
   pill: "rounded-sm border border-border/60 bg-background/70 px-1.5 py-0.5 font-mono text-3xs",
 };
 
-export function SapDataExplorer({
-  client,
-  datasetId,
-  workspaceId,
-  workspaceRoot,
-  surface = "panel",
-  initialMeta = null,
-  initialPage = null,
-  initialTab = "data",
-  pageSize,
-  onOpenInPanel,
-  onOpenFullscreen,
-  onClose,
-  className,
-}: SapDataExplorerProps) {
+const defaultColW = (col: SapDatasetColumnSchema, full: boolean) =>
+  isNumericColumn(col) || col.sapType?.trim().toUpperCase() === "DATS"
+    ? full
+      ? 128
+      : 108
+    : col.length > 0 && col.length <= 6
+      ? full
+        ? 96
+        : 82
+      : col.length > 24
+        ? full
+          ? 230
+          : 168
+        : full
+          ? 140
+          : 116;
+
+export function SapDataExplorer(p: SapDataExplorerProps) {
+  const {
+    client,
+    datasetId,
+    workspaceId,
+    workspaceRoot,
+    surface = "panel",
+    initialMeta = null,
+    initialPage = null,
+    initialTab = "data",
+    pageSize,
+    onOpenInPanel,
+    onOpenFullscreen,
+    onClose,
+    className,
+  } = p;
   const { controls, toast } = useSapHost();
   const limit = pageSize ?? DEFAULT_LIMIT[surface];
   const [tab, setTab] = useState<SapDataExplorerTab>(initialTab);
@@ -196,7 +220,7 @@ export function SapDataExplorer({
 
   const savePrefs = (next: SapDataExplorerColumnPrefs) => {
     const rec = reconcileColumnPrefs(rawCols, next);
-    setPrefsMap((p) => ({ ...p, [datasetId]: rec }));
+    setPrefsMap((prev) => ({ ...prev, [datasetId]: rec }));
     writeDatasetColumnPrefs(datasetId, rec);
   };
 
@@ -229,6 +253,97 @@ export function SapDataExplorer({
     }
   };
 
+  const isFull = surface === "fullscreen";
+  const fltMap = useMemo(() => new Map(filters.map((f) => [f.field, f])), [filters]);
+  const pkCol =
+    visibleColumns.find((c) => c.key && c.name.toUpperCase() !== "MANDT")?.name ??
+    visibleColumns[0]?.name ??
+    null;
+  const orderedNames = useMemo(() => orderedColumns.map((c) => c.name), [orderedColumns]);
+
+  const gridCols = useMemo<readonly SapDataGridColumn<Readonly<Record<string, unknown>>>[]>(
+    () =>
+      visibleColumns.map((col) => {
+        const lbl = resolveColumnLabel(col),
+          af = fltMap.get(col.name),
+          isNum = isNumericColumn(col);
+        const tip = (
+          <span className="inline-flex items-center gap-2">
+            <span className="font-medium">{lbl}</span>
+            <span className="font-mono text-2xs text-[var(--sap-env-dev-fg)]">{col.name}</span>
+          </span>
+        );
+        const fltBtn = (
+          <button
+            aria-label={`Фильтр по колонке ${lbl}`}
+            className={cn(
+              "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none",
+              af
+                ? "text-[var(--sap-env-dev-fg)]"
+                : "text-muted-foreground/55 hover:text-foreground",
+            )}
+            data-filter-active={af ? "true" : undefined}
+            data-filter-trigger={col.name}
+            data-slot="dataset-th-filter"
+            type="button"
+          >
+            <FilterIcon className="size-3" />
+          </button>
+        );
+        return {
+          id: col.name,
+          label: lbl,
+          width: defaultColW(col, isFull),
+          minWidth: 64,
+          align: isNum ? "right" : "left",
+          mono: isMonospaceColumn(col),
+          filtered: Boolean(af),
+          sortable: true,
+          cellClassName:
+            col.name === pkCol ? "font-medium text-[var(--sap-env-dev-fg)]" : "text-foreground",
+          renderHeader: (sortBtn) => (
+            <controls.Tooltip delay={200} label={tip} side="bottom">
+              <span>{sortBtn}</span>
+            </controls.Tooltip>
+          ),
+          headerExtra: (
+            <DataExplorerFilterPopover
+              activeFilter={af}
+              allFilters={filters}
+              client={client}
+              column={col}
+              datasetId={datasetId}
+              onApply={(n) => {
+                setOffset(0);
+                setFilters((prev) => upsertColumnFilter(prev, n, col.name));
+              }}
+              onOpenChange={(o) => setOpenFilter(o ? col.name : null)}
+              open={openFilter === col.name}
+              trigger={fltBtn}
+              workspaceId={workspaceId}
+              workspaceRoot={workspaceRoot}
+            />
+          ),
+          cellRaw: (row) => row[col.name],
+          cellText: (row) => formatCellValue(row[col.name], col),
+          renderCell: (row) => formatCellValue(row[col.name], col),
+        };
+      }),
+    [
+      client,
+      controls,
+      datasetId,
+      filters,
+      fltMap,
+      isFull,
+      openFilter,
+      pkCol,
+      visibleColumns,
+      workspaceId,
+      workspaceRoot,
+    ],
+  );
+
   const planTables = useMemo(() => buildPlanTableNames(meta, page?.table), [meta, page?.table]);
   const envRaw = meta?.env ?? page?.env ?? "";
   const displayTitle =
@@ -237,41 +352,23 @@ export function SapDataExplorer({
     (planTables.length ? planTables.join(" → ") : "Обозреватель данных");
   const isInitLoad = (metaRpc.loading || pageRpc.loading) && rows.length === 0 && !error;
   const hasMore = totalFiltered > limit;
-  const skelCols = Math.min(
-    Math.max(visibleColumns.length || 4, 3),
-    surface === "fullscreen" ? 7 : 4,
-  );
+  const skelCols = Math.min(Math.max(visibleColumns.length || 4, 3), isFull ? 7 : 4);
   const routeBadge = planTables.length ? (
     <SapTooltip label={planTables.join(" → ")}>
       <span className={CX.route} data-slot="dataset-route-pill">
-        {(() => {
-          const seen = new Map<string, number>();
-          return planTables.map((t, i) => {
-            const occ = (seen.get(t) ?? 0) + 1;
-            seen.set(t, occ);
-            return (
-              <Fragment key={`${t}#${occ}`}>
-                {i > 0 ? (
-                  <span aria-hidden className="text-muted-foreground">
-                    →
-                  </span>
-                ) : null}
-                <span className="truncate">{t}</span>
-              </Fragment>
-            );
-          });
-        })()}
+        {planTables.map((t, i) => (
+          <Fragment key={t}>
+            {i > 0 && (
+              <span aria-hidden className="text-muted-foreground">
+                →
+              </span>
+            )}
+            <span className="truncate">{t}</span>
+          </Fragment>
+        ))}
       </span>
     </SapTooltip>
   ) : null;
-
-  const rootCls = cn(
-    CX.root,
-    surface === "card" && "max-h-[420px] rounded-xl border border-border/60",
-    surface === "panel" && "h-full",
-    surface === "fullscreen" && "h-full rounded-xl border border-border/60",
-    className,
-  );
   const exportItems = (["csv", "tsv", "json", "xlsx"] as const).map((fmt) => ({
     id: fmt,
     label: fmt === "xlsx" ? "Excel (.xlsx)" : `${fmt.toUpperCase()} (.${fmt})`,
@@ -280,14 +377,20 @@ export function SapDataExplorer({
 
   return (
     <div
-      className={rootCls}
+      className={cn(
+        CX.root,
+        surface === "card" && "max-h-[420px] rounded-xl border border-border/60",
+        surface === "panel" && "h-full",
+        isFull && "h-full rounded-xl border border-border/60",
+        className,
+      )}
       data-dataset-id={datasetId}
       data-slot="sap-data-explorer"
       data-surface={surface}
     >
       <div className={CX.tb} data-slot="dataset-toolbar">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          {surface === "fullscreen" ? (
+          {isFull && (
             <>
               <div className="flex min-w-0 items-center gap-2 pr-1">
                 <Table2Icon aria-hidden className="size-4 shrink-0 text-[var(--sap-obj-tabl)]" />
@@ -296,9 +399,9 @@ export function SapDataExplorer({
                 </span>
               </div>
               {routeBadge}
-              {envRaw ? <DataExplorerEnvBadge env={envRaw} /> : null}
+              {envRaw && <DataExplorerEnvBadge env={envRaw} />}
             </>
-          ) : null}
+          )}
           <SapTabs
             ariaLabel="Разделы обозревателя данных"
             className="shrink-0"
@@ -308,23 +411,23 @@ export function SapDataExplorer({
             selectionMode="toggle"
             value={tab}
           />
-          {surface !== "fullscreen" ? (
+          {!isFull && (
             <>
               {routeBadge}
-              {surface === "card" && envRaw ? <DataExplorerEnvBadge env={envRaw} /> : null}
+              {surface === "card" && envRaw && <DataExplorerEnvBadge env={envRaw} />}
             </>
-          ) : null}
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {rawCols.length ? (
+          {rawCols.length > 0 && (
             <DataExplorerColumnsPopover
-              compact={surface !== "fullscreen"}
+              compact={!isFull}
               emptyColumnNames={emptyCols}
               hiddenSet={hiddenSet}
               onHideEmpty={() => {
                 if (!emptyCols.length) return;
-                const cur = reconcileColumnPrefs(rawCols, prefs);
-                const hid = new Set(cur.hiddenCols);
+                const cur = reconcileColumnPrefs(rawCols, prefs),
+                  hid = new Set(cur.hiddenCols);
                 for (const n of emptyCols)
                   if (cur.orderedCols.some((c) => c !== n && !hid.has(c))) hid.add(n);
                 savePrefs({
@@ -333,15 +436,12 @@ export function SapDataExplorer({
                 });
               }}
               onOpenChange={setColsOpen}
-              onReorderColumns={(next) =>
-                savePrefs({
-                  orderedCols: next,
-                  hiddenCols: reconcileColumnPrefs(rawCols, prefs).hiddenCols,
-                })
-              }
               onReset={() => {
                 clearDatasetColumnPrefs(datasetId);
-                setPrefsMap((p) => ({ ...p, [datasetId]: reconcileColumnPrefs(rawCols, null) }));
+                setPrefsMap((prev) => ({
+                  ...prev,
+                  [datasetId]: reconcileColumnPrefs(rawCols, null),
+                }));
               }}
               onShowAll={() =>
                 savePrefs({
@@ -350,8 +450,8 @@ export function SapDataExplorer({
                 })
               }
               onToggleColumn={(name, vis) => {
-                const cur = reconcileColumnPrefs(rawCols, prefs);
-                const hid = new Set(cur.hiddenCols);
+                const cur = reconcileColumnPrefs(rawCols, prefs),
+                  hid = new Set(cur.hiddenCols);
                 if (vis) hid.delete(name);
                 else if (cur.orderedCols.some((c) => c !== name && !hid.has(c))) hid.add(name);
                 else return;
@@ -363,7 +463,7 @@ export function SapDataExplorer({
               open={colsOpen}
               orderedColumns={orderedColumns}
             />
-          ) : null}
+          )}
           <controls.DropdownMenu
             align="end"
             data-slot="dataset-export-menu"
@@ -391,7 +491,7 @@ export function SapDataExplorer({
               )
             }
           />
-          {surface === "card" && onOpenInPanel ? (
+          {surface === "card" && onOpenInPanel && (
             <SapButton
               className="h-7 gap-1 px-2 text-xs"
               data-slot="dataset-open-panel"
@@ -402,8 +502,8 @@ export function SapDataExplorer({
               <span>Панель</span>
               <ArrowRightIcon aria-hidden className="size-3" />
             </SapButton>
-          ) : null}
-          {surface === "card" && onOpenFullscreen ? (
+          )}
+          {surface === "card" && onOpenFullscreen && (
             <SapIconButton
               data-slot="dataset-open-fullscreen"
               icon={Maximize2Icon}
@@ -412,8 +512,8 @@ export function SapDataExplorer({
               size="icon-xs"
               variant="outline"
             />
-          ) : null}
-          {surface === "fullscreen" && onClose ? (
+          )}
+          {isFull && onClose && (
             <SapIconButton
               data-slot="dataset-close-fullscreen"
               icon={XIcon}
@@ -422,15 +522,15 @@ export function SapDataExplorer({
               size="icon-xs"
               variant="outline"
             />
-          ) : null}
+          )}
         </div>
       </div>
 
-      {tab === "data" && filters.length > 0 ? (
+      {tab === "data" && filters.length > 0 && (
         <div className={CX.chipsBar} data-slot="dataset-filter-chips">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {filters.map((f) => {
-              const p = formatFilterChipParts(f, colMap.get(f.field));
+              const fp = formatFilterChipParts(f, colMap.get(f.field));
               return (
                 <span className={CX.chip} data-filter-chip={f.field} key={f.field}>
                   <button
@@ -438,14 +538,12 @@ export function SapDataExplorer({
                     onClick={() => setOpenFilter(f.field)}
                     type="button"
                   >
-                    <span className="truncate font-medium">{p.columnLabel}</span>
-                    <span className="font-mono text-3xs opacity-85">{p.operatorLabel}</span>
-                    {p.valueLabel ? (
-                      <span className="truncate font-mono">{p.valueLabel}</span>
-                    ) : null}
+                    <span className="truncate font-medium">{fp.columnLabel}</span>
+                    <span className="font-mono text-3xs opacity-85">{fp.operatorLabel}</span>
+                    {fp.valueLabel && <span className="truncate font-mono">{fp.valueLabel}</span>}
                   </button>
                   <button
-                    aria-label={`Удалить фильтр ${p.columnLabel}`}
+                    aria-label={`Удалить фильтр ${fp.columnLabel}`}
                     className="inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-xs hover:bg-foreground/10"
                     data-remove-filter={f.field}
                     onClick={() => {
@@ -472,7 +570,7 @@ export function SapDataExplorer({
             Сбросить все
           </button>
         </div>
-      ) : null}
+      )}
 
       {tab === "groupby" ? (
         <DataExplorerGroupByTab
@@ -492,21 +590,15 @@ export function SapDataExplorer({
           workspaceRoot={workspaceRoot}
         />
       ) : tab === "plan" ? (
-        <DataExplorerPlanTab
-          activeFilters={filters}
-          activeSort={sort}
-          meta={meta}
-          pageLimit={limit}
-          surface={surface}
-        />
+        <DataExplorerPlanTab meta={meta} surface={surface} />
       ) : (
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {isInitLoad || (pageRpc.loading && rows.length > 0) ? (
+          {(isInitLoad || (pageRpc.loading && rows.length > 0)) && (
             <div className="sap-progress-track z-20" data-slot="dataset-progress-track">
               <div className="sap-progress-fill" style={{ width: isInitLoad ? "42%" : "76%" }} />
             </div>
-          ) : null}
-          {error ? (
+          )}
+          {error && (
             <div className="shrink-0 p-3" data-slot="dataset-error-banner">
               <SapAlert
                 action={
@@ -531,7 +623,7 @@ export function SapDataExplorer({
                 {error}
               </SapAlert>
             </div>
-          ) : null}
+          )}
           {isInitLoad ? (
             <div
               aria-busy="true"
@@ -583,15 +675,9 @@ export function SapDataExplorer({
               )}
             </div>
           ) : rows.length > 0 ? (
-            <DataExplorerGrid
-              client={client}
-              datasetId={datasetId}
-              filters={filters}
-              onApplyFilter={(col, next) => {
-                setOffset(0);
-                setFilters((p) => upsertColumnFilter(p, next, col));
-              }}
-              onOpenFilterColumnChange={setOpenFilter}
+            <SapDataGrid
+              columns={gridCols}
+              draggableColumns
               onQuickCellFilter={(col, op, raw) => {
                 setOffset(0);
                 const next: SapDatasetFilter = isCellValueEmpty(raw)
@@ -606,32 +692,37 @@ export function SapDataExplorer({
                           ? raw
                           : String(raw),
                     };
-                setFilters((p) => upsertColumnFilter(p, next, col));
+                setFilters((prev) => upsertColumnFilter(prev, next, col));
               }}
-              onReorderColumns={(next) =>
+              onReorderColumns={(src, dst) =>
                 savePrefs({
-                  orderedCols: next,
+                  orderedCols: reorderColumnList(orderedNames, src, dst, "before"),
                   hiddenCols: reconcileColumnPrefs(rawCols, prefs).hiddenCols,
                 })
               }
-              onToggleSort={(col) => {
+              onSort={(col) => {
                 setOffset(0);
-                setSort((p) =>
-                  !p || p.column !== col
+                setSort((prev) =>
+                  !prev || prev.column !== col
                     ? { column: col, dir: "asc" }
-                    : p.dir === "asc"
+                    : prev.dir === "asc"
                       ? { column: col, dir: "desc" }
                       : null,
                 );
               }}
-              openFilterColumn={openFilter}
-              orderedColumnNames={orderedColumns.map((c) => c.name)}
+              rowClassName={isFull ? "h-8" : "h-7.5"}
+              rowKey={(row) =>
+                visibleColumns
+                  .slice(0, 3)
+                  .map((c) => String(row[c.name] ?? ""))
+                  .join("|") || "row"
+              }
               rows={rows}
+              rowSlot="dataset-grid-row"
+              scrollSlot="dataset-grid-scroll"
               sort={sort}
-              surface={surface}
-              visibleColumns={visibleColumns}
-              workspaceId={workspaceId}
-              workspaceRoot={workspaceRoot}
+              tableClassName={isFull ? "text-xs" : "text-2xs"}
+              tableSlot="dataset-grid-table"
             />
           ) : (
             <div className="min-h-0 flex-1" />
@@ -639,19 +730,19 @@ export function SapDataExplorer({
           <div className={CX.foot} data-slot="dataset-footer">
             <span className="truncate" data-slot="dataset-row-stats">
               {isInitLoad
-                ? `Загрузка выборки…`
+                ? "Загрузка выборки…"
                 : hasMore
                   ? `${formatGroupedInteger(totalFiltered ? offset + 1 : 0)}–${formatGroupedInteger(Math.min(offset + rows.length, totalFiltered))} из ${formatGroupedInteger(totalFiltered)} строк`
                   : `${formatGroupedInteger(totalFiltered)} из ${formatGroupedInteger(totalRows)} строк`}
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
-              {hasMore && !isInitLoad ? (
+              {hasMore && !isInitLoad && (
                 <div className="flex items-center gap-0.5" data-slot="dataset-pagination">
                   <SapIconButton
                     disabled={offset <= 0 || pageRpc.loading}
                     icon={ChevronLeftIcon}
                     label="Предыдущая страница"
-                    onClick={() => setOffset((p) => Math.max(0, p - limit))}
+                    onClick={() => setOffset((prev) => Math.max(0, prev - limit))}
                     size="icon-xs"
                     variant="ghost"
                   />
@@ -659,20 +750,20 @@ export function SapDataExplorer({
                     disabled={offset + limit >= totalFiltered || pageRpc.loading}
                     icon={ChevronRightIcon}
                     label="Следующая страница"
-                    onClick={() => setOffset((p) => p + limit)}
+                    onClick={() => setOffset((prev) => prev + limit)}
                     size="icon-xs"
                     variant="ghost"
                   />
                 </div>
-              ) : null}
-              {surface === "fullscreen" && sort ? (
+              )}
+              {isFull && sort ? (
                 <span className="font-mono text-3xs">
                   {colMap.get(sort.column)
                     ? resolveColumnLabel(colMap.get(sort.column)!)
                     : sort.column}{" "}
                   {sort.dir === "asc" ? "↑" : "↓"}
                 </span>
-              ) : surface === "panel" && filters.length ? (
+              ) : surface === "panel" && filters.length > 0 ? (
                 <span className={CX.pill}>
                   {filters.length} {pluralizeRu(filters.length, "фильтр", "фильтра", "фильтров")}
                 </span>

@@ -75,20 +75,33 @@ import {
 export { buildAtcProfileSyncPayload };
 
 const envName = (env: SapEnvironment) => (env === "DEV_DATA" ? "DEV Данные" : formatEnvLabel(env));
-
-function resolveProjectQuery(
-  selectedProjectId: string,
+const resolveProjectQuery = (
+  selId: string,
   projects: readonly SapScopeProjectOption[],
   envId: string,
-) {
-  if (selectedProjectId === SAP_SCOPE_ALL_PROJECTS)
-    return { projectId: SAP_GLOBAL_SETTINGS_PROJECT_ID };
-  const byEnv = projects.find((p) => p.id === selectedProjectId)?.byEnvironmentId?.[envId];
+) => {
+  if (selId === SAP_SCOPE_ALL_PROJECTS) return { projectId: SAP_GLOBAL_SETTINGS_PROJECT_ID };
+  const byEnv = projects.find((p) => p.id === selId)?.byEnvironmentId?.[envId];
   return {
-    projectId: byEnv?.projectId ?? selectedProjectId,
+    projectId: byEnv?.projectId ?? selId,
     ...(byEnv?.workspaceRoot ? { workspaceRoot: byEnv.workspaceRoot } : {}),
   };
-}
+};
+const makeEnvState = (
+  env: SapScopeEnvironmentOption,
+  snap: SapSettingsSnapshot,
+  proj: SapProjectSettings | null,
+): SapEnvironmentSettingsState => ({
+  environmentId: env.environmentId,
+  label: env.label,
+  isLocal: env.isLocal,
+  online: env.online,
+  kind: env.kind,
+  snapshot: snap,
+  workflow: resolveSapWorkflowSettings(proj),
+  ui: resolveSapUiPreferences(proj),
+  selectedProfileId: snap.profiles?.[0]?.id ?? null,
+});
 
 const SECTION_META: Readonly<Record<string, { title: string; description: string }>> = {
   landscape: {
@@ -153,7 +166,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const initEnvs = props.initialEnvironmentStates ?? [];
   const initActive =
     initEnvs.find((i) => i.environmentId === activeConn.environmentId) ?? initEnvs[0] ?? null;
-
   const storeWorkflow = useSapStore((s) => s.workflowSettings);
   const storeUi = useSapStore((s) => s.uiPreferences);
   const [snapshot, setSnapshot] = useState<SapSettingsSnapshot | null>(
@@ -197,10 +209,10 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
 
   const scopeKey = `${selectedEnvironmentId}\0${selectedProjectId}`;
-  const errorBanner = useScopedBanner(scopeKey);
-  const messageBanner = useScopedBanner(scopeKey);
-  const { value: error, set: setError } = errorBanner;
-  const { value: message, set: setMessage } = messageBanner;
+  const errorBanner = useScopedBanner(scopeKey),
+    messageBanner = useScopedBanner(scopeKey);
+  const { value: error, set: setError } = errorBanner,
+    { value: message, set: setMessage } = messageBanner;
   const setErrorRef = useRef(setError);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest scoped error setter for load effect
   useEffect(() => {
@@ -216,10 +228,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     if (!env.connection) return null;
     const k = `${env.environmentId}:${env.connection.httpBaseUrl}`;
     let c = peerClients.current.get(k);
-    if (!c) {
-      c = createSapApiClient(env.connection);
-      peerClients.current.set(k, c);
-    }
+    if (!c) peerClients.current.set(k, (c = createSapApiClient(env.connection)));
     return c;
   };
   const patchEnv = (id: string, patch: Partial<SapEnvironmentSettingsState>) =>
@@ -247,8 +256,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         client.request("sap.projectSettings.get", q, { signal: ac.signal }),
       ]);
       if (ac.signal.aborted) return;
-      let snap: SapSettingsSnapshot | null = null;
-      let proj: SapProjectSettings | null = null;
+      let snap: SapSettingsSnapshot | null = null,
+        proj: SapProjectSettings | null = null;
       if (sRes.status === "fulfilled") {
         snap = sRes.value;
         setSnapshot((c) => (c && snap && snap.revision < c.revision ? c : snap));
@@ -259,9 +268,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
             snap.profiles?.[0]?.id ||
             "",
         );
-      } else {
-        setErrorRef.current(messageOf(sRes.reason, "Не удалось загрузить настройки SAP."));
-      }
+      } else setErrorRef.current(messageOf(sRes.reason, "Не удалось загрузить настройки SAP."));
       if (hRes.status === "fulfilled") setProtection(hRes.value.secretProtection);
       if (pRes.status === "fulfilled") {
         proj = pRes.value;
@@ -272,42 +279,17 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         }
       }
       const nextMap: Record<string, SapEnvironmentSettingsState> = {};
-      if (snap && activeScopeEnv) {
-        nextMap[activeScopeEnv.environmentId] = {
-          environmentId: activeScopeEnv.environmentId,
-          label: activeScopeEnv.label,
-          isLocal: activeScopeEnv.isLocal,
-          online: activeScopeEnv.online,
-          kind: activeScopeEnv.kind,
-          snapshot: snap,
-          workflow: resolveSapWorkflowSettings(proj),
-          ui: resolveSapUiPreferences(proj),
-          selectedProfileId: snap.profiles?.[0]?.id ?? null,
-        };
-      }
+      if (snap && activeScopeEnv)
+        nextMap[activeScopeEnv.environmentId] = makeEnvState(activeScopeEnv, snap, proj);
       const peers = scopeEnvs.filter(
         (e) => e.environmentId !== activeConn.environmentId && e.online !== false && e.connection,
       );
       if (peers.length > 0) {
         const res = await Promise.allSettled(
           peers.map(async (env) => {
-            const pc =
-              env.environmentId === activeConn.environmentId
-                ? client
-                : env.connection
-                  ? (peerClients.current.get(
-                      `${env.environmentId}:${env.connection.httpBaseUrl}`,
-                    ) ??
-                    (() => {
-                      const created = createSapApiClient(env.connection);
-                      peerClients.current.set(
-                        `${env.environmentId}:${env.connection.httpBaseUrl}`,
-                        created,
-                      );
-                      return created;
-                    })())
-                  : null;
-            if (!pc) return null;
+            const k = `${env.environmentId}:${env.connection!.httpBaseUrl}`;
+            let pc = peerClients.current.get(k);
+            if (!pc) peerClients.current.set(k, (pc = createSapApiClient(env.connection!)));
             const [ps, pp] = await Promise.all([
               pc.request("sap.settings", {}, { signal: ac.signal }),
               pc
@@ -318,23 +300,12 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                 )
                 .catch(() => null),
             ]);
-            return {
-              environmentId: env.environmentId,
-              label: env.label,
-              isLocal: env.isLocal,
-              online: env.online,
-              kind: env.kind,
-              snapshot: ps,
-              workflow: resolveSapWorkflowSettings(pp),
-              ui: resolveSapUiPreferences(pp),
-              selectedProfileId: ps.profiles?.[0]?.id ?? null,
-            } satisfies SapEnvironmentSettingsState;
+            return makeEnvState(env, ps, pp);
           }),
         );
-        if (!ac.signal.aborted) {
+        if (!ac.signal.aborted)
           for (const r of res)
             if (r.status === "fulfilled" && r.value) nextMap[r.value.environmentId] = r.value;
-        }
       }
       if (!ac.signal.aborted && Object.keys(nextMap).length > 0)
         setEnvStates((c) => ({ ...c, ...nextMap }));
@@ -359,8 +330,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     selectedProjectId,
   ]);
 
-  const activeProfileId = selectedProfile?.id ?? "";
-  const activeProfileVariant = selectedProfile?.defaultCheckVariant ?? "";
+  const activeProfileId = selectedProfile?.id ?? "",
+    activeProfileVariant = selectedProfile?.defaultCheckVariant ?? "";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads available SAP ATC variants for the selected landscape profile
   useEffect(() => {
     if (!activeProfileId) return;
@@ -375,17 +346,16 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         },
         { signal: ac.signal, timeoutMs: 20_000 },
       )
-      .then((res) => {
-        if (ac.signal.aborted) return;
-        setAtcVariants(Array.isArray(res.variants) ? res.variants : []);
-        setAtcDefaultVariant(res.defaultVariant || activeProfileVariant);
-      })
-      .catch(() => {
-        if (!ac.signal.aborted) {
-          setAtcVariants([]);
-          setAtcDefaultVariant(activeProfileVariant);
-        }
-      });
+      .then(
+        (res) =>
+          !ac.signal.aborted &&
+          (setAtcVariants(Array.isArray(res.variants) ? res.variants : []),
+          setAtcDefaultVariant(res.defaultVariant || activeProfileVariant)),
+      )
+      .catch(
+        () =>
+          !ac.signal.aborted && (setAtcVariants([]), setAtcDefaultVariant(activeProfileVariant)),
+      );
     return () => ac.abort();
   }, [activeProfileId, activeProfileVariant, client, props.activeWorkspaceId]);
 
@@ -414,7 +384,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     : resolveSapUiPreferences(projectSettings);
 
   const orderedEnvStates = scopeEnvs.flatMap<SapEnvironmentSettingsState>((env) => {
-    if (env.environmentId === activeConn.environmentId && snapshot) {
+    if (env.environmentId === activeConn.environmentId && snapshot)
       return [
         {
           environmentId: env.environmentId,
@@ -428,7 +398,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           selectedProfileId: selectedProfile?.id ?? null,
         },
       ];
-    }
     const s = envStates[env.environmentId];
     return s ? [s] : [];
   });
@@ -440,6 +409,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       : activeScopeEnv
         ? [activeScopeEnv]
         : [];
+  const snapOf = (id: string) =>
+    id === activeConn.environmentId ? snapshot : (envStates[id]?.snapshot ?? null);
 
   const run = (label: string, action: () => Promise<void>) => {
     if (pending) return;
@@ -450,7 +421,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       .catch((e) => setError(messageOf(e, "Операция не выполнена.")))
       .finally(() => setPending(""));
   };
-
   const resolveSyncProfile = (
     id: string,
     snap: SapSettingsSnapshot | null,
@@ -459,7 +429,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     id === activeConn.environmentId
       ? (selectedProfile ?? null)
       : (snap?.profiles.find((p) => p.id === selId) ?? snap?.profiles[0] ?? null);
-
   const reportSyncErr = (f: AtcProfileSyncFailure) =>
     setError(
       `Не удалось синхронизировать профиль SAP (${f.envId}): ${messageOf(f.cause, "ошибка сохранения профиля")}. Изменения пути не сохранены в профиле.`,
@@ -468,14 +437,16 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const syncAtc = (nextWf: SapWorkflowSettings, archPath?: string) =>
     profileSyncRef.current.enqueue(
       writeTargets().map((env) => {
-        const st = envStates[env.environmentId];
-        const snap =
-          env.environmentId === activeConn.environmentId ? snapshot : (st?.snapshot ?? null);
+        const snap = snapOf(env.environmentId);
         return {
           envId: env.environmentId,
           client: getClient(env) ?? client,
           snapshot: snap,
-          profile: resolveSyncProfile(env.environmentId, snap, st?.selectedProfileId),
+          profile: resolveSyncProfile(
+            env.environmentId,
+            snap,
+            envStates[env.environmentId]?.selectedProfileId,
+          ),
           workflow: nextWf,
           ...(archPath !== undefined ? { architecturePath: archPath } : {}),
         };
@@ -522,6 +493,33 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     })();
   };
 
+  const savePrStyleTargets = async (
+    targets: readonly SapScopeEnvironmentOption[],
+    style: { readonly mode: "inherit" | "custom"; readonly customInstructions: string },
+  ) => {
+    await Promise.all(
+      targets.map(async (env) => {
+        const tc = env.environmentId === activeConn.environmentId ? client : getClient(env);
+        if (!tc) return;
+        const snap = snapOf(env.environmentId);
+        const r = await tc.request("sap.settingsSetPrWritingStyle", {
+          ...(snap ? { revision: snap.revision } : {}),
+          ...style,
+        });
+        const upd =
+          r.snapshot ??
+          (snap
+            ? {
+                ...snap,
+                ...(r.revision !== undefined ? { revision: r.revision } : {}),
+                prWritingStyle: r.prWritingStyle ?? style,
+              }
+            : undefined);
+        if (upd) setSnapFor(env.environmentId, upd);
+      }),
+    );
+  };
+
   const applyFieldFromSource = async (fieldKey: SapSettingFieldKey, sourceId: string) => {
     const src = orderedEnvStates.find((e) => e.environmentId === sourceId);
     if (!src) return;
@@ -534,8 +532,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     setError("");
     try {
       if (fieldKey === "landscape") {
-        const sc = scopeEnvs.find((e) => e.environmentId === sourceId);
-        const sClient = sc ? getClient(sc) : null;
+        const sc = scopeEnvs.find((e) => e.environmentId === sourceId),
+          sClient = sc ? getClient(sc) : null;
         if (!sClient) return;
         const exp = await sClient.request("sap.sync.exportSnapshot", {
           includeProjectSettings: false,
@@ -555,35 +553,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               setSnapFor(env.environmentId, await tc.request("sap.settings", {}));
             }),
         );
-        setMessage(`Профили ландшафта применены ко всем окружениям из «${src.label}».`);
-        return;
+        return setMessage(`Профили ландшафта применены ко всем окружениям из «${src.label}».`);
       }
       if (fieldKey === "prWritingStyle") {
-        const style = src.snapshot.prWritingStyle ?? {
-          mode: "inherit" as const,
-          customInstructions: "",
-        };
-        await Promise.all(
-          targets.map(async (env) => {
-            const tc = getClient(env);
-            const st = orderedEnvStates.find((i) => i.environmentId === env.environmentId);
-            if (!tc || !st) return;
-            const r = await tc.request("sap.settingsSetPrWritingStyle", {
-              revision: st.snapshot.revision,
-              ...style,
-            });
-            setSnapFor(
-              env.environmentId,
-              r.snapshot ?? {
-                ...st.snapshot,
-                ...(r.revision !== undefined ? { revision: r.revision } : {}),
-                prWritingStyle: r.prWritingStyle ?? style,
-              },
-            );
-          }),
+        await savePrStyleTargets(
+          targets,
+          src.snapshot.prWritingStyle ?? { mode: "inherit", customInstructions: "" },
         );
-        setMessage("Инструкции для текстов SAP PR применены ко всем окружениям.");
-        return;
+        return setMessage("Инструкции для текстов SAP PR применены ко всем окружениям.");
       }
       const wfMap: Partial<Record<SapSettingFieldKey, Partial<SapWorkflowSettings>>> = {
         atcCheck: {
@@ -613,11 +590,11 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       let syncFailed = false;
       await Promise.all(
         targets.map(async (env) => {
-          const tc = getClient(env);
-          const st = orderedEnvStates.find((i) => i.environmentId === env.environmentId);
+          const tc = getClient(env),
+            st = orderedEnvStates.find((i) => i.environmentId === env.environmentId);
           if (!tc || !st) return;
-          const nextWf = { ...st.workflow, ...wfMap[fieldKey] };
-          const nextUi = { ...st.ui, ...uiMap[fieldKey] };
+          const nextWf = { ...st.workflow, ...wfMap[fieldKey] },
+            nextUi = { ...st.ui, ...uiMap[fieldKey] };
           const saved = await tc.request("sap.projectSettings.set", {
             ...resolveProjectQuery(selectedProjectId, scopeProjects, env.environmentId),
             isSapRepository: true,
@@ -668,20 +645,10 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     ? (profiles.find((i) => i.id === props.profileId) ?? null)
     : null;
   const isDetailView = section === "landscape" && Boolean(props.profileId);
-  const navigateSection = (
-    target: SapSettingsSectionId,
-    opts?: { readonly profileId?: string | undefined },
-  ) => {
-    if (props.onNavigateSection) {
-      props.onNavigateSection(target, opts);
-      return;
-    }
-    if (opts?.profileId) {
-      setSelectedProfileId(opts.profileId);
-      const found = profiles.find((i) => i.id === opts.profileId);
-      if (found) setSelectedProfileId(found.id);
-    }
-  };
+  const navigateSection = (target: SapSettingsSectionId, opts?: { readonly profileId?: string }) =>
+    props.onNavigateSection
+      ? props.onNavigateSection(target, opts)
+      : opts?.profileId && setSelectedProfileId(opts.profileId);
 
   const refresh = () =>
     snapshot &&
@@ -742,13 +709,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       onConfirm: () =>
         snapshot &&
         run(`Удаляем контур ${envName(env)}`, async () => {
-          const next = await client.request("sap.settingsDeleteEnvironment", {
-            revision: snapshot.revision,
-            profileId: p.id,
-            env,
-            confirmed: true,
-          });
-          setSnapshot(next);
+          setSnapshot(
+            await client.request("sap.settingsDeleteEnvironment", {
+              revision: snapshot.revision,
+              profileId: p.id,
+              env,
+              confirmed: true,
+            }),
+          );
           setConfirm(null);
           setMessage(`Контур ${envName(env)} удалён.`);
         }),
@@ -774,7 +742,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     title: "SAP ADE",
     description: "",
   };
-  const secretBanner = snapshot ? (
+  const secretBanner = snapshot && (
     <SecretProtectionBanner
       fileFallbackAccepted={fileFallbackAccepted}
       hasStoredProfiles={profiles.some((p) => p.credentialMode === "stored")}
@@ -797,7 +765,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       onFileFallbackChange={setFileFallbackAccepted}
       protection={protection ?? snapshot.protection}
     />
-  ) : null;
+  );
   const diagnosticsSection = (
     <SapSettingsSection title="Диагностика">
       <DiagnosticsSettingsRow
@@ -806,25 +774,29 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       />
     </SapSettingsSection>
   );
-  const noProfileHint =
-    snapshot && profiles.length === 0 ? (
-      <div
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-card/40 px-3.5 py-3 text-xs sm:px-4"
-        data-slot="sap-settings-no-profile-hint"
-      >
-        <span className="text-muted-foreground">
-          Сначала добавьте профиль SAP, чтобы применить настройки к системе.
-        </span>
-        <SapButton onClick={() => navigateSection("landscape")} size="xs" variant="outline">
-          Профили и ландшафт
-        </SapButton>
-      </div>
-    ) : null;
-
+  const noProfileHint = snapshot && !profiles.length && (
+    <div
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-card/40 px-3.5 py-3 text-xs sm:px-4"
+      data-slot="sap-settings-no-profile-hint"
+    >
+      <span className="text-muted-foreground">
+        Сначала добавьте профиль SAP, чтобы применить настройки к системе.
+      </span>
+      <SapButton onClick={() => navigateSection("landscape")} size="xs" variant="outline">
+        Профили и ландшафт
+      </SapButton>
+    </div>
+  );
   const selectEnvScope = (envId: string) => {
     setLocalEnvId(envId);
     props.onSelectScope?.({ projectId: selectedProjectId, environmentId: envId });
   };
+  const onApplyMixedToAll = (k: SapSettingFieldKey, id: string) => void applyFieldFromSource(k, id);
+  const onResetMixed = (k: SapSettingFieldKey) =>
+    void applyFieldFromSource(
+      k,
+      orderedEnvStates.find((e) => e.isLocal)?.environmentId ?? activeConn.environmentId,
+    );
   const workflowProps = {
     atcDefaultVariant,
     atcVariants,
@@ -832,28 +804,24 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     effectivePrWritingStyle: snapshot?.effectivePrWritingStyle,
     mixedBusyField: mixedBusy,
     mixedFields,
-    onApplyMixedToAll: (k: SapSettingFieldKey, id: string) => void applyFieldFromSource(k, id),
+    onApplyMixedToAll,
     onArchitecturePathCommit: (path: string) => {
       const architectureRulesPath = normalizeArchitectureRulesPath(path);
-      const nextWf: SapWorkflowSettings = { ...effectiveWorkflow, architectureRulesPath };
+      const nextWf = { ...effectiveWorkflow, architectureRulesPath };
       persistPrefs(nextWf, effectiveUi);
       return selectedProfile
-        ? syncAtc(nextWf, architectureRulesPath).then((f) => f.length === 0)
+        ? syncAtc(nextWf, architectureRulesPath).then((f) => !f.length)
         : Promise.resolve(true);
     },
     onAtcVariantCommit: (v: string) =>
       void syncAtc({ ...effectiveWorkflow, atcCheckVariant: v.trim() }),
-    onResetMixed: (k: SapSettingFieldKey) => {
-      const primary =
-        orderedEnvStates.find((e) => e.isLocal)?.environmentId ?? activeConn.environmentId;
-      void applyFieldFromSource(k, primary);
-    },
+    onResetMixed,
     onSavePrWritingStyle: async (next: {
       readonly mode: "inherit" | "custom";
       readonly customInstructions: string;
     }) => {
       setError("");
-      const targets =
+      await savePrStyleTargets(
         isAllEnvs && scopeEnvs.length > 1
           ? scopeEnvs.filter((e) => e.online !== false && e.connection)
           : [
@@ -862,30 +830,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                 label: activeConn.environmentId,
                 connection: activeConn,
               },
-            ];
-      await Promise.all(
-        targets.map(async (env) => {
-          const tc = env.environmentId === activeConn.environmentId ? client : getClient(env);
-          if (!tc) return;
-          const snap =
-            env.environmentId === activeConn.environmentId
-              ? snapshot
-              : envStates[env.environmentId]?.snapshot;
-          const r = await tc.request("sap.settingsSetPrWritingStyle", {
-            ...(snap ? { revision: snap.revision } : {}),
-            ...next,
-          });
-          const upd =
-            r.snapshot ??
-            (snap
-              ? {
-                  ...snap,
-                  ...(r.revision !== undefined ? { revision: r.revision } : {}),
-                  prWritingStyle: r.prWritingStyle ?? next,
-                }
-              : undefined);
-          if (upd) setSnapFor(env.environmentId, upd);
-        }),
+            ],
+        next,
       );
     },
     onSelectScopeEnvironment: selectEnvScope,
@@ -904,8 +850,34 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     ui: effectiveUi,
     workflow: effectiveWorkflow,
   };
-
-  const bugReportingSection = snapshot ? (
+  const listProps = snapshot
+    ? {
+        defaultGit: snapshot.defaultGit,
+        disabled: Boolean(pending),
+        legacyCount: snapshot.legacyCount,
+        legacyError: snapshot.legacyError,
+        onCreate: () => setCreatingProfile(true),
+        onDelete: askDeleteProfile,
+        onDuplicate: duplicateProfile,
+        onEdit: (p: SettingsProfile) => navigateSection("landscape", { profileId: p.id }),
+        onImport: askImport,
+        onSetDefault: setDefault,
+        profiles,
+      }
+    : null;
+  const syncProps = snapshot
+    ? {
+        client,
+        disabled: Boolean(pending),
+        keyringAvailable: snapshot.keyringAvailable,
+        onFeedback: setMessage,
+        onSynced: refresh,
+        profiles,
+        protection: protection ?? snapshot.protection,
+        revision: snapshot.revision,
+      }
+    : null;
+  const bugReportingSection = snapshot && (
     <BugReportingSettingsSection
       config={snapshot.bugReporting}
       disabled={Boolean(pending) || !client}
@@ -938,7 +910,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         }
       }}
     />
-  ) : null;
+  );
 
   return (
     <div
@@ -958,20 +930,19 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectId={selectedProjectId}
         />
-
-        {!isDetailView && !creatingProfile ? (
+        {!isDetailView && !creatingProfile && (
           <div
             className="flex flex-wrap items-center justify-between gap-3 px-1"
             data-slot="sap-settings-header"
           >
             <div className="min-w-0 flex-1 space-y-0.5">
               <h1 className="font-semibold text-foreground text-lg tracking-tight">{meta.title}</h1>
-              {meta.description ? (
+              {meta.description && (
                 <p className="text-muted-foreground text-xs">{meta.description}</p>
-              ) : null}
+              )}
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {section === undefined && profiles.length > 0 ? (
+              {section === undefined && profiles.length > 0 && (
                 <div className="w-44 shrink-0">
                   <SapSelect
                     ariaLabel="Профиль ландшафта SAP"
@@ -982,48 +953,42 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                     value={selectedProfile?.id ?? ""}
                   />
                 </div>
-              ) : null}
+              )}
               {(section === "landscape" || section === undefined) &&
-              (snapshot?.legacyCount ?? 0) > 0 ? (
-                <SapButton
-                  disabled={Boolean(pending)}
-                  onClick={askImport}
-                  size="sm"
-                  variant="outline"
-                >
-                  <UploadIcon aria-hidden className="size-3.5" />
-                  Импорт JSON
-                </SapButton>
-              ) : null}
-              {section === "landscape" && profiles.length > 0 ? (
-                <SapButton
-                  disabled={Boolean(pending) || !snapshot}
-                  onClick={() => setCreatingProfile(true)}
-                  size="sm"
-                  variant="default"
-                >
-                  <PlusIcon aria-hidden className="size-3.5" />
-                  <span className="hidden sm:inline">Добавить профиль</span>
-                  <span className="sm:hidden">Добавить</span>
-                </SapButton>
-              ) : null}
-              {section === undefined ? (
+                (snapshot?.legacyCount ?? 0) > 0 && (
+                  <SapButton
+                    disabled={Boolean(pending)}
+                    onClick={askImport}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <UploadIcon aria-hidden className="size-3.5" />
+                    Импорт JSON
+                  </SapButton>
+                )}
+              {((section === "landscape" && profiles.length > 0) || section === undefined) && (
                 <SapButton
                   disabled={Boolean(pending) || !snapshot}
                   onClick={() => setCreatingProfile(true)}
                   size="sm"
-                  variant="outline"
+                  variant={section === "landscape" ? "default" : "outline"}
                 >
                   <PlusIcon aria-hidden className="size-3.5" />
-                  Добавить
+                  {section === "landscape" ? (
+                    <>
+                      <span className="hidden sm:inline">Добавить профиль</span>
+                      <span className="sm:hidden">Добавить</span>
+                    </>
+                  ) : (
+                    "Добавить"
+                  )}
                 </SapButton>
-              ) : null}
+              )}
             </div>
           </div>
-        ) : null}
-
-        {section === undefined && policy !== "allowed" ? secretBanner : null}
-        {error ? (
+        )}
+        {section === undefined && policy !== "allowed" && secretBanner}
+        {error && (
           <SapAlert
             onDismiss={errorBanner.clear}
             title={
@@ -1035,15 +1000,15 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           >
             <div className="space-y-2">
               <p>{error}</p>
-              {section !== undefined && !snapshot ? (
+              {section !== undefined && !snapshot && (
                 <SapButton onClick={refresh} size="xs" variant="outline">
                   Обновить
                 </SapButton>
-              ) : null}
+              )}
             </div>
           </SapAlert>
-        ) : null}
-        {message ? (
+        )}
+        {message && (
           <SapAlert
             autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
             dismissKey={messageBanner.seq}
@@ -1052,8 +1017,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           >
             {message}
           </SapAlert>
-        ) : null}
-
+        )}
         {loading && !snapshot ? (
           <div className="flex flex-col gap-4">
             <SapSkeleton className="h-44" label="Загружаем ландшафт SAP" shape="card" />
@@ -1089,14 +1053,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               key={detailProfile?.id ?? "missing"}
               mixedBusy={mixedBusy === "landscape"}
               mixedLandscape={mixedFields.landscape}
-              onApplyMixedToAll={workflowProps.onApplyMixedToAll}
+              onApplyMixedToAll={onApplyMixedToAll}
               onBack={() => navigateSection("landscape")}
               onDeleteContour={(env) => detailProfile && askDeleteContour(detailProfile, env)}
               onDeleteProfile={askDeleteProfile}
               onDuplicate={duplicateProfile}
               onError={setError}
               onFeedback={setMessage}
-              onResetMixed={workflowProps.onResetMixed}
+              onResetMixed={onResetMixed}
               onSelectScopeEnvironment={selectEnvScope}
               onSetDefault={setDefault}
               onSnapshot={setSnapshot}
@@ -1107,55 +1071,36 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
             />
           ) : (
             <div className="flex min-w-0 flex-col gap-4">
-              {policy !== "allowed" ? secretBanner : null}
-              <ProfileListCard
-                defaultGit={snapshot.defaultGit}
-                disabled={Boolean(pending)}
-                legacyCount={snapshot.legacyCount}
-                legacyError={snapshot.legacyError}
-                onCreate={() => setCreatingProfile(true)}
-                onDelete={askDeleteProfile}
-                onDuplicate={duplicateProfile}
-                onEdit={(p) => navigateSection("landscape", { profileId: p.id })}
-                onImport={askImport}
-                onSetDefault={setDefault}
-                profiles={profiles}
-              />
+              {policy !== "allowed" && secretBanner}
+              {listProps && <ProfileListCard {...listProps} />}
             </div>
           )
-        ) : section === "checks" ? (
-          <div className="flex min-w-0 flex-col gap-4">
+        ) : section === "checks" || section === "automation" ? (
+          <div
+            className={
+              section === "checks" ? "flex min-w-0 flex-col gap-4" : "flex min-w-0 flex-col gap-6"
+            }
+          >
             {noProfileHint}
-            <SapWorkflowSettingsSections {...workflowProps} checksFlat group="checks" />
-          </div>
-        ) : section === "automation" ? (
-          <div className="flex min-w-0 flex-col gap-6">
-            {noProfileHint}
-            <SapWorkflowSettingsSections {...workflowProps} group="automation" />
+            <SapWorkflowSettingsSections
+              {...workflowProps}
+              checksFlat={section === "checks"}
+              group={section}
+            />
           </div>
         ) : section === "reporting" ? (
           <div className="flex min-w-0 flex-col gap-4">
-            {isAllEnvs && scopeEnvs.length > 1 ? (
+            {isAllEnvs && scopeEnvs.length > 1 && (
               <p className="px-1 text-muted-foreground text-xs">
                 Настройки отчётов об ошибках хранятся для каждого окружения отдельно.
               </p>
-            ) : null}
+            )}
             {bugReportingSection}
           </div>
         ) : section === "advanced" ? (
           <div className="flex min-w-0 flex-col gap-6">
             {secretBanner}
-            <SapSyncSection
-              client={client}
-              disabled={Boolean(pending)}
-              flat
-              keyringAvailable={snapshot.keyringAvailable}
-              onFeedback={setMessage}
-              onSynced={refresh}
-              profiles={profiles}
-              protection={protection ?? snapshot.protection}
-              revision={snapshot.revision}
-            />
+            {syncProps && <SapSyncSection {...syncProps} flat />}
             {diagnosticsSection}
           </div>
         ) : (
@@ -1165,11 +1110,11 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                 disabled={Boolean(pending)}
                 mixedBusy={mixedBusy === "landscape"}
                 mixedLandscape={mixedFields.landscape}
-                onApplyMixedToAll={workflowProps.onApplyMixedToAll}
+                onApplyMixedToAll={onApplyMixedToAll}
                 onConfigureEnv={() =>
                   navigateSection("landscape", { profileId: selectedProfile.id })
                 }
-                onResetMixed={workflowProps.onResetMixed}
+                onResetMixed={onResetMixed}
                 onSelectScopeEnvironment={selectEnvScope}
                 onToggleProdCapability={(k: SapLandscapeCapabilityKey, enabled: boolean) => {
                   const prod = resolveProfileEnvironment(selectedProfile, "PRD");
@@ -1225,38 +1170,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               title="Дополнительно"
             >
               <div className="flex flex-col gap-4">
-                {policy === "allowed" ? secretBanner : null}
-                {profiles.length > 0 ? (
-                  <ProfileListCard
-                    defaultGit={snapshot.defaultGit}
-                    disabled={Boolean(pending)}
-                    legacyCount={snapshot.legacyCount}
-                    legacyError={snapshot.legacyError}
-                    onCreate={() => setCreatingProfile(true)}
-                    onDelete={askDeleteProfile}
-                    onDuplicate={duplicateProfile}
-                    onEdit={(p) => navigateSection("landscape", { profileId: p.id })}
-                    onImport={askImport}
-                    onSetDefault={setDefault}
-                    profiles={profiles}
-                  />
-                ) : null}
-                <SapSyncSection
-                  client={client}
-                  disabled={Boolean(pending)}
-                  keyringAvailable={snapshot.keyringAvailable}
-                  onFeedback={setMessage}
-                  onSynced={refresh}
-                  profiles={profiles}
-                  protection={protection ?? snapshot.protection}
-                  revision={snapshot.revision}
-                />
+                {policy === "allowed" && secretBanner}
+                {profiles.length > 0 && listProps && <ProfileListCard {...listProps} />}
+                {syncProps && <SapSyncSection {...syncProps} />}
               </div>
             </SapFoldedSettingsSection>
           </div>
         )}
       </div>
-
       <SapConfirmDialog
         busy={Boolean(pending)}
         confirmLabel={confirm?.confirmLabel ?? "Подтвердить"}

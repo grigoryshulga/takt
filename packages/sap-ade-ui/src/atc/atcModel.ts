@@ -1,6 +1,7 @@
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { normalizeAbapObjectTarget, objectTypeCode } from "../core/models";
 import {
+  dispatchSapAgentActionViaNav,
   normalizeSapLandscapeEnv,
   type SapAgentActionEvent,
   type SapLandscapeEnv,
@@ -41,11 +42,16 @@ export interface BuildAtcCheckRpcPayloadInput {
 export const ATC_SUPPORTED_OBJECT_TYPES: ReadonlySet<string> = new Set(
   "CLAS PROG FUGR INTF DEVC".split(" "),
 );
+export const ATC_PRIORITY_VARIANT: Record<SapAtcPriority, "error" | "warning" | "secondary"> = {
+  P1: "error",
+  P2: "warning",
+  P3: "secondary",
+};
+
 const UNSUPPORTED_RE =
   /SAP_ATC_UNAVAILABLE|unknown sap ade rpc method|method not found|not_found|\b404\b|atc.*unavail|atc.*недоступ/i;
 const RANK: Record<SapAtcPriority, number> = { P1: 1, P2: 2, P3: 3 };
 const TR_RE = /^[A-Z][A-Z0-9]{3,19}$/;
-
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -127,22 +133,18 @@ export function summarizeAtcFindings(
   findings: readonly SapAtcFinding[],
   declared?: Partial<SapAtcSummary> | null,
 ): ComputedAtcSummary {
-  let [p1, p2, p3] = [0, 0, 0];
-  for (const f of findings) {
-    if (f.priority === "P1") p1 += 1;
-    else if (f.priority === "P2") p2 += 1;
-    else p3 += 1;
-  }
+  const c = { P1: 0, P2: 0, P3: 0 };
+  for (const f of findings) c[f.priority] += 1;
   const has = findings.length > 0;
-  const [rp1, rp2, rp3] = has
-    ? [p1, p2, p3]
+  const [p1, p2, p3] = has
+    ? [c.P1, c.P2, c.P3]
     : [posInt(declared?.p1), posInt(declared?.p2), posInt(declared?.p3)];
   return {
-    p1: rp1,
-    p2: rp2,
-    p3: rp3,
-    total: has ? findings.length : Math.max(posInt(declared?.total), rp1 + rp2 + rp3),
-    blockingP1Count: rp1,
+    p1,
+    p2,
+    p3,
+    total: has ? findings.length : Math.max(posInt(declared?.total), p1 + p2 + p3),
+    blockingP1Count: p1,
   };
 }
 
@@ -192,12 +194,7 @@ export function normalizeAtcCheckResult(raw: unknown, fallback?: SapAtcScope): S
       .filter((f): f is SapAtcFinding => f !== null),
   );
   const rs = isRec(rec.summary) ? rec.summary : null;
-  const sum = summarizeAtcFindings(
-    findings,
-    rs
-      ? { p1: posInt(rs.p1), p2: posInt(rs.p2), p3: posInt(rs.p3), total: posInt(rs.total) }
-      : null,
-  );
+  const sum = summarizeAtcFindings(findings, rs ? normalizePostAtcSummary(rs) : null);
   const sc = isRec(rec.scope) ? rec.scope : null;
   const kind =
     sc?.kind === "transport" || sc?.kind === "package" || sc?.kind === "object"
@@ -319,6 +316,25 @@ export function buildAtcFixActionEvent(input: {
   };
 }
 
+export async function dispatchAtcFixToAgent(
+  nav: SapLaneNavigation,
+  input: Parameters<typeof buildAtcFixActionEvent>[0],
+) {
+  const out = await dispatchSapAgentActionViaNav(
+    nav,
+    buildAtcFixActionEvent(input),
+    useSapStore.getState().agentDeliveryMode,
+  );
+  if (out.status === "sent") {
+    nav.notify?.({
+      title: "Замечания ATC переданы агенту",
+      body: `Отправлено замечаний: ${input.findings.length}`,
+      tone: "success",
+    });
+  }
+  return out;
+}
+
 export function buildAtcCheckRpcPayload(input: BuildAtcCheckRpcPayloadInput): SapAtcCheckRequest {
   const ot = str(input.objectType);
   const raw = {
@@ -368,14 +384,11 @@ export async function requestAtcCheck(
   });
 }
 
-export function openAtcView(
+export const openAtcView = (
   workspaceId: string,
   nav: Pick<SapLaneNavigation, "openAtc">,
   target: SapAtcOpenTarget,
-): void {
-  if (nav.openAtc) nav.openAtc(target);
-  else useSapStore.getState().openAtc(workspaceId, target);
-}
+) => (nav.openAtc ? nav.openAtc(target) : useSapStore.getState().openAtc(workspaceId, target));
 
 export function resolvePostAtcTransport(
   postAtc?: Pick<SapPostAtcResult, "scope" | "targetLabel"> | null,
@@ -410,18 +423,7 @@ export function normalizePostAtcSummary(value: unknown): SapAtcSummary {
 }
 
 export const postAtcToCheckResult = (p: SapPostAtcResult): SapAtcCheckResult =>
-  normalizeAtcCheckResult(
-    {
-      summary: p.summary,
-      variant: p.variant,
-      scope: p.scope,
-      env: p.env,
-      system: p.system,
-      client: p.client,
-      findings: p.findings ?? [],
-    },
-    p.scope,
-  );
+  normalizeAtcCheckResult({ ...p, findings: p.findings ?? [] }, p.scope);
 
 export function formatPostAtcSummaryCounts(
   summary?: SapAtcSummary | null,
@@ -446,7 +448,9 @@ export function formatBlockedByPostAtcMessage(
 ): string {
   const counts = formatPostAtcSummaryCounts(
     blocker.violatingSummary?.total ? blocker.violatingSummary : blocker.summary,
-    { onlyNonZero: true },
+    {
+      onlyNonZero: true,
+    },
   );
   const prefix =
     kind === "child"
@@ -465,12 +469,11 @@ export function selectPostAtcActionableFindings(
     postAtc.threshold === "p1"
       ? all.filter((f) => f.priority === "P1")
       : postAtc.threshold === "p2"
-        ? all.filter((f) => f.priority === "P1" || f.priority === "P2")
+        ? all.filter((f) => f.priority !== "P3")
         : all;
   const expected = Math.max(0, Math.trunc(postAtc.violatingCount ?? 0));
   if (expected > 0 && scoped.length > expected) scoped = scoped.slice(0, expected);
-  if (expected > 0 && !scoped.length) return all.slice(0, expected);
-  return scoped.length ? scoped : all;
+  return expected > 0 && !scoped.length ? all.slice(0, expected) : scoped.length ? scoped : all;
 }
 
 export function formatPostAtcBelowThresholdHint(
@@ -495,15 +498,11 @@ export function formatPostAtcErrorMessage(postAtc: {
   ) {
     return { unavailable: true, reason: "ATC временно недоступна в SAP.", title };
   }
-  return {
-    unavailable: false,
-    reason:
-      (postAtc.error ?? "")
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .find(Boolean) || "Проверка ATC не выполнена.",
-    title,
-  };
+  const firstLine = (postAtc.error ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  return { unavailable: false, reason: firstLine || "Проверка ATC не выполнена.", title };
 }
 
 export async function openAtcFindingSource(input: {

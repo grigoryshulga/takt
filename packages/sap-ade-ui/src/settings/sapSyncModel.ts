@@ -32,7 +32,6 @@ export interface SapScopeProjectOption {
       >
     | undefined;
 }
-
 export interface SapScopeEnvironmentOption {
   readonly environmentId: string;
   readonly label: string;
@@ -42,7 +41,6 @@ export interface SapScopeEnvironmentOption {
   readonly kind?: SapMachineKind | undefined;
   readonly connection?: SapConnectionConfig | undefined;
 }
-
 export interface SapEnvironmentSettingsState {
   readonly environmentId: string;
   readonly label: string;
@@ -54,7 +52,6 @@ export interface SapEnvironmentSettingsState {
   readonly ui: SapUiPreferences;
   readonly selectedProfileId?: string | null | undefined;
 }
-
 export type SapSettingFieldKey =
   | "landscape"
   | "atcCheck"
@@ -79,27 +76,23 @@ export interface SapMixedEnvironmentValue {
   readonly displayValue: string;
   readonly canonicalKey: string;
 }
-
 export interface SapMixedFieldState {
   readonly fieldKey: SapSettingFieldKey;
   readonly title: string;
   readonly isMixed: boolean;
   readonly entries: readonly SapMixedEnvironmentValue[];
 }
-
 export type SapMixedFieldsMap = Readonly<Partial<Record<SapSettingFieldKey, SapMixedFieldState>>>;
 
-const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
-const ABAP_UNIT_LBL = { off: "Выкл", warn: "Предупр.", block: "Блок" } as const;
-const AUTO_GROUP_LBL = { jira_cts: "Jira + CTS", jira: "Jira", cts: "CTS", off: "Выкл" } as const;
-const SETTLE_TRIG_LBL = { off: "Выкл", after_test: "После TEST", after_prod: "После PRD" } as const;
-const SETTLE_ACT_LBL = { settle: "Завершить", settle_archive: "В архив" } as const;
-const CONCURRENT_LBL = {
-  pause_warn: "Пауза и предупр.",
-  warn_only: "Только предупр.",
-  off: "Выкл",
+const ENVS: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
+const LBL = {
+  unit: { off: "Выкл", warn: "Предупр.", block: "Блок" },
+  group: { jira_cts: "Jira + CTS", jira: "Jira", cts: "CTS", off: "Выкл" },
+  trig: { off: "Выкл", after_test: "После TEST", after_prod: "После PRD" },
+  act: { settle: "Завершить", settle_archive: "В архив" },
+  conc: { pause_warn: "Пауза и предупр.", warn_only: "Только предупр.", off: "Выкл" },
+  diff: { unified: "Единый", split: "Рядом" },
 } as const;
-const DIFF_LBL = { unified: "Единый", split: "Рядом" } as const;
 const INTERNAL_KEYS = new Set([
   "projectsbyid",
   "projectsbyroot",
@@ -115,92 +108,77 @@ const INTERNAL_KEYS = new Set([
   "__sync__",
 ]);
 
-export function isInternalProjectSettingId(projectId: string): boolean {
-  const t = projectId.trim();
+export const isInternalProjectSettingId = (id: string) => {
+  const t = id.trim();
   return !t || t.startsWith("_") || t.startsWith("$") || INTERNAL_KEYS.has(t.toLowerCase());
-}
+};
+const stripInternal = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(stripInternal)
+    : typeof v === "object" && v !== null
+      ? Object.fromEntries(
+          Object.entries(v)
+            .filter(([k]) => !k.startsWith("_") && !k.startsWith("$"))
+            .map(([k, x]) => [k, stripInternal(x)]),
+        )
+      : v;
 
-function stripInternalKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripInternalKeys);
-  if (typeof value !== "object" || value === null) return value;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (!k.startsWith("_") && !k.startsWith("$")) out[k] = stripInternalKeys(v);
-  }
-  return out;
-}
-
-export const stripSha256Prefix = (digest: string | null | undefined): string =>
-  digest ? digest.trim().replace(/^(?:sha256:)+/iu, "") : "";
-
-export function normalizeDigestForExport(digest: string | null | undefined): string {
-  const t = digest?.trim() ?? "";
+export const stripSha256Prefix = (d: string | null | undefined) =>
+  d ? d.trim().replace(/^(?:sha256:)+/iu, "") : "";
+export const normalizeDigestForExport = (d: string | null | undefined) => {
+  const t = d?.trim() ?? "";
   if (!t || !/^sha256:/iu.test(t)) return t;
-  const hex = stripSha256Prefix(t);
-  return hex ? `sha256:${hex}` : "";
-}
-
-export function formatSyncDigest(digest: string | null | undefined, maxHexLength = 12): string {
-  const hex = stripSha256Prefix(digest);
-  return hex ? `sha256:${hex.slice(0, maxHexLength)}` : "";
-}
-
-export function sanitizeSyncSnapshotForExport(snapshot: SapSyncSnapshot): SapSyncSnapshot {
-  const cleaned = stripInternalKeys(snapshot) as SapSyncSnapshot;
-  const raw = Array.isArray(cleaned.projectSettings) ? cleaned.projectSettings : [];
+  const h = stripSha256Prefix(t);
+  return h ? `sha256:${h}` : "";
+};
+export const formatSyncDigest = (d: string | null | undefined, n = 12) => {
+  const h = stripSha256Prefix(d);
+  return h ? `sha256:${h.slice(0, n)}` : "";
+};
+export const sanitizeSyncSnapshotForExport = (snapshot: SapSyncSnapshot): SapSyncSnapshot => {
+  const c = stripInternal(snapshot) as SapSyncSnapshot;
   return {
-    ...cleaned,
-    digest: typeof cleaned.digest === "string" ? normalizeDigestForExport(cleaned.digest) : "",
-    projectSettings: raw.filter(
+    ...c,
+    digest: typeof c.digest === "string" ? normalizeDigestForExport(c.digest) : "",
+    projectSettings: (Array.isArray(c.projectSettings) ? c.projectSettings : []).filter(
       (i) => typeof i?.projectId === "string" && !isInternalProjectSettingId(i.projectId),
     ),
   };
-}
+};
 
-function landscapeSummary(profiles: readonly SettingsProfile[]) {
-  if (profiles.length === 0) return { displayValue: "Не настроено", canonicalKey: "empty" };
+function landscapeSummary(profiles: readonly SettingsProfile[]): [string, string] {
+  if (!profiles.length) return ["Не настроено", "empty"];
   const sorted = [...profiles].toSorted((a, b) => a.id.localeCompare(b.id));
   const envsOf = (p: SettingsProfile) =>
-    ENV_ORDER.filter((e) => {
+    ENVS.filter((e) => {
       const x = resolveProfileEnvironment(p, e);
       return x !== null && x.enabled !== false;
     });
-  const canonicalKey = JSON.stringify(
-    sorted.map((p) => ({ id: p.id, label: p.label, envs: envsOf(p) })),
-  );
+  const key = JSON.stringify(sorted.map((p) => ({ id: p.id, label: p.label, envs: envsOf(p) })));
   if (sorted.length === 1) {
     const envs = envsOf(sorted[0]!).map(formatEnvLabel);
-    return {
-      displayValue: envs.length ? `${sorted[0]!.label} (${envs.join(" · ")})` : sorted[0]!.label,
-      canonicalKey,
-    };
+    return [envs.length ? `${sorted[0]!.label} (${envs.join(" · ")})` : sorted[0]!.label, key];
   }
   const all = [...new Set(sorted.flatMap((p) => envsOf(p).map(formatEnvLabel)))];
-  return {
-    displayValue: `${sorted.length} проф.${all.length ? ` · ${all.join("/")}` : ""}`,
-    canonicalKey,
-  };
+  return [`${sorted.length} проф.${all.length ? ` · ${all.join("/")}` : ""}`, key];
 }
 
 export function computeSapMixedFields(
-  environments: readonly SapEnvironmentSettingsState[],
+  envs: readonly SapEnvironmentSettingsState[],
 ): SapMixedFieldsMap {
-  if (environments.length < 2) return {};
+  if (envs.length < 2) return {};
+  const bool = (b: boolean): [string, string] => [b ? "Вкл" : "Выкл", b ? "1" : "0"];
   const specs: ReadonlyArray<
-    [
-      SapSettingFieldKey,
-      string,
-      (e: SapEnvironmentSettingsState) => { displayValue: string; canonicalKey: string },
-    ]
+    [SapSettingFieldKey, string, (e: SapEnvironmentSettingsState) => [string, string]]
   > = [
     ["landscape", "Профили ландшафта", (e) => landscapeSummary(e.snapshot.profiles ?? [])],
     [
       "atcCheck",
       "ATC после публикации",
-      (e) => ({
-        displayValue: `${e.workflow.atcCheckVariant.trim() || "DEFAULT"} · ${formatAtcGatePolicyLabel(resolveAtcGatePolicy(e.workflow))}`,
-        canonicalKey: atcGateCanonicalKey(e.workflow),
-      }),
+      (e) => [
+        `${e.workflow.atcCheckVariant.trim() || "DEFAULT"} · ${formatAtcGatePolicyLabel(resolveAtcGatePolicy(e.workflow))}`,
+        atcGateCanonicalKey(e.workflow),
+      ],
     ],
     [
       "architectureRules",
@@ -213,122 +191,94 @@ export function computeSapMixedFields(
           p?.architecturePath,
           e.workflow.architectureRulesPath,
         );
-        return {
-          displayValue: e.workflow.architectureRulesEnabled ? `Вкл (${path})` : "Выкл",
-          canonicalKey: `${e.workflow.architectureRulesEnabled ? 1 : 0}\0${path}`,
-        };
+        return [
+          e.workflow.architectureRulesEnabled ? `Вкл (${path})` : "Выкл",
+          `${e.workflow.architectureRulesEnabled ? 1 : 0}\0${path}`,
+        ];
       },
     ],
     [
       "abapUnitGateMode",
       "ABAP Unit",
-      (e) => ({
-        displayValue: ABAP_UNIT_LBL[e.workflow.abapUnitGateMode],
-        canonicalKey: e.workflow.abapUnitGateMode,
-      }),
+      (e) => [LBL.unit[e.workflow.abapUnitGateMode], e.workflow.abapUnitGateMode],
     ],
     [
       "autoGroup",
       "Автогруппировка чатов",
-      (e) => ({
-        displayValue: e.workflow.autoGroupEnabled
-          ? AUTO_GROUP_LBL[e.workflow.autoGroupMode]
-          : "Выкл",
-        canonicalKey: `${e.workflow.autoGroupEnabled ? 1 : 0}\0${e.workflow.autoGroupMode}`,
-      }),
+      (e) => [
+        e.workflow.autoGroupEnabled ? LBL.group[e.workflow.autoGroupMode] : "Выкл",
+        `${e.workflow.autoGroupEnabled ? 1 : 0}\0${e.workflow.autoGroupMode}`,
+      ],
     ],
     [
       "autoSettle",
       "Автозавершение ветки",
-      (e) => ({
-        displayValue:
-          e.workflow.autoSettleTrigger === "off"
-            ? SETTLE_TRIG_LBL.off
-            : `${SETTLE_TRIG_LBL[e.workflow.autoSettleTrigger]} · ${SETTLE_ACT_LBL[e.workflow.autoSettleAction]}`,
-        canonicalKey: `${e.workflow.autoSettleTrigger}\0${e.workflow.autoSettleAction}`,
-      }),
+      (e) => [
+        e.workflow.autoSettleTrigger === "off"
+          ? LBL.trig.off
+          : `${LBL.trig[e.workflow.autoSettleTrigger]} · ${LBL.act[e.workflow.autoSettleAction]}`,
+        `${e.workflow.autoSettleTrigger}\0${e.workflow.autoSettleAction}`,
+      ],
     ],
-    [
-      "agentSyncEnabled",
-      "Синхронизация с агентом",
-      (e) => ({
-        displayValue: e.workflow.agentSyncEnabled ? "Вкл" : "Выкл",
-        canonicalKey: e.workflow.agentSyncEnabled ? "1" : "0",
-      }),
-    ],
+    ["agentSyncEnabled", "Синхронизация с агентом", (e) => bool(e.workflow.agentSyncEnabled)],
     [
       "concurrentEditMode",
       "Параллельная правка объекта",
-      (e) => ({
-        displayValue: CONCURRENT_LBL[e.workflow.concurrentEditMode],
-        canonicalKey: e.workflow.concurrentEditMode,
-      }),
+      (e) => [LBL.conc[e.workflow.concurrentEditMode], e.workflow.concurrentEditMode],
     ],
     [
       "diffAndSe16",
       "Сравнение кода и SE16",
-      (e) => ({
-        displayValue: `${DIFF_LBL[e.ui.diffLayout]} · SE16: ${e.ui.se16RowLimit}`,
-        canonicalKey: `${e.ui.diffLayout}\0${e.ui.se16RowLimit}`,
-      }),
+      (e) => [
+        `${LBL.diff[e.ui.diffLayout]} · SE16: ${e.ui.se16RowLimit}`,
+        `${e.ui.diffLayout}\0${e.ui.se16RowLimit}`,
+      ],
     ],
     [
       "collapsePublicationSteps",
       "Сворачивать шаги публикации",
-      (e) => ({
-        displayValue: e.ui.collapsePublicationSteps ? "Вкл" : "Выкл",
-        canonicalKey: e.ui.collapsePublicationSteps ? "1" : "0",
-      }),
+      (e) => bool(e.ui.collapsePublicationSteps),
     ],
-    [
-      "agentMcp",
-      "MCP для агентов",
-      (e) => ({
-        displayValue: e.snapshot.agentMcp === true ? "Вкл" : "Выкл",
-        canonicalKey: e.snapshot.agentMcp === true ? "1" : "0",
-      }),
-    ],
+    ["agentMcp", "MCP для агентов", (e) => bool(e.snapshot.agentMcp === true)],
     [
       "timeoutSeconds",
       "Таймаут запросов SAP",
-      (e) => ({
-        displayValue: `${e.snapshot.timeoutSeconds} с`,
-        canonicalKey: String(e.snapshot.timeoutSeconds),
-      }),
+      (e) => [`${e.snapshot.timeoutSeconds} с`, String(e.snapshot.timeoutSeconds)],
     ],
     [
       "prWritingStyle",
       "Инструкции для текстов SAP PR",
       (e) => {
-        const mode = e.snapshot.prWritingStyle?.mode === "custom" ? "custom" : "inherit";
-        const text = (e.snapshot.prWritingStyle?.customInstructions ?? "").trim();
-        return {
-          displayValue:
-            mode === "custom" ? `Свои (${Array.from(text).length} симв.)` : "Наследовать общие",
-          canonicalKey: `${mode}:${text}`,
-        };
+        const m = e.snapshot.prWritingStyle?.mode === "custom" ? "custom" : "inherit";
+        const t = (e.snapshot.prWritingStyle?.customInstructions ?? "").trim();
+        return [
+          m === "custom" ? `Свои (${Array.from(t).length} симв.)` : "Наследовать общие",
+          `${m}:${t}`,
+        ];
       },
     ],
   ];
-  const out: Partial<Record<SapSettingFieldKey, SapMixedFieldState>> = {};
-  for (const [fieldKey, title, extract] of specs) {
-    const entries = environments.map((env) => ({
-      environmentId: env.environmentId,
-      environmentLabel: env.label,
-      ...(env.isLocal !== undefined ? { isLocal: env.isLocal } : {}),
-      ...(env.online !== undefined ? { online: env.online } : {}),
-      ...(env.kind !== undefined ? { kind: env.kind } : {}),
-      ...extract(env),
-    }));
-    out[fieldKey] = {
-      fieldKey,
-      title,
-      isMixed: new Set(entries.map((i) => i.canonicalKey)).size > 1,
-      entries,
-    };
-  }
-  return out;
+  return Object.fromEntries(
+    specs.map(([fieldKey, title, fn]) => {
+      const entries = envs.map((e) => {
+        const [displayValue, canonicalKey] = fn(e);
+        return {
+          environmentId: e.environmentId,
+          environmentLabel: e.label,
+          ...(e.isLocal !== undefined ? { isLocal: e.isLocal } : {}),
+          ...(e.online !== undefined ? { online: e.online } : {}),
+          ...(e.kind !== undefined ? { kind: e.kind } : {}),
+          displayValue,
+          canonicalKey,
+        };
+      });
+      return [
+        fieldKey,
+        { fieldKey, title, isMixed: new Set(entries.map((i) => i.canonicalKey)).size > 1, entries },
+      ];
+    }),
+  );
 }
 
-export const countMixedFields = (m: SapMixedFieldsMap): number =>
+export const countMixedFields = (m: SapMixedFieldsMap) =>
   Object.values(m).filter((e) => e?.isMixed).length;

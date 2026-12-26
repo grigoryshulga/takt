@@ -13,7 +13,6 @@ export interface DiagnosticsCopyState {
   readonly markdown: string | null;
   readonly errorMessage: string | null;
 }
-
 export const DIAGNOSTICS_COPIED_RESET_MS = 3_000;
 export const DIAGNOSTICS_COPY_ERROR = "Не удалось скопировать диагностику";
 export const DIAGNOSTICS_COLLECT_ERROR = "Не удалось собрать диагностику";
@@ -39,13 +38,12 @@ export function createDiagnosticsCopyController(deps: {
   readonly onChange: (state: DiagnosticsCopyState) => void;
   readonly resetDelayMs?: number | undefined;
 }): DiagnosticsCopyController {
-  const resetDelayMs = deps.resetDelayMs ?? DIAGNOSTICS_COPIED_RESET_MS;
-  let state = INITIAL_DIAGNOSTICS_COPY_STATE;
-  let inFlight = false;
-  let disposed = false;
+  const delay = deps.resetDelayMs ?? DIAGNOSTICS_COPIED_RESET_MS;
+  let state = INITIAL_DIAGNOSTICS_COPY_STATE,
+    inFlight = false,
+    disposed = false,
+    last: "copy" | "expand" = "copy";
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let lastAction: "copy" | "expand" = "copy";
-
   const clearTimer = () => {
     if (timer !== null) {
       clearTimeout(timer);
@@ -53,60 +51,52 @@ export function createDiagnosticsCopyController(deps: {
     }
   };
   const update = (patch: Partial<DiagnosticsCopyState>) => {
-    if (disposed) return;
-    state = { ...state, ...patch };
-    deps.onChange(state);
+    if (!disposed) {
+      state = { ...state, ...patch };
+      deps.onChange(state);
+    }
   };
   const collectMd = async () => {
     const res = await deps.collect();
-    if (typeof res?.markdown !== "string" || !res.markdown) throw new Error("empty diagnostics");
+    if (typeof res?.markdown !== "string" || !res.markdown) throw new Error("empty");
     return res.markdown;
   };
-
   const copy = async () => {
     if (inFlight || disposed) return;
     inFlight = true;
-    lastAction = "copy";
+    last = "copy";
     clearTimer();
     update({ status: "pending", errorMessage: null });
     try {
-      let markdown: string;
+      let md: string;
       try {
-        markdown = await collectMd();
+        md = await collectMd();
       } catch {
         update({ status: "error", errorMessage: DIAGNOSTICS_COLLECT_ERROR });
         return;
       }
       try {
-        await deps.writeClipboard(markdown);
+        await deps.writeClipboard(md);
       } catch {
-        update({ status: "error", errorMessage: DIAGNOSTICS_COPY_ERROR, markdown });
+        update({ status: "error", errorMessage: DIAGNOSTICS_COPY_ERROR, markdown: md });
         return;
       }
-      update({ status: "copied", markdown });
-      if (!disposed) {
+      update({ status: "copied", markdown: md });
+      if (!disposed)
         timer = setTimeout(() => {
           timer = null;
           if (state.status === "copied") update({ status: "idle" });
-        }, resetDelayMs);
-      }
+        }, delay);
     } finally {
       inFlight = false;
     }
   };
-
   const toggleExpanded = async () => {
     if (inFlight || disposed) return;
-    if (state.expanded) {
-      update({ expanded: false });
-      return;
-    }
-    if (state.markdown !== null) {
-      update({ expanded: true });
-      return;
-    }
+    if (state.expanded) return update({ expanded: false });
+    if (state.markdown !== null) return update({ expanded: true });
     inFlight = true;
-    lastAction = "expand";
+    last = "expand";
     clearTimer();
     update({ status: "pending", errorMessage: null });
     try {
@@ -117,12 +107,11 @@ export function createDiagnosticsCopyController(deps: {
       inFlight = false;
     }
   };
-
   return {
     getState: () => state,
     copy,
     toggleExpanded,
-    retry: () => (lastAction === "expand" ? toggleExpanded() : copy()),
+    retry: () => (last === "expand" ? toggleExpanded() : copy()),
     dismissError: () => {
       if (state.status === "error") update({ status: "idle", errorMessage: null });
     },
@@ -181,9 +170,9 @@ export function DiagnosticsSettingsRowView({
         description="Версия Takt, ОС, версия ядра и последние ошибки без секретов, токенов, доменов и мандантов."
         title="Диагностика для баг-репорта"
       >
-        {state.status === "error" || (state.expanded && state.markdown !== null) ? (
+        {(state.status === "error" || (state.expanded && state.markdown !== null)) && (
           <div className="flex flex-col gap-2.5">
-            {state.status === "error" ? (
+            {state.status === "error" && (
               <SapAlert
                 action={
                   <SapButton onClick={onRetry} size="xs" variant="destructive-outline">
@@ -200,8 +189,8 @@ export function DiagnosticsSettingsRowView({
                   <span className="min-w-0">{state.errorMessage}</span>
                 </span>
               </SapAlert>
-            ) : null}
-            {state.expanded && state.markdown !== null ? (
+            )}
+            {state.expanded && state.markdown !== null && (
               <pre
                 aria-label="Состав диагностики"
                 className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-code px-3 py-2.5 font-mono text-foreground text-xs leading-5"
@@ -209,9 +198,9 @@ export function DiagnosticsSettingsRowView({
               >
                 {state.markdown}
               </pre>
-            ) : null}
+            )}
           </div>
-        ) : null}
+        )}
       </SapSettingsRow>
     </div>
   );

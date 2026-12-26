@@ -10,47 +10,39 @@ export const BUG_REPORTING_MODE_ITEMS = [
   { id: "consent", label: "По согласию" },
   { id: "auto", label: "Автоматически" },
 ] as const;
-
 export const DEFAULT_BUG_REPORTING_CONFIG: BugReportingConfig = { mode: "off" };
-
 export const normalizeBugReportingMode = (v: unknown): BugReportingMode =>
   v === "consent" || v === "auto" || v === "off" ? v : "off";
-
 const MODE_DESC: Readonly<Record<BugReportingMode, string>> = {
   consent:
     "Перед отправкой появится карточка отчёта. Секреты и данные SAP вырезаются автоматически.",
   auto: "Отчёты отправляются автоматически без подтверждения. Секреты и данные SAP вырезаются автоматически.",
   off: "Отправка отчётов отключена. Секреты и данные SAP не покидают окружение.",
 };
-export const bugReportingModeDescription = (mode: BugReportingMode): string => MODE_DESC[mode];
+export const bugReportingModeDescription = (m: BugReportingMode) => MODE_DESC[m];
 
+const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 export function sanitizeGitlabHostInput(raw: string): string {
   const t = raw.trim();
   if (!t) return "";
   try {
-    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`).host.trim();
+    return new URL(SCHEME.test(t) ? t : `https://${t}`).host.trim();
   } catch {
-    const noScheme = t.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
-    const noAuth = noScheme.includes("@")
-      ? noScheme.slice(noScheme.lastIndexOf("@") + 1)
-      : noScheme;
-    return (noAuth.split(/[/?#]/)[0] ?? "").trim();
+    const s = t.replace(SCHEME, "");
+    return ((s.includes("@") ? s.slice(s.lastIndexOf("@") + 1) : s).split(/[/?#]/)[0] ?? "").trim();
   }
 }
-
 export function sanitizeGitlabProjectInput(raw: string): string {
   const t = raw.trim();
   if (!t) return "";
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t) || t.includes("@")) {
+  if (SCHEME.test(t) || t.includes("@")) {
     try {
-      return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`).pathname
-        .replace(/^\/+|\/+$/g, "")
-        .trim();
+      return new URL(SCHEME.test(t) ? t : `https://${t}`).pathname.replace(/^\/+|\/+$/g, "").trim();
     } catch {
-      const afterAt = t.includes("@") ? t.slice(t.lastIndexOf("@") + 1) : t;
-      const idx = afterAt.indexOf("/");
+      const a = t.includes("@") ? t.slice(t.lastIndexOf("@") + 1) : t,
+        idx = a.indexOf("/");
       return (
-        (idx >= 0 ? afterAt.slice(idx + 1) : afterAt)
+        (idx >= 0 ? a.slice(idx + 1) : a)
           .split(/[?#]/)[0]
           ?.replace(/^\/+|\/+$/g, "")
           .trim() ?? ""
@@ -64,8 +56,7 @@ export function sanitizeGitlabProjectInput(raw: string): string {
       .trim() ?? ""
   );
 }
-
-export const formatGlabAuthCommand = (host?: string | undefined): string =>
+export const formatGlabAuthCommand = (host?: string | undefined) =>
   `glab auth login --hostname ${(host ? sanitizeGitlabHostInput(host) : "") || "gitlab.example.com"}`;
 
 export interface GlabStatusPresentation {
@@ -77,43 +68,34 @@ export interface GlabStatusPresentation {
   readonly command?: string | undefined;
   readonly hint?: string | undefined;
 }
-
-const GLAB_STATUS_META: Readonly<
+const META: Readonly<
   Record<
     Exclude<BugReportCheckGlabStatus, "ok" | "glab_not_authenticated">,
-    { tone: "warning" | "error"; title: string; hint: string }
+    readonly ["warning" | "error", string, string]
   >
 > = {
-  glab_not_installed: {
-    tone: "warning",
-    title: "glab не найден",
-    hint: "Установите локальный GitLab CLI (glab) и выполните авторизацию.",
-  },
-  not_configured: {
-    tone: "warning",
-    title: "Подключение не настроено",
-    hint: "Укажите хост и проект GitLab.",
-  },
-  project_inaccessible: {
-    tone: "error",
-    title: "Проект GitLab недоступен",
-    hint: "Проверьте путь проекта и права доступа в локальном glab.",
-  },
-  network_error: {
-    tone: "error",
-    title: "Ошибка сети или VPN",
-    hint: "Проверьте подключение к VPN и доступность хоста GitLab.",
-  },
-  timeout: {
-    tone: "error",
-    title: "Превышено время ожидания glab",
-    hint: "Проверьте подключение к VPN и повторите проверку.",
-  },
-  rate_limited: {
-    tone: "warning",
-    title: "Превышен лимит запросов",
-    hint: "Повторите проверку чуть позже.",
-  },
+  glab_not_installed: [
+    "warning",
+    "glab не найден",
+    "Установите локальный GitLab CLI (glab) и выполните авторизацию.",
+  ],
+  not_configured: ["warning", "Подключение не настроено", "Укажите хост и проект GitLab."],
+  project_inaccessible: [
+    "error",
+    "Проект GitLab недоступен",
+    "Проверьте путь проекта и права доступа в локальном glab.",
+  ],
+  network_error: [
+    "error",
+    "Ошибка сети или VPN",
+    "Проверьте подключение к VPN и доступность хоста GitLab.",
+  ],
+  timeout: [
+    "error",
+    "Превышено время ожидания glab",
+    "Проверьте подключение к VPN и повторите проверку.",
+  ],
+  rate_limited: ["warning", "Превышен лимит запросов", "Повторите проверку чуть позже."],
 };
 
 export function describeGlabCheckResult(
@@ -129,17 +111,16 @@ export function describeGlabCheckResult(
       ...(host ? { host } : {}),
     };
   if (result.status === "ok") {
-    const rawUser = result.username?.trim();
-    const username = rawUser ? (rawUser.startsWith("@") ? rawUser : `@${rawUser}`) : undefined;
+    const u = result.username?.trim();
     return {
       tone: "ok",
       status: "ok",
       title: "glab подключён",
-      ...(username ? { username } : {}),
+      ...(u ? { username: u.startsWith("@") ? u : `@${u}` } : {}),
       ...(host ? { host } : {}),
     };
   }
-  if (result.status === "glab_not_authenticated") {
+  if (result.status === "glab_not_authenticated")
     return {
       tone: "warning",
       status: "glab_not_authenticated",
@@ -147,12 +128,6 @@ export function describeGlabCheckResult(
       command: formatGlabAuthCommand(host),
       ...(result.hint ? { hint: result.hint } : {}),
     };
-  }
-  const meta = GLAB_STATUS_META[result.status];
-  return {
-    tone: meta.tone,
-    status: result.status,
-    title: meta.title,
-    hint: result.hint ?? result.message ?? meta.hint,
-  };
+  const [tone, title, hint] = META[result.status];
+  return { tone, status: result.status, title, hint: result.hint ?? result.message ?? hint };
 }

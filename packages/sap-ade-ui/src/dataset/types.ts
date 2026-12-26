@@ -3,17 +3,17 @@ import type { SapEnvironment } from "../core/models";
 type EnvStr = SapEnvironment | (string & {});
 type Strs = readonly string[];
 type Scalar = string | number | boolean;
+type Opt<T> = T | undefined;
 
 export interface SapDatasetColumnSchema {
   readonly name: string;
-  readonly label?: string | undefined;
-  readonly description?: string | undefined;
+  readonly label?: Opt<string>;
+  readonly description?: Opt<string>;
   readonly sapType: string;
   readonly sqliteType: "INTEGER" | "REAL" | "TEXT" | (string & {});
   readonly length: number;
   readonly key: boolean;
 }
-
 interface IdxBase {
   readonly name: string;
   readonly dbIndex: string;
@@ -21,12 +21,11 @@ interface IdxBase {
   readonly unique: boolean;
   readonly fields: Strs;
 }
-
 export interface SapDatasetIndexCoverage {
   readonly status: "primary_key" | "secondary_index" | "partial_index" | "full_table_scan";
-  readonly matchedIndex?:
-    | (IdxBase & { readonly matchedFields: Strs; readonly missingLeadingFields: Strs })
-    | undefined;
+  readonly matchedIndex?: Opt<
+    IdxBase & { readonly matchedFields: Strs; readonly missingLeadingFields: Strs }
+  >;
   readonly allIndexes: readonly (IdxBase & { readonly createdInDb: boolean })[];
   readonly sizeCategory: number;
   readonly largeTable: boolean;
@@ -34,63 +33,57 @@ export interface SapDatasetIndexCoverage {
   readonly antiPatterns: Strs;
   readonly recommendations: Strs;
 }
-
 interface SourceRef {
   readonly table: string;
-  readonly env?: EnvStr | undefined;
-  readonly datasetId?: string | undefined;
-  readonly alias?: string | undefined;
+  readonly env?: Opt<EnvStr>;
+  readonly datasetId?: Opt<string>;
+  readonly alias?: Opt<string>;
 }
-
 export interface SapDatasetQueryPlan {
   readonly kind: "fetch" | "compose" | "query" | (string & {});
   readonly nodes: readonly (SourceRef & {
     readonly rowCount: number;
-    readonly where?: string | undefined;
-    readonly inFilterSummary?: string | undefined;
-    readonly indexCoverage?: SapDatasetIndexCoverage | null | undefined;
-    readonly subPlan?: SapDatasetQueryPlan | null | undefined;
+    readonly where?: Opt<string>;
+    readonly inFilterSummary?: Opt<string>;
+    readonly indexCoverage?: Opt<SapDatasetIndexCoverage | null>;
+    readonly subPlan?: Opt<SapDatasetQueryPlan | null>;
   })[];
-  readonly joins?:
-    | readonly {
-        readonly type: "inner" | "left" | "cross" | "right" | "full" | (string & {});
-        readonly leftAlias: string;
-        readonly rightAlias: string;
-        readonly keys?:
-          | readonly { readonly leftColumn: string; readonly rightColumn: string }[]
-          | undefined;
-      }[]
-    | undefined;
-  readonly where?: Strs | undefined;
-  readonly groupBy?: Strs | undefined;
-  readonly aggregations?: Strs | undefined;
-  readonly having?: Strs | undefined;
-  readonly orderBy?: Strs | undefined;
-  readonly generatedSql?: string | undefined;
+  readonly joins?: Opt<
+    readonly {
+      readonly type: "inner" | "left" | "cross" | "right" | "full" | (string & {});
+      readonly leftAlias: string;
+      readonly rightAlias: string;
+      readonly keys?: Opt<readonly { readonly leftColumn: string; readonly rightColumn: string }[]>;
+    }[]
+  >;
+  readonly where?: Opt<Strs>;
+  readonly groupBy?: Opt<Strs>;
+  readonly aggregations?: Opt<Strs>;
+  readonly having?: Opt<Strs>;
+  readonly orderBy?: Opt<Strs>;
+  readonly generatedSql?: Opt<string>;
 }
-
 export interface SapDatasetMetadata {
   readonly datasetId: string;
-  readonly workspaceId?: string | undefined;
+  readonly workspaceId?: Opt<string>;
   readonly tableName: string;
-  readonly title?: string | undefined;
+  readonly title?: Opt<string>;
   readonly env: EnvStr;
   readonly schema: readonly SapDatasetColumnSchema[];
-  readonly primaryKey?: Strs | undefined;
+  readonly primaryKey?: Opt<Strs>;
   readonly rowCount: number;
-  readonly rfcCalls?: number | undefined;
-  readonly elapsedMs?: number | undefined;
-  readonly indexCoverage?: SapDatasetIndexCoverage | null | undefined;
-  readonly sources?: readonly SourceRef[] | undefined;
-  readonly queryPlan?: SapDatasetQueryPlan | null | undefined;
-  readonly derivedFrom?: Strs | undefined;
-  readonly derivedKind?: string | undefined;
-  readonly createdAt?: string | undefined;
-  readonly lastAccessedAt?: string | undefined;
-  readonly sizeBytes?: number | undefined;
-  readonly truncated?: boolean | undefined;
+  readonly rfcCalls?: Opt<number>;
+  readonly elapsedMs?: Opt<number>;
+  readonly indexCoverage?: Opt<SapDatasetIndexCoverage | null>;
+  readonly sources?: Opt<readonly SourceRef[]>;
+  readonly queryPlan?: Opt<SapDatasetQueryPlan | null>;
+  readonly derivedFrom?: Opt<Strs>;
+  readonly derivedKind?: Opt<string>;
+  readonly createdAt?: Opt<string>;
+  readonly lastAccessedAt?: Opt<string>;
+  readonly sizeBytes?: Opt<number>;
+  readonly truncated?: Opt<boolean>;
 }
-
 export type SapDatasetFilterOp =
   | "eq"
   | "neq"
@@ -108,40 +101,37 @@ export type SapDatasetFilterOp =
   | "not_null"
   | "is_empty"
   | "is_not_empty";
-
 export interface SapDatasetFilter {
   readonly field: string;
   readonly op: SapDatasetFilterOp;
-  readonly value?: Scalar | undefined;
-  readonly values?: readonly Scalar[] | undefined;
-  readonly valueTo?: Scalar | undefined;
+  readonly value?: Opt<Scalar>;
+  readonly values?: Opt<readonly Scalar[]>;
+  readonly valueTo?: Opt<Scalar>;
 }
-
 interface ScopeReq {
-  readonly workspaceId?: string | undefined;
-  readonly workspaceRoot?: string | undefined;
+  readonly workspaceId?: Opt<string>;
+  readonly workspaceRoot?: Opt<string>;
   readonly datasetId: string;
 }
 interface QueryReq extends ScopeReq {
-  readonly filters?: readonly SapDatasetFilter[] | undefined;
-  readonly search?: string | undefined;
-  readonly sortBy?: string | undefined;
-  readonly sortDir?: "asc" | "desc" | undefined;
+  readonly filters?: Opt<readonly SapDatasetFilter[]>;
+  readonly search?: Opt<string>;
+  readonly sortBy?: Opt<string>;
+  readonly sortDir?: Opt<"asc" | "desc">;
 }
 interface TimedRes {
   readonly datasetId: string;
   readonly elapsedMs: number;
 }
-
 export interface SapDatasetPageRequest extends QueryReq {
-  readonly offset?: number | undefined;
-  readonly limit?: number | undefined;
+  readonly offset?: Opt<number>;
+  readonly limit?: Opt<number>;
 }
 export interface SapDatasetPageResult extends TimedRes {
   readonly table: string;
-  readonly title?: string | undefined;
+  readonly title?: Opt<string>;
   readonly env: EnvStr;
-  readonly sources?: readonly SourceRef[] | undefined;
+  readonly sources?: Opt<readonly SourceRef[]>;
   readonly columns: readonly SapDatasetColumnSchema[];
   readonly rows: readonly Readonly<Record<string, unknown>>[];
   readonly offset: number;
@@ -149,17 +139,16 @@ export interface SapDatasetPageResult extends TimedRes {
   readonly totalRows: number;
   readonly totalFiltered: number;
 }
-
 export type SapDatasetAggregateOp = "count" | "count_distinct" | "sum" | "avg" | "min" | "max";
 export interface SapDatasetAggregateMetric {
-  readonly field?: string | undefined;
+  readonly field?: Opt<string>;
   readonly op: SapDatasetAggregateOp;
-  readonly alias?: string | undefined;
+  readonly alias?: Opt<string>;
 }
 export interface SapDatasetAggregateRequest extends QueryReq {
-  readonly groupBy?: Strs | undefined;
+  readonly groupBy?: Opt<Strs>;
   readonly metrics: readonly SapDatasetAggregateMetric[];
-  readonly limit?: number | undefined;
+  readonly limit?: Opt<number>;
 }
 export interface SapDatasetAggregateResult extends TimedRes {
   readonly groupBy: Strs;
@@ -168,13 +157,12 @@ export interface SapDatasetAggregateResult extends TimedRes {
   readonly totalGroups: number;
   readonly truncated: boolean;
 }
-
 export interface SapDatasetDistinctRequest extends ScopeReq {
   readonly field: string;
-  readonly filters?: readonly SapDatasetFilter[] | undefined;
-  readonly globalSearch?: string | undefined;
-  readonly search?: string | undefined;
-  readonly limit?: number | undefined;
+  readonly filters?: Opt<readonly SapDatasetFilter[]>;
+  readonly globalSearch?: Opt<string>;
+  readonly search?: Opt<string>;
+  readonly limit?: Opt<number>;
 }
 export interface SapDatasetDistinctResult extends TimedRes {
   readonly field: string;
@@ -182,13 +170,12 @@ export interface SapDatasetDistinctResult extends TimedRes {
   readonly totalDistinct: number;
   readonly truncated: boolean;
 }
-
 export type SapDatasetExportFormat = "csv" | "tsv" | "json" | "xlsx";
 export interface SapDatasetExportRequest extends QueryReq {
   readonly format: SapDatasetExportFormat;
-  readonly maxBytes?: number | undefined;
-  readonly columns?: Strs | undefined;
-  readonly useLabels?: boolean | undefined;
+  readonly maxBytes?: Opt<number>;
+  readonly columns?: Opt<Strs>;
+  readonly useLabels?: Opt<boolean>;
 }
 export interface SapDatasetExportResult extends TimedRes {
   readonly format: SapDatasetExportFormat;
@@ -200,7 +187,6 @@ export interface SapDatasetExportResult extends TimedRes {
   readonly totalFiltered: number;
   readonly truncated: boolean;
 }
-
 export type SapDataExplorerSurface = "card" | "panel" | "fullscreen";
 export type SapDataExplorerTab = "data" | "groupby" | "plan";
 export interface SapDataExplorerSort {

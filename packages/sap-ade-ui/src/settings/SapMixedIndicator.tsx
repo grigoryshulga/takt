@@ -5,16 +5,20 @@ import { SapButton } from "../core/ui/SapButton";
 import { useOutsideDismiss } from "./SettingsLayout";
 import type { SapMixedFieldState, SapSettingFieldKey } from "./sapSyncModel";
 
+type Opt<T> = T | undefined;
 export interface SapMixedIndicatorProps {
-  readonly mixed?: SapMixedFieldState | undefined;
-  readonly busy?: boolean | undefined;
-  readonly defaultOpen?: boolean | undefined;
-  readonly onApplyToAll?:
-    | ((fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void)
-    | undefined;
-  readonly onResetDifferences?: ((fieldKey: SapSettingFieldKey) => void) | undefined;
-  readonly onSelectEnvironment?: ((environmentId: string) => void) | undefined;
+  readonly mixed?: Opt<SapMixedFieldState>;
+  readonly busy?: Opt<boolean>;
+  readonly defaultOpen?: Opt<boolean>;
+  readonly onApplyToAll?: Opt<(fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void>;
+  readonly onResetDifferences?: Opt<(fieldKey: SapSettingFieldKey) => void>;
+  readonly onSelectEnvironment?: Opt<(environmentId: string) => void>;
 }
+
+const POP =
+  "dropdown-glass fixed inset-x-4 bottom-4 z-[130] max-h-[70dvh] overflow-y-auto rounded-lg border border-border/60 text-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:left-0 sm:mt-1.5 sm:w-84 sm:max-w-[calc(100vw-2rem)] sm:overflow-hidden";
+const TRIG =
+  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md p-1 text-warning outline-none transition-colors hover:text-warning-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed";
 
 export function SapMixedValuesPopoverContent({
   mixed,
@@ -25,18 +29,16 @@ export function SapMixedValuesPopoverContent({
   onClose,
 }: {
   readonly mixed: SapMixedFieldState;
-  readonly busy?: boolean | undefined;
-  readonly onApplyToAll?:
-    | ((fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void)
-    | undefined;
-  readonly onResetDifferences?: ((fieldKey: SapSettingFieldKey) => void) | undefined;
-  readonly onSelectEnvironment?: ((environmentId: string) => void) | undefined;
-  readonly onClose?: (() => void) | undefined;
+  readonly busy?: Opt<boolean>;
+  readonly onApplyToAll?: Opt<(fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void>;
+  readonly onResetDifferences?: Opt<(fieldKey: SapSettingFieldKey) => void>;
+  readonly onSelectEnvironment?: Opt<(environmentId: string) => void>;
+  readonly onClose?: Opt<() => void>;
 }) {
   return (
     <div
       aria-label={`Различающиеся значения (Mixed): ${mixed.title}`}
-      className="dropdown-glass fixed inset-x-4 bottom-4 z-[130] max-h-[70dvh] overflow-y-auto rounded-lg border border-border/60 text-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:left-0 sm:mt-1.5 sm:w-84 sm:max-w-[calc(100vw-2rem)] sm:overflow-hidden"
+      className={POP}
       data-sap-mixed-popover={mixed.fieldKey}
       data-slot="sap-mixed-popover"
       role="dialog"
@@ -44,11 +46,9 @@ export function SapMixedValuesPopoverContent({
       <div className="flex items-center justify-between gap-2 border-b border-border/50 px-3 py-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <LayersIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
-          <span className="truncate font-medium text-foreground text-xs">{mixed.title}</span>
+          <span className="truncate font-medium text-xs">{mixed.title}</span>
         </div>
-        <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-          {`${mixed.entries.length} окр.`}
-        </span>
+        <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">{`${mixed.entries.length} окр.`}</span>
       </div>
       <ul className="divide-y divide-border/50" role="list">
         {mixed.entries.map((entry) => {
@@ -69,7 +69,7 @@ export function SapMixedValuesPopoverContent({
                   )}
                   {onSelectEnvironment ? (
                     <button
-                      className="min-w-0 cursor-pointer truncate font-medium text-foreground text-xs transition-colors hover:text-primary hover:underline"
+                      className="min-w-0 cursor-pointer truncate font-medium text-xs hover:text-primary hover:underline"
                       onClick={() => {
                         onSelectEnvironment(entry.environmentId);
                         onClose?.();
@@ -79,19 +79,19 @@ export function SapMixedValuesPopoverContent({
                       {entry.environmentLabel}
                     </button>
                   ) : (
-                    <span className="min-w-0 truncate font-medium text-foreground text-xs">
+                    <span className="min-w-0 truncate font-medium text-xs">
                       {entry.environmentLabel}
                     </span>
                   )}
-                  {entry.isLocal ? (
+                  {entry.isLocal && (
                     <span className="shrink-0 text-3xs text-muted-foreground">(текущее)</span>
-                  ) : null}
+                  )}
                 </div>
                 <div className="truncate pl-5 font-mono text-2xs text-muted-foreground tabular-nums">
                   {entry.displayValue}
                 </div>
               </div>
-              {onApplyToAll ? (
+              {onApplyToAll && (
                 <SapButton
                   className="shrink-0"
                   data-sap-mixed-apply={entry.environmentId}
@@ -105,12 +105,12 @@ export function SapMixedValuesPopoverContent({
                 >
                   Ко всем
                 </SapButton>
-              ) : null}
+              )}
             </li>
           );
         })}
       </ul>
-      {onResetDifferences ? (
+      {onResetDifferences && (
         <div className="flex items-center justify-between gap-2 border-t border-border/50 bg-muted/25 px-3 py-2">
           <span className="text-3xs text-muted-foreground">Уравнять значения на окружениях</span>
           <SapButton
@@ -127,7 +127,7 @@ export function SapMixedValuesPopoverContent({
             Сбросить различия
           </SapButton>
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -142,19 +142,14 @@ export function SapMixedIndicator({
 }: SapMixedIndicatorProps) {
   const [open, setOpen] = useState(defaultOpen);
   const rootRef = useOutsideDismiss<HTMLSpanElement>(open, () => setOpen(false));
-
   if (!mixed || !mixed.isMixed || mixed.entries.length < 2) return null;
-
   return (
     <span className="relative inline-flex items-center" ref={rootRef}>
       <button
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={`${mixed.title}: значения различаются на окружениях (Mixed)`}
-        className={cn(
-          "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md p-1 text-warning outline-none transition-colors hover:text-warning-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed",
-          busy && "opacity-64",
-        )}
+        className={cn(TRIG, busy && "opacity-64")}
         data-sap-mixed-trigger={mixed.fieldKey}
         data-slot="sap-mixed-indicator"
         disabled={busy}
@@ -163,7 +158,7 @@ export function SapMixedIndicator({
       >
         <LayersIcon aria-hidden className="size-4 shrink-0" />
       </button>
-      {open ? (
+      {open && (
         <SapMixedValuesPopoverContent
           busy={busy}
           mixed={mixed}
@@ -172,7 +167,7 @@ export function SapMixedIndicator({
           onResetDifferences={onResetDifferences}
           onSelectEnvironment={onSelectEnvironment}
         />
-      ) : null}
+      )}
     </span>
   );
 }

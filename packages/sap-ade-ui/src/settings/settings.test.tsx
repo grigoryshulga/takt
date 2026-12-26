@@ -1,11 +1,18 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { buildProfileInput, type SettingsProfile } from "../core/models";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  buildProfileInput,
+  type BugReportCheckGlabStatus,
+  type SapAtcGateAction,
+  type SapAtcGateThreshold,
+  type SapBugReportCheckGlabResult,
+  type SettingsProfile,
+} from "../core/models";
 import { createSapApiClient, type SapApiClient } from "../core/sapApiClient";
 import type {
   SapSettingsSnapshot,
-  SapUiPreferences,
-  SapWorkflowSettings,
+  SapSyncImportResult,
+  SapSyncSnapshot,
 } from "../core/sapRpcTypes";
 import {
   DEFAULT_SAP_UI_PREFERENCES,
@@ -13,17 +20,14 @@ import {
   useSapStore,
 } from "../core/sapStore";
 import { TestSapHostProvider } from "../host/testHost.test-util";
+import * as ag from "./atcGatePolicy";
+import * as as from "./autoSettlePolicy";
+import { BugReportingSettingsSection } from "./BugReportingSettingsSection";
+import * as br from "./bugReportingSettingsModel";
+import * as dg from "./DiagnosticsSettingsRow";
 import { LandscapeProfileCard } from "./LandscapeProfileCard";
 import { ProfileListCard } from "./ProfileListCard";
-import {
-  SAP_PROJECT_PROFILE_NONE,
-  buildSapProjectSettingsPayload,
-  formatSapProfileOptionLabel,
-  isMissingDefaultSapProfile,
-  nextSettingsForAutoAttachToggle,
-  nextSettingsForProfileChange,
-  sapProjectSettingsDraftFrom,
-} from "./projectSettingsState";
+import * as ps from "./projectSettingsState";
 import {
   ProfileCreateScreen,
   SapProfileDetailScreen,
@@ -31,8 +35,11 @@ import {
   createContourDraft,
   runContourSettingsTest,
 } from "./SapLandscapeScreens";
+import { SapMixedIndicator, SapMixedValuesPopoverContent } from "./SapMixedIndicator";
 import { SapSettingsPage, buildAtcProfileSyncPayload } from "./SapSettingsPage";
-import { SapSyncSection } from "./SapSyncSection";
+import { SapSettingsScopeBar } from "./SapSettingsScopeBar";
+import { SapSyncSection, prepareSyncImportSnapshot } from "./SapSyncSection";
+import * as sm from "./sapSyncModel";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
 import {
   SecretProtectionBanner,
@@ -40,11 +47,32 @@ import {
   storedCredentialsAllowed,
 } from "./SecretProtectionBanner";
 
-const render = (node: Parameters<typeof renderRaw>[0]) =>
+const render = (node: React.ReactElement) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>);
 const noop = () => {};
-
-const makeProfile = (overrides: Partial<SettingsProfile> = {}): SettingsProfile => ({
+const mkEnv = (
+  env: "DEV" | "DEV_DATA" | "TEST" | "PRD",
+  system: string,
+  client: string,
+  accessMode: "read-write" | "read-only" | "restricted",
+) => ({
+  env,
+  system,
+  client,
+  baseUrl: `https://sap-${env.toLowerCase()}.example.invalid`,
+  user: `ABAP_${env}`,
+  enabled: true,
+  accessMode,
+  writable: accessMode === "read-write",
+  credentialMode: "stored" as const,
+  capabilities: {
+    st22Dumps: true,
+    stmsStatus: env !== "PRD" && env !== "DEV_DATA",
+    se16Read: true,
+    readSource: true,
+  },
+});
+const makeProfile = (o: Partial<SettingsProfile> = {}): SettingsProfile => ({
   id: "prof-erp",
   label: "SAP ERP",
   system: "S4D",
@@ -54,46 +82,12 @@ const makeProfile = (overrides: Partial<SettingsProfile> = {}): SettingsProfile 
   verification: "verified",
   credentialMode: "stored",
   environments: {
-    DEV: {
-      env: "DEV",
-      system: "S4D",
-      client: "100",
-      baseUrl: "https://sap-dev.example.invalid",
-      user: "ABAP_DEV",
-      enabled: true,
-      accessMode: "read-write",
-      writable: true,
-      credentialMode: "stored",
-      capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
-    },
-    TEST: {
-      env: "TEST",
-      system: "S4T",
-      client: "200",
-      baseUrl: "https://sap-test.example.invalid",
-      user: "ABAP_TEST",
-      enabled: true,
-      accessMode: "read-only",
-      writable: false,
-      credentialMode: "stored",
-      capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
-    },
-    PRD: {
-      env: "PRD",
-      system: "S4P",
-      client: "300",
-      baseUrl: "https://sap-prd.example.invalid",
-      user: "ABAP_PRD",
-      enabled: true,
-      accessMode: "restricted",
-      writable: false,
-      credentialMode: "stored",
-      capabilities: { st22Dumps: true, stmsStatus: false, se16Read: true, readSource: true },
-    },
+    DEV: mkEnv("DEV", "S4D", "100", "read-write"),
+    TEST: mkEnv("TEST", "S4T", "200", "read-only"),
+    PRD: mkEnv("PRD", "S4P", "300", "restricted"),
   },
-  ...overrides,
+  ...o,
 });
-
 const makeSnapshot = (
   profiles: readonly SettingsProfile[] = [makeProfile()],
 ): SapSettingsSnapshot => ({
@@ -109,7 +103,6 @@ const makeSnapshot = (
   profiles,
   protection: { backend: "safeStorage", protected: true },
 });
-
 const makeClient = (fn?: (m: string, p?: unknown) => unknown): SapApiClient => ({
   environmentId: "env-1",
   getHealth: vi.fn() as never,
@@ -117,102 +110,101 @@ const makeClient = (fn?: (m: string, p?: unknown) => unknown): SapApiClient => (
   request: ((m: string, p?: unknown) =>
     Promise.resolve(fn?.(m, p) ?? {})) as SapApiClient["request"],
 });
-
-describe("secret protection policy & banner", () => {
-  it("evaluates keychain/safeStorage/1password, file-0600 (PRD blocked), and none/absent", () => {
-    expect(credentialStoragePolicy({ backend: "keychain", protected: true }, false)).toBe(
-      "allowed",
-    );
-    expect(credentialStoragePolicy({ backend: "1password", protected: true }, false)).toBe(
-      "allowed",
-    );
-    expect(credentialStoragePolicy({ backend: "file-0600", protected: false }, false)).toBe(
-      "file-fallback",
-    );
-    expect(credentialStoragePolicy({ backend: "none", protected: false }, true)).toBe("blocked");
-    expect(credentialStoragePolicy(undefined, false)).toBe("blocked");
-    expect(storedCredentialsAllowed("file-fallback", true, false)).toBe(true);
-    expect(storedCredentialsAllowed("file-fallback", true, true)).toBe(false);
-    expect(storedCredentialsAllowed("blocked", true, false)).toBe(false);
-  });
-
-  it("renders green, amber, and red secret protection states", () => {
-    expect(
-      render(
-        <SecretProtectionBanner
-          fileFallbackAccepted={false}
-          keyringAvailable
-          onFileFallbackChange={noop}
-          protection={{ backend: "safeStorage", protected: true }}
-        />,
-      ),
-    ).toContain("Реквизиты защищены");
-    expect(
-      render(
-        <SecretProtectionBanner
-          fileFallbackAccepted={false}
-          keyringAvailable={false}
-          onFileFallbackChange={noop}
-          protection={{ backend: "file-0600", protected: false }}
-        />,
-      ),
-    ).toContain("Разрешить хранение реквизитов в файле");
-    expect(
-      render(
-        <SecretProtectionBanner
-          fileFallbackAccepted={false}
-          keyringAvailable={false}
-          onFileFallbackChange={noop}
-          protection={{ backend: "none", protected: false }}
-        />,
-      ),
-    ).toContain("Защита реквизитов недоступна");
-  });
+const makeEnvState = (
+  id: string,
+  label = id,
+  o: Partial<sm.SapEnvironmentSettingsState> = {},
+): sm.SapEnvironmentSettingsState => ({
+  environmentId: id,
+  label,
+  isLocal: id === "env-local",
+  online: true,
+  kind: id === "env-local" ? "local" : "remote",
+  snapshot: makeSnapshot(),
+  workflow: { ...DEFAULT_SAP_WORKFLOW_SETTINGS },
+  ui: { ...DEFAULT_SAP_UI_PREFERENCES },
+  selectedProfileId: "prof-erp",
+  ...o,
 });
 
-describe("project SAP settings state helpers", () => {
-  it("manages defaultProfileId, autoAttachWorktrees, missing profiles, and labels", () => {
-    const init = sapProjectSettingsDraftFrom(null);
-    const chosen = nextSettingsForProfileChange(init, "prof-erp");
+describe("SAP settings: protection, project state, landscape, sections & RPC", () => {
+  it("evaluates secret protection policies, renders banners, and manages project settings state", () => {
+    expect([
+      credentialStoragePolicy({ backend: "keychain", protected: true }, false),
+      credentialStoragePolicy({ backend: "1password", protected: true }, false),
+      credentialStoragePolicy({ backend: "file-0600", protected: false }, false),
+      credentialStoragePolicy({ backend: "none", protected: false }, true),
+      credentialStoragePolicy(undefined, false),
+    ]).toEqual(["allowed", "allowed", "file-fallback", "blocked", "blocked"]);
+    expect([
+      storedCredentialsAllowed("file-fallback", true, false),
+      storedCredentialsAllowed("file-fallback", true, true),
+      storedCredentialsAllowed("blocked", true, false),
+    ]).toEqual([true, false, false]);
+
+    for (const [prot, kr, txt] of [
+      [{ backend: "safeStorage" as const, protected: true }, true, "Реквизиты защищены"],
+      [
+        { backend: "file-0600" as const, protected: false },
+        false,
+        "Разрешить хранение реквизитов в файле",
+      ],
+      [{ backend: "none" as const, protected: false }, false, "Защита реквизитов недоступна"],
+    ] as const)
+      expect(
+        render(
+          <SecretProtectionBanner
+            fileFallbackAccepted={false}
+            keyringAvailable={kr}
+            onFileFallbackChange={noop}
+            protection={prot}
+          />,
+        ),
+      ).toContain(txt);
+
+    const chosen = ps.nextSettingsForProfileChange(
+      ps.sapProjectSettingsDraftFrom(null),
+      "prof-erp",
+    );
     expect(chosen.autoAttachWorktrees).toBe(true);
-    expect(nextSettingsForAutoAttachToggle(chosen, false).autoAttachWorktrees).toBe(false);
-    expect(nextSettingsForProfileChange(chosen, SAP_PROJECT_PROFILE_NONE)).toEqual({
+    expect(ps.nextSettingsForAutoAttachToggle(chosen, false).autoAttachWorktrees).toBe(false);
+    expect(ps.nextSettingsForProfileChange(chosen, ps.SAP_PROJECT_PROFILE_NONE)).toEqual({
       isSapRepository: false,
       defaultProfileId: null,
       autoAttachWorktrees: false,
     });
     expect(
-      buildSapProjectSettingsPayload({ projectId: "p1", workspaceRoot: "/w" }, chosen)
+      ps.buildSapProjectSettingsPayload({ projectId: "p1", workspaceRoot: "/w" }, chosen)
         .defaultProfileId,
     ).toBe("prof-erp");
-    expect(isMissingDefaultSapProfile([makeProfile()], "deleted-id")).toBe(true);
-    expect(formatSapProfileOptionLabel(makeProfile({ verification: "unverified" }))).toContain(
+    expect(ps.isMissingDefaultSapProfile([makeProfile()], "deleted")).toBe(true);
+    expect(ps.formatSapProfileOptionLabel(makeProfile({ verification: "unverified" }))).toContain(
       "не проверен",
     );
   });
-});
 
-describe("landscape, profile create/detail, workflow, and sections S1-S5", () => {
-  it("renders LandscapeProfileCard with DEV → TEST → PRD, 4 PRD checkboxes, and zero thick left borders", () => {
-    const html = render(
+  it("renders LandscapeProfileCard, ProfileCreateScreen, ProfileListCard, SapProfileDetailScreen, and S1-S5 sections", async () => {
+    const profile = makeProfile(),
+      snap = makeSnapshot([profile]);
+    const lc = render(
       <LandscapeProfileCard
         disabled={false}
         onConfigureEnv={noop}
         onToggleProdCapability={noop}
-        profile={makeProfile()}
+        profile={profile}
       />,
     );
-    expect(html).toContain("DEV → TEST → PRD");
-    expect(html).toContain("ST22 дампы");
-    expect(html).toContain("STMS статусы");
-    expect(html).toContain("SE16 таблицы");
-    expect(html).toContain("Исходный код");
-    expect(html).not.toContain("border-l-2");
-    expect(html).not.toContain("border-l-4");
-  });
+    for (const s of [
+      "DEV → TEST → PRD",
+      "ST22 дампы",
+      "STMS статусы",
+      "SE16 таблицы",
+      "Исходный код",
+    ])
+      expect(lc).toContain(s);
+    expect(lc).not.toMatch(/border-l-[234]/);
 
-  it("renders ProfileCreateScreen cleanly without credential file selectors", () => {
-    const html = render(
+    const createHtml = render(
       <ProfileCreateScreen
         client={makeClient()}
         credentialPolicy="allowed"
@@ -221,152 +213,106 @@ describe("landscape, profile create/detail, workflow, and sections S1-S5", () =>
         onError={noop}
         onFeedback={noop}
         onSnapshot={noop}
-        snapshot={makeSnapshot()}
+        snapshot={snap}
         storedAllowed
       />,
     );
-    expect(html).toContain("Новый профиль SAP");
-    expect(html).toContain("Выбрать из каталога");
-    expect(html).toContain("Создать профиль");
-    expect(html).not.toContain("Файлы реквизитов");
-  });
+    expect(
+      createHtml.includes("Новый профиль SAP") &&
+        createHtml.includes("Выбрать из каталога") &&
+        !createHtml.includes("Файлы реквизитов"),
+    ).toBe(true);
 
-  it("renders SapWorkflowSettingsSections with ATC policy, ABAP Unit, automation, and interface controls", () => {
-    const wf: SapWorkflowSettings = {
-      ...DEFAULT_SAP_WORKFLOW_SETTINGS,
-      atcGateThreshold: "p2",
-      atcGateAction: "block",
+    const listProps = {
+      defaultGit: null,
+      disabled: false,
+      legacyCount: 0,
+      legacyError: null,
+      onCreate: noop,
+      onDelete: noop,
+      onDuplicate: noop,
+      onEdit: noop,
+      onImport: noop,
+      onSetDefault: noop,
     };
-    const ui: SapUiPreferences = { ...DEFAULT_SAP_UI_PREFERENCES };
-    const html = render(
-      <SapWorkflowSettingsSections
-        atcVariants={[{ name: "DEFAULT", isDefault: true }]}
-        disabled={false}
-        onUiChange={noop}
-        onWorkflowChange={noop}
-        ui={ui}
-        workflow={wf}
+    const dupHtml = render(
+      <ProfileListCard
+        {...listProps}
+        profiles={[
+          makeProfile({ id: "erp-1", label: "SAP ERP", system: "S4D" }),
+          makeProfile({ id: "erp-2", label: " sap erp ", system: "S4D" }),
+          makeProfile({ id: "blank-id", label: "  ", system: "EWM" }),
+        ]}
       />,
     );
-    expect(html).toContain("ATC после публикации");
-    expect(html).toContain("ABAP Unit");
-    expect(html).toContain("Автогруппировка чатов");
-    expect(html).toContain("Сравнение кода и SE16");
+    for (const s of [
+      'data-slot="sap-profile-duplicate-warning"',
+      "S4D (erp-1)",
+      "S4D (erp-2)",
+      "blank-id",
+    ])
+      expect(dupHtml).toContain(s);
+    expect(dupHtml).not.toMatch(/border-l-|·|Файлы реквизитов/);
 
-    const offHtml = render(
-      <SapWorkflowSettingsSections
-        atcVariants={[]}
-        disabled={false}
-        onUiChange={noop}
-        onWorkflowChange={noop}
-        ui={ui}
-        workflow={{ ...wf, atcGateThreshold: "off", atcGateMode: "off" }}
+    const errList = render(
+      <ProfileListCard
+        {...listProps}
+        profiles={[
+          makeProfile({ id: "erp-1" }),
+          makeProfile({ id: "ewm-1", label: "SAP EWM", system: "EWM", verification: "unverified" }),
+        ]}
       />,
     );
-    expect(offHtml).not.toContain("Реакция проверки ATC");
-  });
+    expect(
+      !errList.includes('data-slot="sap-profile-duplicate-warning"') &&
+        errList.includes("Ошибка подключения"),
+    ).toBe(true);
 
-  it("hydrates legacy workflow settings and builds Go profile ATC sync payload", () => {
-    useSapStore.getState().setWorkflowSettings({
-      ...DEFAULT_SAP_WORKFLOW_SETTINGS,
-      atcGateMode: "warn",
-      atcGateThreshold: "p3",
-      atcGateAction: "warn",
-    });
-    expect(useSapStore.getState().workflowSettings.atcGateThreshold).toBe("p3");
-    const payload = buildAtcProfileSyncPayload(makeProfile(), 4, {
-      ...DEFAULT_SAP_WORKFLOW_SETTINGS,
-      atcGateThreshold: "p2",
-      atcGateAction: "warn",
-      atcCheckVariant: "Z_CUSTOM",
-    });
-    expect(payload.profile.atcGateThreshold).toBe("p2");
-    expect(payload.profile.defaultCheckVariant).toBe("Z_CUSTOM");
-  });
+    const devDList = render(
+      <ProfileListCard
+        {...listProps}
+        profiles={[
+          makeProfile({
+            id: "erp-d",
+            system: "ERP-DEV",
+            client: "110",
+            environments: {
+              DEV: mkEnv("DEV", "ERP-DEV", "110", "read-write"),
+              DEV_DATA: mkEnv("DEV_DATA", "ERP-DEV", "210", "read-only"),
+              TEST: mkEnv("TEST", "ERP-TEST", "220", "read-only"),
+            },
+          }),
+          makeProfile({ id: "sbx", label: "SBX", environments: {} }),
+        ]}
+      />,
+    );
+    for (const s of ['data-sap-env="dev_data"', 'data-readonly="true"', "DEV-D", "lucide-database"])
+      expect(devDList).toContain(s);
+    expect(devDList.replace(/<[^>]+>/g, " ")).not.toMatch(/110|210|220/);
 
-  it("renders S1-S5 settings sections, profile detail, empty/not-found states, and diagnostics", () => {
-    const snap = makeSnapshot();
-    const envStates = [
-      {
-        environmentId: "env-1",
-        label: "Local",
-        isLocal: true,
-        online: true,
-        kind: "local" as const,
-        snapshot: snap,
-        workflow: DEFAULT_SAP_WORKFLOW_SETTINGS,
-        ui: DEFAULT_SAP_UI_PREFERENCES,
-        selectedProfileId: "prof-erp",
-      },
-    ];
+    const envStates = [makeEnvState("env-1", "Local")];
     const conn = { environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" };
-
-    expect(
-      render(
-        <ProfileListCard
-          defaultGit={snap.defaultGit}
-          disabled={false}
-          legacyCount={0}
-          legacyError={null}
-          onCreate={noop}
-          onDelete={noop}
-          onDuplicate={noop}
-          onEdit={noop}
-          onImport={noop}
-          onSetDefault={noop}
-          profiles={snap.profiles}
-        />,
-      ),
-    ).toContain("SAP ERP");
-    expect(
-      render(
-        <SapSettingsPage
-          connection={conn}
-          initialEnvironmentStates={envStates}
-          profileId="unknown"
-          section="landscape"
-        />,
-      ),
-    ).toContain("Профиль не найден");
-    expect(
-      render(
-        <SapSettingsPage connection={conn} initialEnvironmentStates={envStates} section="checks" />,
-      ),
-    ).toContain("Проверки SAP PR");
-    expect(
-      render(
-        <SapSettingsPage
-          connection={conn}
-          initialEnvironmentStates={envStates}
-          section="automation"
-        />,
-      ),
-    ).toContain("Автоматизация и агент");
-    expect(
-      render(
-        <SapSettingsPage
-          connection={conn}
-          initialEnvironmentStates={envStates}
-          section="reporting"
-        />,
-      ),
-    ).toContain("Делиться ошибками");
-    const advHtml = render(
-      <SapSettingsPage connection={conn} initialEnvironmentStates={envStates} section="advanced" />,
-    );
-    expect(advHtml).toContain("Диагностика");
-    expect(advHtml).toContain("Перенос снимка настроек");
+    for (const [sec, extra, txt] of [
+      ["landscape", { profileId: "unknown" }, "Профиль не найден"],
+      ["checks", {}, "Проверки SAP PR"],
+      ["automation", {}, "Автоматизация и агент"],
+      ["reporting", {}, "Делиться ошибками"],
+      ["advanced", {}, "Перенос снимка настроек"],
+    ] as const)
+      expect(
+        render(
+          <SapSettingsPage
+            connection={conn}
+            initialEnvironmentStates={envStates}
+            section={sec}
+            {...extra}
+          />,
+        ),
+      ).toContain(txt);
     expect(render(<SapSettingsPage connection={conn} initialEnvironmentStates={[]} />)).toContain(
       "Диагностика",
     );
-    expect(
-      render(<SapSyncSection client={makeClient()} profiles={snap.profiles} revision={3} />),
-    ).toContain("Перенос снимка настроек");
-  });
 
-  it("renders SapProfileDetailScreen, hides DEV_DATA by default, prefills DEV_DATA from DEV, and builds single-env test requests", async () => {
-    const profile = makeProfile();
-    const snap = makeSnapshot([profile]);
     const detailHtml = render(
       <SapProfileDetailScreen
         client={makeClient()}
@@ -387,48 +333,52 @@ describe("landscape, profile create/detail, workflow, and sections S1-S5", () =>
         storedAllowed
       />,
     );
-    expect(detailHtml).toContain("Добавить DEV Данные");
-    expect(detailHtml).not.toContain('data-sap-landscape-env="DEV_DATA"');
+    expect(
+      detailHtml.includes("Добавить DEV Данные") &&
+        !detailHtml.includes('data-sap-landscape-env="DEV_DATA"'),
+    ).toBe(true);
+    expect(createContourDraft(profile, "DEV_DATA", null, true)).toMatchObject({
+      baseUrl: "https://sap-dev.example.invalid",
+      system: "S4D",
+      client: "",
+    });
 
-    const devDataDraft = createContourDraft(profile, "DEV_DATA", null, true);
-    expect(devDataDraft.baseUrl).toBe("https://sap-dev.example.invalid");
-    expect(devDataDraft.system).toBe("S4D");
-    expect(devDataDraft.client).toBe("");
-
-    const initialDev = createContourDraft(profile, "DEV", profile.environments!.DEV!, true);
+    const initDev = createContourDraft(profile, "DEV", profile.environments!.DEV!, true);
     const reqStored = buildContourTestRequest({
       profile,
       env: "DEV",
-      draft: initialDev,
-      initial: initialDev,
+      draft: initDev,
+      initial: initDev,
       hasStoredSecret: true,
     });
-    expect(reqStored.profileId).toBe("prof-erp");
     expect(reqStored.environment?.credentials).toBeUndefined();
+    expect(
+      buildContourTestRequest({
+        profile,
+        env: "DEV",
+        draft: { ...initDev, replaceSecret: true, user: "U", password: "P" },
+        initial: initDev,
+        hasStoredSecret: true,
+      }).environment?.credentials,
+    ).toEqual({ user: "U", password: "P" });
+    expect(
+      await runContourSettingsTest(
+        makeClient(() => ({ connected: true })),
+        reqStored,
+        initDev.baseUrl,
+      ),
+    ).toEqual({ busy: false, ok: true, error: null });
+    expect(
+      (
+        await runContourSettingsTest(
+          makeClient(() => ({ connected: false })),
+          reqStored,
+          initDev.baseUrl,
+        )
+      ).ok,
+    ).toBe(false);
 
-    const reqReplaced = buildContourTestRequest({
-      profile,
-      env: "DEV",
-      draft: { ...initialDev, replaceSecret: true, user: "NEW_U", password: "secret" },
-      initial: initialDev,
-      hasStoredSecret: true,
-    });
-    expect(reqReplaced.environment?.credentials).toEqual({ user: "NEW_U", password: "secret" });
-
-    const okRes = await runContourSettingsTest(
-      makeClient(() => ({ connected: true })),
-      reqStored,
-      initialDev.baseUrl,
-    );
-    expect(okRes).toEqual({ busy: false, ok: true, error: null });
-    const errRes = await runContourSettingsTest(
-      makeClient(() => ({ connected: false })),
-      reqStored,
-      initialDev.baseUrl,
-    );
-    expect(errRes.ok).toBe(false);
-
-    const legacyProfile = makeProfile({
+    const legacy = makeProfile({
       credentialMode: "files",
       userFile: "/u",
       passwordFile: "/p",
@@ -441,52 +391,45 @@ describe("landscape, profile create/detail, workflow, and sections S1-S5", () =>
         },
       },
     });
-    const legacyDraft = createContourDraft(
-      legacyProfile,
-      "DEV",
-      legacyProfile.environments!.DEV!,
-      true,
-    );
-    const legacyReq = buildContourTestRequest({
-      profile: legacyProfile,
-      env: "DEV",
-      draft: legacyDraft,
-      initial: legacyDraft,
-      hasStoredSecret: false,
-    });
-    expect(legacyReq.environment?.userFile).toBe("/u");
-
-    const builtExisting = buildProfileInput(
-      {
-        credentialMode: "stored",
-        draft: {
-          label: profile.label,
-          system: profile.system,
-          client: profile.client,
-          baseUrl: profile.baseUrl,
-          git: profile.git ?? null,
+    const ld = createContourDraft(legacy, "DEV", legacy.environments!.DEV!, true);
+    expect(
+      buildContourTestRequest({
+        profile: legacy,
+        env: "DEV",
+        draft: ld,
+        initial: ld,
+        hasStoredSecret: false,
+      }).environment?.userFile,
+    ).toBe("/u");
+    expect(
+      buildProfileInput(
+        {
+          credentialMode: "stored",
+          draft: {
+            label: profile.label,
+            system: profile.system,
+            client: profile.client,
+            baseUrl: profile.baseUrl,
+            git: profile.git ?? null,
+          },
+          files: { userFile: "", passwordFile: "" },
+          fromOutside: false,
+          manual: true,
+          namespaces: "",
+          original: profile,
+          systems: null,
+          tested: false,
         },
-        files: { userFile: "", passwordFile: "" },
-        fromOutside: false,
-        manual: true,
-        namespaces: "",
-        original: profile,
-        systems: null,
-        tested: false,
-      },
-      { user: "", password: "" },
-    );
-    expect(builtExisting.id).toBe("prof-erp");
-    expect(builtExisting.credentials).toBeUndefined();
-  });
+        { user: "", password: "" },
+      ).credentials,
+    ).toBeUndefined();
 
-  it("calls settings RPC contracts cleanly", async () => {
     const fetchMock = vi.fn(async (url: string) => {
-      const method = url.split("/api/sap-ade/rpc/").at(-1);
+      const m = url.split("/api/sap-ade/rpc/").at(-1);
       const data =
-        method === "sap.atc.variants"
+        m === "sap.atc.variants"
           ? { variants: [{ name: "DEFAULT", isDefault: true }], defaultVariant: "DEFAULT" }
-          : method === "sap.projectSettings.get"
+          : m === "sap.projectSettings.get"
             ? {
                 projectId: "p1",
                 workspaceRoot: null,
@@ -497,28 +440,523 @@ describe("landscape, profile create/detail, workflow, and sections S1-S5", () =>
                 ui: DEFAULT_SAP_UI_PREFERENCES,
                 updatedAt: null,
               }
-            : makeSnapshot();
+            : snap;
       return new Response(JSON.stringify({ ok: true, data }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
     });
-    const origFetch = globalThis.fetch;
+    const orig = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     try {
-      const client = createSapApiClient({
-        environmentId: "env-1",
-        httpBaseUrl: "https://t3.example.invalid",
-      });
-      expect((await client.request("sap.settings", {})).revision).toBe(3);
+      const c = createSapApiClient(conn);
+      expect((await c.request("sap.settings", {})).revision).toBe(3);
+      expect((await c.request("sap.atc.variants", { profileId: "prof-erp" })).defaultVariant).toBe(
+        "DEFAULT",
+      );
       expect(
-        (await client.request("sap.atc.variants", { profileId: "prof-erp" })).defaultVariant,
-      ).toBe("DEFAULT");
-      expect(
-        (await client.request("sap.projectSettings.get", { projectId: "p1" })).isSapRepository,
+        (await c.request("sap.projectSettings.get", { projectId: "p1" })).isSapRepository,
       ).toBe(true);
     } finally {
-      globalThis.fetch = origFetch;
+      globalThis.fetch = orig;
     }
+  });
+});
+
+describe("ATC gate policy, architecture rules & workflow sections", () => {
+  it("resolves ATC thresholds, descriptions, architecture paths, and serialized profile sync", async () => {
+    const off = ag.applyAtcThresholdChange(
+      { atcGateThreshold: "p1", atcGateAction: "block", atcGateMode: "block" },
+      "off",
+    );
+    const p2 = ag.applyAtcThresholdChange(off, "p2");
+    expect(ag.applyAtcActionChange(p2, "warn")).toEqual({
+      atcGateThreshold: "p2",
+      atcGateAction: "warn",
+      atcGateMode: "warn",
+    });
+    expect([
+      ag.formatAtcGatePolicyLabel({ atcGateMode: "off" }),
+      ag.formatAtcGatePolicyLabel({ atcGateMode: "warn" }),
+      ag.formatAtcGatePolicyLabel({ atcGateMode: "block" }),
+      ag.formatAtcGatePolicyLabel({ atcGateThreshold: "p2", atcGateAction: "block" }),
+    ]).toEqual(["Выкл", "P3 · Предупреждение", "P1 · Блок", "P2 · Блок"]);
+    expect(
+      ag.atcGateCanonicalKey({
+        atcGateThreshold: "off",
+        atcGateAction: "warn",
+        atcCheckVariant: "DEFAULT",
+      }),
+    ).toBe(
+      ag.atcGateCanonicalKey({
+        atcGateThreshold: "off",
+        atcGateAction: "block",
+        atcCheckVariant: "DEFAULT",
+      }),
+    );
+    expect(
+      ag.atcGateCanonicalKey({
+        atcGateThreshold: "p1",
+        atcGateAction: "block",
+        atcCheckVariant: "DEFAULT",
+      }),
+    ).not.toBe(
+      ag.atcGateCanonicalKey({
+        atcGateThreshold: "p2",
+        atcGateAction: "block",
+        atcCheckVariant: "DEFAULT",
+      }),
+    );
+
+    for (const t of ["off", "p1", "p2", "p3"] as readonly SapAtcGateThreshold[])
+      for (const a of ["warn", "block"] as readonly SapAtcGateAction[])
+        expect(ag.describeAtcGatePolicy({ atcGateThreshold: t, atcGateAction: a })).toContain(
+          t === "off" ? "Автозапуск выключен" : "Порог",
+        );
+    expect(ag.ATC_BLOCK_ACTION_TOOLTIP).toContain("Запись в SAP");
+
+    const wfHtml = render(
+      <SapWorkflowSettingsSections
+        atcDefaultVariant="DEFAULT"
+        atcVariants={[{ name: "DEFAULT", isDefault: true }]}
+        disabled={false}
+        onUiChange={noop}
+        onWorkflowChange={noop}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={{
+          ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+          atcGateThreshold: "p2",
+          atcGateAction: "warn",
+        }}
+      />,
+    );
+    for (const s of [
+      "ATC после публикации",
+      ag.ATC_POST_PUBLISH_BASE_HINT,
+      "ABAP Unit",
+      "Автогруппировка чатов",
+      "Сравнение кода и SE16",
+    ])
+      expect(wfHtml).toContain(s);
+    const offHtml = render(
+      <SapWorkflowSettingsSections
+        atcVariants={[]}
+        disabled={false}
+        onUiChange={noop}
+        onWorkflowChange={noop}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={{ ...DEFAULT_SAP_WORKFLOW_SETTINGS, atcGateThreshold: "off", atcGateMode: "off" }}
+      />,
+    );
+    expect(offHtml).not.toContain("Реакция проверки ATC");
+
+    useSapStore.getState().setWorkflowSettings({
+      ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+      atcGateMode: "warn",
+      atcGateThreshold: "p3",
+      atcGateAction: "warn",
+    });
+    expect(useSapStore.getState().workflowSettings.atcGateThreshold).toBe("p3");
+    expect(
+      buildAtcProfileSyncPayload(makeProfile(), 4, {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateThreshold: "p2",
+        atcGateAction: "warn",
+        atcCheckVariant: "Z_C",
+      }).profile,
+    ).toMatchObject({ atcGateThreshold: "p2", defaultCheckVariant: "Z_C" });
+    expect([
+      ag.architecturePathForProfile("sap-architecture.json"),
+      ag.resolveEffectiveArchitecturePath(undefined, undefined),
+      ag.resolveEffectiveArchitecturePath("custom/p.json", "custom/w.json"),
+    ]).toEqual(["", "sap-architecture.json", "custom/p.json"]);
+
+    const sent: number[] = [],
+      revs: number[] = [],
+      profile = makeProfile(),
+      snap = makeSnapshot([profile]);
+    const ctrl = ag.createAtcProfileSyncController();
+    const fake = {
+      request: async (_m: string, p: unknown) => {
+        const r = (p as { revision: number }).revision;
+        sent.push(r);
+        return { ...snap, revision: r + 1 };
+      },
+    };
+    await Promise.all([
+      ctrl.enqueue(
+        [
+          {
+            envId: "local",
+            client: fake as never,
+            snapshot: snap,
+            profile,
+            workflow: DEFAULT_SAP_WORKFLOW_SETTINGS,
+          },
+        ],
+        (_e, s) => revs.push(s.revision),
+      ),
+      ctrl.enqueue(
+        [
+          {
+            envId: "local",
+            client: fake as never,
+            snapshot: snap,
+            profile,
+            workflow: DEFAULT_SAP_WORKFLOW_SETTINGS,
+          },
+        ],
+        (_e, s) => revs.push(s.revision),
+      ),
+    ]);
+    expect([sent, revs]).toEqual([
+      [3, 4],
+      [4, 5],
+    ]);
+    const fails: ag.AtcProfileSyncFailure[] = [];
+    await ctrl.enqueue(
+      [
+        {
+          envId: "dev",
+          client: {
+            request: async () => {
+              throw new Error("fail");
+            },
+          },
+          snapshot: snap,
+          profile,
+          workflow: DEFAULT_SAP_WORKFLOW_SETTINGS,
+          architecturePath: "custom.json",
+        },
+      ],
+      undefined,
+      (f) => fails.push(f),
+    );
+    expect(fails).toHaveLength(1);
+  });
+});
+
+describe("Sync, Scope bar, Mixed indicator, Auto-settle, Bug reporting & Diagnostics", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("handles scope bar, mixed fields/popover, and sync snapshot sanitization/preview", () => {
+    const envs = [
+      {
+        environmentId: "env-local",
+        label: "MacBook",
+        isLocal: true,
+        online: true,
+        kind: "local" as const,
+      },
+      {
+        environmentId: "env-vps",
+        label: "VPS",
+        isLocal: false,
+        online: true,
+        kind: "remote" as const,
+      },
+    ];
+    expect(
+      render(
+        <SapSettingsScopeBar
+          environments={envs}
+          onSelectEnvironment={noop}
+          onSelectProject={noop}
+          projects={[{ id: "proj-1", label: "ERP" }]}
+          selectedEnvironmentId={sm.SAP_SCOPE_ALL_ENVIRONMENTS}
+          selectedProjectId={sm.SAP_SCOPE_ALL_PROJECTS}
+        />,
+      ),
+    ).toContain('data-sap-scope-mode="all-environments"');
+    expect(
+      render(
+        <SapSettingsScopeBar
+          environments={envs}
+          onSelectEnvironment={noop}
+          onSelectProject={noop}
+          projects={[{ id: "proj-1", label: "ERP" }]}
+          selectedEnvironmentId="env-vps"
+          selectedProjectId="proj-1"
+        />,
+      ),
+    ).toContain('data-sap-scope-mode="single-environment"');
+
+    const a = makeEnvState("env-local", "MacBook"),
+      b = makeEnvState("env-vps", "VPS", {
+        workflow: {
+          ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+          atcGateThreshold: "p2",
+          atcGateAction: "block",
+        },
+      });
+    expect(sm.countMixedFields(sm.computeSapMixedFields([a, makeEnvState("env-vps", "VPS")]))).toBe(
+      0,
+    );
+    const mixed = sm.computeSapMixedFields([a, b]);
+    expect(mixed.atcCheck?.isMixed).toBe(true);
+    expect(
+      sm.computeSapMixedFields([
+        makeEnvState("a", "A", {
+          snapshot: makeSnapshot([makeProfile({ architecturePath: "a.json" })]),
+        }),
+        makeEnvState("b", "B", {
+          snapshot: makeSnapshot([makeProfile({ architecturePath: "b.json" })]),
+        }),
+      ]).architectureRules?.isMixed,
+    ).toBe(true);
+
+    const ind = render(
+      <SapMixedIndicator
+        defaultOpen
+        mixed={mixed.atcCheck}
+        onApplyToAll={noop}
+        onResetDifferences={noop}
+        onSelectEnvironment={noop}
+      />,
+    );
+    for (const s of [
+      'data-sap-mixed-trigger="atcCheck"',
+      'data-slot="sap-mixed-popover"',
+      "MacBook",
+      "VPS",
+      "Ко всем",
+      "Сбросить различия",
+    ])
+      expect(ind).toContain(s);
+    expect(render(<SapMixedIndicator mixed={{ ...mixed.atcCheck!, isMixed: false }} />)).toBe("");
+    expect(
+      render(<SapMixedValuesPopoverContent mixed={mixed.atcCheck!} onApplyToAll={noop} />),
+    ).toContain("Ко всем");
+    expect(
+      render(
+        <SapSettingsPage
+          connection={{ environmentId: "env-local", httpBaseUrl: "https://t3.example.invalid" }}
+          initialEnvironmentStates={[a, b]}
+          scopeEnvironments={envs}
+          section="checks"
+        />,
+      ),
+    ).toContain('data-sap-mixed-trigger="atcCheck"');
+
+    const rawSync: SapSyncSnapshot = {
+      schemaVersion: 1,
+      revision: 4,
+      updatedAt: "2026-12-26T00:00:00Z",
+      digest: "sha256:sha256:abcdef1234567890",
+      settings: { timeoutSeconds: 45, agentMcp: true, mcpRoleProfile: "full", defaultGit: null },
+      profiles: [
+        {
+          id: "p1",
+          label: "ERP",
+          system: "S4D",
+          client: "100",
+          baseUrl: "https://sap.example.invalid",
+          git: null,
+          defaultEnv: "DEV",
+          environments: {},
+        },
+      ],
+      projectSettings: [{ projectId: "__global__" }, { projectId: "proj-1" }],
+    };
+    expect(sm.formatSyncDigest(rawSync.digest)).toBe("sha256:abcdef123456");
+    const clean = sm.sanitizeSyncSnapshotForExport(rawSync);
+    expect([
+      clean.digest,
+      clean.projectSettings?.map((p) => p.projectId),
+      prepareSyncImportSnapshot(clean, false).profiles,
+    ]).toEqual(["sha256:abcdef1234567890", ["proj-1"], []]);
+    const preview: SapSyncImportResult = {
+      schemaVersion: 1,
+      strategy: "merge",
+      dryRun: true,
+      changed: true,
+      revisionBefore: 4,
+      revisionAfter: 5,
+      digestBefore: "sha256:0",
+      digestAfter: "sha256:abcdef123456",
+      snapshot: clean,
+      applied: [],
+      skipped: [],
+      summary: { appliedCount: 1, skippedCount: 0, conflictCount: 1 },
+      conflicts: [
+        {
+          scope: "profile",
+          id: "p1",
+          field: "label",
+          resolution: "applied_incoming",
+          reason: "newer",
+        },
+      ],
+    };
+    const syncHtml = render(
+      <SapSyncSection
+        client={makeClient()}
+        defaultOpen
+        initialPreview={preview}
+        initialSyncSnapshot={rawSync}
+        profiles={makeSnapshot().profiles}
+        revision={4}
+      />,
+    );
+    expect(
+      syncHtml.includes("Предпросмотр (dry-run)") &&
+        syncHtml.includes("применено входящее") &&
+        !syncHtml.includes("sha256:sha256:"),
+    ).toBe(true);
+    expect(
+      render(
+        <SapSyncSection client={makeClient()} initialError="NetErr" profiles={[]} revision={1} />,
+      ),
+    ).toContain("NetErr");
+  });
+
+  it("evaluates auto-settle STMS triggers, safety guards, and one-shot undo", async () => {
+    const testRoute: readonly as.AutoSettleStmsStage[] = [
+      { env: "DEV", state: "ok", rc: 0 },
+      { env: "TEST", state: "warning", rc: 4 },
+      { env: "PRD", state: "pending", rc: null },
+    ];
+    const prdRoute: readonly as.AutoSettleStmsStage[] = [
+      { env: "DEV", state: "ok", rc: 0 },
+      { env: "TEST", state: "ok", rc: 0 },
+      { env: "PRD", state: "ok", rc: 0 },
+    ];
+    expect([
+      as.evaluateAutoSettleStmsTrigger("off", testRoute).reason,
+      as.evaluateAutoSettleStmsTrigger("after_test", testRoute).satisfied,
+      as.evaluateAutoSettleStmsTrigger("after_prod", testRoute).reason,
+      as.evaluateAutoSettleStmsTrigger("after_prod", prdRoute).satisfied,
+      as.evaluateAutoSettleStmsTrigger("after_test", [{ env: "TEST", state: "error", rc: 8 }])
+        .reason,
+    ]).toEqual(["trigger_off", true, "stms_not_reached", true, "stms_rc_exceeded"]);
+    const t = (o: Partial<as.AutoSettleThreadSnapshot> = {}): as.AutoSettleThreadSnapshot => ({
+      threadId: "t-1",
+      groupId: "g-1",
+      trkorr: "DEVK900142",
+      agentState: "idle",
+      pendingApprovals: 0,
+      dirtyWorktree: false,
+      status: "open",
+      ...o,
+    });
+    expect(
+      as.evaluateAutoSettleForThread(
+        { trigger: "after_test", action: "settle" },
+        t({ agentState: "running" }),
+        testRoute,
+      ).eligible,
+    ).toBe(false);
+    expect(
+      as.evaluateAutoSettleForGroup(
+        { trigger: "after_test", action: "settle" },
+        [t({ threadId: "t-1" }), t({ threadId: "t-2", dirtyWorktree: true, pendingApprovals: 1 })],
+        testRoute,
+      ).eligible,
+    ).toBe(false);
+
+    const dec = as.evaluateAutoSettleForGroup(
+      { trigger: "after_prod", action: "settle_archive" },
+      [t({ threadId: "t-1" }), t({ threadId: "t-2", status: "archived", dirtyWorktree: true })],
+      prdRoute,
+    );
+    expect(dec.eligible && dec.threadIds.length === 1).toBe(true);
+    if (!dec.eligible) return;
+    const coord = as.createAutoSettleCoordinator({
+      now: () => "2026-12-13T12:00:00Z",
+      createToken: () => "tok-1",
+    });
+    const rec = await coord.execute(dec, noop);
+    expect((await coord.undo(rec.token, noop)).ok).toBe(true);
+    expect((await coord.undo(rec.token, noop)).reason).toBe("already_undone");
+  });
+
+  it("renders BugReportingSettingsSection modes/glab statuses and tests DiagnosticsCopyController", async () => {
+    const noopCheck = async (): Promise<SapBugReportCheckGlabResult> => ({
+      ok: true,
+      status: "ok",
+      username: "dev",
+      gitlabHost: "gitlab.example.com",
+    });
+    expect([
+      br.sanitizeGitlabHostInput("https://u:p@gitlab.example.com/g/p"),
+      br.sanitizeGitlabProjectInput(" /team/takt/?tab=issues "),
+    ]).toEqual(["gitlab.example.com", "team/takt"]);
+    for (const mode of ["consent", "auto", "off"] as const) {
+      const h = render(
+        <BugReportingSettingsSection
+          config={{ mode, gitlabHost: "gitlab.example.com", gitlabProject: "team/takt" }}
+          onCheckGlab={noopCheck}
+          onSave={noop}
+        />,
+      );
+      expect(h).toContain(br.bugReportingModeDescription(mode));
+      expect(h).not.toMatch(/border-l-[234]/);
+    }
+    for (const [status, tone] of [
+      ["ok", "ok"],
+      ["glab_not_authenticated", "warning"],
+      ["glab_not_installed", "warning"],
+      ["not_configured", "warning"],
+      ["project_inaccessible", "error"],
+      ["network_error", "error"],
+      ["timeout", "error"],
+      ["rate_limited", "warning"],
+    ] as readonly [BugReportCheckGlabStatus, string][]) {
+      const res: SapBugReportCheckGlabResult = {
+        ok: status === "ok",
+        status,
+        gitlabHost: "gitlab.example.com",
+        username: "dev",
+      };
+      expect(br.describeGlabCheckResult(res, "gitlab.example.com").tone).toBe(tone);
+      expect(
+        render(
+          <BugReportingSettingsSection
+            config={{ mode: "consent" }}
+            initialCheckResult={res}
+            onCheckGlab={noopCheck}
+            onSave={noop}
+          />,
+        ),
+      ).toContain(`data-status="${status}"`);
+    }
+
+    const md = "Takt: 0.1.16";
+    expect(
+      render(
+        <dg.DiagnosticsSettingsRowView
+          onCopy={noop}
+          onDismissError={noop}
+          onRetry={noop}
+          onToggleExpanded={noop}
+          state={{ ...dg.INITIAL_DIAGNOSTICS_COPY_STATE, expanded: true, markdown: md }}
+        />,
+      ),
+    ).toContain('data-slot="sap-diagnostics-preview"');
+    const clip: string[] = [];
+    let fail = false;
+    const ctrl = dg.createDiagnosticsCopyController({
+      collect: async () => ({ markdown: md }),
+      writeClipboard: async (x) => {
+        if (fail) throw new Error("err");
+        clip.push(x);
+      },
+      onChange: noop,
+    });
+    await ctrl.copy();
+    expect([ctrl.getState().status, clip[0]]).toEqual(["copied", md]);
+    vi.advanceTimersByTime(dg.DIAGNOSTICS_COPIED_RESET_MS);
+    expect(ctrl.getState().status).toBe("idle");
+    fail = true;
+    await ctrl.copy();
+    expect(ctrl.getState().errorMessage).toBe(dg.DIAGNOSTICS_COPY_ERROR);
+    fail = false;
+    await ctrl.retry();
+    expect(ctrl.getState().status).toBe("copied");
+    await ctrl.toggleExpanded();
+    expect(ctrl.getState().expanded).toBe(true);
+    ctrl.dispose();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

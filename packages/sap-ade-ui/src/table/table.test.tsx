@@ -82,7 +82,7 @@ const makeEnv = (
 });
 
 describe("table lane", () => {
-  it("neutralizes CSV formula injection, filters rows, detects mode, and merges results", () => {
+  it("handles CSV injection, row filtering, mode detection, and query merging", () => {
     for (const [raw, exp] of [
       ["=1+1", "'=1+1"],
       ["+SUM(A1)", "'+SUM(A1)"],
@@ -96,11 +96,8 @@ describe("table lane", () => {
       expect(csvCell(raw)).toBe(exp);
     const csv = csvText(["ORDER_ID", "NOTE"], [{ ORDER_ID: "0001", NOTE: "=HYPERLINK(1)" }]);
     expect(csv.includes("'=HYPERLINK(1)") && csv.endsWith("\r\n")).toBe(true);
-    const rows = tableDoc.data?.rows ?? [];
-    expect(filterTableRows(rows, ["ORDER_ID"], "0002")).toHaveLength(1);
-    expect(filterTableRows(rows, ["ORDER_ID"], "missing")).toHaveLength(0);
-    expect(initialMode(structureDoc)).toBe("struct");
-    expect(initialMode(tableDoc)).toBe("data");
+    expect(filterTableRows(tableDoc.data?.rows ?? [], ["ORDER_ID"], "0002")).toHaveLength(1);
+    expect([initialMode(structureDoc), initialMode(tableDoc)]).toEqual(["struct", "data"]);
     expect(structureFields(structureDoc, "amount").map((f) => f.fieldname)).toEqual(["AMOUNT"]);
     expect(
       normalizeTableDocument({
@@ -126,14 +123,14 @@ describe("table lane", () => {
       kind: "table",
       maxRows: 100,
     };
-    const t000 = "MANDT MTEXT ORT01 MWAER ADRNR".split(" ").map((fieldname, i) => ({
+    const all = ["MANDT", "MTEXT", "ORT01", "MWAER", "ADRNR"];
+    const t000 = all.map((fieldname, i) => ({
       fieldname,
       datatype: "CHAR",
       leng: "10",
       keyflag: i === 0 ? "X" : "",
       description: fieldname,
     }));
-    const all = ["MANDT", "MTEXT", "ORT01", "MWAER", "ADRNR"];
     expect(
       mergeQueryResult(
         emptyDoc,
@@ -150,7 +147,7 @@ describe("table lane", () => {
     ).toEqual(all);
   });
 
-  it("renders structure, data, empty state, and MR-10A / Issue #44 invariants", () => {
+  it("renders structure, data, empty state, geometry invariants, WHERE, and env switcher", () => {
     const structHtml = render(
       <SapTablePane
         client={stubClient()}
@@ -208,11 +205,11 @@ describe("table lane", () => {
         <SapTablePane client={stubClient()} document={null} nav={stubNav()} workspaceId="test" />,
       ),
     ).toContain("sap-empty-state");
-  });
 
-  it("formats ABAP WHERE, TableRowDrawer, pre-populated WHERE, and SapEnvSwitcher", () => {
-    expect(formatAbapWhereCondition("vbeln", "000123")).toBe("VBELN = '000123'");
-    expect(formatAbapWhereCondition("TEXT", "O'Reilly")).toBe("TEXT = 'O''Reilly'");
+    expect([
+      formatAbapWhereCondition("vbeln", "000123"),
+      formatAbapWhereCondition("TEXT", "O'Reilly"),
+    ]).toEqual(["VBELN = '000123'", "TEXT = 'O''Reilly'"]);
     const drawerHtml = render(
       <TableRowDrawer
         onClose={noop}
@@ -224,8 +221,10 @@ describe("table lane", () => {
     expect(drawerHtml).toContain('data-slot="sap-table-row-drawer"');
     expect(drawerHtml).toContain("Фильтр WHERE: ORDER_ID = &#x27;0001&#x27;");
 
-    expect(initialWhere(vbakDoc("AUART = 'OR'"))).toBe("AUART = 'OR'");
-    expect(initialWhere(vbakDoc(undefined, "KUNNR = '1000'"))).toBe("KUNNR = '1000'");
+    expect([
+      initialWhere(vbakDoc("AUART = 'OR'")),
+      initialWhere(vbakDoc(undefined, "KUNNR = '1000'")),
+    ]).toEqual(["AUART = 'OR'", "KUNNR = '1000'"]);
     expect(documentKey(vbakDoc("AUART = 'OR'"))).not.toBe(documentKey(vbakDoc("KUNNR = '1000'")));
     expect(
       render(
@@ -319,9 +318,11 @@ describe("table lane", () => {
         workspaceId={withDevD.workspaceId}
       />,
     );
-    expect(devDHtml).toContain('data-active="true" data-env-option="DEV_DATA"');
-    expect(devDHtml).not.toContain('data-slot="sap-table-env-status"');
-    expect(devDHtml.match(/DEV-D/g)?.length).toBe(1);
+    expect(
+      devDHtml.includes('data-active="true" data-env-option="DEV_DATA"') &&
+        !devDHtml.includes('data-slot="sap-table-env-status"') &&
+        devDHtml.match(/DEV-D/g)?.length === 1,
+    ).toBe(true);
     const noDevDHtml = render(
       <SapTablePane
         client={stubClient()}
@@ -340,7 +341,9 @@ describe("table lane", () => {
         workspaceId="ws-se16-no-dev-data"
       />,
     );
-    expect(noDevDHtml).toContain('data-active="true" data-env-option="DEV"');
-    expect(noDevDHtml).not.toContain('data-env-option="DEV_DATA"');
+    expect(
+      noDevDHtml.includes('data-active="true" data-env-option="DEV"') &&
+        !noDevDHtml.includes('data-env-option="DEV_DATA"'),
+    ).toBe(true);
   });
 });

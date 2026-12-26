@@ -7,15 +7,14 @@ import {
   ShieldCheckIcon,
   SparklesIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { TargetProfile } from "../core/models";
-import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
+import { normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
   SapAtcCheckResult,
   SapAtcFinding,
-  SapAtcPriority,
   SapAtcSummary,
   SapPostAtcBlocker,
   SapPostAtcResult,
@@ -29,56 +28,49 @@ import { cn } from "../core/ui/cn";
 import { useOptionalSapHost } from "../host/SapHostContext";
 import * as m from "./atcModel";
 
+type Opt<T> = T | undefined;
 export interface AtcSummaryCardProps {
-  readonly result?: SapAtcCheckResult | undefined;
-  readonly profile?: TargetProfile | undefined;
-  readonly targetLabel?: string | undefined;
-  readonly maxFindings?: number | undefined;
-  readonly className?: string | undefined;
-  readonly onOpenAll?: (() => void) | undefined;
-  readonly onOpenFinding?: ((finding: SapAtcFinding) => void) | undefined;
-  readonly postAtc?: SapPostAtcResult | undefined;
-  readonly retrying?: boolean | undefined;
-  readonly onRetry?: (() => void) | undefined;
-  readonly onFixWithAgent?: ((findings: readonly SapAtcFinding[]) => void) | undefined;
-  readonly fixBusy?: boolean | undefined;
-  readonly showEmpty?: boolean | undefined;
+  readonly result?: Opt<SapAtcCheckResult>;
+  readonly profile?: Opt<TargetProfile>;
+  readonly targetLabel?: Opt<string>;
+  readonly maxFindings?: Opt<number>;
+  readonly className?: Opt<string>;
+  readonly onOpenAll?: Opt<() => void>;
+  readonly onOpenFinding?: Opt<(finding: SapAtcFinding) => void>;
+  readonly postAtc?: Opt<SapPostAtcResult>;
+  readonly retrying?: Opt<boolean>;
+  readonly onRetry?: Opt<() => void>;
+  readonly onFixWithAgent?: Opt<(findings: readonly SapAtcFinding[]) => void>;
+  readonly fixBusy?: Opt<boolean>;
+  readonly showEmpty?: Opt<boolean>;
 }
 
+type RetryOut = { readonly pr?: SapPullRequest; readonly postAtc?: SapPostAtcResult } | void;
 export interface PostAtcSummaryCardProps {
-  readonly postAtc?: SapPostAtcResult | null | undefined;
-  readonly profile?: TargetProfile | undefined;
-  readonly className?: string | undefined;
-  readonly source?: "pr" | "publication" | "embedded" | undefined;
-  readonly pr?:
-    | Pick<
-        SapPullRequest,
-        "id" | "number" | "workspaceId" | "profileId" | "resolvedTransport" | "transport"
-      >
-    | undefined;
-  readonly entryId?: string | undefined;
-  readonly environmentId?: string | null | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly profileId?: string | undefined;
-  readonly client?: Pick<SapApiClient, "request"> | undefined;
-  readonly nav?: SapLaneNavigation | undefined;
-  readonly showEmptyRow?: boolean | undefined;
-  readonly onPostAtcUpdated?:
-    | ((postAtc: SapPostAtcResult, pr?: SapPullRequest) => void)
-    | undefined;
-  readonly onRetryExternal?:
-    | ((
-        variant?: string,
-      ) =>
-        | Promise<{ readonly pr?: SapPullRequest; readonly postAtc?: SapPostAtcResult } | void>
-        | { readonly pr?: SapPullRequest; readonly postAtc?: SapPostAtcResult }
-        | void)
-    | undefined;
-  readonly onFixWithAgent?:
-    | ((findings: readonly SapAtcFinding[], postAtc: SapPostAtcResult) => Promise<void> | void)
-    | undefined;
-  readonly onOpenFinding?: ((finding: SapAtcFinding) => void) | undefined;
-  readonly onOpenAll?: ((postAtc: SapPostAtcResult, transport: string) => void) | undefined;
+  readonly postAtc?: Opt<SapPostAtcResult | null>;
+  readonly profile?: Opt<TargetProfile>;
+  readonly className?: Opt<string>;
+  readonly source?: Opt<"pr" | "publication" | "embedded">;
+  readonly pr?: Opt<
+    Pick<
+      SapPullRequest,
+      "id" | "number" | "workspaceId" | "profileId" | "resolvedTransport" | "transport"
+    >
+  >;
+  readonly entryId?: Opt<string>;
+  readonly environmentId?: Opt<string | null>;
+  readonly workspaceId?: Opt<string>;
+  readonly profileId?: Opt<string>;
+  readonly client?: Opt<Pick<SapApiClient, "request">>;
+  readonly nav?: Opt<SapLaneNavigation>;
+  readonly showEmptyRow?: Opt<boolean>;
+  readonly onPostAtcUpdated?: Opt<(postAtc: SapPostAtcResult, pr?: SapPullRequest) => void>;
+  readonly onRetryExternal?: Opt<(variant?: string) => Promise<RetryOut> | RetryOut>;
+  readonly onFixWithAgent?: Opt<
+    (findings: readonly SapAtcFinding[], postAtc: SapPostAtcResult) => Promise<void> | void
+  >;
+  readonly onOpenFinding?: Opt<(finding: SapAtcFinding) => void>;
+  readonly onOpenAll?: Opt<(postAtc: SapPostAtcResult, transport: string) => void>;
 }
 
 const ZERO: SapAtcSummary = { p1: 0, p2: 0, p3: 0, total: 0 };
@@ -89,31 +81,21 @@ const EMPTY_RES: SapAtcCheckResult = {
   env: "DEV",
   findings: [],
 };
-const PRIO_VAR: Record<SapAtcPriority, "error" | "warning" | "secondary"> = {
-  P1: "error",
-  P2: "warning",
-  P3: "secondary",
-};
 const ENV_CLS = {
   PRD: "text-error-foreground",
   TEST: "text-warning-foreground",
   DEV: "text-success-foreground",
 } as const;
 const DEFAULT_ERR = "Не удалось выполнить ATC после публикации.";
-
-const STATUS_META = {
-  pending: [
-    LoaderCircleIcon,
-    "sap-spinner text-muted-foreground",
-    "Проверяем ATC после публикации…",
-    "font-medium text-muted-foreground",
-  ],
-  running: [
-    LoaderCircleIcon,
-    "sap-spinner text-muted-foreground",
-    "Проверяем ATC после публикации…",
-    "font-medium text-muted-foreground",
-  ],
+const PENDING = [
+  LoaderCircleIcon,
+  "sap-spinner text-muted-foreground",
+  "Проверяем ATC после публикации…",
+  "font-medium text-muted-foreground",
+] as const;
+const STATUS = {
+  pending: PENDING,
+  running: PENDING,
   passed: [ShieldCheckIcon, "text-success-foreground", "ATC пройдена", "text-success-foreground"],
   warning: [
     AlertTriangleIcon,
@@ -141,6 +123,12 @@ const STATUS_META = {
   ],
   default: [ShieldCheckIcon, "text-muted-foreground", "ATC", "text-foreground"],
 } as const;
+const LOC_BTN =
+  "min-w-0 cursor-pointer truncate font-mono font-medium text-2xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring";
+const ALL_BTN =
+  "inline-flex cursor-pointer items-center gap-1 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+const BLOCK_CLS =
+  "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-error/8 px-2 py-1.5 text-2xs text-error-foreground dark:bg-error/16";
 
 export function AtcSummaryCard(p: AtcSummaryCardProps) {
   const { postAtc, retrying = false, fixBusy = false, maxFindings = 3 } = p;
@@ -156,10 +144,12 @@ export function AtcSummaryCard(p: AtcSummaryCardProps) {
   const env = m.formatAtcDisplayEnv(postAtc?.env ?? effective.env, p.profile);
   const st = postAtc?.status;
   const quiet = postAtc ? st === "skipped" : Boolean(p.showEmpty);
-  const pending = st === "pending" || st === "running";
-  const isErr = st === "error";
-  const isAction = st === "action_required";
-  const isWarn = st === "warning";
+  const [pending, isErr, isAction, isWarn] = [
+    st === "pending" || st === "running",
+    st === "error",
+    st === "action_required",
+    st === "warning",
+  ];
   const showRetry =
     quiet || (Boolean(p.onRetry) && (st === "passed" || isWarn || isAction || isErr || !postAtc));
   const counts = postAtc ? m.normalizePostAtcSummary(postAtc.summary) : summary;
@@ -174,8 +164,7 @@ export function AtcSummaryCard(p: AtcSummaryCardProps) {
   const canOpenAll = postAtc
     ? (isWarn || isAction) && (p.onOpenAll ? totalAll > 0 : display.length > maxFindings)
     : Boolean(p.onOpenAll) && totalAll > 0;
-  const [Icon, iconCls, headingText, headingCls] =
-    STATUS_META[postAtc ? (st ?? "skipped") : "default"];
+  const [Icon, iconCls, headingText, headingCls] = STATUS[postAtc ? (st ?? "skipped") : "default"];
   const errInfo = isErr && postAtc ? m.formatPostAtcErrorMessage(postAtc) : null;
   const belowHint =
     st === "passed" && postAtc ? m.formatPostAtcBelowThresholdHint(postAtc) : undefined;
@@ -211,6 +200,20 @@ export function AtcSummaryCard(p: AtcSummaryCardProps) {
   }
 
   const neutral = !(isWarn || isAction);
+  const countItems = [
+    [
+      "P1",
+      counts.p1,
+      !neutral && counts.p1 > 0 ? "text-error-foreground" : "text-muted-foreground",
+    ],
+    [
+      "P2",
+      counts.p2,
+      !neutral && counts.p2 > 0 ? "text-warning-foreground" : "text-muted-foreground",
+    ],
+    ["P3", counts.p3, "text-muted-foreground"],
+  ] as const;
+
   return (
     <div
       aria-busy={retrying || pending || undefined}
@@ -246,27 +249,16 @@ export function AtcSummaryCard(p: AtcSummaryCardProps) {
               className="inline-flex items-center gap-1 font-mono text-2xs tabular-nums"
               data-slot="sap-atc-summary-counts"
             >
-              <span
-                className={
-                  !neutral && counts.p1 > 0 ? "text-error-foreground" : "text-muted-foreground"
-                }
-              >
-                {counts.p1} P1
-              </span>
-              <span aria-hidden className="text-muted-foreground/60">
-                ·
-              </span>
-              <span
-                className={
-                  !neutral && counts.p2 > 0 ? "text-warning-foreground" : "text-muted-foreground"
-                }
-              >
-                {counts.p2} P2
-              </span>
-              <span aria-hidden className="text-muted-foreground/60">
-                ·
-              </span>
-              <span className="text-muted-foreground">{counts.p3} P3</span>
+              {countItems.map(([label, n, cls], i) => (
+                <Fragment key={label}>
+                  {i > 0 && (
+                    <span aria-hidden className="text-muted-foreground/60">
+                      ·
+                    </span>
+                  )}
+                  <span className={cls}>{`${n} ${label}`}</span>
+                </Fragment>
+              ))}
             </span>
           )}
           {showRetry && (
@@ -309,15 +301,15 @@ export function AtcSummaryCard(p: AtcSummaryCardProps) {
                 key={`${f.priority}:${f.objectType}:${f.objectName}:${f.line}:${f.column}:${f.checkTitle}:${f.message}`}
               >
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <SapBadge className="shrink-0 font-mono" size="sm" variant={PRIO_VAR[f.priority]}>
+                  <SapBadge
+                    className="shrink-0 font-mono"
+                    size="sm"
+                    variant={m.ATC_PRIORITY_VARIANT[f.priority]}
+                  >
                     {f.priority}
                   </SapBadge>
                   {p.onOpenFinding ? (
-                    <button
-                      className="min-w-0 cursor-pointer truncate font-mono font-medium text-2xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => p.onOpenFinding?.(f)}
-                      type="button"
-                    >
+                    <button className={LOC_BTN} onClick={() => p.onOpenFinding?.(f)} type="button">
                       {loc}
                     </button>
                   ) : (
@@ -349,7 +341,7 @@ export function AtcSummaryCard(p: AtcSummaryCardProps) {
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-border/50 border-t pt-2">
           {canOpenAll ? (
             <button
-              className="inline-flex cursor-pointer items-center gap-1 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className={ALL_BTN}
               data-slot="sap-atc-summary-open-all"
               onClick={() => (p.onOpenAll ? p.onOpenAll() : setExpanded((c) => !c))}
               type="button"
@@ -385,63 +377,55 @@ export function AtcSummaryCard(p: AtcSummaryCardProps) {
   );
 }
 
-export function PostAtcBlockedNotice({
-  blocker,
-  onOpenPr,
-  className,
-  id,
-}: {
+export function PostAtcBlockedNotice(p: {
   readonly blocker: SapPostAtcBlocker;
-  readonly onOpenPr?: ((prNumber: number) => void) | undefined;
-  readonly className?: string | undefined;
-  readonly id?: string | undefined;
+  readonly onOpenPr?: Opt<(prNumber: number) => void>;
+  readonly className?: Opt<string>;
+  readonly id?: Opt<string>;
 }) {
   return (
     <div
-      className={cn(
-        "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-error/8 px-2 py-1.5 text-2xs text-error-foreground dark:bg-error/16",
-        className,
-      )}
-      data-pr-number={blocker.prNumber}
+      className={cn(BLOCK_CLS, p.className)}
+      data-pr-number={p.blocker.prNumber}
       data-slot="sap-post-atc-blocked-notice"
-      id={id}
+      id={p.id}
     >
       <span className="min-w-0 break-words">
-        {m.formatBlockedByPostAtcMessage(blocker, "pending")}
+        {m.formatBlockedByPostAtcMessage(p.blocker, "pending")}
       </span>
-      {onOpenPr && (
+      {p.onOpenPr && (
         <SapButton
           className="shrink-0"
           data-slot="sap-post-atc-open-pr"
           onClick={(e) => {
             e.stopPropagation();
-            onOpenPr(blocker.prNumber);
+            p.onOpenPr?.(p.blocker.prNumber);
           }}
           size="xs"
           variant="outline"
         >
-          {`Открыть PR #${blocker.prNumber}`}
+          {`Открыть PR #${p.blocker.prNumber}`}
         </SapButton>
       )}
     </div>
   );
 }
 
-const parseFailure = (cause: unknown): { code?: string; message: string } =>
-  cause instanceof SapRpcError
-    ? { code: cause.code, message: cause.message.trim() || DEFAULT_ERR }
-    : cause && typeof cause === "object"
-      ? {
-          ...("code" in cause && typeof cause.code === "string" ? { code: cause.code } : {}),
-          message:
-            "message" in cause && typeof cause.message === "string" && cause.message.trim()
-              ? cause.message.trim()
-              : DEFAULT_ERR,
-        }
-      : { message: typeof cause === "string" && cause.trim() ? cause.trim() : DEFAULT_ERR };
+const parseFailure = (cause: unknown): { code?: string; message: string } => {
+  if (cause instanceof SapRpcError)
+    return { code: cause.code, message: cause.message.trim() || DEFAULT_ERR };
+  if (cause && typeof cause === "object") {
+    const c = cause as { code?: unknown; message?: unknown };
+    return {
+      ...(typeof c.code === "string" ? { code: c.code } : {}),
+      message: typeof c.message === "string" && c.message.trim() ? c.message.trim() : DEFAULT_ERR,
+    };
+  }
+  return { message: typeof cause === "string" && cause.trim() ? cause.trim() : DEFAULT_ERR };
+};
 
 const withStatus = (
-  base: SapPostAtcResult | undefined,
+  base: Opt<SapPostAtcResult>,
   patch: Partial<SapPostAtcResult> & { status: SapPostAtcResult["status"] },
 ): SapPostAtcResult => ({
   summary: ZERO,
@@ -465,19 +449,17 @@ export function PostAtcSummaryCard(p: PostAtcSummaryCardProps) {
       ? client.environmentId
       : undefined);
   const base = p.postAtc ?? undefined;
-  const [override, setOverride] = useState<{
-    base: SapPostAtcResult | undefined;
-    value: SapPostAtcResult;
+  const [local, setLocal] = useState<{
+    base: Opt<SapPostAtcResult>;
+    value?: SapPostAtcResult;
+    error?: { code?: string; message: string };
   } | null>(null);
   const [retrying, setRetrying] = useState(false);
-  const [errState, setErrState] = useState<{
-    base: SapPostAtcResult | undefined;
-    error: { code?: string; message: string };
-  } | null>(null);
   const [fixBusy, setFixBusy] = useState(false);
 
-  const retryErr = errState && errState.base === base ? errState.error : null;
-  const effective = override && override.base === base ? override.value : base;
+  const scoped = local && local.base === base ? local : null;
+  const retryErr = scoped?.error ?? null;
+  const effective = scoped?.value ?? base;
   if (effective && m.isPostAtcSkippedWithoutTargets(effective)) return null;
   if (!effective && !showEmptyRow && !retrying && !retryErr) return null;
 
@@ -497,7 +479,7 @@ export function PostAtcSummaryCard(p: PostAtcSummaryCardProps) {
     if (nextPr)
       useSapStore.getState().hydratePrs([nextPr], envId ? { environmentId: envId } : undefined);
     if (next) {
-      setOverride({ base, value: next });
+      setLocal({ base, value: next });
       p.onPostAtcUpdated?.(next, nextPr);
     }
   };
@@ -505,7 +487,7 @@ export function PostAtcSummaryCard(p: PostAtcSummaryCardProps) {
   const handleRetry = async () => {
     if (retrying || !hasRetry) return;
     setRetrying(true);
-    setErrState(null);
+    setLocal((c) => (c && c.base === base && c.value ? { base, value: c.value } : null));
     try {
       if (p.onRetryExternal) {
         const out = await p.onRetryExternal(variant);
@@ -531,7 +513,11 @@ export function PostAtcSummaryCard(p: PostAtcSummaryCardProps) {
         apply(nextPr?.postAtc, nextPr);
       }
     } catch (cause) {
-      setErrState({ base, error: parseFailure(cause) });
+      setLocal((c) => ({
+        base,
+        ...(c && c.base === base && c.value ? { value: c.value } : {}),
+        error: parseFailure(cause),
+      }));
     } finally {
       setRetrying(false);
     }
@@ -543,23 +529,12 @@ export function PostAtcSummaryCard(p: PostAtcSummaryCardProps) {
     try {
       if (p.onFixWithAgent) return void (await p.onFixWithAgent(findings, rendered));
       if (!nav) return;
-      const event = m.buildAtcFixActionEvent({
+      await m.dispatchAtcFixToAgent(nav, {
         scope: rendered.scope,
         findings,
         variant: rendered.variant || undefined,
         environment: normalizeSapLandscapeEnv(rendered.env, p.profile),
       });
-      const out = await dispatchSapAgentActionViaNav(
-        nav,
-        event,
-        useSapStore.getState().agentDeliveryMode,
-      );
-      if (out.status === "sent")
-        nav.notify?.({
-          title: "Замечания ATC переданы агенту",
-          body: `Отправлено замечаний: ${findings.length}`,
-          tone: "success",
-        });
     } finally {
       setFixBusy(false);
     }

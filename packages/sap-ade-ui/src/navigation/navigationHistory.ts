@@ -1,72 +1,62 @@
 // oxlint-disable effecttsgo/global-date -- SAP ADE UI records navigation history timestamps in the browser renderer, outside the Effect runtime.
 import type { SapEnvironment } from "../core/models";
 
+type Opt<T> = T | undefined;
 export type SapNavigationEntryKind = "surface" | "view" | "file" | "source" | "diff" | "ddic";
-
 export interface SapNavigationSurfaceSnapshot {
   readonly surface: "worktree" | "repository" | "operations";
-  readonly worktreeTab?: "objects" | "transports" | "pending" | "confirmed" | "summary" | undefined;
-  readonly worktreeObjectFilter?: string | undefined;
-  readonly worktreeOnlyChanged?: boolean | undefined;
-  readonly operationsInitialTab?:
-    | "catalog"
-    | "plans"
-    | "history"
-    | "recovery"
-    | "bridge"
-    | undefined;
+  readonly worktreeTab?: Opt<"objects" | "transports" | "pending" | "confirmed" | "summary">;
+  readonly worktreeObjectFilter?: Opt<string>;
+  readonly worktreeOnlyChanged?: Opt<boolean>;
+  readonly operationsInitialTab?: Opt<"catalog" | "plans" | "history" | "recovery" | "bridge">;
 }
-
 export interface SapNavigationEntry {
   readonly id: string;
   readonly kind: SapNavigationEntryKind;
-  readonly surface?: SapNavigationSurfaceSnapshot | undefined;
-  readonly diffKey?: string | undefined;
-  readonly viewKey?: string | undefined;
-  readonly file?: string | undefined;
-  readonly objectType?: string | undefined;
-  readonly objectName?: string | undefined;
-  readonly method?: string | undefined;
-  readonly line?: number | undefined;
-  readonly scrollTop?: number | undefined;
-  readonly targetEnv?: SapEnvironment | undefined;
+  readonly surface?: Opt<SapNavigationSurfaceSnapshot>;
+  readonly diffKey?: Opt<string>;
+  readonly viewKey?: Opt<string>;
+  readonly file?: Opt<string>;
+  readonly objectType?: Opt<string>;
+  readonly objectName?: Opt<string>;
+  readonly method?: Opt<string>;
+  readonly line?: Opt<number>;
+  readonly scrollTop?: Opt<number>;
+  readonly targetEnv?: Opt<SapEnvironment>;
   readonly label: string;
   readonly timestamp: number;
 }
-
 export type SapNavigationEntryInput = Omit<SapNavigationEntry, "id" | "timestamp"> & {
-  readonly id?: string | undefined;
-  readonly timestamp?: number | undefined;
+  readonly id?: Opt<string>;
+  readonly timestamp?: Opt<number>;
 };
-
 export interface SapNavigationHistoryState {
   readonly entries: readonly SapNavigationEntry[];
   readonly index: number;
 }
-
 export const MAX_NAVIGATION_HISTORY = 64;
-let nextEntrySeq = 1;
+let seq = 1;
 
-const upper = (v?: string) => (v ?? "").trim().toUpperCase();
+const up = (v?: string) => (v ?? "").trim().toUpperCase();
 const normPath = (v?: string) => (v ?? "").trim().replaceAll("\\", "/");
 const posLine = (v?: number) =>
   typeof v === "number" && Number.isFinite(v) && Math.trunc(v) > 0 ? Math.trunc(v) : undefined;
 const normScroll = (v?: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : undefined;
-
-function normSurface(s?: SapNavigationSurfaceSnapshot): SapNavigationSurfaceSnapshot | undefined {
-  if (!s) return undefined;
-  const filter = s.worktreeObjectFilter?.trim();
-  return {
-    surface: s.surface,
-    ...(s.worktreeTab ? { worktreeTab: s.worktreeTab } : {}),
-    ...(filter ? { worktreeObjectFilter: filter } : {}),
-    ...(s.worktreeOnlyChanged !== undefined
-      ? { worktreeOnlyChanged: Boolean(s.worktreeOnlyChanged) }
-      : {}),
-    ...(s.operationsInitialTab ? { operationsInitialTab: s.operationsInitialTab } : {}),
-  };
-}
+const normSurface = (s?: SapNavigationSurfaceSnapshot): Opt<SapNavigationSurfaceSnapshot> =>
+  !s
+    ? undefined
+    : {
+        surface: s.surface,
+        ...(s.worktreeTab ? { worktreeTab: s.worktreeTab } : {}),
+        ...(s.worktreeObjectFilter?.trim()
+          ? { worktreeObjectFilter: s.worktreeObjectFilter.trim() }
+          : {}),
+        ...(s.worktreeOnlyChanged !== undefined
+          ? { worktreeOnlyChanged: Boolean(s.worktreeOnlyChanged) }
+          : {}),
+        ...(s.operationsInitialTab ? { operationsInitialTab: s.operationsInitialTab } : {}),
+      };
 
 export const createEmptyNavigationHistory = (): SapNavigationHistoryState => ({
   entries: [],
@@ -83,7 +73,7 @@ export const previousNavigationEntry = (s?: SapNavigationHistoryState | null) =>
 export const nextNavigationEntry = (s?: SapNavigationHistoryState | null) =>
   canNavigateForward(s) && s ? (s.entries[s.index + 1] ?? null) : null;
 
-type PositionFields = Pick<
+type Pos = Pick<
   SapNavigationEntry,
   | "kind"
   | "surface"
@@ -96,8 +86,7 @@ type PositionFields = Pick<
   | "line"
   | "targetEnv"
 >;
-
-export function isSameNavigationPosition(a: PositionFields, b: PositionFields): boolean {
+export function isSameNavigationPosition(a: Pos, b: Pos): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "surface") {
     if (!a.surface || !b.surface) return a.surface === b.surface;
@@ -111,21 +100,21 @@ export function isSameNavigationPosition(a: PositionFields, b: PositionFields): 
     );
   }
   if (a.kind === "diff" || a.kind === "ddic") {
-    const ak = (a.kind === "diff" ? a.diffKey : a.viewKey)?.trim() ?? "";
-    const bk = (b.kind === "diff" ? b.diffKey : b.viewKey)?.trim() ?? "";
+    const ak = (a.kind === "diff" ? a.diffKey : a.viewKey)?.trim() ?? "",
+      bk = (b.kind === "diff" ? b.diffKey : b.viewKey)?.trim() ?? "";
     if (ak && bk) return ak === bk;
     return (
-      upper(a.objectType) === upper(b.objectType) &&
-      upper(a.objectName) === upper(b.objectName) &&
+      up(a.objectType) === up(b.objectType) &&
+      up(a.objectName) === up(b.objectName) &&
       (a.targetEnv ?? "DEV") === (b.targetEnv ?? "DEV")
     );
   }
   return (
     (a.viewKey ?? "") === (b.viewKey ?? "") &&
     normPath(a.file) === normPath(b.file) &&
-    upper(a.objectType) === upper(b.objectType) &&
-    upper(a.objectName) === upper(b.objectName) &&
-    upper(a.method) === upper(b.method) &&
+    up(a.objectType) === up(b.objectType) &&
+    up(a.objectName) === up(b.objectName) &&
+    up(a.method) === up(b.method) &&
     posLine(a.line) === posLine(b.line) &&
     (a.targetEnv ?? "DEV") === (b.targetEnv ?? "DEV")
   );
@@ -134,80 +123,77 @@ export function isSameNavigationPosition(a: PositionFields, b: PositionFields): 
 export function pushNavigationEntry(
   state: SapNavigationHistoryState,
   input: SapNavigationEntryInput,
-  maxEntries: number = MAX_NAVIGATION_HISTORY,
+  maxEntries = MAX_NAVIGATION_HISTORY,
 ): SapNavigationHistoryState {
-  const timestamp = input.timestamp ?? Date.now();
-  const line = posLine(input.line);
-  const scrollTop = normScroll(input.scrollTop);
-  const surface = normSurface(input.surface);
-  const diffKey = input.diffKey?.trim() || undefined;
+  const ts = input.timestamp ?? Date.now(),
+    line = posLine(input.line),
+    scrollTop = normScroll(input.scrollTop),
+    surface = normSurface(input.surface),
+    diffKey = input.diffKey?.trim() || undefined;
   const entry: SapNavigationEntry = {
-    id: input.id ?? `sap-nav-${timestamp}-${nextEntrySeq++}`,
+    id: input.id ?? `sap-nav-${ts}-${seq++}`,
     kind: input.kind,
     ...(surface ? { surface } : {}),
     ...(diffKey ? { diffKey } : {}),
     ...(input.viewKey?.trim() ? { viewKey: input.viewKey.trim() } : {}),
     ...(input.file?.trim() ? { file: normPath(input.file) } : {}),
-    ...(input.objectType?.trim() ? { objectType: upper(input.objectType) } : {}),
-    ...(input.objectName?.trim() ? { objectName: upper(input.objectName) } : {}),
-    ...(input.method?.trim() ? { method: upper(input.method) } : {}),
+    ...(input.objectType?.trim() ? { objectType: up(input.objectType) } : {}),
+    ...(input.objectName?.trim() ? { objectName: up(input.objectName) } : {}),
+    ...(input.method?.trim() ? { method: up(input.method) } : {}),
     ...(line !== undefined ? { line } : {}),
     ...(scrollTop !== undefined ? { scrollTop } : {}),
     ...(input.targetEnv ? { targetEnv: input.targetEnv } : {}),
     label: input.label.trim() || input.objectName?.trim() || input.file?.trim() || "SAP",
-    timestamp,
+    timestamp: ts,
   };
   const prefix = state.index >= 0 ? state.entries.slice(0, state.index + 1) : [];
-  const current = prefix.at(-1);
-  if (current && isSameNavigationPosition(current, entry)) {
+  const cur = prefix.at(-1);
+  if (cur && isSameNavigationPosition(cur, entry)) {
     const merged: SapNavigationEntry = {
-      ...current,
-      ...((entry.surface ?? current.surface) ? { surface: entry.surface ?? current.surface } : {}),
-      ...((entry.diffKey ?? current.diffKey) ? { diffKey: entry.diffKey ?? current.diffKey } : {}),
-      ...((entry.viewKey ?? current.viewKey) ? { viewKey: entry.viewKey ?? current.viewKey } : {}),
+      ...cur,
+      ...((entry.surface ?? cur.surface) ? { surface: entry.surface ?? cur.surface } : {}),
+      ...((entry.diffKey ?? cur.diffKey) ? { diffKey: entry.diffKey ?? cur.diffKey } : {}),
+      ...((entry.viewKey ?? cur.viewKey) ? { viewKey: entry.viewKey ?? cur.viewKey } : {}),
       label: entry.label,
       timestamp: entry.timestamp,
       ...(entry.scrollTop !== undefined ? { scrollTop: entry.scrollTop } : {}),
     };
-    const nextEntries = [...prefix.slice(0, -1), merged];
-    return { entries: nextEntries, index: nextEntries.length - 1 };
+    return { entries: [...prefix.slice(0, -1), merged], index: prefix.length - 1 };
   }
-  const limit = Math.max(1, Math.trunc(maxEntries));
-  const combined = [...prefix, entry];
-  const entries = combined.length > limit ? combined.slice(combined.length - limit) : combined;
+  const lim = Math.max(1, Math.trunc(maxEntries)),
+    comb = [...prefix, entry];
+  const entries = comb.length > lim ? comb.slice(comb.length - lim) : comb;
   return { entries, index: entries.length - 1 };
 }
 
-function stepHistory(state: SapNavigationHistoryState, delta: -1 | 1) {
-  const allowed = delta === -1 ? canNavigateBack(state) : canNavigateForward(state);
-  if (!allowed) return { state, entry: null };
-  const index = state.index + delta;
-  return { state: { entries: state.entries, index }, entry: state.entries[index] ?? null };
-}
-
-export const navigateHistoryBack = (state: SapNavigationHistoryState) => stepHistory(state, -1);
-export const navigateHistoryForward = (state: SapNavigationHistoryState) => stepHistory(state, 1);
+const step = (s: SapNavigationHistoryState, d: -1 | 1) =>
+  (d === -1 ? canNavigateBack(s) : canNavigateForward(s))
+    ? { state: { entries: s.entries, index: s.index + d }, entry: s.entries[s.index + d] ?? null }
+    : { state: s, entry: null };
+export const navigateHistoryBack = (s: SapNavigationHistoryState) => step(s, -1);
+export const navigateHistoryForward = (s: SapNavigationHistoryState) => step(s, 1);
 
 export function updateCurrentNavigationScroll(
   state: SapNavigationHistoryState,
   scrollTop: number,
 ): SapNavigationHistoryState {
-  const current = currentNavigationEntry(state);
-  const normalized = normScroll(scrollTop);
-  if (!current || normalized === undefined || current.scrollTop === normalized) return state;
-  return {
-    entries: state.entries.map((e, i) => (i === state.index ? { ...e, scrollTop: normalized } : e)),
-    index: state.index,
-  };
+  const cur = currentNavigationEntry(state),
+    n = normScroll(scrollTop);
+  return !cur || n === undefined || cur.scrollTop === n
+    ? state
+    : {
+        entries: state.entries.map((e, i) => (i === state.index ? { ...e, scrollTop: n } : e)),
+        index: state.index,
+      };
 }
 
 export function isEditableShortcutTarget(target: EventTarget | null | undefined): boolean {
   if (!target || typeof target !== "object") return false;
   const el = target as {
-    readonly tagName?: string;
-    readonly isContentEditable?: boolean;
-    readonly getAttribute?: (name: string) => string | null;
-    readonly closest?: (selector: string) => unknown;
+    tagName?: string;
+    isContentEditable?: boolean;
+    getAttribute?: (n: string) => string | null;
+    closest?: (s: string) => unknown;
   };
   const tag = String(el.tagName ?? "").toLowerCase();
   if (tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable)
@@ -229,24 +215,29 @@ export interface NavigationHistoryKeyEventLike {
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
   readonly shiftKey: boolean;
-  readonly target?: EventTarget | null | undefined;
-  readonly defaultPrevented?: boolean | undefined;
+  readonly target?: Opt<EventTarget | null>;
+  readonly defaultPrevented?: Opt<boolean>;
 }
-
-export function resolveNavigationHistoryKeyEvent(
-  event: NavigationHistoryKeyEventLike,
-): "back" | "forward" | null {
-  if (event.defaultPrevented || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return null;
-  }
-  if (isEditableShortcutTarget(event.target)) return null;
-  return event.key === "ArrowLeft" ? "back" : event.key === "ArrowRight" ? "forward" : null;
-}
+export const resolveNavigationHistoryKeyEvent = (
+  e: NavigationHistoryKeyEventLike,
+): "back" | "forward" | null =>
+  e.defaultPrevented ||
+  !e.altKey ||
+  e.ctrlKey ||
+  e.metaKey ||
+  e.shiftKey ||
+  isEditableShortcutTarget(e.target)
+    ? null
+    : e.key === "ArrowLeft"
+      ? "back"
+      : e.key === "ArrowRight"
+        ? "forward"
+        : null;
 
 export interface SapNavigationRestoreHandlers {
-  readonly openSurface?: ((surface: SapNavigationSurfaceSnapshot) => void) | undefined;
-  readonly openLocalFile: (relativePath: string, line?: number | undefined) => void;
-  readonly openDiffSurface: (opts?: { readonly diffKey?: string | undefined }) => void;
+  readonly openSurface?: Opt<(surface: SapNavigationSurfaceSnapshot) => void>;
+  readonly openLocalFile: (relativePath: string, line?: Opt<number>) => void;
+  readonly openDiffSurface: (opts?: { readonly diffKey?: Opt<string> }) => void;
   readonly openViewByKey: (
     viewKey: string,
     opts?: { readonly method?: string; readonly line?: number; readonly scrollTop?: number },
@@ -262,24 +253,21 @@ export interface SapNavigationRestoreHandlers {
 
 export function restoreSapNavigationEntry(
   entry: SapNavigationEntry,
-  handlers: SapNavigationRestoreHandlers,
+  h: SapNavigationRestoreHandlers,
 ): void {
   const opts = {
     ...(entry.method ? { method: entry.method } : {}),
     ...(entry.line !== undefined ? { line: entry.line } : {}),
     ...(entry.scrollTop !== undefined ? { scrollTop: entry.scrollTop } : {}),
   };
-  if (entry.kind === "surface" && entry.surface) return handlers.openSurface?.(entry.surface);
-  if (entry.kind === "file" && entry.file) return handlers.openLocalFile(entry.file, entry.line);
-  if (entry.kind === "diff") {
-    return handlers.openDiffSurface(entry.diffKey ? { diffKey: entry.diffKey } : undefined);
-  }
-  if (entry.viewKey) return handlers.openViewByKey(entry.viewKey, opts);
-  if (entry.kind === "ddic" && entry.objectType && entry.objectName) {
-    return handlers.openObjectDefinition({ type: entry.objectType, name: entry.objectName });
-  }
-  if (entry.file) return handlers.openLocalFile(entry.file, entry.line);
-  if (entry.objectType && entry.objectName) {
-    handlers.openObjectDefinition({ type: entry.objectType, name: entry.objectName, ...opts });
-  }
+  if (entry.kind === "surface" && entry.surface) return h.openSurface?.(entry.surface);
+  if (entry.kind === "file" && entry.file) return h.openLocalFile(entry.file, entry.line);
+  if (entry.kind === "diff")
+    return h.openDiffSurface(entry.diffKey ? { diffKey: entry.diffKey } : undefined);
+  if (entry.viewKey) return h.openViewByKey(entry.viewKey, opts);
+  if (entry.kind === "ddic" && entry.objectType && entry.objectName)
+    return h.openObjectDefinition({ type: entry.objectType, name: entry.objectName });
+  if (entry.file) return h.openLocalFile(entry.file, entry.line);
+  if (entry.objectType && entry.objectName)
+    h.openObjectDefinition({ type: entry.objectType, name: entry.objectName, ...opts });
 }

@@ -5,6 +5,7 @@ import type { TableField } from "../core/models";
 import { SapButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
 
+type Opt<T> = T | undefined;
 export const POPOVER_CLASS =
   "rounded-lg border border-border/60 bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]";
 
@@ -17,51 +18,52 @@ export function pluralizeRu(n: number, one: string, few: string, many: string): 
 export interface ColumnVisibilityItem {
   readonly id: string;
   readonly label: string;
-  readonly mono?: boolean | undefined;
-  readonly isKey?: boolean | undefined;
-  readonly locked?: boolean | undefined;
+  readonly mono?: Opt<boolean>;
+  readonly isKey?: Opt<boolean>;
+  readonly locked?: Opt<boolean>;
 }
-
 export interface ColumnVisibilityPopoverProps {
   readonly items: readonly ColumnVisibilityItem[];
   readonly visibleIds: readonly string[];
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onToggle: (id: string, checked: boolean) => void;
-  readonly title?: string | undefined;
-  readonly triggerLabel?: string | undefined;
-  readonly triggerAriaLabel?: string | undefined;
-  readonly emptyText?: string | undefined;
+  readonly title?: Opt<string>;
+  readonly triggerLabel?: Opt<string>;
+  readonly triggerAriaLabel?: Opt<string>;
+  readonly emptyText?: Opt<string>;
 }
 
-export function SapKeyGlyph({ className }: { readonly className?: string | undefined }) {
-  const cls = cn("size-3.5 shrink-0 text-[var(--sap-env-test-fg)]", className);
-  return (
-    <KeyRoundIcon aria-label="Ключевое поле" className={cls} data-slot="sap-key-glyph" role="img" />
-  );
-}
+export const SapKeyGlyph = ({ className }: { readonly className?: Opt<string> }) => (
+  <KeyRoundIcon
+    aria-label="Ключевое поле"
+    className={cn("size-3.5 shrink-0 text-[var(--sap-env-test-fg)]", className)}
+    data-slot="sap-key-glyph"
+    role="img"
+  />
+);
 
-export function GridCheckbox({
+export const GridCheckbox = ({
   checked,
   muted,
 }: {
   readonly checked: boolean;
-  readonly muted?: boolean | undefined;
-}) {
-  const cls = cn(
-    "inline-flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
-    checked
-      ? muted
-        ? "border-border bg-muted text-muted-foreground"
-        : "border-[var(--sap-cta-batch)] bg-[var(--sap-cta-batch)] text-[var(--sap-cta-batch-fg)]"
-      : "border-input bg-background",
-  );
-  return (
-    <span aria-hidden className={cls}>
-      {checked ? <CheckIcon className="size-3 stroke-[2.5]" /> : null}
-    </span>
-  );
-}
+  readonly muted?: Opt<boolean>;
+}) => (
+  <span
+    aria-hidden
+    className={cn(
+      "inline-flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
+      checked
+        ? muted
+          ? "border-border bg-muted text-muted-foreground"
+          : "border-[var(--sap-cta-batch)] bg-[var(--sap-cta-batch)] text-[var(--sap-cta-batch-fg)]"
+        : "border-input bg-background",
+    )}
+  >
+    {checked ? <CheckIcon className="size-3 stroke-[2.5]" /> : null}
+  </span>
+);
 
 export function useResizableColumns(defaults: Readonly<Record<string, number>>) {
   const [widths, setWidths] = useState<Readonly<Record<string, number>>>({});
@@ -88,9 +90,8 @@ export function useResizableColumns(defaults: Readonly<Record<string, number>>) 
       setWidths((p) => (p[id] === next ? p : { ...p, [id]: next }));
     };
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      for (const ev of ["pointermove", "pointerup", "pointercancel"] as const)
+        window.removeEventListener(ev, ev === "pointermove" ? onMove : onUp);
       if (stopRef.current === onUp) stopRef.current = null;
     };
     stopRef.current = onUp;
@@ -101,30 +102,28 @@ export function useResizableColumns(defaults: Readonly<Record<string, number>>) 
   return { widths, getWidth, startResize };
 }
 
-export function ColumnResizeHandle({
+export const ColumnResizeHandle = ({
   columnLabel,
   onPointerDown,
 }: {
   readonly columnLabel: string;
   readonly onPointerDown: (e: RPointerEvent<HTMLButtonElement>) => void;
-}) {
-  return (
-    <button
-      aria-label={`Изменить ширину колонки ${columnLabel}`}
-      className="group/resize absolute inset-y-0 right-0 z-20 flex w-2 cursor-col-resize touch-none items-center justify-center outline-none"
-      data-slot="column-resize-handle"
-      onClick={(e) => e.stopPropagation()}
-      onPointerDown={onPointerDown}
-      tabIndex={-1}
-      type="button"
-    >
-      <span
-        aria-hidden
-        className="h-3.5 w-px bg-border/75 group-hover/resize:h-full group-hover/resize:w-0.5 group-hover/resize:bg-ring"
-      />
-    </button>
-  );
-}
+}) => (
+  <button
+    aria-label={`Изменить ширину колонки ${columnLabel}`}
+    className="group/resize absolute inset-y-0 right-0 z-20 flex w-2 cursor-col-resize touch-none items-center justify-center outline-none"
+    data-slot="column-resize-handle"
+    onClick={(e) => e.stopPropagation()}
+    onPointerDown={onPointerDown}
+    tabIndex={-1}
+    type="button"
+  >
+    <span
+      aria-hidden
+      className="h-3.5 w-px bg-border/75 group-hover/resize:h-full group-hover/resize:w-0.5 group-hover/resize:bg-ring"
+    />
+  </button>
+);
 
 const MENU_CLS =
   "dropdown-glass max-h-72 w-56 overflow-y-auto scrollbar-gutter-both rounded-lg p-1.5 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none";
@@ -142,17 +141,18 @@ export function ColumnVisibilityPopover({
 }: ColumnVisibilityPopoverProps) {
   const chosen = new Set(visibleIds);
   const totalVis = items.filter((i) => i.locked || chosen.has(i.id)).length;
-  const trigger = (
-    <SapButton
-      aria-label={triggerAriaLabel ?? triggerLabel}
-      data-slot="columns-popover-trigger"
-      size="xs"
-      variant="outline"
-    />
-  );
   return (
     <Popover.Root onOpenChange={onOpenChange} open={open}>
-      <Popover.Trigger render={trigger}>
+      <Popover.Trigger
+        render={
+          <SapButton
+            aria-label={triggerAriaLabel ?? triggerLabel}
+            data-slot="columns-popover-trigger"
+            size="xs"
+            variant="outline"
+          />
+        }
+      >
         <Columns3Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span>{triggerLabel}</span>
       </Popover.Trigger>
@@ -203,7 +203,7 @@ export function ColumnVisibilityPopover({
   );
 }
 
-export function ColumnsPopover({
+export const ColumnsPopover = ({
   fields,
   columns,
   open,
@@ -215,21 +215,18 @@ export function ColumnsPopover({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onToggle: (name: string, checked: boolean) => void;
-}) {
-  const items = fields.map((f) => ({
-    id: f.fieldname,
-    label: f.fieldname,
-    mono: true,
-    isKey: f.keyflag === "X",
-  }));
-  return (
-    <ColumnVisibilityPopover
-      items={items}
-      onOpenChange={onOpenChange}
-      onToggle={onToggle}
-      open={open}
-      triggerAriaLabel={`Колонки (${columns.length})`}
-      visibleIds={columns}
-    />
-  );
-}
+}) => (
+  <ColumnVisibilityPopover
+    items={fields.map((f) => ({
+      id: f.fieldname,
+      label: f.fieldname,
+      mono: true,
+      isKey: f.keyflag === "X",
+    }))}
+    onOpenChange={onOpenChange}
+    onToggle={onToggle}
+    open={open}
+    triggerAriaLabel={`Колонки (${columns.length})`}
+    visibleIds={columns}
+  />
+);
