@@ -7,7 +7,12 @@ import type {
   AuditQuery,
   AuditQueryResult,
   CreateWorktreeInput,
+  HostCapabilities,
+  HostInitConfig,
+  HostInitializeResult,
+  HostMcpIdentity,
   RpcCaller,
+  RpcManifestEntry,
   SapAdeMcpRoleProfile,
   SecretStorePort,
   StatusBarItemUpdate,
@@ -25,41 +30,21 @@ import { isRec, safe } from "./utils.ts";
 export const GO_HOST_PROTOCOL_VERSION = "1.0" as const;
 export const GO_HOST_MAX_FRAME_BYTES = 36 * 1024 * 1024;
 
-export interface GoHostRpcManifestEntry {
-  readonly method: string;
-  readonly access: "read-only" | "operate";
+export type GoHostRpcManifestEntry = Omit<RpcManifestEntry, "stateful"> & {
   readonly stateful?: boolean | undefined;
-}
-export interface GoHostCapabilities {
-  readonly hostStorage: boolean;
-  readonly hostSettings: boolean;
-  readonly focusViaCaller: boolean;
-  readonly openPanel: boolean;
-  readonly statusBar: boolean;
-  readonly registerCommands: boolean;
-}
-export interface GoHostInitConfig {
-  readonly mcpServerName?: string | undefined;
-  readonly diffDirectory?: string | undefined;
-  readonly historyDirectory?: string | undefined;
-  readonly viewDirectory?: string | undefined;
-  readonly contextDirectory?: string | undefined;
-  readonly contextSpillThresholdBytes?: number | undefined;
-  readonly contextSpillMaxFiles?: number | undefined;
-  readonly contextSpillMaxAgeMs?: number | undefined;
-  readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
-  readonly publicationGitSubdir?: string | undefined;
-  readonly legacyPublicationGitSubdirs?: readonly string[] | undefined;
-  readonly auditLogFile?: string | undefined;
-  readonly policyFileName?: string | undefined;
-}
-export interface GoHostInitializeResult {
-  readonly protocolVersion: string;
-  readonly coreVersion: string;
+};
+export type GoHostCapabilities = HostCapabilities;
+export type GoHostInitConfig = {
+  readonly [K in keyof HostInitConfig]?: HostInitConfig[K] | undefined;
+};
+export type GoHostInitializeResult = Omit<
+  HostInitializeResult,
+  "rpcManifest" | "mcpTools" | "commands"
+> & {
   readonly rpcManifest: readonly GoHostRpcManifestEntry[];
   readonly mcpTools: readonly SapAdeAgentToolDefinition[];
   readonly commands?: readonly string[] | undefined;
-}
+};
 export interface GoHostUiNotifyParams {
   readonly title: string;
   readonly body?: string | undefined;
@@ -94,11 +79,11 @@ export interface GoHostLogParams {
   readonly message: string;
   readonly meta?: Record<string, unknown> | undefined;
 }
-export interface GoHostMcpIdentity {
+export type GoHostMcpIdentity = {
   readonly worktreeRoot: string;
-  readonly threadId?: string | undefined;
+  readonly threadId?: HostMcpIdentity["threadId"] | undefined;
   readonly roleProfile?: SapAdeMcpRoleProfile | undefined;
-}
+};
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- Plain Node JSON-RPC transport error surfaced at the host boundary.
 export class GoHostJsonRpcError extends Error {
@@ -494,52 +479,53 @@ export async function createSapAdeGoHostClient(
     }
   };
 
-  const handleNotif = (method: string, params: unknown) => {
-    if (!isRec(params)) return;
-    if (
-      method === "$/cancelRequest" &&
-      (typeof params.id === "string" || typeof params.id === "number")
-    )
-      incomingCtrls.get(String(params.id))?.abort();
-    else if (method === "ui.event" && typeof params.topic === "string")
-      safe(() =>
-        options.onUiEvent?.(
-          params.topic as string,
-          isRec(params.payload) ? redactSapPayload(params.payload) : {},
-        ),
-      );
-    else if (method === "ui.notify" && typeof params.title === "string")
-      safe(() =>
-        options.onUiNotify?.({
-          title: redactSapSecrets(params.title as string),
-          ...(typeof params.body === "string" ? { body: redactSapSecrets(params.body) } : {}),
-          ...(params.tone === "info" ||
-          params.tone === "warning" ||
-          params.tone === "error" ||
-          params.tone === "success"
-            ? { tone: params.tone }
-            : {}),
-        }),
-      );
-    else if (method === "ui.statusBar" && Array.isArray(params.items))
-      safe(() => options.onUiStatusBar?.({ items: params.items as GoHostStatusBarItemUpdate[] }));
-    else if (method === "ui.openPanel" && typeof params.panel === "string")
-      safe(() => options.onUiOpenPanel?.(params as unknown as GoHostUiOpenPanelParams));
-    else if (
-      method === "editor.openLocalFile" &&
-      typeof params.workspaceId === "string" &&
-      typeof params.relativePath === "string"
-    )
-      safe(() =>
-        options.onEditorOpenLocalFile?.(params as unknown as GoHostEditorOpenLocalFileParams),
-      );
-    else if (
-      method === "editor.openSapView" &&
-      typeof params.workspaceId === "string" &&
-      typeof params.snapshotPath === "string"
-    ) {
-      const vp = params as unknown as GoHostEditorOpenSapViewParams;
-      const cid = reqIdOf(params);
+  const notifHandlers: Readonly<Record<string, (p: Record<string, unknown>) => void>> = {
+    "$/cancelRequest": (p) => {
+      if (typeof p.id === "string" || typeof p.id === "number")
+        incomingCtrls.get(String(p.id))?.abort();
+    },
+    "ui.event": (p) => {
+      if (typeof p.topic === "string")
+        safe(() =>
+          options.onUiEvent?.(
+            p.topic as string,
+            isRec(p.payload) ? redactSapPayload(p.payload) : {},
+          ),
+        );
+    },
+    "ui.notify": (p) => {
+      if (typeof p.title === "string")
+        safe(() =>
+          options.onUiNotify?.({
+            title: redactSapSecrets(p.title as string),
+            ...(typeof p.body === "string" ? { body: redactSapSecrets(p.body) } : {}),
+            ...(p.tone === "info" ||
+            p.tone === "warning" ||
+            p.tone === "error" ||
+            p.tone === "success"
+              ? { tone: p.tone }
+              : {}),
+          }),
+        );
+    },
+    "ui.statusBar": (p) => {
+      if (Array.isArray(p.items))
+        safe(() => options.onUiStatusBar?.({ items: p.items as GoHostStatusBarItemUpdate[] }));
+    },
+    "ui.openPanel": (p) => {
+      if (typeof p.panel === "string")
+        safe(() => options.onUiOpenPanel?.(p as unknown as GoHostUiOpenPanelParams));
+    },
+    "editor.openLocalFile": (p) => {
+      if (typeof p.workspaceId === "string" && typeof p.relativePath === "string")
+        safe(() =>
+          options.onEditorOpenLocalFile?.(p as unknown as GoHostEditorOpenLocalFileParams),
+        );
+    },
+    "editor.openSapView": (p) => {
+      if (typeof p.workspaceId !== "string" || typeof p.snapshotPath !== "string") return;
+      const vp = p as unknown as GoHostEditorOpenSapViewParams;
+      const cid = reqIdOf(p);
       const calls = [...pending.values()].filter((e) => e.method === "rpc.call");
       const same = calls.filter(
         (e) =>
@@ -564,14 +550,20 @@ export async function createSapAdeGoHostClient(
             ),
           );
       });
-    } else if (method === "host.log" && typeof params.message === "string")
-      safe(() =>
-        options.onHostLog?.({
-          level: typeof params.level === "string" ? params.level : "info",
-          message: redactSapSecrets(params.message as string),
-          ...(isRec(params.meta) ? { meta: redactSapPayload(params.meta) } : {}),
-        }),
-      );
+    },
+    "host.log": (p) => {
+      if (typeof p.message === "string")
+        safe(() =>
+          options.onHostLog?.({
+            level: typeof p.level === "string" ? p.level : "info",
+            message: redactSapSecrets(p.message as string),
+            ...(isRec(p.meta) ? { meta: redactSapPayload(p.meta) } : {}),
+          }),
+        );
+    },
+  };
+  const handleNotif = (method: string, params: unknown) => {
+    if (isRec(params)) notifHandlers[method]?.(params);
   };
 
   const failOversized = (prefix: string, tail: string) => {

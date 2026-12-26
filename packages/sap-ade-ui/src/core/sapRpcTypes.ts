@@ -49,12 +49,12 @@ type R<T> = T extends string | number | boolean | symbol | bigint | null | undef
         : T;
 type Rpc<I, O> = { readonly input: I; readonly output: O };
 type RP<I, O> = Rpc<R<I>, R<O>>;
-type WithPr<T, K extends PropertyKey = never> = Omit<R<T>, "pr" | K> & {
-  readonly pr?: SapPullRequest | undefined;
-};
-type WithReqPr<T, K extends PropertyKey = never> = Omit<R<T>, "pr" | K> & {
-  readonly pr: SapPullRequest;
-};
+type Patch<T, O> = Omit<R<T>, keyof O> & O;
+type WithPr<T, O = Record<never, never>> = Patch<
+  T,
+  { readonly pr?: SapPullRequest | undefined } & O
+>;
+type WithReqPr<T, O = Record<never, never>> = Patch<T, { readonly pr: SapPullRequest } & O>;
 type ObjRef = {
   readonly type: string;
   readonly name: string;
@@ -112,37 +112,36 @@ export type BugReportingConfig = R<P.BugReportingConfig>;
 export type BugReportMetadata = R<P.BugReportMetadata>;
 export type BugReportRecord = R<P.BugReportRecord>;
 export type SapBugReportCheckGlabParams = R<P.SapBugReportCheckGlabParams>;
-export type SapBugReportCheckGlabResult = Omit<
-  R<P.SapBugReportCheckGlabResult>,
-  "message" | "status"
-> & {
-  readonly status: P.BugReportCheckGlabStatus;
-  readonly message?: string | undefined;
-};
+export type SapBugReportCheckGlabResult = Patch<
+  P.SapBugReportCheckGlabResult,
+  { readonly status: P.BugReportCheckGlabStatus; readonly message?: string | undefined }
+>;
 export type SapBugReportConfirmParams = R<P.SapBugReportConfirmParams>;
 export type SapBugReportConfirmResult = R<P.SapBugReportConfirmResult> & {
   readonly reason?: string | undefined;
 };
 export type SapBugReportEvent = R<P.SapBugReportEvent>;
 export type SapBugReportInput = R<P.SapBugReportInput>;
-export type SapBugReportListResult = Omit<R<P.SapBugReportListResult>, "transportConfigured"> & {
-  readonly transportConfigured?: boolean | undefined;
-};
+export type SapBugReportListResult = Patch<
+  P.SapBugReportListResult,
+  { readonly transportConfigured?: boolean | undefined }
+>;
 export type SapBugReportRejectParams = R<P.SapBugReportRejectParams>;
-export type SapBugReportRejectResult = Omit<R<P.SapBugReportRejectResult>, "agentSignal"> & {
-  readonly agentSignal?: string | undefined;
-  readonly issueId?: number | undefined;
-  readonly issueIid?: number | undefined;
-  readonly issueUrl?: string | undefined;
-  readonly deduplicated?: boolean | undefined;
-  readonly error?: string | undefined;
-  readonly errorCode?: P.BugReportErrorCode | undefined;
-  readonly hint?: string | undefined;
-};
+export type SapBugReportRejectResult = Patch<
+  P.SapBugReportRejectResult,
+  {
+    readonly agentSignal?: string | undefined;
+    readonly issueId?: number | undefined;
+    readonly issueIid?: number | undefined;
+    readonly issueUrl?: string | undefined;
+    readonly deduplicated?: boolean | undefined;
+    readonly error?: string | undefined;
+    readonly errorCode?: P.BugReportErrorCode | undefined;
+    readonly hint?: string | undefined;
+  }
+>;
 export type SapBugReportResult = R<P.SapBugReportResult>;
-export type CoreFailure = Omit<R<P.CoreFailure>, "details"> & {
-  readonly details?: JsonObject | undefined;
-};
+export type CoreFailure = Patch<P.CoreFailure, { readonly details?: JsonObject | undefined }>;
 export type SapUnitSummary = R<P.SapUnitSummary>;
 export type SapUnitTestMethod = R<P.SapUnitTestMethod>;
 export type SapUnitTestClass = R<P.SapUnitTestClass>;
@@ -150,106 +149,112 @@ export type SapAtcVariant = R<P.SapAtcVariant>;
 export type SapAtcVariantsResult = R<P.SapAtcVariantsResult>;
 export type SapAtcScope = R<P.SapAtcScope>;
 export type SapAtcSummary = R<P.SapAtcSummary>;
-export type SapAtcFinding = Omit<R<P.SapAtcFinding>, "priority"> & {
-  readonly priority: P.SapAtcPriority;
-  readonly checkId?: string | undefined;
-  readonly snippet?: string | undefined;
-};
+export type SapAtcFinding = Patch<
+  P.SapAtcFinding,
+  {
+    readonly priority: P.SapAtcPriority;
+    readonly checkId?: string | undefined;
+    readonly snippet?: string | undefined;
+  }
+>;
 export type SapAtcCheckRequest = R<P.SapAtcCheckParams>;
-export type SapAtcCheckResult = Omit<R<P.SapAtcCheckResult>, "findings"> & {
-  readonly findings: readonly SapAtcFinding[];
-};
-export type SapPostAtcResult = Omit<
-  R<P.SapPrPostAtcResult>,
-  "status" | "trigger" | "findings" | "variant" | "scope"
-> & {
-  readonly status: P.SapPrPostAtcStatus;
-  readonly trigger?: P.SapPrPostAtcTrigger | undefined;
-  readonly variant?: string | undefined;
-  readonly scope: SapAtcScope;
-  readonly findings: readonly SapAtcFinding[];
-};
-export type SapPostAtcBlocker = Omit<R<P.SapPrPostAtcBlocker>, "prNumber"> & {
-  readonly prNumber: number;
-};
+export type SapAtcCheckResult = Patch<
+  P.SapAtcCheckResult,
+  { readonly findings: readonly SapAtcFinding[] }
+>;
+export type SapPostAtcResult = Patch<
+  P.SapPrPostAtcResult,
+  {
+    readonly status: P.SapPrPostAtcStatus;
+    readonly trigger?: P.SapPrPostAtcTrigger | undefined;
+    readonly variant?: string | undefined;
+    readonly scope: SapAtcScope;
+    readonly findings: readonly SapAtcFinding[];
+  }
+>;
+export type SapPostAtcBlocker = Patch<P.SapPrPostAtcBlocker, { readonly prNumber: number }>;
 export type SapTransportStmsState = P.TransportStmsState;
-export type SapTransportStmsStage = Omit<R<P.TransportStmsStage>, "env"> & {
-  readonly env: SapEnvironment | string;
-};
-export type SapTransportsSearchResult = Omit<R<P.TransportSearchResult>, "items"> & {
-  readonly items: readonly (R<P.TransportSearchItem> & {
-    readonly route?: readonly SapTransportStmsStage[] | undefined;
-  })[];
-};
+export type SapTransportStmsStage = Patch<
+  P.TransportStmsStage,
+  { readonly env: SapEnvironment | string }
+>;
+export type SapTransportsSearchResult = Patch<
+  P.TransportSearchResult,
+  {
+    readonly items: readonly (R<P.TransportSearchItem> & {
+      readonly route?: readonly SapTransportStmsStage[] | undefined;
+    })[];
+  }
+>;
 export type SapTransportsInspectObject = R<P.TransportInspectObject>;
 export type SapTransportsInspectTask = R<P.TransportInspectTask>;
-export type SapTransportsInspectResult = Omit<
-  R<P.TransportInspectResult>,
-  "importHistory" | "route"
-> & {
-  readonly importHistory?:
-    | SapTransportImportHistoryResult
-    | R<P.TransportInspectResult["importHistory"]>
-    | undefined;
-  readonly route: readonly SapTransportStmsStage[];
-  readonly postAtc?: SapPostAtcResult | undefined;
-};
+export type SapTransportsInspectResult = Patch<
+  P.TransportInspectResult,
+  {
+    readonly importHistory?:
+      | SapTransportImportHistoryResult
+      | R<P.TransportInspectResult["importHistory"]>
+      | undefined;
+    readonly route: readonly SapTransportStmsStage[];
+    readonly postAtc?: SapPostAtcResult | undefined;
+  }
+>;
 export type SapNavigationOutlineRequest = R<P.SapNavigationOutlineParams>;
-export type SapNavigationOutlineResponse = Omit<
-  R<P.SapNavigationOutlineResult>,
-  "nodes" | "objectType" | "objectName" | "parseMs"
-> & {
-  readonly objectType?: string | undefined;
-  readonly objectName?: string | undefined;
-  readonly parseMs?: number | undefined;
-  readonly nodes: readonly AbapOutlineNode[];
-};
-export type SapNavigationResolveResult = Omit<R<P.SapNavigationResolveResult>, "env"> & {
-  readonly env: SapEnvironment;
-};
-export type SapLocksStatusResult = Omit<R<P.SapLocksStatusResult>, "env"> & {
-  readonly env: SapEnvironment;
-};
+export type SapNavigationOutlineResponse = Patch<
+  P.SapNavigationOutlineResult,
+  {
+    readonly objectType?: string | undefined;
+    readonly objectName?: string | undefined;
+    readonly parseMs?: number | undefined;
+    readonly nodes: readonly AbapOutlineNode[];
+  }
+>;
+export type SapNavigationResolveResult = Patch<
+  P.SapNavigationResolveResult,
+  { readonly env: SapEnvironment }
+>;
+export type SapLocksStatusResult = Patch<P.SapLocksStatusResult, { readonly env: SapEnvironment }>;
 export type SapCompareEnvsResult = R<P.SapCompareEnvsResult>;
 export type SapPackageInfoResult = R<P.SapPackageInfoResult>;
 export type SapPackageChangePreview = R<P.SapPackageChangePreview>;
 export type SapPackageChangeResult = R<P.SapPackageChangeResult>;
 export type SapSyncSnapshot = R<P.SapSyncSnapshot>;
-export type SapSyncImportResult = Omit<R<P.SapSyncImportResult>, "conflicts" | "snapshot"> & {
-  readonly snapshot?: SapSyncSnapshot | null | undefined;
-  readonly conflicts: readonly (Omit<R<P.SapSyncConflictItem>, "resolution"> & {
-    readonly resolution: "kept_local" | "applied_incoming";
-  })[];
-};
-export type SapPrWritingStyleConfig = Omit<R<P.SapPrWritingStyleConfig>, "mode"> & {
-  readonly mode: P.SapPrWritingStyleMode;
-};
+export type SapSyncImportResult = Patch<
+  P.SapSyncImportResult,
+  {
+    readonly snapshot?: SapSyncSnapshot | null | undefined;
+    readonly conflicts: readonly Patch<
+      P.SapSyncConflictItem,
+      { readonly resolution: "kept_local" | "applied_incoming" }
+    >[];
+  }
+>;
+export type SapPrWritingStyleConfig = Patch<
+  P.SapPrWritingStyleConfig,
+  { readonly mode: P.SapPrWritingStyleMode }
+>;
 export type SapEffectivePrWritingStyle = R<P.SapEffectivePrWritingStyle>;
 type PrCheckState = P.SapPrCheckState | "failed";
-export type SapPrCheck = Omit<R<P.SapPrCheck>, "status" | "state"> & {
-  readonly status?: PrCheckState | undefined;
-  readonly state?: PrCheckState | undefined;
-};
-export type SapPrCommit = Omit<R<P.SapPrCommit>, "contentHash"> & {
-  readonly contentHash?: string | undefined;
-};
+export type SapPrCheck = Patch<
+  P.SapPrCheck,
+  { readonly status?: PrCheckState | undefined; readonly state?: PrCheckState | undefined }
+>;
+export type SapPrCommit = Patch<P.SapPrCommit, { readonly contentHash?: string | undefined }>;
 export type SapPrReviewInlineInput = R<P.SapPrReviewInlineInput>;
 export type SapPrComment = R<P.SapPrComment> & {
   readonly replyToCommentId?: string | null | undefined;
   readonly answerState?: "answered" | "unanswered" | undefined;
 };
-export type SapPrThread = Omit<R<P.SapPrThread>, "comments"> & {
-  readonly comments: readonly SapPrComment[];
-};
+export type SapPrThread = Patch<P.SapPrThread, { readonly comments: readonly SapPrComment[] }>;
 export type SapPrMergeJob = R<P.SapPrMergeJob>;
-export type SapPrReconcileReport = Omit<
-  R<P.SapPrReconcileReport>,
-  "recordedSteps" | "remainingSteps" | "unknownSteps"
-> & {
-  readonly recordedSteps?: number | readonly unknown[] | undefined;
-  readonly remainingSteps?: number | readonly unknown[] | undefined;
-  readonly unknownSteps?: number | readonly unknown[] | undefined;
-};
+export type SapPrReconcileReport = Patch<
+  P.SapPrReconcileReport,
+  {
+    readonly recordedSteps?: number | readonly unknown[] | undefined;
+    readonly remainingSteps?: number | readonly unknown[] | undefined;
+    readonly unknownSteps?: number | readonly unknown[] | undefined;
+  }
+>;
 export interface SapPrRecoveryBlock {
   readonly active: boolean;
   readonly reason?: string | undefined;
@@ -275,121 +280,124 @@ type PrLockConflict = {
   readonly owner?: string | undefined;
   readonly message?: string | undefined;
 };
-export type SapPullRequest = Omit<
-  R<P.SapPullRequest>,
-  | "status"
-  | "state"
-  | "commits"
-  | "checks"
-  | "comments"
-  | "reviewThreads"
-  | "lastReconcile"
-  | "reconcileReport"
-  | "postAtc"
-  | "blockedByPostAtc"
-  | "reasons"
-  | "author"
-  | "mergedBy"
-> & {
-  readonly status?: P.SapPrStatus | undefined;
-  readonly state: P.SapPrState;
-  readonly recoveryBlock?: SapPrRecoveryBlock | undefined;
-  readonly pendingPublication?: boolean | SapPrRecoveryBlock | undefined;
-  readonly commits: readonly SapPrCommit[];
-  readonly checks?: readonly SapPrCheck[] | undefined;
-  readonly comments?: readonly SapPrComment[] | undefined;
-  readonly reviewThreads?: readonly SapPrThread[] | undefined;
-  readonly lastReconcile?: SapPrReconcileReport | undefined;
-  readonly reconcileReport?: SapPrReconcileReport | undefined;
-  readonly postAtc?: SapPostAtcResult | undefined;
-  readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
-  readonly reasons?:
-    | (Omit<R<P.SapPrReasons>, "stale"> & {
-        readonly stale?: boolean | undefined;
-        readonly lockConflicts?: readonly PrLockConflict[] | undefined;
-        readonly [key: string]: unknown;
-      })
-    | undefined;
-  readonly author?: R<P.SapPrActor> | undefined;
-  readonly mergedBy?: R<P.SapPrActor> | undefined;
-};
-export type SapBackgroundJob = Omit<R<P.SapBackgroundJob>, "state"> & {
-  readonly state: P.SapJobStatus;
-  readonly status?: P.SapJobStatus | undefined;
-};
-export type SapPrListResult = Omit<R<P.SapPrListResult>, "prs" | "items" | "pullRequests"> & {
-  readonly prs: readonly SapPullRequest[];
-  readonly items?: readonly SapPullRequest[] | undefined;
-  readonly pullRequests?: readonly SapPullRequest[] | undefined;
-};
-export type SapPrActivityResult = Omit<R<P.SapPrActivityResult>, "comments" | "reviewThreads"> & {
-  readonly comments?: readonly SapPrComment[] | undefined;
-  readonly reviewThreads?: readonly SapPrThread[] | undefined;
-};
+export type SapPullRequest = Patch<
+  P.SapPullRequest,
+  {
+    readonly status?: P.SapPrStatus | undefined;
+    readonly state: P.SapPrState;
+    readonly recoveryBlock?: SapPrRecoveryBlock | undefined;
+    readonly pendingPublication?: boolean | SapPrRecoveryBlock | undefined;
+    readonly commits: readonly SapPrCommit[];
+    readonly checks?: readonly SapPrCheck[] | undefined;
+    readonly comments?: readonly SapPrComment[] | undefined;
+    readonly reviewThreads?: readonly SapPrThread[] | undefined;
+    readonly lastReconcile?: SapPrReconcileReport | undefined;
+    readonly reconcileReport?: SapPrReconcileReport | undefined;
+    readonly postAtc?: SapPostAtcResult | undefined;
+    readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
+    readonly reasons?:
+      | Patch<
+          P.SapPrReasons,
+          {
+            readonly stale?: boolean | undefined;
+            readonly lockConflicts?: readonly PrLockConflict[] | undefined;
+            readonly [key: string]: unknown;
+          }
+        >
+      | undefined;
+    readonly author?: R<P.SapPrActor> | undefined;
+    readonly mergedBy?: R<P.SapPrActor> | undefined;
+  }
+>;
+export type SapBackgroundJob = Patch<
+  P.SapBackgroundJob,
+  { readonly state: P.SapJobStatus; readonly status?: P.SapJobStatus | undefined }
+>;
+export type SapPrListResult = Patch<
+  P.SapPrListResult,
+  {
+    readonly prs: readonly SapPullRequest[];
+    readonly items?: readonly SapPullRequest[] | undefined;
+    readonly pullRequests?: readonly SapPullRequest[] | undefined;
+  }
+>;
+export type SapPrActivityResult = Patch<
+  P.SapPrActivityResult,
+  {
+    readonly comments?: readonly SapPrComment[] | undefined;
+    readonly reviewThreads?: readonly SapPrThread[] | undefined;
+  }
+>;
 export type SapPrDiffResult = R<P.SapPrDiffResult>;
 export type SapPrDiffFileContentsResult = R<P.SapPrDiffFileContentsResult>;
-export type SapJobsListResult = Omit<R<P.SapJobsListResult>, "jobs"> & {
-  readonly jobs: readonly SapBackgroundJob[];
-};
-export type SapPrRecheckResult = WithReqPr<P.SapPrRecheckResult, "checks" | "job"> & {
-  readonly checks?: readonly SapPrCheck[] | undefined;
-  readonly job?: SapBackgroundJob | undefined;
-};
+export type SapJobsListResult = Patch<
+  P.SapJobsListResult,
+  { readonly jobs: readonly SapBackgroundJob[] }
+>;
+export type SapPrRecheckResult = WithReqPr<
+  P.SapPrRecheckResult,
+  {
+    readonly checks?: readonly SapPrCheck[] | undefined;
+    readonly job?: SapBackgroundJob | undefined;
+  }
+>;
 export type SapPrPostAtcRerunResult = WithReqPr<
   P.SapPrPostAtcRerunResult,
-  "postAtc" | "pullRequest"
-> & {
-  readonly postAtc?: SapPostAtcResult | undefined;
-  readonly pullRequest?: SapPullRequest | undefined;
-};
+  {
+    readonly postAtc?: SapPostAtcResult | undefined;
+    readonly pullRequest?: SapPullRequest | undefined;
+  }
+>;
 export type SapPrUpdateResult = WithReqPr<P.SapPrUpdateResult>;
-export type SapPrCommentResult = WithPr<P.SapPrCommentResult, "comment"> & {
-  readonly comment: SapPrComment;
-};
+export type SapPrCommentResult = WithPr<P.SapPrCommentResult, { readonly comment: SapPrComment }>;
 export type SapPrSubmitReviewResult = WithPr<
   P.SapPrSubmitReviewResult,
-  "reviewThreads" | "review"
-> & {
-  readonly review: R<P.SapPrReview>;
-  readonly reviewThreads?: readonly SapPrThread[] | undefined;
-};
-export type SapPrReplyThreadResult = WithPr<P.SapPrReplyThreadResult, "thread" | "comment"> & {
-  readonly thread?: SapPrThread | undefined;
-  readonly comment?: SapPrComment | undefined;
-};
-export type SapPrResolveThreadResult = WithPr<P.SapPrResolveThreadResult, "thread"> & {
-  readonly thread?: SapPrThread | undefined;
-};
+  { readonly review: R<P.SapPrReview>; readonly reviewThreads?: readonly SapPrThread[] | undefined }
+>;
+export type SapPrReplyThreadResult = WithPr<
+  P.SapPrReplyThreadResult,
+  { readonly thread?: SapPrThread | undefined; readonly comment?: SapPrComment | undefined }
+>;
+export type SapPrResolveThreadResult = WithPr<
+  P.SapPrResolveThreadResult,
+  { readonly thread?: SapPrThread | undefined }
+>;
 export type SapPrCloseResult = WithReqPr<P.SapPrCloseResult>;
-export type SapPrMergeResult = WithPr<P.SapPrMergeResult, "job"> & {
-  readonly job?: SapBackgroundJob | undefined;
-};
+export type SapPrMergeResult = WithPr<
+  P.SapPrMergeResult,
+  { readonly job?: SapBackgroundJob | undefined }
+>;
 export type SapPrReconcileResult = WithPr<
   P.SapPrReconcileResult,
-  "reconcileReport" | "report" | "job"
-> & {
-  readonly reconcileReport?: SapPrReconcileReport | undefined;
-  readonly report?: SapPrReconcileReport | undefined;
-  readonly job?: SapBackgroundJob | undefined;
-};
-export type SapPrResumeMergeResult = WithPr<P.SapPrResumeMergeResult, "job"> & {
-  readonly job?: SapBackgroundJob | undefined;
-};
+  {
+    readonly reconcileReport?: SapPrReconcileReport | undefined;
+    readonly report?: SapPrReconcileReport | undefined;
+    readonly job?: SapBackgroundJob | undefined;
+  }
+>;
+export type SapPrResumeMergeResult = WithPr<
+  P.SapPrResumeMergeResult,
+  { readonly job?: SapBackgroundJob | undefined }
+>;
 export type SapPrAcceptSapStateResult = WithPr<P.SapPrAcceptSapStateResult>;
 export type SapPrSyncBaselineParams = R<P.SapPrSyncBaselineParams>;
-export type SapPrSyncBaselineResult = WithPr<P.SapPrSyncBaselineResult, "pullRequest"> & {
-  readonly ok?: boolean | undefined;
-  readonly job?: SapBackgroundJob | undefined;
-  readonly pullRequest?: SapPullRequest | undefined;
-};
-export type SapJobChangedEvent = Omit<R<P.SapJobChangedEvent>, "job"> & {
-  readonly job: SapBackgroundJob;
-};
+export type SapPrSyncBaselineResult = WithPr<
+  P.SapPrSyncBaselineResult,
+  {
+    readonly ok?: boolean | undefined;
+    readonly job?: SapBackgroundJob | undefined;
+    readonly pullRequest?: SapPullRequest | undefined;
+  }
+>;
+export type SapJobChangedEvent = Patch<P.SapJobChangedEvent, { readonly job: SapBackgroundJob }>;
 export type SapPrChangedEvent = WithPr<P.SapPrChangedEvent>;
-export type SapPrMergeProgressEvent = Omit<R<P.SapPrMergeProgressEvent>, "progress" | "state"> & {
-  readonly state: P.SapJobStatus;
-  readonly progress: R<NonNullable<P.SapPrMergeProgressEvent["progress"]>>;
-};
+export type SapPrMergeProgressEvent = Patch<
+  P.SapPrMergeProgressEvent,
+  {
+    readonly state: P.SapJobStatus;
+    readonly progress: R<NonNullable<P.SapPrMergeProgressEvent["progress"]>>;
+  }
+>;
 export type SapThreadBinding = R<P.SapBinding>;
 export type SapThreadBindingSetResult = R<P.SapSetBindingResult>;
 export type SapSecretProtection = R<P.SecretProtectionStatus>;
@@ -1293,9 +1301,7 @@ export interface SapRpcMethodMap {
   readonly "sap.pr.list": Rpc<R<P.SapPrListParams>, SapPrListResult>;
   readonly "sap.pr.get": Rpc<
     R<P.SapPrGetParams>,
-    WithReqPr<P.SapPrGetResult, "pullRequest"> & {
-      readonly pullRequest?: SapPullRequest | undefined;
-    }
+    WithReqPr<P.SapPrGetResult, { readonly pullRequest?: SapPullRequest | undefined }>
   >;
   readonly "sap.pr.activity": Rpc<R<P.SapPrActivityParams>, SapPrActivityResult>;
   readonly "sap.pr.diff": RP<P.SapPrDiffParams, P.SapPrDiffResult>;
