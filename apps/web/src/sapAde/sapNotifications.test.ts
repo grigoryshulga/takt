@@ -1,25 +1,22 @@
-/* oxlint-disable t3code/no-mock-soup-in-tests -- Unit test isolates client settings without a browser localStorage backend */
 import { EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock(import("../hooks/useSettings"), async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    getClientSettings: () => ({
-      ...actual.getClientSettings(),
-      inAppNotificationsEnabled: true,
-    }),
-  };
-});
-
 import { toastManager } from "../components/ui/toast";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "../hooks/useSettings";
 import { createSapNotificationPresenter, SAP_HYDRATE_PR_LIST_LIMIT } from "./sapNotifications";
 
 describe("sapNotifications", () => {
   it("exports hydration limits and suppresses focused info notifications", () => {
     expect(SAP_HYDRATE_PR_LIST_LIMIT).toBe(100);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      inAppNotificationsEnabled: true,
+    });
     const registry = AtomRegistry.make();
     const router = {
       state: { matches: [], location: { pathname: "/" } },
@@ -51,6 +48,7 @@ describe("sapNotifications", () => {
     } finally {
       presenter.clearPending();
       addSpy.mockRestore();
+      __resetClientSettingsPersistenceForTests();
       vi.unstubAllGlobals();
     }
   });

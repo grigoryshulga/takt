@@ -30,44 +30,34 @@ import { errorText } from "./worktreeHelpers";
 export type { SapTransportThreadDialogProps } from "../core/wave1Contracts";
 export type TransportThreadMode = "list" | "manual" | "create";
 export type TransportDialogOwnerScope = "own" | "all";
-
 export interface TransportOptionItem {
   readonly number: string;
   readonly text: string;
   readonly owner?: string | undefined;
   readonly isOwn?: boolean | undefined;
 }
-
-interface ExtendedProfile extends AvailableProfile {
-  readonly readOnly?: boolean | undefined;
-  readonly git?:
-    | { readonly projectId?: string | undefined; readonly baseBranch?: string | undefined }
-    | undefined;
-}
-
-interface CreationOptionsPayload {
+interface CreationOptions {
   readonly projects: readonly SettingsProject[];
-  readonly profiles: readonly ExtendedProfile[];
+  readonly profiles: readonly (AvailableProfile & { readonly readOnly?: boolean | undefined })[];
   readonly branches?: BranchCatalog | undefined;
   readonly defaultProfileId?: string | null | undefined;
   readonly defaultGit?:
-    | { readonly projectId?: string | undefined; readonly baseBranch?: string | undefined }
+    | { readonly projectId?: string; readonly baseBranch?: string }
     | null
     | undefined;
 }
 
-function requestRaw<T>(
+const rawReq = <T,>(
   client: SapApiClient,
   method: string,
   params?: unknown,
   options?: SapRequestOptions,
-): Promise<T> {
-  return (client.request as (m: string, p?: unknown, o?: SapRequestOptions) => Promise<T>)(
+) =>
+  (client.request as (m: string, p?: unknown, o?: SapRequestOptions) => Promise<T>)(
     method,
     params,
     options,
   );
-}
 
 export function filterModifiableTransports(
   transports: readonly TransportOptionItem[],
@@ -76,10 +66,13 @@ export function filterModifiableTransports(
 ): readonly TransportOptionItem[] {
   const scoped = ownerScope === "own" ? transports.filter((i) => i.isOwn !== false) : transports;
   const term = query.trim().toLocaleLowerCase();
-  if (!term) return scoped.slice(0, 500);
-  return scoped
-    .filter((i) => `${i.number} ${i.text} ${i.owner ?? ""}`.toLocaleLowerCase().includes(term))
-    .slice(0, 500);
+  return (
+    term
+      ? scoped.filter((i) =>
+          `${i.number} ${i.text} ${i.owner ?? ""}`.toLocaleLowerCase().includes(term),
+        )
+      : scoped
+  ).slice(0, 500);
 }
 
 export function buildTransportWorktreeName(input: {
@@ -89,15 +82,16 @@ export function buildTransportWorktreeName(input: {
   readonly linkedIssue?: Pick<SapAdeThreadIssueSummary, "displayKey"> | null | undefined;
 }): string {
   if (input.mode !== "create" && input.trkorr?.trim()) return input.trkorr.trim().toUpperCase();
-  const slug = (input.linkedIssue?.displayKey?.trim() || input.draftText?.trim() || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-  return slug || "sap-transport";
+  return (
+    (input.linkedIssue?.displayKey?.trim() || input.draftText?.trim() || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "sap-transport"
+  );
 }
 
-export interface ExecuteTransportThreadCreationInput {
+export async function executeSapTransportThreadCreation(input: {
   readonly client: SapApiClient;
   readonly mode: TransportThreadMode;
   readonly profileId: string;
@@ -111,19 +105,15 @@ export interface ExecuteTransportThreadCreationInput {
   readonly linkedIssue?: SapAdeThreadIssueSummary | null | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((step: string) => void) | undefined;
-}
-
-export interface ExecuteTransportThreadCreationOutput {
+}): Promise<{
   readonly result: SapTransportThreadCreatedResult;
   readonly warnings: readonly string[];
-}
-
-export async function executeSapTransportThreadCreation(
-  input: ExecuteTransportThreadCreationInput,
-): Promise<ExecuteTransportThreadCreationOutput> {
-  const trimmedTr = input.selectedTrkorr?.trim().toUpperCase() ?? "";
-  const trimmedDraft = input.draftText?.trim() ?? "";
-  const worktreeName = buildTransportWorktreeName({
+}> {
+  const [trimmedTr, trimmedDraft] = [
+    input.selectedTrkorr?.trim().toUpperCase() ?? "",
+    input.draftText?.trim() ?? "",
+  ];
+  const name = buildTransportWorktreeName({
     mode: input.mode,
     trkorr: trimmedTr,
     draftText: trimmedDraft,
@@ -131,7 +121,7 @@ export async function executeSapTransportThreadCreation(
   });
 
   input.onProgress?.("Создаём Git-worktree…");
-  const created = await requestRaw<{
+  const created = await rawReq<{
     workspaceId?: string;
     worktreePath?: string;
     branch?: string;
@@ -143,24 +133,23 @@ export async function executeSapTransportThreadCreation(
       projectId: input.projectId,
       ...(input.baseBranch?.trim() ? { baseBranch: input.baseBranch.trim() } : {}),
       profileId: input.profileId,
-      name: worktreeName,
+      name,
     },
     { signal: input.signal, caller: { surface: "panel", contributionId: "sap" } },
   );
-
   const workspaceId = created.workspaceId ?? created.workspace?.workspaceId ?? "";
   if (!workspaceId) throw new Error("Сервер SAP не вернул идентификатор созданного worktree.");
-  const worktreePath = created.worktreePath ?? created.workspace?.path ?? "";
-  const branch = created.branch ?? created.workspace?.branch ?? `sap/${worktreeName.toLowerCase()}`;
-  const caller = { surface: "panel", contributionId: "sap", workspaceId } as const;
+  const reqOpts = {
+    signal: input.signal,
+    caller: { surface: "panel" as const, contributionId: "sap" as const, workspaceId },
+  };
 
   let trkorr = trimmedTr;
   let description = input.selectedText?.trim() ?? "";
-  let exportPlan: ExportPlan | undefined;
-
+  let plan: ExportPlan | undefined;
   if (input.mode === "create") {
     input.onProgress?.("Создаём CTS-запрос…");
-    const res = await requestRaw<{ number?: string }>(
+    const res = await rawReq<{ number?: string }>(
       input.client,
       "sap.createTransport",
       {
@@ -168,66 +157,61 @@ export async function executeSapTransportThreadCreation(
         text: trimmedDraft,
         packageName: input.packageName?.trim().toUpperCase() ?? "",
       },
-      { signal: input.signal, caller },
+      reqOpts,
     );
     trkorr = res.number?.trim() ?? "";
     description = trimmedDraft;
   } else {
     input.onProgress?.("Привязываем CTS-запрос…");
-    const bound = await requestRaw<{ number?: string; text?: string; exportPlan?: ExportPlan }>(
+    const bound = await rawReq<{ number?: string; text?: string; exportPlan?: ExportPlan }>(
       input.client,
       "sap.bindTransport",
       { workspaceId, number: trimmedTr },
-      { signal: input.signal, caller },
+      reqOpts,
     );
     trkorr = bound.number?.trim() || trimmedTr;
     description = bound.text?.trim() || description;
-    exportPlan = bound.exportPlan;
+    plan = bound.exportPlan;
   }
 
   const warnings: string[] = [];
   if (input.mode !== "create" && input.exportBaseline && trkorr) {
-    let plan = exportPlan;
     if (!plan) {
       try {
-        plan = await requestRaw<ExportPlan>(
+        plan = await rawReq<ExportPlan>(
           input.client,
           "sap.prepareTransportExport",
           { workspaceId, number: trkorr },
-          { signal: input.signal, caller },
+          reqOpts,
         );
-      } catch (cause) {
-        if (input.signal?.aborted) throw cause;
-        warnings.push(errorText(cause, "Не удалось подготовить выгрузку ABAP-бейзлайна."));
+      } catch (c) {
+        if (input.signal?.aborted) throw c;
+        warnings.push(errorText(c, "Не удалось подготовить выгрузку ABAP-бейзлайна."));
       }
     }
-    if (plan && plan.total > 0) {
-      for (let index = 0; index < plan.total; index += 1) {
-        if (input.signal?.aborted) break;
-        input.onProgress?.(`Выгружаем ABAP-бейзлайн (${index + 1} / ${plan.total})…`);
-        try {
-          const stepRes = await requestRaw<{ step?: { warnings?: readonly SapCheckoutWarning[] } }>(
-            input.client,
-            "sap.exportTransportStep",
-            { workspaceId, planId: plan.id, index },
-            { signal: input.signal, caller },
-          );
-          warnings.push(...normalizeSapWarnings(stepRes.step?.warnings));
-        } catch (cause) {
-          if (input.signal?.aborted) throw cause;
-          warnings.push(
-            errorText(cause, `Шаг ${index + 1} выгрузки ABAP-бейзлайна завершился с ошибкой.`),
-          );
-        }
+    for (let index = 0; plan && index < plan.total && !input.signal?.aborted; index += 1) {
+      input.onProgress?.(`Выгружаем ABAP-бейзлайн (${index + 1} / ${plan.total})…`);
+      try {
+        const step = await rawReq<{ step?: { warnings?: readonly SapCheckoutWarning[] } }>(
+          input.client,
+          "sap.exportTransportStep",
+          { workspaceId, planId: plan.id, index },
+          reqOpts,
+        );
+        warnings.push(...normalizeSapWarnings(step.step?.warnings));
+      } catch (c) {
+        if (input.signal?.aborted) throw c;
+        warnings.push(
+          errorText(c, `Шаг ${index + 1} выгрузки ABAP-бейзлайна завершился с ошибкой.`),
+        );
       }
     }
   }
-
   return {
     result: {
       workspaceId,
-      worktreePath,
-      branch,
+      worktreePath: created.worktreePath ?? created.workspace?.path ?? "",
+      branch: created.branch ?? created.workspace?.branch ?? `sap/${name.toLowerCase()}`,
       trkorr,
       description,
       projectId: input.projectId,
@@ -237,15 +221,15 @@ export async function executeSapTransportThreadCreation(
   };
 }
 
-function SapTransportThreadDialogWithHook(props: SapTransportThreadDialogProps): ReactElement {
-  const client = useSapClient(props.connection);
-  return <SapTransportThreadDialogInner {...props} client={client} />;
-}
-
-export function SapTransportThreadDialog(props: SapTransportThreadDialogProps): ReactElement {
-  if (props.client) return <SapTransportThreadDialogInner {...props} client={props.client} />;
-  return <SapTransportThreadDialogWithHook {...props} />;
-}
+const SapTransportThreadDialogWithHook = (props: SapTransportThreadDialogProps): ReactElement => (
+  <SapTransportThreadDialogInner {...props} client={useSapClient(props.connection)} />
+);
+export const SapTransportThreadDialog = (props: SapTransportThreadDialogProps): ReactElement =>
+  props.client ? (
+    <SapTransportThreadDialogInner {...props} client={props.client} />
+  ) : (
+    <SapTransportThreadDialogWithHook {...props} />
+  );
 
 function SapTransportThreadDialogInner({
   client,
@@ -255,55 +239,58 @@ function SapTransportThreadDialogInner({
   onCreated,
   onCancel,
 }: SapTransportThreadDialogProps & { readonly client: SapApiClient }): ReactElement {
-  const [options, setOptions] = useState<CreationOptionsPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [profileId, setProfileId] = useState("");
-  const [projectId, setProjectId] = useState(defaultProjectId ?? "");
-  const [baseBranch, setBaseBranch] = useState("");
-  const [mode, setMode] = useState<TransportThreadMode>(initialTrkorr?.trim() ? "manual" : "list");
+  const [opts, setOpts] = useState<{
+    data: CreationOptions | null;
+    loading: boolean;
+    error: string;
+  }>({ data: null, loading: true, error: "" });
+  const [form, setForm] = useState(() => ({
+    profileId: "",
+    projectId: defaultProjectId ?? "",
+    baseBranch: "",
+    mode: (initialTrkorr?.trim() ? "manual" : "list") as TransportThreadMode,
+    query: "",
+    trkorr: initialTrkorr?.trim().toUpperCase() ?? "",
+    draftText: linkedIssue ? formatJiraTransportDescription(linkedIssue) : "",
+    packageName: "",
+    exportBaseline: true,
+  }));
   const [transports, setTransports] = useState<readonly TransportOptionItem[]>([]);
-  const [query, setQuery] = useState("");
-  const [selectedTrkorr, setSelectedTrkorr] = useState(initialTrkorr?.trim().toUpperCase() ?? "");
-  const [draftText, setDraftText] = useState(() =>
-    linkedIssue ? formatJiraTransportDescription(linkedIssue) : "",
-  );
-  const [packageName, setPackageName] = useState("");
-  const [exportBaseline, setExportBaseline] = useState(true);
   const [busyStep, setBusyStep] = useState<string | null>(null);
+  const patch = (p: Partial<typeof form>) => setForm((s) => ({ ...s, ...p }));
 
   const loadOptions = useCallback(async () => {
-    setLoading(true);
-    setError("");
+    setOpts((s) => ({ ...s, loading: true, error: "" }));
     try {
-      const payload = await requestRaw<CreationOptionsPayload>(client, "sap.creationOptions", {});
-      setOptions(payload);
-      const writableProfiles = payload.profiles.filter((p) => !p.readOnly);
-      const nextProfile =
-        payload.defaultProfileId ?? writableProfiles[0]?.id ?? payload.profiles[0]?.id ?? "";
-      setProfileId((prev) => prev || nextProfile);
-      const nextProject =
-        defaultProjectId ?? payload.defaultGit?.projectId ?? payload.projects[0]?.id ?? "";
-      setProjectId((prev) => prev || nextProject);
-      setBaseBranch(
-        (prev) =>
-          prev ||
-          payload.defaultGit?.baseBranch ||
-          (payload.branches ? defaultLocalBranch(payload.branches) : ""),
-      );
-    } catch (cause) {
-      setError(errorText(cause, "Не удалось загрузить настройки SAP."));
-    } finally {
-      setLoading(false);
+      const data = await rawReq<CreationOptions>(client, "sap.creationOptions", {});
+      setOpts({ data, loading: false, error: "" });
+      const nextProf =
+        data.defaultProfileId ??
+        data.profiles.find((p) => !p.readOnly)?.id ??
+        data.profiles[0]?.id ??
+        "";
+      const nextProj = defaultProjectId ?? data.defaultGit?.projectId ?? data.projects[0]?.id ?? "";
+      const nextBranch =
+        data.defaultGit?.baseBranch || (data.branches ? defaultLocalBranch(data.branches) : "");
+      setForm((s) => ({
+        ...s,
+        profileId: s.profileId || nextProf,
+        projectId: s.projectId || nextProj,
+        baseBranch: s.baseBranch || nextBranch,
+      }));
+    } catch (c) {
+      setOpts({
+        data: null,
+        loading: false,
+        error: errorText(c, "Не удалось загрузить настройки SAP."),
+      });
     }
   }, [client, defaultProjectId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP creation options on mount
   useEffect(() => {
     let active = true;
-    void Promise.resolve().then(() => {
-      if (active) void loadOptions();
-    });
+    void Promise.resolve().then(() => active && void loadOptions());
     return () => {
       active = false;
     };
@@ -311,15 +298,16 @@ function SapTransportThreadDialogInner({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads modifiable transports for selected profile
   useEffect(() => {
-    if (!profileId || mode !== "list") return;
+    if (!form.profileId || form.mode !== "list") return;
     let cancelled = false;
-    void requestRaw<SapTransportsSearchResult>(client, "sap.transports.search", {
-      profileId,
+    void rawReq<SapTransportsSearchResult>(client, "sap.transports.search", {
+      profileId: form.profileId,
       owner: "self",
       status: "D",
     })
-      .then((res) => {
-        if (!cancelled)
+      .then(
+        (res) =>
+          !cancelled &&
           setTransports(
             (res.items ?? []).map((i) => ({
               number: i.trkorr,
@@ -327,65 +315,57 @@ function SapTransportThreadDialogInner({
               owner: i.owner,
               isOwn: i.isOwn,
             })),
-          );
-      })
-      .catch(async (cause) => {
-        if (cancelled) return;
-        if (cause instanceof SapRpcError && cause.httpStatus === 404) {
-          try {
-            const fallback = await requestRaw<SapTransportOptionsResult>(
-              client,
-              "sap.transportOptions",
-              { profileId },
-            );
-            if (!cancelled) setTransports(fallback.transports ?? []);
-          } catch {
-            /* ignore */
-          }
+          ),
+      )
+      .catch(async (c) => {
+        if (!cancelled && c instanceof SapRpcError && c.httpStatus === 404) {
+          const fb = await rawReq<SapTransportOptionsResult>(client, "sap.transportOptions", {
+            profileId: form.profileId,
+          }).catch(() => null);
+          if (!cancelled && fb) setTransports(fb.transports ?? []);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [client, mode, profileId]);
+  }, [client, form.mode, form.profileId]);
 
-  const filtered = filterModifiableTransports(transports, query);
-  const selectedItem = transports.find((t) => t.number === selectedTrkorr);
+  const filtered = filterModifiableTransports(transports, form.query);
   const canSubmit = Boolean(
     !busyStep &&
-    profileId &&
-    projectId &&
-    (mode === "create" ? draftText.trim() : selectedTrkorr.trim()),
+    form.profileId &&
+    form.projectId &&
+    (form.mode === "create" ? form.draftText.trim() : form.trkorr.trim()),
   );
 
-  const handleSubmit = async () => {
+  const submit = async () => {
     if (!canSubmit) return;
-    setError("");
+    setOpts((s) => ({ ...s, error: "" }));
     setBusyStep("Подготовка…");
     try {
       const out = await executeSapTransportThreadCreation({
         client,
-        mode,
-        profileId,
-        projectId,
-        baseBranch,
-        selectedTrkorr,
-        selectedText: selectedItem?.text,
-        draftText,
-        packageName,
-        exportBaseline,
+        mode: form.mode,
+        profileId: form.profileId,
+        projectId: form.projectId,
+        baseBranch: form.baseBranch,
+        selectedTrkorr: form.trkorr,
+        selectedText: transports.find((t) => t.number === form.trkorr)?.text,
+        draftText: form.draftText,
+        packageName: form.packageName,
+        exportBaseline: form.exportBaseline,
         linkedIssue,
         onProgress: setBusyStep,
       });
       onCreated?.(out.result);
-    } catch (cause) {
-      setError(errorText(cause, "Не удалось создать тред SAP."));
+    } catch (c) {
+      setOpts((s) => ({ ...s, error: errorText(c, "Не удалось создать тред SAP.") }));
     } finally {
       setBusyStep(null);
     }
   };
 
-  if (loading)
+  if (opts.loading)
     return (
       <div className="flex flex-col gap-2 p-4 text-xs text-muted-foreground">
         <span>Загружаем профили SAP…</span>
@@ -400,26 +380,25 @@ function SapTransportThreadDialogInner({
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-medium text-sm">Новый тред по транспорту SAP</h2>
-        <div className="flex items-center gap-1">
-          <SapIconButton
-            icon={RefreshCwIcon}
-            label="Обновить"
-            onClick={() => void loadOptions()}
-            size="icon-xs"
-          />
-        </div>
+        <SapIconButton
+          icon={RefreshCwIcon}
+          label="Обновить"
+          onClick={() => void loadOptions()}
+          size="icon-xs"
+        />
       </div>
-
-      {error ? (
+      {opts.error ? (
         <SapAlert size="compact" tone="danger">
-          {error}
+          {opts.error}
         </SapAlert>
       ) : null}
-
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <SapField label="Профиль SAP">
-          <SapSelect onChange={(e) => setProfileId(e.currentTarget.value)} value={profileId}>
-            {(options?.profiles ?? []).map((p) => (
+          <SapSelect
+            onChange={(e) => patch({ profileId: e.currentTarget.value })}
+            value={form.profileId}
+          >
+            {(opts.data?.profiles ?? []).map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
@@ -427,8 +406,11 @@ function SapTransportThreadDialogInner({
           </SapSelect>
         </SapField>
         <SapField label="Git-проект">
-          <SapSelect onChange={(e) => setProjectId(e.currentTarget.value)} value={projectId}>
-            {(options?.projects ?? []).map((p) => (
+          <SapSelect
+            onChange={(e) => patch({ projectId: e.currentTarget.value })}
+            value={form.projectId}
+          >
+            {(opts.data?.projects ?? []).map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
@@ -436,7 +418,6 @@ function SapTransportThreadDialogInner({
           </SapSelect>
         </SapField>
       </div>
-
       <SapTabs
         ariaLabel="Режим выбора транспорта"
         items={[
@@ -444,23 +425,22 @@ function SapTransportThreadDialogInner({
           { id: "manual", label: "Ввести номер" },
           { id: "create", label: "Создать новый" },
         ]}
-        onValueChange={(id: string) => setMode(id as TransportThreadMode)}
-        value={mode}
+        onValueChange={(id: string) => patch({ mode: id as TransportThreadMode })}
+        value={form.mode}
       />
-
-      {mode === "list" ? (
+      {form.mode === "list" ? (
         <div className="flex flex-col gap-1.5">
           <SapSearchInput
-            onChange={(e) => setQuery(e.currentTarget.value)}
+            onChange={(e) => patch({ query: e.currentTarget.value })}
             placeholder="Фильтр по номеру или описанию…"
-            value={query}
+            value={form.query}
           />
           <div className="max-h-48 divide-y divide-border/40 overflow-y-auto rounded-md border border-border/60">
             {filtered.map((item) => (
               <button
-                className={`flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-accent/50 ${selectedTrkorr === item.number ? "bg-accent" : ""}`}
+                className={`flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-accent/50 ${form.trkorr === item.number ? "bg-accent" : ""}`}
                 key={item.number}
-                onClick={() => setSelectedTrkorr(item.number)}
+                onClick={() => patch({ trkorr: item.number })}
                 type="button"
               >
                 <span className="font-mono font-medium">{item.number}</span>
@@ -469,43 +449,41 @@ function SapTransportThreadDialogInner({
             ))}
           </div>
         </div>
-      ) : mode === "manual" ? (
+      ) : form.mode === "manual" ? (
         <SapField label="Номер CTS-запроса">
           <SapInput
-            onChange={(e) => setSelectedTrkorr(e.currentTarget.value.toUpperCase())}
+            onChange={(e) => patch({ trkorr: e.currentTarget.value.toUpperCase() })}
             placeholder="DEVK900123"
-            value={selectedTrkorr}
+            value={form.trkorr}
           />
         </SapField>
       ) : (
         <div className="flex flex-col gap-2">
           <SapField label="Описание запроса">
             <SapInput
-              onChange={(e) => setDraftText(e.currentTarget.value)}
+              onChange={(e) => patch({ draftText: e.currentTarget.value })}
               placeholder="Краткое описание изменений"
-              value={draftText}
+              value={form.draftText}
             />
           </SapField>
           <SapField label="Пакет (опционально)">
             <SapInput
-              onChange={(e) => setPackageName(e.currentTarget.value.toUpperCase())}
+              onChange={(e) => patch({ packageName: e.currentTarget.value.toUpperCase() })}
               placeholder="ZPKG"
-              value={packageName}
+              value={form.packageName}
             />
           </SapField>
         </div>
       )}
-
-      {mode !== "create" ? (
+      {form.mode !== "create" ? (
         <label className="flex items-center gap-2 text-xs">
           <SapCheckbox
-            checked={exportBaseline}
-            onCheckedChange={(v) => setExportBaseline(Boolean(v))}
+            checked={form.exportBaseline}
+            onCheckedChange={(v) => patch({ exportBaseline: Boolean(v) })}
           />
           <span>Выгрузить ABAP-бейзлайн после привязки</span>
         </label>
       ) : null}
-
       <div className="flex items-center justify-end gap-2">
         {onCancel ? (
           <SapButton onClick={onCancel} size="sm" variant="ghost">
@@ -514,11 +492,10 @@ function SapTransportThreadDialogInner({
         ) : null}
         <SapButton
           disabled={!canSubmit}
-          onClick={() => void handleSubmit()}
+          onClick={() => void submit()}
           pending={Boolean(busyStep)}
           pendingLabel={busyStep ?? undefined}
           size="sm"
-          variant="default"
         >
           Создать тред
         </SapButton>

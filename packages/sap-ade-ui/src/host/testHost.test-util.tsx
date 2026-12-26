@@ -4,132 +4,100 @@ import { SapHostProvider } from "./SapHostContext";
 import type {
   SapHostAdapter,
   SapHostAgentBridge,
-  SapHostBadgeProps,
-  SapHostButtonProps,
-  SapHostCheckboxProps,
-  SapHostConfirmDialogProps,
   SapHostControls,
-  SapHostDialogProps,
-  SapHostDropdownMenuProps,
-  SapHostMarkdownProps,
-  SapHostPopoverProps,
   SapHostEnvironment,
   SapHostI18n,
-  SapHostInputProps,
   SapHostNavigation,
-  SapHostSelectProps,
-  SapHostSwitchProps,
-  SapHostTabsProps,
-  SapHostTextareaProps,
   SapHostToast,
-  SapHostToggleGroupProps,
-  SapHostTooltipProps,
 } from "./types";
 
-function TestButton({
+const TestButton: SapHostControls["Button"] = ({
   variant = "default",
   size = "default",
   type = "button",
   "data-slot": dataSlot = "host-button",
   children,
   ...props
-}: SapHostButtonProps) {
-  return (
-    <button data-size={size} data-slot={dataSlot} data-variant={variant} type={type} {...props}>
-      {children}
-    </button>
-  );
-}
+}) => (
+  <button data-size={size} data-slot={dataSlot} data-variant={variant} type={type} {...props}>
+    {children}
+  </button>
+);
 
-function TestBadge({
+const TestBadge: SapHostControls["Badge"] = ({
   variant = "default",
   size = "default",
   "data-slot": dataSlot = "host-badge",
   children,
   ...props
-}: SapHostBadgeProps) {
-  return (
-    <span data-size={size} data-slot={dataSlot} data-variant={variant} {...props}>
-      {children}
-    </span>
-  );
-}
+}) => (
+  <span data-size={size} data-slot={dataSlot} data-variant={variant} {...props}>
+    {children}
+  </span>
+);
 
-function TestInput({
+const TestInput: SapHostControls["Input"] = ({
   size = "default",
   invalid = false,
   type = "text",
   "data-slot": dataSlot = "host-input",
   ...props
-}: SapHostInputProps) {
-  return (
-    <input
-      aria-invalid={invalid || undefined}
-      data-size={size}
-      data-slot={dataSlot}
-      type={type}
-      {...props}
-    />
-  );
-}
+}) => (
+  <input
+    aria-invalid={invalid || undefined}
+    data-size={size}
+    data-slot={dataSlot}
+    type={type}
+    {...props}
+  />
+);
 
-function TestTextarea({
+const TestTextarea: SapHostControls["Textarea"] = ({
   size = "default",
   invalid = false,
   "data-slot": dataSlot = "host-textarea",
   ...props
-}: SapHostTextareaProps) {
-  return (
-    <textarea
-      aria-invalid={invalid || undefined}
-      data-size={size}
-      data-slot={dataSlot}
-      {...props}
-    />
-  );
-}
+}) => (
+  <textarea aria-invalid={invalid || undefined} data-size={size} data-slot={dataSlot} {...props} />
+);
 
-function TestCheckbox({
+const TestCheckbox: SapHostControls["Checkbox"] = ({
   checked,
   indeterminate,
   onCheckedChange,
   "data-slot": dataSlot = "host-checkbox",
   ...props
-}: SapHostCheckboxProps) {
-  return (
-    <input
-      checked={checked}
-      data-indeterminate={indeterminate ? "true" : undefined}
-      data-slot={dataSlot}
-      onChange={(event) => onCheckedChange(event.currentTarget.checked)}
-      type="checkbox"
-      {...props}
-    />
-  );
-}
+}) => (
+  <input
+    checked={checked}
+    data-indeterminate={indeterminate ? "true" : undefined}
+    data-slot={dataSlot}
+    onChange={(e) => onCheckedChange(e.currentTarget.checked)}
+    type="checkbox"
+    {...props}
+  />
+);
 
-function TestSwitch({
+const TestSwitch: SapHostControls["Switch"] = ({
   checked,
   mixed,
   size = "default",
   onCheckedChange,
   "data-slot": dataSlot = "host-switch",
   ...props
-}: SapHostSwitchProps) {
-  return (
-    <button
-      aria-checked={mixed ? "mixed" : checked}
-      data-size={size}
-      data-slot={dataSlot}
-      onClick={() => onCheckedChange(!checked)}
-      role="switch"
-      type="button"
-      {...props}
-    />
-  );
-}
+}) => (
+  <button
+    aria-checked={mixed ? "mixed" : checked}
+    data-size={size}
+    data-slot={dataSlot}
+    onClick={() => onCheckedChange(!checked)}
+    role="switch"
+    type="button"
+    {...props}
+  />
+);
 
-function TestSelect({
+const TestSelect: SapHostControls["Select"] = ({
   value,
   defaultValue,
   options,
@@ -138,49 +106,45 @@ function TestSelect({
   onValueChange,
   "data-slot": dataSlot = "host-select",
   ...props
-}: SapHostSelectProps) {
+}) => {
   const isControlled = value !== undefined;
-  const hasEmptyOption = options.some((option) => option.value === "");
-  const knownOption = isControlled ? options.find((option) => option.value === value) : undefined;
-  const needsPlaceholderOption =
-    placeholder !== undefined && (!hasEmptyOption || (isControlled && !knownOption));
-  const placeholderOptionValue = hasEmptyOption ? "__sap_select_placeholder__" : "";
-  const resolvedValue = isControlled ? (knownOption ? value : placeholderOptionValue) : undefined;
+  const hasEmpty = options.some((o) => o.value === "");
+  const known = isControlled ? options.find((o) => o.value === value) : undefined;
+  const needsPlaceholder = placeholder !== undefined && (!hasEmpty || (isControlled && !known));
+  const phVal = hasEmpty ? "__sap_select_placeholder__" : "";
   return (
     <select
       data-size={size}
       data-slot={dataSlot}
       defaultValue={isControlled ? undefined : (defaultValue ?? "")}
-      onChange={(event) => onValueChange(event.currentTarget.value)}
-      value={resolvedValue}
+      onChange={(e) => onValueChange(e.currentTarget.value)}
+      value={isControlled ? (known ? value : phVal) : undefined}
       {...props}
     >
-      {needsPlaceholderOption ? (
-        <option disabled value={placeholderOptionValue}>
+      {needsPlaceholder ? (
+        <option disabled value={phVal}>
           {placeholder}
         </option>
       ) : null}
-      {options.map((option) => (
-        <option disabled={option.disabled} key={option.value} value={option.value}>
-          {option.label}
+      {options.map((o) => (
+        <option disabled={o.disabled} key={o.value} value={o.value}>
+          {o.label}
         </option>
       ))}
     </select>
   );
-}
+};
 
-function TestTooltip({ children }: SapHostTooltipProps) {
-  return children;
-}
+const TestTooltip: SapHostControls["Tooltip"] = ({ children }) => children;
 
-function TestDropdownMenu({
+const TestDropdownMenu: SapHostControls["DropdownMenu"] = ({
   trigger,
   items,
   align = "start",
   side = "bottom",
   className,
   "data-slot": dataSlot = "host-dropdown-menu",
-}: SapHostDropdownMenuProps) {
+}) => {
   const [open, setOpen] = useState(false);
   return (
     <div
@@ -191,20 +155,15 @@ function TestDropdownMenu({
     >
       <span
         className="inline-flex"
-        onClick={() => setOpen((prev) => !prev)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && open) {
-            event.stopPropagation();
-            setOpen(false);
-          }
-        }}
+        onClick={() => setOpen((p) => !p)}
+        onKeyDown={(e) => e.key === "Escape" && open && (e.stopPropagation(), setOpen(false))}
       >
         {trigger}
       </span>
       <div
         className={
           open
-            ? "absolute right-0 top-full z-50 mt-1 flex min-w-44 flex-col rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+            ? "absolute top-full right-0 z-50 mt-1 flex min-w-44 flex-col rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
             : "hidden"
         }
         hidden={!open}
@@ -216,10 +175,7 @@ function TestDropdownMenu({
             <button
               data-tone={item.tone ?? "default"}
               disabled={item.disabled}
-              onClick={() => {
-                setOpen(false);
-                item.onSelect();
-              }}
+              onClick={() => (setOpen(false), item.onSelect())}
               role="menuitem"
               type="button"
             >
@@ -231,9 +187,9 @@ function TestDropdownMenu({
       </div>
     </div>
   );
-}
+};
 
-function TestPopover({
+const TestPopover: NonNullable<SapHostControls["Popover"]> = ({
   open: controlledOpen,
   onOpenChange,
   trigger,
@@ -243,7 +199,7 @@ function TestPopover({
   className,
   "data-slot": dataSlot = "host-popover",
   children,
-}: SapHostPopoverProps) {
+}) => {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = (next: boolean) => {
@@ -255,12 +211,7 @@ function TestPopover({
       <span
         className="inline-flex"
         onClick={() => setOpen(!open)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && open) {
-            event.stopPropagation();
-            setOpen(false);
-          }
-        }}
+        onKeyDown={(e) => e.key === "Escape" && open && (e.stopPropagation(), setOpen(false))}
       >
         {trigger}
       </span>
@@ -271,12 +222,7 @@ function TestPopover({
           data-side={side}
           data-slot={dataSlot}
           data-width={width}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              setOpen(false);
-            }
-          }}
+          onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setOpen(false))}
           role="dialog"
         >
           {children}
@@ -284,9 +230,9 @@ function TestPopover({
       ) : null}
     </div>
   );
-}
+};
 
-function TestTabs({
+const TestTabs: SapHostControls["Tabs"] = ({
   value,
   onValueChange,
   items,
@@ -296,46 +242,37 @@ function TestTabs({
   "aria-label": ariaLabel,
   "data-slot": dataSlot = "host-tabs",
   "data-testid": dataTestId,
-}: SapHostTabsProps) {
-  return (
-    <div
-      aria-label={ariaLabel}
-      className={className}
-      data-size={size}
-      data-slot={dataSlot}
-      data-testid={dataTestId}
-      role="tablist"
-    >
-      {items.map((item) => {
-        const selected = item.value === value;
-        const tab = (
-          <button
-            aria-label={item["aria-label"]}
-            aria-selected={selected}
-            data-active={selected}
-            data-testid={item["data-testid"]}
-            disabled={disabled || item.disabled}
-            key={item.value}
-            onClick={() => onValueChange(item.value)}
-            role="tab"
-            type="button"
-          >
-            {item.label}
-          </button>
-        );
-        return item.tooltip ? (
-          <TestTooltip key={item.value} label={item.tooltip}>
-            {tab}
-          </TestTooltip>
-        ) : (
-          tab
-        );
-      })}
-    </div>
-  );
-}
+}) => (
+  <div
+    aria-label={ariaLabel}
+    className={className}
+    data-size={size}
+    data-slot={dataSlot}
+    data-testid={dataTestId}
+    role="tablist"
+  >
+    {items.map((item) => {
+      const selected = item.value === value;
+      return (
+        <button
+          aria-label={item["aria-label"]}
+          aria-selected={selected}
+          data-active={selected}
+          data-testid={item["data-testid"]}
+          disabled={disabled || item.disabled}
+          key={item.value}
+          onClick={() => onValueChange(item.value)}
+          role="tab"
+          type="button"
+        >
+          {item.label}
+        </button>
+      );
+    })}
+  </div>
+);
 
-function TestToggleGroup({
+const TestToggleGroup: SapHostControls["ToggleGroup"] = ({
   value,
   onValueChange,
   items,
@@ -347,56 +284,34 @@ function TestToggleGroup({
   "aria-label": ariaLabel,
   "data-slot": dataSlot = "host-toggle-group",
   "data-testid": dataTestId,
-}: SapHostToggleGroupProps) {
-  return (
-    <div
-      aria-label={ariaLabel}
-      className={className}
-      data-orientation={orientation}
-      data-size={size}
-      data-slot={dataSlot}
-      data-testid={dataTestId}
-      data-variant={variant}
-      role="group"
-    >
-      {items.map((item) => {
-        const pressed = item.value === value;
-        const button = (
-          <button
-            aria-label={item["aria-label"]}
-            aria-pressed={pressed}
-            data-testid={item["data-testid"]}
-            disabled={disabled || item.disabled}
-            key={item.value}
-            onClick={() => onValueChange(item.value)}
-            type="button"
-          >
-            {item.label}
-          </button>
-        );
-        return item.tooltip ? (
-          <TestTooltip key={item.value} label={item.tooltip}>
-            {button}
-          </TestTooltip>
-        ) : (
-          button
-        );
-      })}
-    </div>
-  );
-}
+}) => (
+  <div
+    aria-label={ariaLabel}
+    className={className}
+    data-orientation={orientation}
+    data-size={size}
+    data-slot={dataSlot}
+    data-testid={dataTestId}
+    data-variant={variant}
+    role="group"
+  >
+    {items.map((item) => (
+      <button
+        aria-label={item["aria-label"]}
+        aria-pressed={item.value === value}
+        data-testid={item["data-testid"]}
+        disabled={disabled || item.disabled}
+        key={item.value}
+        onClick={() => onValueChange(item.value)}
+        type="button"
+      >
+        {item.label}
+      </button>
+    ))}
+  </div>
+);
 
-function interpolateHostMessage(
-  text: string,
-  values?: Readonly<Record<string, string | number>>,
-): string {
-  if (!values) return text;
-  return text.replace(/\{(\w+)\}/g, (match, key: string) =>
-    Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match,
-  );
-}
-
-function TestDialog({
+const TestDialog: SapHostControls["Dialog"] = ({
   open,
   onOpenChange,
   title,
@@ -409,9 +324,8 @@ function TestDialog({
   closeDisabled = false,
   "data-slot": dataSlot = "host-dialog",
   children,
-}: SapHostDialogProps) {
-  if (!open) return null;
-  return (
+}) =>
+  !open ? null : (
     <div aria-modal="true" className={className} data-slot={dataSlot} role="dialog">
       <div data-slot="host-dialog-header">
         <div>
@@ -440,9 +354,8 @@ function TestDialog({
       {footer !== undefined ? <div data-slot="host-dialog-footer">{footer}</div> : null}
     </div>
   );
-}
 
-function TestConfirmDialog({
+const TestConfirmDialog: SapHostControls["ConfirmDialog"] = ({
   open,
   onOpenChange,
   title,
@@ -454,9 +367,8 @@ function TestConfirmDialog({
   className,
   "data-slot": dataSlot = "host-confirm-dialog",
   onConfirm,
-}: SapHostConfirmDialogProps) {
-  if (!open) return null;
-  return (
+}) =>
+  !open ? null : (
     <div
       aria-modal="true"
       className={className}
@@ -474,26 +386,23 @@ function TestConfirmDialog({
       </button>
     </div>
   );
-}
 
-function TestMarkdown({
+const TestMarkdown: NonNullable<SapHostControls["Markdown"]> = ({
   text,
   className,
   "data-slot": dataSlot = "host-markdown",
-}: SapHostMarkdownProps) {
-  return (
-    <p
-      className={
-        className
-          ? `min-w-0 whitespace-pre-wrap break-words ${className}`
-          : "min-w-0 whitespace-pre-wrap break-words"
-      }
-      data-slot={dataSlot}
-    >
-      {text}
-    </p>
-  );
-}
+}) => (
+  <p
+    className={
+      className
+        ? `min-w-0 whitespace-pre-wrap break-words ${className}`
+        : "min-w-0 whitespace-pre-wrap break-words"
+    }
+    data-slot={dataSlot}
+  >
+    {text}
+  </p>
+);
 
 export const TEST_SAP_HOST_CONTROLS: SapHostControls = {
   Button: TestButton,
@@ -525,13 +434,8 @@ export interface TestSapHostOverrides {
 export function createTestSapHost(overrides?: TestSapHostOverrides): SapHostAdapter {
   let nextToastId = 0;
   return {
-    controls: {
-      ...TEST_SAP_HOST_CONTROLS,
-      ...overrides?.controls,
-    },
-    navigation: {
-      ...overrides?.navigation,
-    },
+    controls: { ...TEST_SAP_HOST_CONTROLS, ...overrides?.controls },
+    navigation: { ...overrides?.navigation },
     environment: {
       environmentId: "test-env",
       availability: "enabled",
@@ -542,21 +446,20 @@ export function createTestSapHost(overrides?: TestSapHostOverrides): SapHostAdap
       hasOperateScope: () => true,
       ...overrides?.environment,
     },
-    agent: {
-      sendTurn: async () => ({ _tag: "Success" }),
-      ...overrides?.agent,
-    },
+    agent: { sendTurn: async () => ({ _tag: "Success" }), ...overrides?.agent },
     toast: {
-      add: () => {
-        nextToastId += 1;
-        return `test-toast-${nextToastId}`;
-      },
+      add: () => `test-toast-${++nextToastId}`,
       close: () => {},
       ...overrides?.toast,
     },
     i18n: {
       locale: "en",
-      translate: interpolateHostMessage,
+      translate: (text, values) =>
+        values
+          ? text.replace(/\{(\w+)\}/g, (m, k: string) =>
+              Object.prototype.hasOwnProperty.call(values, k) ? String(values[k]) : m,
+            )
+          : text,
       ...overrides?.i18n,
     },
   };
@@ -568,6 +471,5 @@ export interface TestSapHostProviderProps extends TestSapHostOverrides {
 }
 
 export function TestSapHostProvider({ host, children, ...overrides }: TestSapHostProviderProps) {
-  const value = host ?? createTestSapHost(overrides);
-  return <SapHostProvider value={value}>{children}</SapHostProvider>;
+  return <SapHostProvider value={host ?? createTestSapHost(overrides)}>{children}</SapHostProvider>;
 }

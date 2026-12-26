@@ -20,23 +20,19 @@ export const clearStmsImportHistoryCache = (): void => cache.clear();
 export function getCachedStmsImportHistory(key: string): SapTransportImportHistoryResult | null {
   const hit = cache.get(key);
   // oxlint-disable-next-line effecttsgo/global-date -- browser-side cache TTL check
-  if (!hit || Date.now() - hit.at > STMS_CACHE_TTL_MS) return (cache.delete(key), null);
-  return hit.data;
+  return !hit || Date.now() - hit.at > STMS_CACHE_TTL_MS ? (cache.delete(key), null) : hit.data;
 }
 export function isStmsTrackableTransport(trkorr: string, status?: string): boolean {
   const tr = trkorr.trim().toUpperCase();
   return Boolean(tr && tr !== "$TMP" && tr !== "LOCAL" && status?.trim().toUpperCase() !== "L");
 }
-export function isStmsUnsupportedError(cause: unknown): boolean {
-  if (
-    cause instanceof SapRpcError &&
-    (cause.code === "method_not_found" || cause.code === "not_implemented")
-  )
-    return true;
-  return UNSUPPORTED_RE.test(
+export const isStmsUnsupportedError = (cause: unknown): boolean =>
+  (cause instanceof SapRpcError &&
+    (cause.code === "method_not_found" || cause.code === "not_implemented")) ||
+  UNSUPPORTED_RE.test(
     cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "",
   );
-}
+
 export type StmsVisualTone = "ok" | "warning" | "error" | "pending";
 export type CanonicalStmsDisplayEnv = "DEV" | "TEST" | "PRD";
 export const CANONICAL_STMS_ROUTE_ENVS: readonly CanonicalStmsDisplayEnv[] = ["DEV", "TEST", "PRD"];
@@ -53,6 +49,7 @@ export interface CanonicalStmsRouteBadge {
   readonly note?: string | undefined;
   readonly tooltip: string;
 }
+
 export function normalizeStmsDisplayEnv(raw: string | null | undefined): CanonicalStmsDisplayEnv {
   const u = String(raw ?? "")
     .trim()
@@ -68,8 +65,9 @@ export function normalizeStmsDisplayEnv(raw: string | null | undefined): Canonic
     return "TEST";
   return "DEV";
 }
+const NON_STMS_ENVS = new Set(["DEV_DATA", "DEV-DATA", "DEV-D", "DEV_D", "DEVDATA"]);
 const isNonStmsEnv = (raw: string | null | undefined): boolean =>
-  ["DEV_DATA", "DEV-DATA", "DEV-D", "DEV_D", "DEVDATA"].includes(
+  NON_STMS_ENVS.has(
     String(raw ?? "")
       .trim()
       .toUpperCase(),
@@ -91,7 +89,6 @@ function formatStmsTime(raw: string | null): string {
 
 export const resolveStmsRcTone = (rc: number | null): StmsVisualTone =>
   rc === null || !Number.isFinite(rc) ? "pending" : rc >= 8 ? "error" : rc >= 4 ? "warning" : "ok";
-
 export const resolveStmsSystemTone = (sys: SapTransportImportSystem): StmsVisualTone =>
   sys.status === "error" || sys.status === "warning" || sys.status === "ok"
     ? sys.status
@@ -150,14 +147,13 @@ export function buildCanonicalStmsRoute(i: {
       if (!r || isNonStmsEnv(r.env)) continue;
       const env = normalizeStmsDisplayEnv(r.env);
       if (byEnv.has(env)) continue;
-      const state: SapTransportStmsState = r.capabilityBlocked
-        ? "pending"
-        : r.state === "ok" || r.state === "warning" || r.state === "error"
-          ? r.state
-          : "pending";
       const note = r.note?.trim() || undefined;
       byEnv.set(env, {
-        state,
+        state: r.capabilityBlocked
+          ? "pending"
+          : r.state === "ok" || r.state === "warning" || r.state === "error"
+            ? r.state
+            : "pending",
         rc: typeof r.rc === "number" && Number.isFinite(r.rc) ? r.rc : null,
         importedAt: r.importedAt?.trim() || null,
         system: (r.system ?? "").trim().toUpperCase(),
@@ -288,18 +284,16 @@ export function TransportStmsBadge({
       void Promise.resolve().then(() => {
         if (!cancelled) setHistory(cached);
       });
-      return () => {
-        cancelled = true;
-      };
+    } else {
+      void client
+        .request("sap.transport.importHistory", { workspaceId, transport: trkorr })
+        .then((res) => {
+          // oxlint-disable-next-line effecttsgo/global-date -- browser-side cache timestamp
+          cache.set(key, { data: res, at: Date.now() });
+          if (!cancelled) setHistory(res);
+        })
+        .catch(() => undefined);
     }
-    void client
-      .request("sap.transport.importHistory", { workspaceId, transport: trkorr })
-      .then((res) => {
-        // oxlint-disable-next-line effecttsgo/global-date -- browser-side cache timestamp
-        cache.set(key, { data: res, at: Date.now() });
-        if (!cancelled) setHistory(res);
-      })
-      .catch(() => undefined);
     return () => {
       cancelled = true;
     };

@@ -218,24 +218,33 @@ export function SapDumpsListPane({
 
       <div className="flex flex-wrap items-center gap-1.5 border-border/60 border-b px-2.5 py-2">
         <SapInput
-          aria-label="Дата дампа"
+          aria-label="Дата дампов ST22"
           className="h-7 w-32 text-xs"
-          onChange={(e) => setInputs((s) => ({ ...s, date: e.currentTarget.value }))}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setInputs((s) => ({ ...s, date: value }));
+          }}
           type="date"
           value={inputs.date}
         />
         <SapInput
-          aria-label="Программа"
+          aria-label="Фильтр по программе или объекту"
           className="h-7 min-w-24 flex-1 text-xs"
-          onChange={(e) => setInputs((s) => ({ ...s, program: e.currentTarget.value }))}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setInputs((s) => ({ ...s, program: value }));
+          }}
           onKeyDown={(e) => e.key === "Enter" && applyFilters()}
           placeholder="Программа"
           value={inputs.program}
         />
         <SapInput
-          aria-label="Пользователь"
+          aria-label="Фильтр по пользователю"
           className="h-7 w-24 text-xs"
-          onChange={(e) => setInputs((s) => ({ ...s, user: e.currentTarget.value }))}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setInputs((s) => ({ ...s, user: value }));
+          }}
           onKeyDown={(e) => e.key === "Enter" && applyFilters()}
           placeholder="Юзер"
           value={inputs.user}
@@ -278,6 +287,11 @@ export function SapDumpsListPane({
                 </span>
                 <ExternalLinkIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
               </div>
+              {item.exception && item.exception !== item.runtimeError ? (
+                <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
+                  {item.exception}
+                </span>
+              ) : null}
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-2xs text-muted-foreground">
                 <span className="truncate">{item.program}</span>
                 <span>{item.user}</span>

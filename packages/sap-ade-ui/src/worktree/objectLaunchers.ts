@@ -33,35 +33,32 @@ export function createObjectLaunchers({
   readonly onError?: ((message: string) => void) | undefined;
   readonly onInfo?: ((message: string) => void) | undefined;
 }): ObjectLaunchers {
-  const report = (err: unknown, fallback: string) => onError?.(errorText(err, fallback));
+  const safe = async (fallback: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      onError?.(errorText(err, fallback));
+    }
+  };
+  const norm = (t: ObjectTarget) => ({ type: objectTypeCode(t.type), name: t.name });
 
   return {
-    async openSource(target) {
-      const object = { type: objectTypeCode(target.type), name: target.name };
-      try {
-        const local = await client.request("sap.openLocal", { workspaceId, object });
-        if (local?.path) {
-          nav.openLocalFile(local.path);
-          return;
+    openSource: (target) =>
+      safe("Не удалось открыть исходник.", async () => {
+        const object = norm(target);
+        try {
+          const local = await client.request("sap.openLocal", { workspaceId, object });
+          if (local?.path) return nav.openLocalFile(local.path);
+        } catch {
+          /* fallback */
         }
-      } catch {
-        /* fallback */
-      }
-      try {
         const remote = await client.request("sap.repository.openSource", { workspaceId, object });
-        if (remote?.path) {
-          nav.openLocalFile(remote.path);
-          return;
-        }
-        onInfo?.("Исходник объекта не найден.");
-      } catch (err) {
-        report(err, "Не удалось открыть исходник.");
-      }
-    },
-
-    async openDiff(target) {
-      const object = { type: objectTypeCode(target.type), name: target.name };
-      try {
+        if (remote?.path) nav.openLocalFile(remote.path);
+        else onInfo?.("Исходник объекта не найден.");
+      }),
+    openDiff: (target) =>
+      safe("Не удалось загрузить сравнение.", async () => {
+        const object = norm(target);
         const res = await client.request("sap.compare", { workspaceId, object });
         nav.openDiff({
           version: 1,
@@ -71,13 +68,9 @@ export function createObjectLaunchers({
           warnings: res.warnings,
           rawText: res.patch,
         });
-      } catch (err) {
-        report(err, "Не удалось загрузить сравнение.");
-      }
-    },
-
-    async openClassOverview(target) {
-      try {
+      }),
+    openClassOverview: (target) =>
+      safe("Не удалось открыть обзор класса.", async () => {
         const res = await client.request("sap.classOverview", { workspaceId, name: target.name });
         nav.openInspector(
           normalizeInspectorDocument({
@@ -87,21 +80,11 @@ export function createObjectLaunchers({
             overview: res,
           }),
         );
-      } catch (err) {
-        report(err, "Не удалось открыть обзор класса.");
-      }
-    },
-
-    openTable(target) {
-      nav.openTable({ tableName: target.name, mode: "data" });
-    },
-
-    openDefinition(target) {
-      nav.openObjectDefinition({ type: objectTypeCode(target.type), name: target.name });
-    },
-
-    async openWhereUsed(target) {
-      try {
+      }),
+    openTable: (target) => nav.openTable({ tableName: target.name, mode: "data" }),
+    openDefinition: (target) => nav.openObjectDefinition(norm(target)),
+    openWhereUsed: (target) =>
+      safe("Не удалось выполнить поиск использований.", async () => {
         const res = await client.request("sap.whereUsed", { workspaceId, name: target.name });
         nav.openInspector(
           normalizeInspectorDocument({
@@ -111,41 +94,28 @@ export function createObjectLaunchers({
             whereUsed: toWhereUsedResult(res),
           }),
         );
-      } catch (err) {
-        report(err, "Не удалось выполнить поиск использований.");
-      }
-    },
-
-    openHistory(target) {
-      nav.openHistory({ type: objectTypeCode(target.type), name: target.name });
-    },
-
-    async runUnit(target) {
-      try {
+      }),
+    openHistory: (target) => nav.openHistory(norm(target)),
+    runUnit: (target) =>
+      safe("Не удалось запустить ABAP Unit.", async () => {
+        const object = norm(target);
         const res = await client.request(
           "sap.unit.run",
-          { workspaceId, type: objectTypeCode(target.type), name: target.name },
+          { workspaceId, ...object },
           { timeoutMs: 180_000 },
         );
         nav.openInspector(
           normalizeInspectorDocument({
             viewKind: "unit",
-            objectType: objectTypeCode(target.type),
-            objectName: target.name,
+            objectType: object.type,
+            objectName: object.name,
             unit: res,
           }),
         );
-      } catch (err) {
-        report(err, "Не удалось запустить ABAP Unit.");
-      }
-    },
-
-    async runAtc(target) {
-      nav.openAtc?.({
-        scopeKind: "object",
-        objectType: objectTypeCode(target.type),
-        objectName: target.name,
-      });
+      }),
+    runAtc: async (target) => {
+      const object = norm(target);
+      nav.openAtc?.({ scopeKind: "object", objectType: object.type, objectName: object.name });
     },
   };
 }

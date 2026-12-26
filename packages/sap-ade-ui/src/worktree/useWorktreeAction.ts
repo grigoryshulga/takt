@@ -7,11 +7,9 @@ export interface WorktreeGuard {
   readonly signal: AbortSignal;
   readonly isCurrent: () => boolean;
 }
-
 export interface WorktreeActionOptions {
   readonly onUncertain?: (() => void) | undefined;
 }
-
 export interface WorktreeAction {
   readonly busy: boolean;
   readonly error: string;
@@ -36,18 +34,9 @@ export function useWorktreeAction(
   notify?: ((notification: SapUiNotification) => void) | undefined,
 ): WorktreeAction {
   const [busy, setBusy] = useState(false);
-  const { value: error, set: setErrorBanner, clear: clearError } = useScopedBanner(workspaceId);
-  const {
-    value: notice,
-    seq: noticeSeq,
-    set: setNoticeBanner,
-    clear: clearNotice,
-  } = useScopedBanner(workspaceId);
-  const {
-    value: uncertain,
-    set: setUncertain,
-    clear: clearUncertain,
-  } = useScopedBanner(workspaceId);
+  const err = useScopedBanner(workspaceId);
+  const note = useScopedBanner(workspaceId);
+  const unc = useScopedBanner(workspaceId);
   const mounted = useRef(true);
   const controller = useRef<AbortController | null>(null);
   const notifyRef = useRef(notify);
@@ -68,32 +57,24 @@ export function useWorktreeAction(
   }, []);
 
   const setError = useCallback(
-    (value: string) => {
-      if (value && notifyRef.current) {
-        notifyRef.current({ title: "Действие не выполнено", body: value, tone: "error" });
-        return;
-      }
-      setErrorBanner(value);
-    },
-    [setErrorBanner],
+    (value: string) =>
+      value && notifyRef.current
+        ? notifyRef.current({ title: "Действие не выполнено", body: value, tone: "error" })
+        : err.set(value),
+    [err],
   );
-
   const setNotice = useCallback(
-    (value: string) => {
-      if (value && notifyRef.current) {
-        notifyRef.current({ title: "SAP", body: value, tone: "success" });
-        return;
-      }
-      setNoticeBanner(value);
-    },
-    [setNoticeBanner],
+    (value: string) =>
+      value && notifyRef.current
+        ? notifyRef.current({ title: "SAP", body: value, tone: "success" })
+        : note.set(value),
+    [note],
   );
-
   const clear = useCallback(() => {
-    clearError();
-    clearNotice();
-    clearUncertain();
-  }, [clearError, clearNotice, clearUncertain]);
+    err.clear();
+    note.clear();
+    unc.clear();
+  }, [err, note, unc]);
 
   const run = useCallback(
     async (
@@ -106,42 +87,37 @@ export function useWorktreeAction(
       const isCurrent = () =>
         mounted.current && !active.signal.aborted && controller.current === active;
       setBusy(true);
-      clearError();
-      clearNotice();
-      clearUncertain();
+      clear();
       try {
         const result = await task({ isCurrent, signal: active.signal });
-        if (!isCurrent()) return;
-        if (typeof result === "string" && result) setNotice(result);
+        if (isCurrent() && typeof result === "string" && result) setNotice(result);
       } catch (cause) {
         if (!isCurrent()) return;
         if (isUncertainFailure(cause)) {
           options?.onUncertain?.();
-          setUncertain(formatUncertainFailureMessage(cause));
-        } else {
-          setError(errorText(cause));
-        }
+          unc.set(formatUncertainFailureMessage(cause));
+        } else setError(errorText(cause));
       } finally {
         if (isCurrent()) setBusy(false);
         if (controller.current === active) controller.current = null;
       }
     },
-    [clearError, clearNotice, clearUncertain, setError, setNotice, setUncertain],
+    [clear, setError, setNotice, unc],
   );
 
   return {
     busy,
-    error,
-    notice,
-    noticeSeq,
-    uncertain,
+    error: err.value,
+    notice: note.value,
+    noticeSeq: note.seq,
+    uncertain: unc.value,
     run,
     setError,
     setNotice,
-    setUncertain,
-    clearError,
-    clearNotice,
-    clearUncertain,
+    setUncertain: unc.set,
+    clearError: err.clear,
+    clearNotice: note.clear,
+    clearUncertain: unc.clear,
     clear,
   };
 }

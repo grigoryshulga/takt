@@ -804,7 +804,7 @@ export function RepositorySearchTab({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <SapSearchInput
-          aria-label="Поиск объектов SAP"
+          aria-label="Имя или маска"
           className="h-7 text-xs"
           onChange={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={(e) => {
