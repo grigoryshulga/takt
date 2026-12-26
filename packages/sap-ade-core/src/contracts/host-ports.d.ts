@@ -43,6 +43,7 @@ import type {
   SapPrReconcileReport,
   SapPrReviewInlineComment,
   SapPrStatus,
+  SapPrStepsView,
   SapPrThread,
   SapPullRequest,
   SapUIDatasetAggregateMetric,
@@ -1040,6 +1041,7 @@ export interface SapPrGetParams {
   readonly prNumber?: number;
   readonly number?: number;
   readonly workspaceId?: string;
+  readonly includeSteps?: boolean;
 }
 
 /** Response contract for `sap.pr.get`. */
@@ -1047,6 +1049,8 @@ export interface SapPrGetResult {
   readonly pr: SapPullRequest;
   /** @deprecated No longer emitted by `sap.pr.get`; use `pr`. */
   readonly pullRequest?: SapPullRequest;
+  readonly planStepCount?: number;
+  readonly steps?: SapPrStepsView;
 }
 
 /** Input parameters for `sap.pr.activity`. */

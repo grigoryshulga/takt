@@ -100,6 +100,11 @@ export type {
   SapPrReviewVerdict,
   SapPrState,
   SapPrStatus,
+  SapPrStepAction,
+  SapPrStepDetailAction,
+  SapPrStepDetailKind,
+  SapPrStepExecutionState,
+  SapPrStepsCompleteness,
   SapPrStepState,
   SapPrWritingStyleMode,
   SapSyncMergeStrategy,
@@ -247,6 +252,16 @@ export type SapPrComment = R<P.SapPrComment> & {
 };
 export type SapPrThread = Patch<P.SapPrThread, { readonly comments: readonly SapPrComment[] }>;
 export type SapPrMergeJob = R<P.SapPrMergeJob>;
+export type SapPrStepDetail = R<P.SapPrStepDetail>;
+export type SapPrStepExecution = R<P.SapPrStepExecution>;
+export type SapPrStepView = R<P.SapPrStepView>;
+export type SapPrCommitStepsView = R<P.SapPrCommitStepsView>;
+export type SapPrStepsView = R<P.SapPrStepsView>;
+export type SapPrGetParams = R<P.SapPrGetParams>;
+export type SapPrGetResult = WithReqPr<
+  P.SapPrGetResult,
+  { readonly pullRequest?: SapPullRequest | undefined }
+>;
 export type SapPrReconcileReport = Patch<
   P.SapPrReconcileReport,
   {

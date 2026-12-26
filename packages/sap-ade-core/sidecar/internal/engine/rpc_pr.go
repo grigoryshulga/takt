@@ -271,6 +271,7 @@ type (
 		Additions                  int                         `json:"additions"`
 		Deletions                  int                         `json:"deletions"`
 		ChangedFiles               int                         `json:"changedFiles"`
+		PlanStepCount              int                         `json:"planStepCount,omitempty"`
 		ReviewDecision             string                      `json:"reviewDecision,omitempty"`
 		CreatedAt                  string                      `json:"createdAt"`
 		UpdatedAt                  string                      `json:"updatedAt"`
@@ -671,12 +672,33 @@ func (e *Engine) rpcPrList(ctx context.Context, raw json.RawMessage, _ *protocol
 }
 
 func (e *Engine) rpcPrGet(ctx context.Context, raw json.RawMessage, caller *protocol.RpcCaller) (any, error) {
-	var loc prLocatorInput
-	resolved, err := e.resolvePRFromRPC(ctx, raw, &loc, func() prLocatorInput { return loc }, caller, PRScopeRead)
+	var in struct {
+		prLocatorInput
+		IncludeSteps bool `json:"includeSteps,omitempty"`
+	}
+	resolved, err := e.resolvePRFromRPC(ctx, raw, &in, func() prLocatorInput { return in.prLocatorInput }, caller, PRScopeRead)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"pr": e.toSapPullRequestRecordWithParent(ctx, resolved.PR)}, nil
+	rec := e.toSapPullRequestRecordWithParent(ctx, resolved.PR)
+	var steps *sappr.SapPrStepsView
+	var planStepCount int
+	if in.IncludeSteps {
+		view := sappr.BuildPRStepsView(resolved.PR)
+		steps = &view
+		planStepCount = len(view.Plan)
+	} else {
+		planStepCount = sappr.CountPRPlanSteps(resolved.PR)
+	}
+	rec.PlanStepCount = planStepCount
+	resp := map[string]any{"pr": rec}
+	if planStepCount > 0 {
+		resp["planStepCount"] = planStepCount
+	}
+	if steps != nil {
+		resp["steps"] = steps
+	}
+	return resp, nil
 }
 
 func (e *Engine) rpcPrActivity(ctx context.Context, raw json.RawMessage, caller *protocol.RpcCaller) (any, error) {
