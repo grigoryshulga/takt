@@ -2,7 +2,7 @@ import { parsePatchFiles, type DiffLineAnnotation, type FileDiffMetadata } from 
 import { FileDiff, type FileDiffOptions } from "@pierre/diffs/react";
 import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it } from "vite-plus/test";
 import { buildDiffCommentAnchor } from "./diffComments";

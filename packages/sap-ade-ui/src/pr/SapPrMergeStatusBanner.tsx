@@ -38,16 +38,17 @@ import {
   type SapPrForeignLockSummary,
 } from "./sapPrDataModel";
 import {
+  EMPTY_DRAFT_TRANSPORT_HINT,
   formatCheckDisplayName,
   formatSapPrEnv,
   humanizeLimuMethodText,
   isPreflightEtagCheck,
   isPreflightEtagForeignLockFailure,
   resolvePrTransportCode,
+  shouldShowPendingTransportHint,
   summarizePrChecks,
   visiblePrChecks,
 } from "./sapPrFormatting";
-import { EMPTY_DRAFT_TRANSPORT_HINT, shouldShowPendingTransportHint } from "./sapPrListFilterModel";
 
 export interface SapPrMergeStatusBannerProps {
   readonly pr: SapPullRequest;

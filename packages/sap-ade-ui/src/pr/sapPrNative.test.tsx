@@ -1,31 +1,20 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it } from "vite-plus/test";
-import type { SapPrComment } from "../core/sapRpcTypes";
+import type { SapPrComment, SapPullRequest } from "../core/sapRpcTypes";
 import { SapPrActivityComments } from "./SapPrActivityComments";
-import { SapPrListPanel } from "./SapPrListPanel";
 import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
 import { SapPrRecoveryCard } from "./SapPrRecoveryCard";
 import { SapPrVersionCompareCard } from "./SapPrVersionCompareCard";
-import {
-  DEFAULT_SAP_PR_LIST_FILTERS,
-  EMPTY_DRAFT_TRANSPORT_HINT,
-  classifySapPrGeneralComments,
-  collectSapPrFilterOptions,
-  countActiveSapPrFilters,
-  filterAndSortSapPrList,
-  getSapPrFilterChips,
-  groupSapPrList,
-  type SapPrListItemView,
-} from "./sapPrListFilterModel";
+import { EMPTY_DRAFT_TRANSPORT_HINT, classifySapPrGeneralComments } from "./sapPrFormatting";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
 const THICK_LEFT_BORDER = /\bborder-l-[234]\b/;
 
-function makeItem(overrides: Partial<SapPrListItemView> = {}): SapPrListItemView {
+function makeItem(overrides: Partial<SapPullRequest> = {}): SapPullRequest {
   return {
     id: `pr-${overrides.number ?? 42}`,
     number: 42,
@@ -51,152 +40,11 @@ function makeItem(overrides: Partial<SapPrListItemView> = {}): SapPrListItemView
         touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_DISCOUNT_CALC" }],
       },
     ],
-    unitSummary: "Unit 12/12",
     ...overrides,
   };
 }
 
-describe("sapPrListFilterModel (§3.6 & Decision #7)", () => {
-  const sampleItems: readonly SapPrListItemView[] = [
-    makeItem({ number: 42, state: "open", resolvedTransport: "DEVK900123" }),
-    makeItem({
-      number: 39,
-      title: "Обновление прайс-листа",
-      state: "needs_attention",
-      resolvedTransport: "DEVK900118",
-      author: { kind: "user", name: "Дмитрий В.", login: "dmitry" },
-      checks: [{ id: "syntax", kind: "syntax", status: "failure" }],
-      progressLabel: "2 из 3 шагов",
-    }),
-    makeItem({
-      number: 45,
-      title: "Новый черновик без изменений",
-      state: "open",
-      isDraft: true,
-      resolvedTransport: undefined,
-      transport: "$NEW_TRANSPORT",
-      commits: [],
-      checks: [],
-    }),
-    makeItem({
-      number: 34,
-      title: "Импорт курсов валют",
-      state: "merged",
-      resolvedTransport: "DEVK900104",
-      stmsRoute: [
-        {
-          env: "DEV",
-          state: "ok",
-          rc: 0,
-          importedAt: "2026-12-19T12:00:00.000Z",
-          system: "ERP",
-          available: true,
-          capabilityBlocked: false,
-        },
-        {
-          env: "TEST",
-          state: "warning",
-          rc: 4,
-          importedAt: "2026-12-19T13:00:00.000Z",
-          system: "ERQ",
-          available: true,
-          capabilityBlocked: false,
-        },
-        {
-          env: "PRD",
-          state: "error",
-          rc: 8,
-          importedAt: "2026-12-19T14:00:00.000Z",
-          system: "ERP",
-          available: true,
-          capabilityBlocked: false,
-        },
-      ],
-    }),
-    makeItem({
-      number: 31,
-      title: "Проверка лимитов",
-      state: "closed",
-      supersededByNumber: 34,
-      resolvedTransport: "DEVK900099",
-    }),
-  ];
-
-  it("filters by state, transport (specific & none), object, author, and checks", () => {
-    expect(
-      filterAndSortSapPrList(sampleItems, { ...DEFAULT_SAP_PR_LIST_FILTERS, state: "draft" }).map(
-        (i) => i.number,
-      ),
-    ).toEqual([45]);
-
-    expect(
-      filterAndSortSapPrList(sampleItems, {
-        ...DEFAULT_SAP_PR_LIST_FILTERS,
-        transportMode: "none",
-      }).map((i) => i.number),
-    ).toEqual([45]);
-
-    expect(
-      filterAndSortSapPrList(sampleItems, {
-        ...DEFAULT_SAP_PR_LIST_FILTERS,
-        transportMode: "specific",
-        transport: "DEVK900118",
-      }).map((i) => i.number),
-    ).toEqual([39]);
-
-    expect(
-      filterAndSortSapPrList(sampleItems, {
-        ...DEFAULT_SAP_PR_LIST_FILTERS,
-        checks: "failing",
-      }).map((i) => i.number),
-    ).toEqual([39]);
-
-    expect(
-      filterAndSortSapPrList(sampleItems, {
-        ...DEFAULT_SAP_PR_LIST_FILTERS,
-        author: "Дмитрий В.",
-      }).map((i) => i.number),
-    ).toEqual([39]);
-
-    expect(
-      filterAndSortSapPrList(sampleItems, {
-        ...DEFAULT_SAP_PR_LIST_FILTERS,
-        objectQuery: "ZCL_DISCOUNT_CALC",
-      }).length,
-    ).toBe(4);
-  });
-
-  it("counts active filters and produces chips", () => {
-    const active = {
-      ...DEFAULT_SAP_PR_LIST_FILTERS,
-      state: "open" as const,
-      transportMode: "specific" as const,
-      transport: "DEVK900123",
-      objectQuery: "ZCL_FOO",
-    };
-    expect(countActiveSapPrFilters(active)).toBe(3);
-    expect(getSapPrFilterChips(active).map((chip) => `${chip.label}: ${chip.value}`)).toEqual([
-      "Состояние: Открытые",
-      "Транспорт: DEVK900123",
-      "Объект: ZCL_FOO",
-    ]);
-  });
-
-  it("groups items into Открытые, Черновики, История публикаций", () => {
-    const groups = groupSapPrList(sampleItems);
-    expect(groups.map((g) => g.title)).toEqual(["Открытые", "Черновики", "История публикаций"]);
-    expect(groups[0]?.items.map((i) => i.number)).toEqual([42, 39]);
-    expect(groups[1]?.items.map((i) => i.number)).toEqual([45]);
-    expect(groups[2]?.items.map((i) => i.number)).toEqual([34, 31]);
-  });
-
-  it("collects unique facet options", () => {
-    const options = collectSapPrFilterOptions(sampleItems);
-    expect(options.transports).toEqual(["DEVK900099", "DEVK900104", "DEVK900118", "DEVK900123"]);
-    expect(options.authors).toEqual(["Анна К.", "Дмитрий В."]);
-    expect(options.objects).toEqual(["ZCL_DISCOUNT_CALC"]);
-  });
-
+describe("classifySapPrGeneralComments (Decision #7)", () => {
   it("classifies multi-level general comments (A <- C <- D) strictly by explicit replyToCommentId (Decision #7 / C1)", () => {
     const comments: readonly SapPrComment[] = [
       {
@@ -263,83 +111,11 @@ describe("Native SAP PR UI components (Figma 72a/72b/73/74)", () => {
       checks: [],
     });
 
-    const listHtml = renderToStaticMarkup(<SapPrListPanel items={[draft]} layoutMode="wide" />);
-    expect(listHtml).toContain(EMPTY_DRAFT_TRANSPORT_HINT);
-    expect(listHtml).not.toContain("при мерже");
-    expect(listHtml).not.toMatch(THICK_LEFT_BORDER);
-    expect(listHtml).not.toContain("песочниц");
-
     const bannerHtml = renderToStaticMarkup(<SapPrMergeStatusBanner pr={draft} />);
     expect(bannerHtml).toContain(EMPTY_DRAFT_TRANSPORT_HINT);
     expect(bannerHtml).not.toContain("при мерже");
-  });
-
-  it("renders color-only STMS route badges without raw RC digits in labels and superseded successor", () => {
-    const merged = makeItem({
-      number: 34,
-      state: "merged",
-      resolvedTransport: "DEVK900104",
-      stmsRoute: [
-        {
-          env: "DEV",
-          state: "ok",
-          rc: 0,
-          importedAt: "2026-12-19T12:00:00.000Z",
-          system: "ERP",
-          available: true,
-          capabilityBlocked: false,
-        },
-        {
-          env: "TEST",
-          state: "warning",
-          rc: 4,
-          importedAt: "2026-12-19T13:00:00.000Z",
-          system: "ERQ",
-          available: true,
-          capabilityBlocked: false,
-        },
-        {
-          env: "PRD",
-          state: "error",
-          rc: 8,
-          importedAt: "2026-12-19T14:00:00.000Z",
-          system: "ERP",
-          available: true,
-          capabilityBlocked: false,
-        },
-      ],
-    });
-    const superseded = makeItem({
-      number: 31,
-      state: "closed",
-      supersededByNumber: 34,
-    });
-    const html = renderToStaticMarkup(
-      <SapPrListPanel items={[merged, superseded]} layoutMode="narrow" />,
-    );
-    expect(html).toContain('data-layout-mode="narrow"');
-    expect(html).toContain("sap-stms-route-pill");
-    expect(html).not.toMatch(/RC\s*[=:]\s*[048]/);
-    expect(html).toContain("Замещён");
-    expect(html).toContain("Преемник #34");
-  });
-
-  it("renders loading, empty, and error states cleanly", () => {
-    const loadingHtml = renderToStaticMarkup(
-      <SapPrListPanel items={[]} loading loadingLabel="Выполняется проверка ATC" loadingPct={64} />,
-    );
-    expect(loadingHtml).toContain("Выполняется проверка ATC");
-    expect(loadingHtml).toContain("64%");
-    expect(loadingHtml).toContain('role="progressbar"');
-
-    const emptyHtml = renderToStaticMarkup(<SapPrListPanel items={[]} />);
-    expect(emptyHtml).toContain("Нет активных SAP PR");
-
-    const errorHtml = renderToStaticMarkup(
-      <SapPrListPanel error="Проверьте подключение к SAP-профилю" items={[]} onRetry={() => {}} />,
-    );
-    expect(errorHtml).toContain("Не удалось загрузить список PR");
-    expect(errorHtml).toContain("Повторить");
+    expect(bannerHtml).not.toMatch(THICK_LEFT_BORDER);
+    expect(bannerHtml).not.toContain("песочниц");
   });
 
   it("renders SapPrRecoveryCard without sandbox controls or thick left borders", () => {

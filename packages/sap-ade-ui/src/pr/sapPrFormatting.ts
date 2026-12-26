@@ -3,9 +3,22 @@ import type {
   SapBackgroundJob,
   SapPrBaseEnv,
   SapPrCheck,
+  SapPrComment,
   SapPrCommit,
   SapPullRequest,
 } from "../core/sapRpcTypes";
+
+export const EMPTY_DRAFT_TRANSPORT_HINT = "Транспорт будет создан при записи в SAP";
+
+export type SapPrCommentAnswerState = "answered" | "unanswered" | "unknown";
+
+export interface SapPrClassifiedComment {
+  readonly comment: SapPrComment;
+  readonly replyToCommentId: string | null | undefined;
+  readonly hasExplicitParentKey: boolean;
+  readonly answerState: SapPrCommentAnswerState;
+  readonly directReplies: readonly SapPrClassifiedComment[];
+}
 
 /** Normalizes any base environment label to canonical `DEV` / `TEST` / `PRD` (never QAS or mandant). */
 export function formatSapPrEnv(env: string | undefined): SapPrBaseEnv {
@@ -390,4 +403,169 @@ export function resolvePrAttentionReason(
     activeJob?.errorMessage ||
     fallback
   );
+}
+
+export function isSapPrDraft(pr: Pick<SapPullRequest, "state" | "isDraft">): boolean {
+  return pr.state === "open" && Boolean(pr.isDraft);
+}
+
+function isEmptySapPrDraft(
+  pr: Pick<SapPullRequest, "state" | "isDraft" | "commits"> & {
+    readonly objects?: readonly string[] | undefined;
+  },
+): boolean {
+  if (!isSapPrDraft(pr)) return false;
+  if ((pr.objects?.length ?? 0) > 0) return false;
+  return pr.commits.every((commit) => (commit.touchedObjects?.length ?? 0) === 0);
+}
+
+export function shouldShowPendingTransportHint(
+  pr: Pick<
+    SapPullRequest,
+    | "state"
+    | "isDraft"
+    | "commits"
+    | "transport"
+    | "resolvedTransport"
+    | "requestedTransport"
+    | "mergeJob"
+  > & { readonly objects?: readonly string[] | undefined },
+): boolean {
+  if (!isSapPrDraft(pr)) return false;
+  const transportCode = resolvePrTransportCode(pr);
+  if (transportCode) return false;
+  return (
+    isEmptySapPrDraft(pr) ||
+    pr.requestedTransport === "$NEW_TRANSPORT" ||
+    pr.transport === "$NEW_TRANSPORT"
+  );
+}
+
+export function formatSapPrListTimestamp(
+  iso: string | undefined,
+  // oxlint-disable-next-line effecttsgo/global-date -- Browser UI relative timestamp display outside Effect runtime.
+  nowMs = Date.now(),
+): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  // oxlint-disable-next-line effecttsgo/global-date -- Browser UI calendar day comparison outside Effect runtime.
+  const now = new Date(nowMs);
+  // oxlint-disable-next-line effecttsgo/global-date -- Browser UI calendar day comparison outside Effect runtime.
+  const date = new Date(ts);
+  // oxlint-disable-next-line effecttsgo/global-date -- Browser UI calendar day comparison outside Effect runtime.
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  // oxlint-disable-next-line effecttsgo/global-date -- Browser UI calendar day comparison outside Effect runtime.
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
+  if (diffDays <= 0) return formatSapPrTime(iso);
+  if (diffDays === 1) return "Вчера";
+  if (diffDays < 30) return `${diffDays} дн. назад`;
+  const months = [
+    "янв",
+    "фев",
+    "мар",
+    "апр",
+    "май",
+    "июн",
+    "июл",
+    "авг",
+    "сен",
+    "окт",
+    "ноя",
+    "дек",
+  ];
+  return `${date.getDate()} ${months[date.getMonth()] ?? ""}`.trim();
+}
+
+/**
+ * Classifies general PR comments strictly by explicit `replyToCommentId` (Decision #7).
+ * Omitted key means legacy `unknown` — never marked `unanswered` unless explicitly replied to.
+ */
+export function classifySapPrGeneralComments(comments: readonly SapPrComment[]): {
+  readonly items: readonly SapPrClassifiedComment[];
+  readonly all: readonly SapPrClassifiedComment[];
+  readonly answeredCount: number;
+  readonly unansweredCount: number;
+  readonly unknownCount: number;
+} {
+  const general = comments.filter((comment) => !comment.kind || comment.kind === "issue-comment");
+  const knownIds = new Set(general.map((comment) => comment.id));
+  const repliesByParent = new Map<string, SapPrComment[]>();
+
+  for (const comment of general) {
+    const parentId =
+      typeof comment.replyToCommentId === "string" && comment.replyToCommentId.trim().length > 0
+        ? comment.replyToCommentId.trim()
+        : null;
+    if (!parentId || parentId === comment.id || !knownIds.has(parentId)) continue;
+    const list = repliesByParent.get(parentId);
+    if (list) list.push(comment);
+    else repliesByParent.set(parentId, [comment]);
+  }
+
+  let answeredCount = 0;
+  let unansweredCount = 0;
+  let unknownCount = 0;
+  const all: SapPrClassifiedComment[] = [];
+  const visited = new Set<string>();
+
+  const buildNode = (comment: SapPrComment): SapPrClassifiedComment => {
+    visited.add(comment.id);
+    const hasExplicitParentKey = Object.hasOwn(comment, "replyToCommentId");
+    const rawParent = comment.replyToCommentId;
+    const replyToCommentId =
+      typeof rawParent === "string" && rawParent.trim().length > 0
+        ? rawParent.trim()
+        : rawParent === null
+          ? null
+          : undefined;
+
+    const rawChildren = (repliesByParent.get(comment.id) ?? []).filter(
+      (child) => !visited.has(child.id),
+    );
+    const directReplies = rawChildren.map((child) => buildNode(child));
+
+    let answerState: SapPrCommentAnswerState;
+    if (directReplies.length > 0) {
+      answerState = "answered";
+      answeredCount += 1;
+    } else if (!hasExplicitParentKey) {
+      answerState = "unknown";
+      unknownCount += 1;
+    } else {
+      answerState = "unanswered";
+      unansweredCount += 1;
+    }
+
+    const node: SapPrClassifiedComment = {
+      comment,
+      replyToCommentId,
+      hasExplicitParentKey,
+      answerState,
+      directReplies,
+    };
+    all.push(node);
+    return node;
+  };
+
+  const items: SapPrClassifiedComment[] = [];
+  for (const comment of general) {
+    const parentId =
+      typeof comment.replyToCommentId === "string" && comment.replyToCommentId.trim().length > 0
+        ? comment.replyToCommentId.trim()
+        : null;
+    if (parentId && parentId !== comment.id && knownIds.has(parentId)) continue;
+    if (visited.has(comment.id)) continue;
+    items.push(buildNode(comment));
+  }
+
+  // Include any cyclic comments that were skipped as roots so nothing is silently dropped.
+  for (const comment of general) {
+    if (!visited.has(comment.id)) {
+      items.push(buildNode(comment));
+    }
+  }
+
+  return { items, all, answeredCount, unansweredCount, unknownCount };
 }

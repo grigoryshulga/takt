@@ -1,8 +1,8 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it } from "vite-plus/test";
-import type { AbaplintOutlineNode } from "../abaplint/abaplintTypes";
+import type { AbapOutlineNode } from "./abapOutlineTypes";
 import { AbapBreadcrumbsBar, AbapOutlineHeader } from "./AbapBreadcrumbsBar";
 import { AbapOutlinePopover } from "./AbapOutlinePopover";
 import { resolveOutlineBreadcrumbs } from "./abapOutline";
@@ -11,7 +11,7 @@ import type { SapApiClient } from "../core/sapApiClient";
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
 
-const SAMPLE_OUTLINE: readonly AbaplintOutlineNode[] = [
+const SAMPLE_OUTLINE: readonly AbapOutlineNode[] = [
   {
     name: "ZCL_ORDER_PROCESSOR",
     kind: "class",

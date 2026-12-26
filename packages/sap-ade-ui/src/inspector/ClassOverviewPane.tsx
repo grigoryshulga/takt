@@ -17,7 +17,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { formatSapObjectUri } from "../core/chatBridge";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
-import { useAbaplintClient } from "../abaplint/abaplintClient";
 import {
   buildSeometarelWhere,
   canOpenMethodSource,
@@ -587,7 +586,6 @@ function ClassOverviewBody({
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const isInterface = objectType === "INTF";
-  const abaplintClient = useAbaplintClient();
 
   const [overview, setOverview] = useState<ClassOverview | null>(document.overview ?? null);
   const [pending, setPending] = useState(!skipInitialFetch);
@@ -1486,7 +1484,6 @@ function ClassOverviewBody({
 
                 {selectedMethodName ? (
                   <MethodSourcePreview
-                    abaplintClient={abaplintClient}
                     client={client}
                     highlightLine={
                       document.initialMethod &&

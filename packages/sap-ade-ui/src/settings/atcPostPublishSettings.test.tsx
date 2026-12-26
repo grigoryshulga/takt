@@ -1,5 +1,5 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it } from "vite-plus/test";
 import type { SapAtcGateAction, SapAtcGateThreshold } from "../core/models";

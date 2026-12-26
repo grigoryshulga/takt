@@ -1,7 +1,7 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { FileDiff, FileDiffOptions } from "@pierre/diffs/react";
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";

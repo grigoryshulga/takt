@@ -169,7 +169,6 @@ export {
 export { CollisionRadarBanner, type CollisionRadarBannerProps } from "./CollisionRadarBanner";
 export { WorktreeObjectsTab, type WorktreeObjectsTabProps } from "./WorktreeObjectsTab";
 export { WorktreeTransportsTab, type WorktreeTransportsTabProps } from "./WorktreeTransportsTab";
-export { PrPendingCard, type PrPendingCardProps } from "./PrPendingCard";
 export {
   useWorktreeAction,
   type WorktreeAction,

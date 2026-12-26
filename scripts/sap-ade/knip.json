@@ -28,7 +28,6 @@
       "includeEntryExports": true
     },
     "packages/sap-ade-ui": {
-      "entry": ["src/abaplint/abaplintWorker.ts"],
       "includeEntryExports": true
     }
   }

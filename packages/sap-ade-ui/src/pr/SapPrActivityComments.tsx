@@ -10,7 +10,7 @@ import {
   classifySapPrGeneralComments,
   formatSapPrListTimestamp,
   type SapPrClassifiedComment,
-} from "./sapPrListFilterModel";
+} from "./sapPrFormatting";
 
 export interface SapPrActivityCommentsProps {
   readonly comments: readonly SapPrComment[];

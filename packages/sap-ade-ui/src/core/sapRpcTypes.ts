@@ -1,4 +1,4 @@
-import type { AbapOutlineNode } from "../abaplint/abaplintTypes";
+import type { AbapOutlineNode } from "../navigation/abapOutlineTypes";
 import type {
   AbapUnitResult,
   AttachableWorktree,

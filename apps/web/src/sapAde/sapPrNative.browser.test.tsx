@@ -1,14 +1,4 @@
-import {
-  DEFAULT_SAP_PR_LIST_FILTERS,
-  EMPTY_DRAFT_TRANSPORT_HINT,
-  SapPrActivityComments,
-  SapPrListFilters,
-  SapPrListPanel,
-  SapPrRecoveryCard,
-  SapPrVersionCompareCard,
-  type SapPrListFilterState,
-  type SapPrListItemView,
-} from "@sap-ade/ui/pr";
+import { SapPrActivityComments, SapPrRecoveryCard, SapPrVersionCompareCard } from "@sap-ade/ui/pr";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
   parsePullRequestAnchor,
@@ -16,7 +6,6 @@ import {
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { Plug2Icon } from "lucide-react";
-import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -49,165 +38,7 @@ const render: typeof renderRaw = async (node, options) => {
   };
 };
 
-const sampleItems: readonly SapPrListItemView[] = [
-  {
-    id: "pr-42",
-    number: 42,
-    repository: "sap-pr/erp-dev",
-    workspaceId: "ws-1",
-    profileId: "erp-dev",
-    baseEnv: "DEV",
-    title: "Расчёт скидок по контракту",
-    state: "open",
-    resolvedTransport: "DEVK900123",
-    author: { kind: "user", name: "Анна К.", login: "anna" },
-    checks: [{ id: "atc", kind: "atc", status: "success" }],
-    createdAt: "2026-12-20T10:00:00.000Z",
-    updatedAt: "2026-12-20T12:40:00.000Z",
-    commits: [
-      {
-        oid: "abc1234",
-        seq: 1,
-        title: "Init",
-        additions: 12,
-        deletions: 3,
-        changedFiles: 1,
-        touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_DISCOUNT_CALC" }],
-      },
-    ],
-    unitSummary: "Unit 12/12",
-  },
-  {
-    id: "pr-39",
-    number: 39,
-    repository: "sap-pr/erp-dev",
-    workspaceId: "ws-1",
-    profileId: "erp-dev",
-    baseEnv: "DEV",
-    title: "Обновление прайс-листа",
-    state: "needs_attention",
-    resolvedTransport: "DEVK900118",
-    author: { kind: "user", name: "Дмитрий В.", login: "dmitry" },
-    checks: [{ id: "syntax", kind: "syntax", status: "failure" }],
-    createdAt: "2026-12-20T09:00:00.000Z",
-    updatedAt: "2026-12-20T11:15:00.000Z",
-    commits: [],
-    progressLabel: "2 из 3 шагов",
-  },
-  {
-    id: "pr-45",
-    number: 45,
-    repository: "sap-pr/erp-dev",
-    workspaceId: "ws-1",
-    profileId: "erp-dev",
-    baseEnv: "DEV",
-    title: "Новый черновик без изменений",
-    state: "open",
-    isDraft: true,
-    transport: "$NEW_TRANSPORT",
-    author: { kind: "user", name: "Анна К.", login: "anna" },
-    createdAt: "2026-12-20T12:55:00.000Z",
-    updatedAt: "2026-12-20T12:55:00.000Z",
-    commits: [],
-  },
-  {
-    id: "pr-34",
-    number: 34,
-    repository: "sap-pr/erp-dev",
-    workspaceId: "ws-1",
-    profileId: "erp-dev",
-    baseEnv: "DEV",
-    title: "Импорт курсов валют",
-    state: "merged",
-    resolvedTransport: "DEVK900104",
-    stmsRoute: [
-      {
-        env: "DEV",
-        state: "ok",
-        rc: 0,
-        importedAt: "2026-12-19T12:00:00.000Z",
-        system: "ERP",
-        available: true,
-        capabilityBlocked: false,
-      },
-      {
-        env: "TEST",
-        state: "warning",
-        rc: 4,
-        importedAt: "2026-12-19T13:00:00.000Z",
-        system: "ERQ",
-        available: true,
-        capabilityBlocked: false,
-      },
-      {
-        env: "PRD",
-        state: "error",
-        rc: 8,
-        importedAt: "2026-12-19T14:00:00.000Z",
-        system: "ERP",
-        available: true,
-        capabilityBlocked: false,
-      },
-    ],
-    createdAt: "2026-12-19T10:00:00.000Z",
-    updatedAt: "2026-12-19T14:00:00.000Z",
-    commits: [],
-  },
-];
-
-function ListHarness({ layoutMode }: { readonly layoutMode: "wide" | "narrow" }) {
-  const [filters, setFilters] = useState<SapPrListFilterState>(DEFAULT_SAP_PR_LIST_FILTERS);
-  return (
-    <div style={{ width: layoutMode === "narrow" ? 380 : 620 }}>
-      <SapPrListPanel
-        filters={filters}
-        items={sampleItems}
-        layoutMode={layoutMode}
-        onCreateDraft={() => {}}
-        onFiltersChange={setFilters}
-        onRefresh={() => {}}
-      />
-    </div>
-  );
-}
-
 describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
-  it("renders wide (>=512px) filters menu with all §3.6 sections, chips, and reset", async () => {
-    await using screen = await render(<ListHarness layoutMode="wide" />);
-
-    await expect.element(screen.getByText(EMPTY_DRAFT_TRANSPORT_HINT)).toBeVisible();
-    expect(screen.container.textContent).not.toContain("при мерже");
-
-    const trigger = screen.getByRole("button", { name: "Фильтры" });
-    await userEvent.click(trigger);
-
-    const menu = page.getByText("Без транспорта (черновики)");
-    await expect.element(menu).toBeVisible();
-    await expect.element(page.getByText("Записанные")).toBeVisible();
-    await expect.element(page.getByText("Пройдены")).toBeVisible();
-    await expect.element(page.getByText("С ошибками")).toBeVisible();
-
-    await userEvent.click(menu);
-    await expect.element(screen.getByText("Транспорт:")).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Сбросить" })).toBeVisible();
-    await expect.element(screen.getByText("Новый черновик без изменений")).toBeVisible();
-
-    await userEvent.keyboard("{Escape}");
-    await userEvent.click(screen.getByRole("button", { name: "Сбросить" }));
-    await expect.element(screen.getByText("Расчёт скидок по контракту")).toBeVisible();
-  });
-
-  it("renders narrow (380px) layout with quick state trigger and zero horizontal overflow", async () => {
-    await using screen = await render(<ListHarness layoutMode="narrow" />);
-
-    const panel = screen.container.querySelector('[data-slot="sap-pr-list-panel"]') as HTMLElement;
-    expect(panel).toBeTruthy();
-    expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
-
-    await expect.element(screen.getByRole("button", { name: "Фильтр по состоянию" })).toBeVisible();
-    await expect.element(screen.getByText("Сорт.")).toBeVisible();
-  });
-
   it("handles recovery actions, archive unavailable state, and direct reply submission", async () => {
     const onReconcile = vi.fn();
     const onResume = vi.fn();
@@ -473,7 +304,6 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
           data-testid="d2-theme-root"
           style={{ width: 420 }}
         >
-          <ListHarness layoutMode="narrow" />
           <SapPrRecoveryCard
             environment="DEV"
             onAcceptSapState={() => {}}
@@ -501,7 +331,6 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
       );
 
       const root = screen.getByTestId("d2-theme-root").element() as HTMLElement;
-      const listPanel = root.querySelector('[data-slot="sap-pr-list-panel"]') as HTMLElement;
       const sampleText = root.querySelector(
         '[data-slot="sap-pr-activity-comments"] p',
       ) as HTMLElement;
@@ -521,9 +350,7 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
           mode.appearance === "dark",
         );
 
-        await expect.element(screen.getByText("Расчёт скидок по контракту")).toBeVisible();
         await expect.element(screen.getByText("Проверка контраста темы")).toBeVisible();
-        expect(listPanel.scrollWidth).toBeLessThanOrEqual(listPanel.clientWidth + 1);
         expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth + 1);
 
         const bg = parseColorToRgb(getComputedStyle(root).backgroundColor);
@@ -594,85 +421,6 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
     } finally {
       document.documentElement.classList.remove("dark");
       applyThemePalette("system", "light");
-    }
-  });
-
-  it("defers SapPrListFilters ResizeObserver layout updates to requestAnimationFrame and cancels on unmount", async () => {
-    const OriginalResizeObserver = globalThis.ResizeObserver;
-    const originalRaf = globalThis.requestAnimationFrame;
-    const originalCancelRaf = globalThis.cancelAnimationFrame;
-
-    const observedCallbacks: ResizeObserverCallback[] = [];
-    const queuedRafs = new Map<number, FrameRequestCallback>();
-    const cancelledRafIds: number[] = [];
-    let nextRafId = 1;
-
-    class CapturingResizeObserver implements ResizeObserver {
-      constructor(cb: ResizeObserverCallback) {
-        observedCallbacks.push(cb);
-      }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-
-    globalThis.ResizeObserver = CapturingResizeObserver;
-    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-      const id = nextRafId++;
-      queuedRafs.set(id, cb);
-      return id;
-    }) as typeof requestAnimationFrame;
-    globalThis.cancelAnimationFrame = ((id: number) => {
-      cancelledRafIds.push(id);
-      queuedRafs.delete(id);
-    }) as typeof cancelAnimationFrame;
-
-    try {
-      await using screen = await render(
-        <div style={{ width: 640 }}>
-          <SapPrListFilters
-            filters={DEFAULT_SAP_PR_LIST_FILTERS}
-            layoutMode="auto"
-            onChange={() => {}}
-            options={{ transports: [], objects: [], authors: [] }}
-          />
-        </div>,
-      );
-
-      const filtersEl = () =>
-        screen.container.querySelector<HTMLElement>('[data-slot="sap-pr-list-filters"]');
-      await vi.waitFor(() => {
-        expect(observedCallbacks.length).toBeGreaterThan(0);
-        expect(filtersEl()?.getAttribute("data-layout-mode")).toBe("wide");
-      });
-
-      const cb = observedCallbacks[observedCallbacks.length - 1]!;
-      cb([{ contentRect: { width: 380 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
-
-      expect(queuedRafs.size).toBe(1);
-      expect(filtersEl()?.getAttribute("data-layout-mode")).toBe("wide");
-
-      const [pendingId] = Array.from(queuedRafs.keys());
-      const pendingCbs = Array.from(queuedRafs.values());
-      queuedRafs.clear();
-      for (const frame of pendingCbs) {
-        frame(16);
-      }
-
-      await vi.waitFor(() => {
-        expect(filtersEl()?.getAttribute("data-layout-mode")).toBe("narrow");
-      });
-
-      cb([{ contentRect: { width: 640 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
-      expect(queuedRafs.size).toBe(1);
-      const [unmountRafId] = Array.from(queuedRafs.keys());
-      expect(unmountRafId).not.toBe(pendingId);
-      await screen.unmount();
-      expect(cancelledRafIds).toContain(unmountRafId);
-    } finally {
-      globalThis.ResizeObserver = OriginalResizeObserver;
-      globalThis.requestAnimationFrame = originalRaf;
-      globalThis.cancelAnimationFrame = originalCancelRaf;
     }
   });
 });

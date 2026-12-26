@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { InspectorViewDocument, WhereUsedResult } from "../core/models";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 import {
   WHERE_USED_DEFAULT_CONTEXT_LINES,
   buildWhereUsedFeedGroups,

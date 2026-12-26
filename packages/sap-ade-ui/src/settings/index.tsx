@@ -1,9 +1,5 @@
 export { SapSettingsPage } from "./SapSettingsPage";
 export { DiagnosticsSettingsRow, type DiagnosticsSettingsRowProps } from "./DiagnosticsSettingsRow";
-export {
-  SapArchitectureRulesModal,
-  type SapArchitectureRulesModalProps,
-} from "./SapArchitectureRulesModal";
 export { LandscapeProfileCard, type LandscapeProfileCardProps } from "./LandscapeProfileCard";
 export { ProfileListCard, type ProfileListCardProps } from "./ProfileListCard";
 export { SapProfileDetailScreen, type SapProfileDetailScreenProps } from "./SapLandscapeScreens";

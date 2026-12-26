@@ -11,7 +11,6 @@ import type {
 import { SapWorkflowSettingsSections } from "@sap-ade/ui/settings";
 import { useSapStore } from "@sap-ade/ui/store";
 import {
-  PrPendingCard,
   TransportDetailPane,
   WorktreeObjectsTab,
   WorktreeTransportsTab,
@@ -225,21 +224,6 @@ describe("post-publish ATC UI in Chromium", () => {
                 })}
               />
               <SapPrChatAnchorCard onOpenPr={() => {}} pr={makePr()} />
-              <PrPendingCard
-                onOpenBlockedPr={() => {}}
-                onOpenDiff={() => {}}
-                onOpenPr={() => {}}
-                pr={makePr({
-                  state: "open",
-                  blockedByPostAtc: {
-                    prId: "pr-1",
-                    prNumber: 1,
-                    summary: { p1: 2, p2: 1, p3: 0, total: 3 },
-                    violatingSummary: { p1: 2, p2: 1, p3: 0, total: 3 },
-                    status: "action_required",
-                  },
-                })}
-              />
             </div>
           </TooltipProvider>,
         );
@@ -247,7 +231,6 @@ describe("post-publish ATC UI in Chromium", () => {
         assertNoOverflow(root);
         expect(root.textContent).not.toContain("$TMP");
         expect(root.textContent).toContain("Требует исправления ATC");
-        expect(root.textContent).toContain("Ждёт исправления ATC в #1");
 
         if (width === 360 && mode === "light") {
           const openAll = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find(

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
-import { createAbaplintClient } from "../abaplint/abaplintClient";
 import {
   executeCodeNavigationAction,
   extractAbapTokenAtColumn,
@@ -97,87 +96,6 @@ describe("extractAbapTokenAtColumn", () => {
 });
 
 describe("resolveHybridCodeNavigation & executeCodeNavigationAction", () => {
-  it("resolves via Worker -> lazy typeMetadata -> re-resolve without calling sap.navigation.resolve", async () => {
-    const remoteValidator = `CLASS zcl_remote_val DEFINITION PUBLIC CREATE PUBLIC.
-  PUBLIC SECTION.
-    METHODS verify.
-ENDCLASS.
-CLASS zcl_remote_val IMPLEMENTATION.
-  METHOD verify.
-  ENDMETHOD.
-ENDCLASS.`;
-    const caller = `CLASS zcl_caller DEFINITION PUBLIC CREATE PUBLIC.
-  PUBLIC SECTION.
-    METHODS run.
-ENDCLASS.
-CLASS zcl_caller IMPLEMENTATION.
-  METHOD run.
-    DATA lo_v TYPE REF TO zcl_remote_val.
-    lo_v->verify( ).
-  ENDMETHOD.
-ENDCLASS.`;
-
-    const request = vi.fn(async (method: string) => {
-      if (method === "sap.navigation.typeMetadata") {
-        return {
-          env: "DEV",
-          system: "DEV",
-          client: "100",
-          items: [
-            {
-              objectType: "CLASS",
-              objectName: "ZCL_REMOTE_VAL",
-              found: true,
-              interfaces: [],
-              source: remoteValidator,
-            },
-          ],
-        };
-      }
-      throw new Error(`Unexpected RPC method: ${method}`);
-    });
-    const apiClient: SapApiClient = {
-      environmentId: "test",
-      request: request as unknown as SapApiClient["request"],
-      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
-      subscribeEvents: () => () => {},
-    };
-
-    const abaplintClient = createAbaplintClient({ useInlineEngine: true });
-    await abaplintClient.syncFiles([{ filename: "zcl_caller.clas.abap", content: caller }]);
-
-    const lineText = "    lo_v->verify( ).";
-    const token = extractAbapTokenAtColumn(lineText, 12)!;
-    const action = await resolveHybridCodeNavigation({
-      filename: "zcl_caller.clas.abap",
-      line: 8,
-      lineText,
-      token,
-      abaplintClient,
-      apiClient,
-      workspaceId: "ws-1",
-      objectType: "CLAS",
-      objectName: "ZCL_CALLER",
-    });
-
-    expect(action.kind).toBe("classMethod");
-    if (action.kind === "classMethod") {
-      expect(action.objectType).toBe("CLAS");
-      expect(action.objectName).toBe("ZCL_REMOTE_VAL");
-      expect(action.method).toBe("VERIFY");
-      expect(action.line).toBe(6);
-      expect(action.preview.badge).toBe("CLAS");
-      expect(action.preview.title).toBe("ZCL_REMOTE_VAL=>VERIFY");
-    }
-    expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith(
-      "sap.navigation.typeMetadata",
-      expect.anything(),
-      expect.anything(),
-    );
-    abaplintClient.dispose();
-  });
-
   it("falls back to sap.navigation.resolve for DDIC and server definitions, and handles found:false calmly", async () => {
     const request = vi.fn(async (method: string, params: { readonly symbol?: string }) => {
       expect(method).toBe("sap.navigation.resolve");

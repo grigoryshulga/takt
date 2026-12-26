@@ -1,4 +1,3 @@
-import { createAbaplintClient, type AbaplintVirtualFile } from "@sap-ade/ui/abaplint";
 import type { SapApiClient } from "@sap-ade/ui/api-client";
 import type { SapLaneNavigation } from "@sap-ade/ui/lane-contracts";
 import {
@@ -32,26 +31,17 @@ const render: typeof renderRaw = async (node, options) => {
 
 const DIFF_LINE = "    lv_net = zcl_discount_rule=>apply( is_hdr = ls_hdr ).";
 
-const HARNESS_FILES: readonly AbaplintVirtualFile[] = [
-  {
-    filename: "zcl_order_processor.clas.abap",
-    content: [
-      "CLASS zcl_order_processor DEFINITION PUBLIC CREATE PUBLIC.",
-      "  PUBLIC SECTION.",
-      "    METHODS execute.",
-      "ENDCLASS.",
-      "CLASS zcl_order_processor IMPLEMENTATION.",
-      "  METHOD execute.",
-      DIFF_LINE,
-      "  ENDMETHOD.",
-      "ENDCLASS.",
-    ].join("\n"),
-    objectType: "CLAS",
-    objectName: "ZCL_ORDER_PROCESSOR",
-  },
+const HARNESS_FILE_LINES = [
+  "CLASS zcl_order_processor DEFINITION PUBLIC CREATE PUBLIC.",
+  "  PUBLIC SECTION.",
+  "    METHODS execute.",
+  "ENDCLASS.",
+  "CLASS zcl_order_processor IMPLEMENTATION.",
+  "  METHOD execute.",
+  DIFF_LINE,
+  "  ENDMETHOD.",
+  "ENDCLASS.",
 ];
-
-const HARNESS_FILE_LINES = HARNESS_FILES[0]!.content.split("\n");
 
 function ShadowDiffHarness(props: {
   readonly apiClient: SapApiClient;
@@ -60,7 +50,6 @@ function ShadowDiffHarness(props: {
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const [abaplintClient] = useState(() => createAbaplintClient({ useInlineEngine: true }));
 
   const resolveFileForNode = () => ({
     filename: "zcl_order_processor.clas.abap",
@@ -74,8 +63,6 @@ function ShadowDiffHarness(props: {
     workspaceId: "ws-nav-browser",
     apiClient: props.apiClient,
     nav: props.nav,
-    abaplintClient,
-    files: HARNESS_FILES,
     inDiff: props.inDiff,
     originEntry: {
       kind: props.inDiff ? "diff" : "source",
@@ -104,8 +91,6 @@ function ShadowDiffHarness(props: {
     `;
     attachShadowRoot(host);
   }, [attachShadowRoot]);
-
-  useEffect(() => () => abaplintClient.dispose(), [abaplintClient]);
 
   const canBack = useSapStore((state) => selectCanNavigateBack(state, "ws-nav-browser"));
   const canForward = useSapStore((state) => selectCanNavigateForward(state, "ws-nav-browser"));

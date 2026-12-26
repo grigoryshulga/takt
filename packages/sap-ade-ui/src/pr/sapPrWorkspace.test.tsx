@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { SapPrDiffResult, SapPullRequest } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import { SapHostProvider } from "../host/SapHostContext";
-import { createTestSapHost } from "../host/testHost";
+import { createTestSapHost } from "../host/testHost.test-util";
 import {
   createSapDiffExpandFailureTracker,
   createSapDiffFileContentsLoader,

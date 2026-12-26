@@ -1,7 +1,7 @@
 import { SettingsIcon, TableIcon } from "lucide-react";
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { TestSapHostProvider } from "../../host/testHost";
+import { TestSapHostProvider } from "../../host/testHost.test-util";
 import type { SapHostTooltipProps } from "../../host/types";
 import { targetLabel, targetTitle } from "../models";
 import { copyToClipboard, downloadJsonFile, downloadTextFile } from "./fileActions";

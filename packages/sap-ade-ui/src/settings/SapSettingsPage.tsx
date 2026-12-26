@@ -65,7 +65,6 @@ import {
   type EnvironmentFieldErrors,
 } from "./EnvironmentEditorForm";
 import { LandscapeProfileCard } from "./LandscapeProfileCard";
-import { SapArchitectureRulesModal } from "./SapArchitectureRulesModal";
 import { SapProfileDetailScreen } from "./SapLandscapeScreens";
 import { ProfileEditorForm } from "./ProfileEditorForm";
 import { ProfileListCard } from "./ProfileListCard";
@@ -406,8 +405,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const [deleteTarget, setDeleteTarget] = useState<SettingsProfile | null>(null);
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [importConfirm, setImportConfirm] = useState(false);
-  const [architectureRulesOpen, setArchitectureRulesOpen] = useState(false);
-  const [architectureRulesPath, setArchitectureRulesPath] = useState<string | undefined>(undefined);
   const testAbort = useRef<AbortController | null>(null);
   const catalogAbort = useRef<AbortController | null>(null);
   const branchAbort = useRef(new Map<string, AbortController>());
@@ -895,15 +892,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       ? syncTargetsProfileAtc(nextWorkflow, architectureRulesPath)
       : Promise.resolve([]);
     return sync.then((failures) => failures.length === 0);
-  };
-
-  const handleOpenArchitectureRules = (path: string) => {
-    if (!selectedProfile) {
-      setError("Выберите профиль SAP, чтобы открыть архитектурные правила.");
-      return;
-    }
-    setArchitectureRulesPath(normalizeArchitectureRulesPath(path));
-    setArchitectureRulesOpen(true);
   };
 
   const handleAtcVariantCommit = (variant: string) => {
@@ -1947,7 +1935,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     onApplyMixedToAll: handleApplyMixedToAll,
     onArchitecturePathCommit: handleArchitecturePathCommit,
     onAtcVariantCommit: handleAtcVariantCommit,
-    onOpenArchitectureRules: handleOpenArchitectureRules,
     onResetMixed: handleResetMixed,
     onSavePrWritingStyle: handleSavePrWritingStyle,
     onSelectScopeEnvironment: handleSelectEnvironmentScope,
@@ -2490,19 +2477,6 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         title="Отменить несохранённые изменения?"
         tone="danger"
       />
-
-      {selectedProfile ? (
-        <SapArchitectureRulesModal
-          client={client}
-          onClose={() => setArchitectureRulesOpen(false)}
-          onSaved={(result) => {
-            setMessage(`Правила сохранены: ${result.path}`);
-          }}
-          open={architectureRulesOpen}
-          path={architectureRulesPath}
-          profileId={selectedProfile.id}
-        />
-      ) : null}
 
       <SapConfirmDialog
         busy={Boolean(pending)}

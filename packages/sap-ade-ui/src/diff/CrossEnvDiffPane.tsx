@@ -9,8 +9,6 @@ import {
   RefreshCwIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { AbaplintClient } from "../abaplint/abaplintClient";
-import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
   formatEnvLabel,
@@ -201,7 +199,6 @@ export interface CrossEnvDiffPaneProps {
   readonly profileId?: string | undefined;
   readonly client: SapApiClient;
   readonly nav?: SapLaneNavigation | undefined;
-  readonly abaplintClient?: AbaplintClient | undefined;
   readonly objectType: string;
   readonly objectName: string;
   readonly method?: string | undefined;
@@ -220,7 +217,6 @@ export function CrossEnvDiffPane({
   profileId,
   client,
   nav,
-  abaplintClient,
   objectType,
   objectName,
   method,
@@ -330,23 +326,6 @@ export function CrossEnvDiffPane({
     [filename, result],
   );
 
-  const navFiles = useMemo<readonly AbaplintVirtualFile[]>(() => {
-    const content = result?.source.exists
-      ? result.source.source
-      : result?.target.exists
-        ? result.target.source
-        : "";
-    if (!content) return [];
-    return [
-      {
-        filename,
-        content,
-        objectType: objectTypeCode(objectType),
-        objectName: objectName.toUpperCase(),
-      },
-    ];
-  }, [filename, objectName, objectType, result]);
-
   const fileContext = useMemo<PierreNavigableFileContext>(
     () => ({
       filename,
@@ -366,8 +345,6 @@ export function CrossEnvDiffPane({
     workspaceId,
     apiClient: client,
     nav,
-    abaplintClient,
-    files: navFiles,
     targetEnv: sourceEnv,
     profileId,
     inDiff: true,

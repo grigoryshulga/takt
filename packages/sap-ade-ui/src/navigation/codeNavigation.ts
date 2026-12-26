@@ -2,8 +2,6 @@ import { formatEnvLabel, objectTypeCode, type SapEnvironment } from "../core/mod
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapNavigationResolveResult } from "../core/sapRpcTypes";
-import type { AbaplintClient } from "../abaplint/abaplintClient";
-import type { AbaplintHoverInfo, AbaplintResolvedLocation } from "../abaplint/abaplintTypes";
 import type { SapNavigationEntryInput } from "./navigationHistory";
 
 export type AbapTokenKindHint =
@@ -26,7 +24,7 @@ export interface ExtractedAbapToken {
   readonly startCol: number;
   /** 1-based exclusive end column of the highlighted visual token. */
   readonly endCol: number;
-  /** 1-based column to pass into abaplint `resolveDefinition` (lands on member for `lo->meth`). */
+  /** 1-based column for symbol resolution (lands on member for `lo->meth`). */
   readonly resolveCol: number;
   readonly kindHint: AbapTokenKindHint;
   readonly receiver?: string | undefined;
@@ -293,14 +291,6 @@ function findUnquotedInlineCommentStart(lineText: string): number {
     }
   }
   return lineText.length;
-}
-
-function normalizeVisibilityLabel(vis: string | undefined): string {
-  const upper = (vis ?? "").trim().toUpperCase();
-  if (upper === "PUBLIC") return "Public";
-  if (upper === "PROTECTED") return "Protected";
-  if (upper === "PRIVATE") return "Private";
-  return "";
 }
 
 function normalizeTargetTypeCode(rawType: string | undefined): string {
@@ -667,125 +657,6 @@ export function buildOptimisticNavigationPreview(
   }
 }
 
-function buildPreviewFromWorkerLocation(input: {
-  readonly location: AbaplintResolvedLocation;
-  readonly hover?: AbaplintHoverInfo | undefined;
-  readonly inDiff?: boolean | undefined;
-  readonly targetEnv?: SapEnvironment | undefined;
-}): SapCodeNavigationPreview {
-  const { location, hover, inDiff, targetEnv } = input;
-  const badge = normalizeTargetTypeCode(location.objectType ?? hover?.ownerType ?? "ABAP");
-  const title =
-    location.objectName && location.method
-      ? `${location.objectName}=>${location.method}`
-      : (location.objectName ?? location.symbolName?.toUpperCase() ?? location.filename);
-
-  if (inDiff) {
-    return {
-      badge,
-      title,
-      subtitle: "Opens in side pane, keeps diff · ⌘Click / F12",
-    };
-  }
-
-  const parts: string[] = [];
-  const vis = normalizeVisibilityLabel(location.visibility ?? hover?.visibility);
-  if (location.symbolKind === "method" || location.method) {
-    parts.push(vis ? `${vis} method` : "Method");
-  } else if (location.symbolKind === "form") {
-    parts.push("Subroutine");
-  } else if (location.symbolKind === "variable") {
-    parts.push("Local variable");
-  } else if (location.symbolKind === "attribute") {
-    parts.push(vis ? `${vis} attribute` : "Attribute");
-  } else if (location.symbolKind === "constant") {
-    parts.push("Constant");
-  } else if (location.symbolKind === "type") {
-    parts.push("Type");
-  }
-  parts.push(
-    location.origin === "local_worktree"
-      ? "Local worktree"
-      : `SAP ${formatEnvLabel(targetEnv ?? "DEV")}`,
-  );
-  parts.push("⌘Click / F12");
-
-  return {
-    badge,
-    title,
-    subtitle: parts.join(" · "),
-  };
-}
-
-function mapWorkerLocationToAction(input: {
-  readonly location: AbaplintResolvedLocation;
-  readonly hover?: AbaplintHoverInfo | undefined;
-  readonly currentFilename: string;
-  readonly inDiff?: boolean | undefined;
-  readonly targetEnv?: SapEnvironment | undefined;
-}): SapCodeNavigationAction {
-  const { location, hover, currentFilename, inDiff, targetEnv } = input;
-  const preview = buildPreviewFromWorkerLocation({ location, hover, inDiff, targetEnv });
-  const sameFile = location.filename.trim().toLowerCase() === currentFilename.trim().toLowerCase();
-
-  if (sameFile && !inDiff) {
-    return {
-      kind: "inFileLine",
-      line: location.line,
-      col: location.col,
-      objectType: location.objectType,
-      objectName: location.objectName,
-      method: location.method,
-      symbolName: location.symbolName,
-      preview,
-    };
-  }
-
-  if (location.relativePath && location.origin === "local_worktree") {
-    return {
-      kind: "localFile",
-      relativePath: location.relativePath,
-      line: location.line,
-      objectType: location.objectType,
-      objectName: location.objectName,
-      method: location.method,
-      preview,
-    };
-  }
-
-  const normalizedType = normalizeTargetTypeCode(location.objectType);
-  if ((normalizedType === "CLAS" || normalizedType === "INTF") && location.objectName) {
-    return {
-      kind: "classMethod",
-      objectType: normalizedType,
-      objectName: location.objectName.toUpperCase(),
-      ...(location.method ? { method: location.method.toUpperCase() } : {}),
-      line: location.line,
-      ...(targetEnv ? { targetEnv } : {}),
-      preview,
-    };
-  }
-
-  if (location.objectName) {
-    return {
-      kind: "objectSource",
-      objectType: normalizedType,
-      objectName: location.objectName.toUpperCase(),
-      line: location.line,
-      ...(targetEnv ? { targetEnv } : {}),
-      preview,
-    };
-  }
-
-  return {
-    kind: "inFileLine",
-    line: location.line,
-    col: location.col,
-    symbolName: location.symbolName,
-    preview,
-  };
-}
-
 export function mapServerResolveResultToAction(
   result: SapNavigationResolveResult,
   symbol: string,
@@ -861,7 +732,6 @@ export interface HybridCodeNavigationInput {
   readonly line: number;
   readonly lineText: string;
   readonly token: ExtractedAbapToken;
-  readonly abaplintClient?: AbaplintClient | null | undefined;
   readonly apiClient?: SapApiClient | null | undefined;
   readonly workspaceId?: string | undefined;
   readonly profileId?: string | undefined;
@@ -870,97 +740,23 @@ export interface HybridCodeNavigationInput {
   readonly objectName?: string | undefined;
   readonly inDiff?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
-  /** Preview-only mode avoids network calls when a local worker resolution already succeeded or when offline. */
+  /** Preview-only mode avoids network calls when only optimistic preview is desired. */
   readonly previewOnly?: boolean | undefined;
 }
 
 /**
- * Hybrid Go to Definition pipeline:
- * 1. `@abaplint/core` Web Worker (local scope, `me->`, `lo_ref->`, local classes, uncommitted worktree)
- * 2. Lazy `sap.navigation.typeMetadata` fetch for missing supertypes / `TYPE REF TO`, then retry worker
- * 3. Server-side `sap.navigation.resolve` (SAP definition + DDIC fallback)
+ * Go to Definition pipeline backed by sidecar `sap.navigation.resolve` (definition + DDIC).
  */
 export async function resolveHybridCodeNavigation(
   input: HybridCodeNavigationInput,
 ): Promise<SapCodeNavigationAction> {
-  const { token, abaplintClient, apiClient, signal } = input;
-
-  // 1. Try local @abaplint/core worker first (fast, supports lo_ref->, me->, local classes, worktree).
-  if (
-    abaplintClient &&
-    !token.preferDdic &&
-    token.kindHint !== "function" &&
-    token.kindHint !== "include"
-  ) {
-    try {
-      let workerResult = await abaplintClient.resolveDefinition(
-        {
-          filename: input.filename,
-          line: input.line,
-          col: token.resolveCol,
-          lineText: input.lineText,
-          symbol: token.symbol,
-        },
-        {
-          signal,
-          ...(input.previewOnly
-            ? { cancelPreviousKey: "abaplint-hover-preview", timeoutMs: 2_000 }
-            : {}),
-        },
-      );
-
-      // 2. If unresolved and missing supertypes / TYPE REF TO were identified, lazily fetch metadata & retry.
-      if (
-        !workerResult.found &&
-        !input.previewOnly &&
-        apiClient &&
-        workerResult.missingTypes.length > 0 &&
-        !signal?.aborted
-      ) {
-        const fetched = await abaplintClient.fetchMissingTypes({
-          apiClient,
-          workspaceId: input.workspaceId,
-          profileId: input.profileId,
-          targetEnv: input.targetEnv,
-          missingTypes: workerResult.missingTypes,
-          signal,
-        });
-        if (fetched.addedFiles > 0 && !signal?.aborted) {
-          workerResult = await abaplintClient.resolveDefinition(
-            {
-              filename: input.filename,
-              line: input.line,
-              col: token.resolveCol,
-              lineText: input.lineText,
-              symbol: token.symbol,
-            },
-            { signal },
-          );
-        }
-      }
-
-      if (workerResult.found && workerResult.location) {
-        return mapWorkerLocationToAction({
-          location: workerResult.location,
-          hover: workerResult.hover,
-          currentFilename: input.filename,
-          inDiff: input.inDiff,
-          targetEnv: input.targetEnv,
-        });
-      }
-    } catch (error) {
-      if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) {
-        throw error;
-      }
-      // Fall through to server-side resolution.
-    }
-  }
+  const { token, apiClient, signal } = input;
 
   if (input.previewOnly || !apiClient) {
     return { kind: "notFound", symbol: token.symbol };
   }
 
-  // 3. Server-side `sap.navigation.resolve` (definition + DDIC).
+  // Server-side `sap.navigation.resolve` (definition + DDIC).
   try {
     const serverResult = await apiClient.request(
       "sap.navigation.resolve",

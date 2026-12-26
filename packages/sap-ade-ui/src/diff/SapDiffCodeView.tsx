@@ -2,8 +2,6 @@ import type { DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from "@p
 import { FileDiff, type FileDiffOptions, type FileDiffProps } from "@pierre/diffs/react";
 import { CheckIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { AbaplintClient } from "../abaplint/abaplintClient";
-import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapEnvironment } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
@@ -192,7 +190,6 @@ export interface SapDiffCodeViewProps {
   readonly workspaceId?: string | undefined;
   readonly client?: SapApiClient | undefined;
   readonly nav?: SapLaneNavigation | undefined;
-  readonly abaplintClient?: AbaplintClient | undefined;
   readonly targetEnv?: SapEnvironment | undefined;
   readonly originTitle?: string | undefined;
   readonly className?: string | undefined;
@@ -593,7 +590,6 @@ export function SapDiffCodeView({
   workspaceId,
   client,
   nav,
-  abaplintClient,
   targetEnv = "DEV",
   originTitle,
   className,
@@ -646,25 +642,6 @@ export function SapDiffCodeView({
     };
   }, [onRendered, requiredPaths, tracker]);
 
-  const virtualFiles = useMemo<readonly AbaplintVirtualFile[]>(() => {
-    const out: AbaplintVirtualFile[] = [];
-    for (const entry of files) {
-      const lines =
-        entry.fileDiff.additionLines.length > 0
-          ? entry.fileDiff.additionLines
-          : entry.fileDiff.deletionLines;
-      if (lines.length === 0) continue;
-      out.push({
-        filename: entry.path,
-        content: lines.join("\n"),
-        objectType: entry.object?.type,
-        objectName: entry.object?.name,
-        relativePath: entry.path,
-      });
-    }
-    return out;
-  }, [files]);
-
   const resolveFileForNode = useCallback(
     (node: Node | null): PierreNavigableFileContext | null => {
       const element =
@@ -703,8 +680,6 @@ export function SapDiffCodeView({
     workspaceId,
     apiClient: client,
     nav,
-    abaplintClient,
-    files: virtualFiles,
     targetEnv,
     inDiff: true,
     originEntry: diffOriginEntry,

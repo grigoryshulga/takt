@@ -341,7 +341,7 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
       subscribeEvents: vi.fn(() => () => {}),
       request: vi.fn(async (method: string, params: unknown, options: unknown) => {
         calls.push({ method, params, options });
-        if (method === "sap.agent.reviewDiff") {
+        if (method === "sap.operations.diff") {
           return {
             path: "/tmp/diff-1.json",
             token: "tok-1",
@@ -376,10 +376,10 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     });
 
     expect(readWorkspaceId).toHaveBeenCalledWith(connection, "/repo/wt-sap", threadId);
-    expect(calls.map((c) => c.method)).toEqual(["sap.agent.reviewDiff", "sap.diff.readSnapshot"]);
+    expect(calls.map((c) => c.method)).toEqual(["sap.operations.diff", "sap.diff.readSnapshot"]);
     expect(calls[0]).toEqual({
-      method: "sap.agent.reviewDiff",
-      params: { workspaceId: "ws-cold-1", id: "rev-uuid-42", previewId: "rev-uuid-42" },
+      method: "sap.operations.diff",
+      params: { workspaceId: "ws-cold-1", id: "rev-uuid-42" },
       options: {
         caller: {
           surface: "panel",
