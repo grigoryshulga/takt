@@ -350,11 +350,11 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     );
     expect(NodeFS.existsSync(abapSkill)).toBe(false);
     expect(
-      await rpcJson(built, "sap.attachmentOptions", {
+      await rpcJson(built, "sap.settings", {
         params: { workspaceId: worktreeDir },
         caller: wtCaller,
       }),
-    ).toMatchObject({ ok: true, data: [{ id: "prof-dev-100" }] });
+    ).toMatchObject({ ok: true, data: { profiles: [{ id: "prof-dev-100" }] } });
     expect(
       await rpcJson(built, "sap.attach", {
         params: { workspaceId: wtWsId, profileId: "prof-dev-100" },
@@ -696,6 +696,14 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
           rpcJson(built, "sap.pr.list", { params: { workspaceId: wtWsId }, caller }),
         ),
       ).toMatchObject({ ok: true, data: { prs: [] } });
+      const removedRes = yield* Effect.promise(() =>
+        built.handler(rpcReq("sap.attachmentOptions", { params: { workspaceId: wtWsId }, caller })),
+      );
+      expect(removedRes.status).toBe(404);
+      expect(yield* Effect.promise(() => removedRes.json())).toMatchObject({
+        ok: false,
+        code: "not_found",
+      });
     }),
   );
 });
