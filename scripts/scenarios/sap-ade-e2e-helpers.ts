@@ -360,6 +360,33 @@ async function detachWorkspacesForProfile(
   return detachedCount;
 }
 
+const BLOCKING_THREAD_ERROR_RE = /треде\s+[«"'“]([^»"'”]+)[»"'”]|thread\s+[«"'“]([^»"'”]+)[»"'”]/i;
+
+function extractBlockingThreadId(message: string): string | undefined {
+  const match = message.match(BLOCKING_THREAD_ERROR_RE);
+  const raw = (match?.[1] ?? match?.[2])?.trim();
+  return raw && raw.length > 0 ? raw : undefined;
+}
+
+async function clearThreadBinding(sapRpc: SapRpcFn, threadId: string): Promise<boolean> {
+  const trimmed = threadId.trim();
+  if (trimmed.length === 0) return false;
+  try {
+    await sapRpc(
+      "sap.binding.set",
+      { threadId: trimmed, profileId: "" },
+      { surface: "panel", contributionId: "sap", threadId: trimmed },
+    );
+    return true;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause ?? "");
+    if (/not_found|not found|not bound|not attached|не привязан|не найден/i.test(message)) {
+      return false;
+    }
+    throw cause;
+  }
+}
+
 export async function cleanupSapProfile(
   sapRpc: SapRpcFn,
   profileIdOrLabel: {
@@ -370,6 +397,8 @@ export async function cleanupSapProfile(
   },
 ): Promise<void> {
   const caller: JsonObject = { surface: "settings", contributionId: "sap" };
+  const retriedBlockingThreads = new Set<string>();
+  let explicitThreadCleared = false;
   let lastError: unknown;
   for (let attempt = 0; attempt < 10; attempt += 1) {
     let snapshot = await sapRpc<SettingsSnapshotShape>("sap.settings", {}, caller);
@@ -381,11 +410,16 @@ export async function cleanupSapProfile(
     if (!target) return;
 
     try {
+      let detachedThread = false;
+      if (!explicitThreadCleared && profileIdOrLabel.threadId) {
+        explicitThreadCleared = true;
+        detachedThread = await clearThreadBinding(sapRpc, profileIdOrLabel.threadId);
+      }
       const detachedCount = await detachWorkspacesForProfile(sapRpc, target.id, caller, {
         threadId: profileIdOrLabel.threadId,
         workspaceId: profileIdOrLabel.workspaceId,
       });
-      if (detachedCount > 0) {
+      if (detachedCount > 0 || detachedThread) {
         snapshot = await sapRpc<SettingsSnapshotShape>("sap.settings", {}, caller);
         if (!snapshot.profiles.some((profile) => profile.id === target.id)) return;
       }
@@ -399,6 +433,12 @@ export async function cleanupSapProfile(
       lastError = cause;
       const message = cause instanceof Error ? cause.message : String(cause ?? "");
       if (/not_found|not found/i.test(message)) return;
+      const blockingThreadId = extractBlockingThreadId(message);
+      if (blockingThreadId !== undefined && !retriedBlockingThreads.has(blockingThreadId)) {
+        retriedBlockingThreads.add(blockingThreadId);
+        await clearThreadBinding(sapRpc, blockingThreadId);
+        continue;
+      }
       if (!isRevisionConflictError(cause)) {
         throw new Error(
           `Failed to delete SAP profile "${target.id}"${target.label ? ` (${target.label})` : ""}: ${message}`,
@@ -408,7 +448,7 @@ export async function cleanupSapProfile(
     }
   }
   throw new Error(
-    `Failed to delete SAP profile (${profileIdOrLabel.id ?? profileIdOrLabel.label ?? "unknown"}) after revision retries`,
+    `Failed to delete SAP profile (${profileIdOrLabel.id ?? profileIdOrLabel.label ?? "unknown"}) after retries`,
     { cause: lastError },
   );
 }

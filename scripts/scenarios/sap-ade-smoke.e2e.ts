@@ -60,6 +60,10 @@ test(
 
       const addProfileBtn = screen.getByRole("button", /^Добавить(?: профиль)?$/).first();
       await expect(addProfileBtn).toBeVisible({ timeout: 90_000 });
+      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0, {
+        timeout: 30_000,
+      });
+      await expect(addProfileBtn).toBeEnabled({ timeout: 30_000 });
       await addProfileBtn.tap();
       await browser.locator('input[aria-label="URL системы"]').fill(sapMock.baseUrl);
       await screen.getByRole("button", "Выбрать из каталога", { exact: true }).tap();
