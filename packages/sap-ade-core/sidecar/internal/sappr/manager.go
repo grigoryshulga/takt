@@ -33,10 +33,12 @@ type (
 		Clock            func() time.Time
 	}
 	Manager struct {
-		store *PublicationStore
-		blobs BlobStore
-		clock func() time.Time
-		mu    sync.Mutex
+		store          *PublicationStore
+		blobs          BlobStore
+		clock          func() time.Time
+		mu             sync.Mutex
+		diffStatsMu    sync.RWMutex
+		diffStatsCache map[prDiffStatsCacheKey]prDiffStats
 	}
 	CommitRequest struct {
 		WorkspaceID, OwnerThreadID, WorktreePath, Branch, ProfileID, BaseEnv string
@@ -1939,6 +1941,49 @@ func (m *Manager) ComputeStack(ctx context.Context, prID string) (*PullRequestSt
 	}
 	pm[pr.ID] = pr
 	return ComputeStackFromMap(pm, pr.ID)
+}
+
+func (m *Manager) DiffPRStats(ctx context.Context, pr *SapPullRequest) (additions, deletions, changedFiles int) {
+	if pr == nil {
+		return 0, 0, 0
+	}
+	head := pr.HeadCommit()
+	if head == nil {
+		return 0, 0, 0
+	}
+	if len(pr.Commits) == 1 && !head.ReplaceSteps && maps.Equal(head.BeforeFiles, pr.BaseBaseline) {
+		return head.Additions, head.Deletions, head.ChangedFiles
+	}
+	if m == nil {
+		return head.Additions, head.Deletions, head.ChangedFiles
+	}
+	key := prDiffStatsCacheKey{
+		prID:            pr.ID,
+		headOID:         head.OID,
+		updatedAt:       pr.UpdatedAt,
+		baseLen:         len(pr.BaseBaseline),
+		baseFingerprint: baseBaselineFingerprint(pr.BaseBaseline),
+	}
+	m.diffStatsMu.RLock()
+	cached, ok := m.diffStatsCache[key]
+	m.diffStatsMu.RUnlock()
+	if ok {
+		return cached.additions, cached.deletions, cached.changedFiles
+	}
+	page, err := DiffFileMaps(ctx, m.blobs, pr.BaseBaseline, head.AfterFiles, 0, 0)
+	if err != nil {
+		return head.Additions, head.Deletions, head.ChangedFiles
+	}
+	stats := prDiffStats{additions: page.Additions, deletions: page.Deletions, changedFiles: page.ChangedFiles}
+	m.diffStatsMu.Lock()
+	if m.diffStatsCache == nil {
+		m.diffStatsCache = make(map[prDiffStatsCacheKey]prDiffStats, 64)
+	} else if len(m.diffStatsCache) >= maxDiffStatsCacheEntries {
+		clear(m.diffStatsCache)
+	}
+	m.diffStatsCache[key] = stats
+	m.diffStatsMu.Unlock()
+	return stats.additions, stats.deletions, stats.changedFiles
 }
 
 func (m *Manager) DiffPR(ctx context.Context, prID string, offset, limit int) (*DiffPage, error) {
