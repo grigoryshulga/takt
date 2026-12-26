@@ -69,7 +69,7 @@ const PROD_SWITCHES: readonly { key: SapLandscapeCapabilityKey; label: string }[
   { key: "readSource", label: "Чтение исходного кода" },
 ];
 const CONN_GRID =
-  "grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_5.5rem] sm:gap-2.5";
+  "grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2 @min-[30rem]/sap-profile:grid-cols-[minmax(0,1fr)_9.5rem_5.5rem] @min-[30rem]/sap-profile:gap-2.5";
 const BACK_BTN =
   "inline-flex w-fit cursor-pointer items-center gap-1 rounded-md text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 const MASK_CLS =
@@ -257,7 +257,7 @@ const ConnFields = (p: {
     <div className={CONN_GRID}>
       <Fld
         ariaLabel={`URL системы${s}`}
-        className="col-span-2 sm:col-span-1"
+        className="col-span-2 @min-[30rem]/sap-profile:col-span-1"
         disabled={p.disabled}
         error={p.errs.baseUrl}
         inputClass="font-mono text-xs"
@@ -503,7 +503,7 @@ export function ProfileCreateScreen(p: {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-slot="sap-new-profile">
+    <div className="@container/sap-profile flex min-w-0 flex-col gap-4" data-slot="sap-new-profile">
       <div className="flex flex-col gap-1.5 px-1">
         <button className={BACK_BTN} onClick={p.onBack} type="button">
           <ArrowLeftIcon aria-hidden className="size-3.5" />
@@ -940,26 +940,29 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
     );
 
   return (
-    <div className="flex min-w-0 flex-col gap-3.5" data-slot="sap-profile-detail">
+    <div
+      className="@container/sap-profile flex min-w-0 flex-col gap-3.5"
+      data-slot="sap-profile-detail"
+    >
       <div className="flex flex-col gap-1.5 px-1">
         <button className={BACK_BTN} onClick={props.onBack} type="button">
           <ArrowLeftIcon aria-hidden className="size-3.5" />
           Профили и ландшафт
         </button>
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
-            <h1 className="min-w-0 truncate font-semibold text-base text-foreground tracking-tight sm:text-lg">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 @min-[30rem]/sap-profile:gap-x-2">
+            <h1 className="min-w-0 truncate font-semibold text-base text-foreground tracking-tight @min-[30rem]/sap-profile:text-lg">
               {profile.label}
             </h1>
             {isDefault && (
-              <span className="hidden shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-2xs text-muted-foreground leading-none sm:inline-flex">
+              <span className="hidden shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-2xs text-muted-foreground leading-none @min-[34rem]/sap-profile:inline-flex">
                 По умолчанию
               </span>
             )}
-            <span className="hidden shrink-0 truncate font-mono text-muted-foreground text-xs sm:inline">
+            <span className="hidden shrink-0 truncate font-mono text-muted-foreground text-xs @min-[34rem]/sap-profile:inline">
               {profile.system}
             </span>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 flex-wrap items-center gap-1">
               {configuredEnvs.map((e) => (
                 <SapContourBadge env={e} key={e} />
               ))}
@@ -1058,20 +1061,20 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
               data-slot="sap-profile-contour"
               key={env}
             >
-              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
-                <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5 @min-[30rem]/sap-profile:px-4">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 @min-[30rem]/sap-profile:gap-x-2.5">
                   <SapContourBadge env={env} />
                   {isDevData && (
                     <span className="shrink-0 font-medium text-foreground text-xs">DEV Данные</span>
                   )}
                   {!isOpen && (configured || isDev) && d.baseUrl && (
-                    <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground sm:inline">
+                    <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground @min-[30rem]/sap-profile:inline">
                       {d.baseUrl}
                     </span>
                   )}
                   <span
                     className={cn(
-                      "inline-flex min-w-0 shrink-0 items-center gap-1.5 text-2xs whitespace-nowrap sm:text-xs",
+                      "inline-flex min-w-0 shrink-0 items-center gap-1.5 text-2xs whitespace-nowrap @min-[30rem]/sap-profile:text-xs",
                       st[2],
                     )}
                   >
@@ -1080,14 +1083,14 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
                   </span>
                   {isDevData ? (
                     <span
-                      className="hidden h-5 shrink-0 items-center gap-1 rounded-sm border border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)]/50 px-1.5 font-medium text-2xs text-[var(--sap-env-dev-fg)] leading-none sm:inline-flex"
+                      className="hidden h-5 shrink-0 items-center gap-1 rounded-sm border border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)]/50 px-1.5 font-medium text-2xs text-[var(--sap-env-dev-fg)] leading-none @min-[34rem]/sap-profile:inline-flex"
                       data-slot="sap-dev-data-readonly-badge"
                     >
                       <LockIcon aria-hidden className="size-2.5 shrink-0" />
                       <span>Только чтение</span>
                     </span>
                   ) : (
-                    <span className="hidden shrink-0 text-muted-foreground text-2xs sm:inline">
+                    <span className="hidden shrink-0 text-muted-foreground text-2xs @min-[34rem]/sap-profile:inline">
                       {ENV_ROLE[env]}
                     </span>
                   )}
@@ -1101,7 +1104,7 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
                     />
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+                <div className="flex shrink-0 items-center gap-1 @min-[30rem]/sap-profile:gap-1.5">
                   {!configured && !isDev && !isOpen ? (
                     <SapButton
                       disabled={busy}
@@ -1110,8 +1113,8 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
                       variant="outline"
                     >
                       <PlusIcon aria-hidden className="size-3" />
-                      <span className="hidden sm:inline">{`Добавить контур ${disp}`}</span>
-                      <span className="sm:hidden">{`Добавить ${lbl}`}</span>
+                      <span className="hidden @min-[30rem]/sap-profile:inline">{`Добавить контур ${disp}`}</span>
+                      <span className="@min-[30rem]/sap-profile:hidden">{`Добавить ${lbl}`}</span>
                     </SapButton>
                   ) : (
                     <>
@@ -1195,7 +1198,7 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
                         d.baseUrl.trim() === devDraft.baseUrl.trim(),
                     )}
                   />
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+                  <div className="grid grid-cols-1 gap-2 @min-[30rem]/sap-profile:grid-cols-2 @min-[30rem]/sap-profile:gap-2.5">
                     <Fld
                       ariaLabel={`Пользователь ${lbl}`}
                       autoComplete="username"

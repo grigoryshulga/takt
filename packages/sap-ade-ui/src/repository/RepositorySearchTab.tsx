@@ -530,6 +530,31 @@ export interface RepositorySearchTabProps {
   readonly onOpen: (entry: RepoEntry) => void;
 }
 
+export function buildRepositorySearchRequest(
+  workspaceId: string,
+  nextQuery: string,
+  nextType: string,
+  readProfileId?: string | null,
+) {
+  const parsed = parseRepositoryQuery(nextQuery);
+  const query = parsed.query.trim();
+  if (!query) return null;
+  const effType =
+    parsed.type !== "all" ? parsed.type : nextType !== "all" && nextType !== "DDIC" ? nextType : "";
+  const effTypeGroup: "" | "DDIC" =
+    parsed.typeGroup ?? (parsed.type === "all" && nextType === "DDIC" ? "DDIC" : "");
+  return {
+    payload: {
+      workspaceId,
+      query,
+      ...(effType ? { type: effType } : {}),
+      ...(effTypeGroup ? { typeGroup: effTypeGroup } : {}),
+      ...(readProfileId ? { profileId: readProfileId } : {}),
+    },
+    typeGroup: effTypeGroup,
+  };
+}
+
 export function RepositorySearchTab({
   workspaceId,
   client,
@@ -576,29 +601,18 @@ export function RepositorySearchTab({
   );
 
   async function runSearch(nextQuery = query, nextType = typeFilter, nextPage = 0) {
-    const parsed = parseRepositoryQuery(nextQuery);
-    const q = parsed.query.trim();
-    if (!q) return;
+    const req = buildRepositorySearchRequest(workspaceId, nextQuery, nextType, readProfileId);
+    if (!req) return;
     ctrlRef.current?.abort();
     const ctrl = (ctrlRef.current = new AbortController());
-    const effType = parsed.type || (nextType === "all" ? "" : nextType);
     setSearchState((s) => ({ ...s, pending: true, error: "" }));
     setPage(nextPage);
     try {
-      const res = await client.request(
-        "sap.repository.search",
-        {
-          workspaceId,
-          query: q,
-          ...(effType ? { type: effType } : {}),
-          ...(readProfileId ? { profileId: readProfileId } : {}),
-        },
-        {
-          signal: ctrl.signal,
-          timeoutMs: 45_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      );
+      const res = await client.request("sap.repository.search", req.payload, {
+        signal: ctrl.signal,
+        timeoutMs: 45_000,
+        caller: { surface: "panel", contributionId: "repository", workspaceId },
+      });
       if (ctrl.signal.aborted) return;
       const raw = res?.entries ?? res?.items ?? [];
       const entries = (Array.isArray(raw) ? raw : []).map(entryFromObject).filter((e) => e.name);
@@ -606,7 +620,7 @@ export function RepositorySearchTab({
       useSapStore.getState().patchRepositoryState(workspaceId, {
         search: {
           query: nextQuery,
-          typeGroup: nextType === "DDIC" ? "DDIC" : "",
+          typeGroup: req.typeGroup,
           entries,
           limitReached: Boolean(res?.limitReached),
         },
