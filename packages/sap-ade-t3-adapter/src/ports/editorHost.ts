@@ -4,7 +4,6 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type { EditorHostPort, OpenSapViewInput } from "@sap-ade/core/ports";
-
 import type { SapAdePushTopic } from "../protocol.ts";
 
 export interface SapAdeOpenViewRecord {
@@ -14,9 +13,7 @@ export interface SapAdeOpenViewRecord {
   readonly token?: string | undefined;
   readonly snapshotPath: string;
   readonly contentBytes: number;
-  /** SHA-256 of the canonical on-disk snapshot, the same digest the core scored. */
   readonly contentDigest: string;
-  /** UTF-8 snapshot text, needed to compute the browser-side rendered digest. */
   readonly rawText: string;
   readonly document: unknown;
 }
@@ -38,107 +35,65 @@ export interface SapAdeEditorHost extends EditorHostPort {
   clearWorkspace(workspaceId: string): number;
 }
 
-const DEFAULT_MAX_VIEW_RECORDS = 50;
-const DEFAULT_MAX_VIEW_RECORD_AGE_MS = 30 * 60 * 1000;
-
-const recordKey = (workspaceId: string, input: OpenSapViewInput): string =>
-  `${workspaceId}:${input.viewId ?? input.token ?? input.snapshotPath}`;
-
-/** Parses the `.sap-review.diff` header + patch format into the UI's `DiffSnapshotPayload`. */
-const parseDiffSnapshot = (rawText: string): Record<string, unknown> | null => {
-  const separator = /\r?\n\r?\n/.exec(rawText);
-  if (separator?.index === undefined) return null;
+const parseDiff = (rawText: string): Record<string, unknown> | null => {
+  const sep = /\r?\n\r?\n/.exec(rawText);
+  if (sep?.index === undefined) return null;
   try {
-    const metadata: unknown = JSON.parse(rawText.slice(0, separator.index));
-    if (typeof metadata !== "object" || metadata === null) return null;
-    return {
-      ...(metadata as Record<string, unknown>),
-      patch: rawText.slice(separator.index + separator[0].length),
-      rawText,
-    };
+    const meta: unknown = JSON.parse(rawText.slice(0, sep.index));
+    return typeof meta === "object" && meta !== null
+      ? {
+          ...(meta as Record<string, unknown>),
+          patch: rawText.slice(sep.index + sep[0].length),
+          rawText,
+        }
+      : null;
   } catch {
     return null;
   }
 };
 
-/** Parses a JSON view snapshot (`inspector` or `table`) when the core omits `document`. */
-const parseJsonSnapshot = (rawText: string): unknown => {
-  try {
-    const parsed: unknown = JSON.parse(rawText);
-    return typeof parsed === "object" && parsed !== null ? parsed : null;
-  } catch {
-    return null;
-  }
-};
-
-/** Opens files through the host UI and forwards SAP views with their snapshot provenance. */
 export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): SapAdeEditorHost {
   const viewRecords = new Map<string, SapAdeOpenViewRecord>();
-  const lastAccessedAt = new Map<string, number>();
-  const maxRecords = Math.max(1, options.maxRecords ?? DEFAULT_MAX_VIEW_RECORDS);
-  const maxRecordAgeMs = Math.max(0, options.maxRecordAgeMs ?? DEFAULT_MAX_VIEW_RECORD_AGE_MS);
-  const now =
-    options.now ??
-    (() => {
-      // oxlint-disable-next-line effecttsgo/global-date -- Editor host port is a plain Node boundary managing TTL eviction.
-      return Date.now();
-    });
-  const readFile =
-    options.readFile ?? ((snapshotPath: string) => NodeFS.readFileSync(snapshotPath));
+  const touched = new Map<string, number>();
+  const maxRecords = Math.max(1, options.maxRecords ?? 50);
+  const maxAgeMs = Math.max(0, options.maxRecordAgeMs ?? 30 * 60 * 1000);
+  const now = options.now ?? (() => Date.now()); // oxlint-disable-line effecttsgo/global-date -- view token TTL clock
+  const readFile = options.readFile ?? ((p: string) => NodeFS.readFileSync(p));
 
-  const deleteKey = (key: string): void => {
-    viewRecords.delete(key);
-    lastAccessedAt.delete(key);
+  const del = (k: string) => {
+    viewRecords.delete(k);
+    touched.delete(k);
   };
-
-  const pruneExpired = (currentMs: number): void => {
-    if (maxRecordAgeMs <= 0) return;
-    for (const [key, touchedAt] of lastAccessedAt) {
-      if (currentMs - touchedAt > maxRecordAgeMs) {
-        deleteKey(key);
-      }
-    }
+  const prune = (ts: number) => {
+    if (maxAgeMs > 0) for (const [k, t] of touched) if (ts - t > maxAgeMs) del(k);
   };
-
-  const evictOverflow = (): void => {
-    while (viewRecords.size > maxRecords) {
-      const oldestKey = viewRecords.keys().next().value;
-      if (oldestKey === undefined) break;
-      deleteKey(oldestKey);
-    }
-  };
-
-  const touchRecord = (key: string, record: SapAdeOpenViewRecord, currentMs: number): void => {
-    viewRecords.delete(key);
-    viewRecords.set(key, record);
-    lastAccessedAt.delete(key);
-    lastAccessedAt.set(key, currentMs);
+  const touch = (k: string, rec: SapAdeOpenViewRecord, ts: number) => {
+    del(k);
+    viewRecords.set(k, rec);
+    touched.set(k, ts);
   };
 
   return {
     viewRecords,
     clearWorkspace(workspaceId) {
-      let removed = 0;
-      for (const [key, record] of viewRecords) {
-        if (record.workspaceId === workspaceId) {
-          deleteKey(key);
-          removed += 1;
+      let n = 0;
+      for (const [k, r] of viewRecords)
+        if (r.workspaceId === workspaceId) {
+          del(k);
+          n += 1;
         }
-      }
-      return removed;
+      return n;
     },
-    findView(workspaceId, reference) {
-      const currentMs = now();
-      pruneExpired(currentMs);
-      for (const [key, record] of viewRecords) {
-        if (record.workspaceId !== workspaceId) continue;
+    findView(workspaceId, ref) {
+      const ts = now();
+      prune(ts);
+      for (const [k, r] of viewRecords) {
         if (
-          record.token === reference ||
-          record.viewId === reference ||
-          record.snapshotPath === reference
+          r.workspaceId === workspaceId &&
+          (r.token === ref || r.viewId === ref || r.snapshotPath === ref)
         ) {
-          touchRecord(key, record, currentMs);
-          return record;
+          touch(k, r, ts);
+          return r;
         }
       }
       return undefined;
@@ -147,35 +102,40 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
       options.publish("sap.openLocalFile", { workspaceId, relativePath });
       return { opened: true };
     },
-    async openSapView(input: OpenSapViewInput) {
+    async openSapView(input) {
       try {
-        let resolvedSnapshotPath = input.snapshotPath;
-        if (!NodePath.isAbsolute(resolvedSnapshotPath) && options.resolveWorkspacePath) {
-          const workspaceRoot = await options.resolveWorkspacePath(input.workspaceId);
-          if (!workspaceRoot) return { opened: false };
-          const root = NodePath.resolve(workspaceRoot);
-          const candidate = NodePath.resolve(root, resolvedSnapshotPath);
-          const rel = NodePath.relative(root, candidate);
+        let p = input.snapshotPath;
+        if (!NodePath.isAbsolute(p) && options.resolveWorkspacePath) {
+          const root = await options.resolveWorkspacePath(input.workspaceId);
+          if (!root) return { opened: false };
+          const absRoot = NodePath.resolve(root);
+          const cand = NodePath.resolve(absRoot, p);
+          const rel = NodePath.relative(absRoot, cand);
           if (rel.startsWith("..") || NodePath.isAbsolute(rel)) return { opened: false };
-          resolvedSnapshotPath = candidate;
+          p = cand;
         }
-        const bytes = readFile(resolvedSnapshotPath);
+        const bytes = readFile(p);
         const contentDigest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
         const rawText = new TextDecoder().decode(bytes);
-        const diffDocument = input.viewKind === "diff" ? parseDiffSnapshot(rawText) : null;
-        const jsonDocument =
+        const diffDoc = input.viewKind === "diff" ? parseDiff(rawText) : null;
+        let jsonDoc: unknown = null;
+        if (
           input.document === undefined &&
           (input.viewKind === "inspector" ||
             input.viewKind === "table" ||
             input.viewKind === "history")
-            ? parseJsonSnapshot(rawText)
-            : null;
+        ) {
+          try {
+            const parsed: unknown = JSON.parse(rawText);
+            if (typeof parsed === "object" && parsed !== null) jsonDoc = parsed;
+          } catch {}
+        }
         const token =
-          input.token ?? (typeof diffDocument?.token === "string" ? diffDocument.token : undefined);
+          input.token ?? (typeof diffDoc?.token === "string" ? diffDoc.token : undefined);
         const document =
           input.document ??
-          diffDocument ??
-          jsonDocument ??
+          diffDoc ??
+          jsonDoc ??
           (input.viewKind === "diff" ? { rawText, viewKind: "diff" } : null);
         const record: SapAdeOpenViewRecord = {
           workspaceId: input.workspaceId,
@@ -188,10 +148,18 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
           rawText,
           document,
         };
-        const currentMs = now();
-        pruneExpired(currentMs);
-        touchRecord(recordKey(input.workspaceId, input), record, currentMs);
-        evictOverflow();
+        const ts = now();
+        prune(ts);
+        touch(
+          `${input.workspaceId}:${input.viewId ?? input.token ?? input.snapshotPath}`,
+          record,
+          ts,
+        );
+        while (viewRecords.size > maxRecords) {
+          const oldest = viewRecords.keys().next().value;
+          if (oldest === undefined) break;
+          del(oldest);
+        }
         options.publish("sap.view.opened", {
           workspaceId: input.workspaceId,
           viewKind: input.viewKind,

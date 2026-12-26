@@ -23,7 +23,6 @@ export * from "./skillMaterializer.ts";
 export * from "./mcpSeam.ts";
 export * from "./mcpStdioBridgeSource.ts";
 export * from "./sidecarPath.ts";
-export * from "./ports/storageSqlite.ts";
 export * from "./ports/secretStore.ts";
 export * from "./ports/settingsJson.ts";
 export * from "./ports/workspaceT3.ts";

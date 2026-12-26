@@ -31,15 +31,12 @@ export interface SapAdeThreadRecordView {
   readonly issues?: ReadonlyArray<SapAdeThreadIssueSummary> | undefined;
 }
 
-/** Structural views of `ProjectStoreV2`, `ProjectionStoreV2`, and `GitManager`; no apps/server import. */
 export interface SapAdeProjectStoreView {
   list(): Promise<ReadonlyArray<SapAdeProjectRecordView>>;
 }
-
 export interface SapAdeProjectionStoreView {
   listActiveThreads(): Promise<ReadonlyArray<SapAdeThreadRecordView>>;
 }
-
 export interface SapAdeGitManagerView {
   createWorktree(input: {
     readonly projectCwd: string;
@@ -60,13 +57,9 @@ export interface SapAdeWorkspacePortOptions {
 export interface SapAdeRpcCallerStoreValue {
   readonly sessionId: string;
   readonly canOperate: boolean;
-  /** True for RPCs that write SAP or worktree state; those fail closed without a live thread. */
   readonly isMutating?: boolean | undefined;
   readonly caller:
-    | {
-        readonly workspaceId?: string | undefined;
-        readonly threadId?: string | undefined;
-      }
+    | { readonly workspaceId?: string | undefined; readonly threadId?: string | undefined }
     | undefined;
 }
 
@@ -90,20 +83,17 @@ export interface SapAdeWorkspacePort extends WorkspacePort {
   }) => void;
 }
 
-/** The per-request focus the HTTP seam pins, so concurrent browser tabs never share a caller. */
 export const sapAdeRpcCallerStore =
   new NodeAsyncHooks.AsyncLocalStorage<SapAdeRpcCallerStoreValue>();
-
 export const runWithSapAdeRpcCaller = <T>(
   value: SapAdeRpcCallerStoreValue,
   run: () => Promise<T>,
 ): Promise<T> => sapAdeRpcCallerStore.run(value, run);
 
-const WSL_UNC_PATTERN = /^[\\/]{2}wsl(?:\$|\.localhost)[\\/]/i;
-const HOSTLESS_IDENTITY_PATTERN = /^identity:wt2:([^:]+):[^:]+$/;
+const WSL_UNC_RE = /^[\\/]{2}wsl(?:\$|\.localhost)[\\/]/i;
+const HOSTLESS_ID_RE = /^identity:wt2:([^:]+):[^:]+$/;
 
-export const defaultIsWslUncPath = (path: string): boolean => WSL_UNC_PATTERN.test(path);
-
+export const defaultIsWslUncPath = (path: string): boolean => WSL_UNC_RE.test(path);
 export const canonicalWorkspacePath = (path: string): string => {
   try {
     return NodeFS.realpathSync.native(path);
@@ -111,105 +101,69 @@ export const canonicalWorkspacePath = (path: string): string => {
     return NodePath.resolve(path);
   }
 };
-
 export const workspaceIdForPath = (path: string): string =>
   `wt:${NodeCrypto.createHash("sha256").update(path).digest("hex").slice(0, 24)}`;
 
-const slugify = (value: string): string => {
-  const slug = value
+const slugify = (v: string): string =>
+  v
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug.length === 0 ? "worktree" : slug.slice(0, 60);
-};
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60) || "worktree";
 
-const stripHeadsRef = (branch: string): string =>
-  branch.startsWith("refs/heads/") ? branch.slice("refs/heads/".length) : branch;
-
-/**
- * Maps T3 projects and thread worktrees into core workspace refs, and verifies the active
- * request's tab still points at the worktree it claims before a write is confirmed.
- */
 export function createSapAdeWorkspacePort(
   options: SapAdeWorkspacePortOptions,
 ): SapAdeWorkspacePort {
-  const changedListeners = new Set<
-    (event?: { readonly workspaceId?: string }) => unknown | Promise<unknown>
-  >();
+  const changedListeners = new Set<(e?: { readonly workspaceId?: string }) => unknown>();
   const removedListeners = new Set<
-    (event: {
-      readonly workspaceId?: string;
-      readonly workspaceListId?: string;
-    }) => unknown | Promise<unknown>
+    (e: { readonly workspaceId?: string; readonly workspaceListId?: string }) => unknown
   >();
   const pendingWorktrees = new Map<string, WorkspaceRef>();
   const isWsl = options.isWslUncPath ?? defaultIsWslUncPath;
 
-  const activeProjects = async (): Promise<ReadonlyArray<SapAdeProjectRecordView>> =>
-    (await options.projectStore.list()).filter((project) => !project.deletedAt);
-
-  const activeThreads = async (): Promise<ReadonlyArray<SapAdeThreadRecordView>> =>
+  const activeProjects = async () =>
+    (await options.projectStore.list()).filter((p) => !p.deletedAt);
+  const activeThreads = async () =>
     (await options.projectionStore.listActiveThreads()).filter(
-      (thread) => !thread.deletedAt && !thread.archivedAt,
+      (t) => !t.deletedAt && !t.archivedAt,
     );
 
-  const projectRef = (project: SapAdeProjectRecordView): ProjectRef => {
-    const path = canonicalWorkspacePath(project.workspaceRoot);
-    return {
-      id: project.id,
-      name: project.title,
-      path,
-      kind: "git",
-      hostId: isWsl(path) ? "wsl" : "local",
-      hidden: false,
-    };
-  };
-
-  const listWorkspaces = async (): Promise<{
-    readonly workspaces: readonly WorkspaceRef[];
-    readonly truncated: boolean;
-  }> => {
-    const projects = await activeProjects();
-    const threads = await activeThreads();
+  const listWorkspaces = async () => {
+    const [projects, threads] = await Promise.all([activeProjects(), activeThreads()]);
     const byPath = new Map<string, WorkspaceRef>();
-    for (const project of projects) {
-      const path = canonicalWorkspacePath(project.workspaceRoot);
-      if (isWsl(path)) continue;
-      byPath.set(path, {
-        id: workspaceIdForPath(path),
-        kind: "repo",
-        path,
-        hostId: "local",
-        projectId: project.id,
-        name: project.title,
-        displayName: project.title,
-        branch: null,
-      });
+    for (const p of projects) {
+      const path = canonicalWorkspacePath(p.workspaceRoot);
+      if (!isWsl(path))
+        byPath.set(path, {
+          id: workspaceIdForPath(path),
+          kind: "repo",
+          path,
+          hostId: "local",
+          projectId: p.id,
+          name: p.title,
+          displayName: p.title,
+          branch: null,
+        });
     }
-    for (const thread of threads) {
-      if (thread.worktreePath === null) continue;
-      const path = canonicalWorkspacePath(thread.worktreePath);
+    for (const t of threads) {
+      if (t.worktreePath === null) continue;
+      const path = canonicalWorkspacePath(t.worktreePath);
       pendingWorktrees.delete(path);
-      if (isWsl(path)) continue;
-      byPath.set(path, {
-        id: workspaceIdForPath(path),
-        kind: "worktree",
-        path,
-        hostId: "local",
-        projectId: thread.projectId,
-        name: thread.title,
-        displayName: thread.title,
-        branch: thread.branch,
-      });
+      if (!isWsl(path))
+        byPath.set(path, {
+          id: workspaceIdForPath(path),
+          kind: "worktree",
+          path,
+          hostId: "local",
+          projectId: t.projectId,
+          name: t.title,
+          displayName: t.title,
+          branch: t.branch,
+        });
     }
     for (const [path, pending] of pendingWorktrees) {
-      if (!NodeFS.existsSync(path)) {
-        pendingWorktrees.delete(path);
-        continue;
-      }
-      if (!byPath.has(path)) {
-        byPath.set(path, pending);
-      }
+      if (!NodeFS.existsSync(path)) pendingWorktrees.delete(path);
+      else if (!byPath.has(path)) byPath.set(path, pending);
     }
     return { workspaces: [...byPath.values()], truncated: false };
   };
@@ -217,97 +171,77 @@ export function createSapAdeWorkspacePort(
   return {
     async listProjects() {
       const projects = await activeProjects();
-      return { projects: projects.map(projectRef), truncated: false };
+      return {
+        projects: projects.map((p): ProjectRef => {
+          const path = canonicalWorkspacePath(p.workspaceRoot);
+          return {
+            id: p.id,
+            name: p.title,
+            path,
+            kind: "git",
+            hostId: isWsl(path) ? "wsl" : "local",
+            hidden: false,
+          };
+        }),
+        truncated: false,
+      };
     },
-
-    async listWorkspaces() {
-      return listWorkspaces();
-    },
-
+    listWorkspaces,
     async readFocusedContext(): Promise<FocusedWorkspaceContext | null> {
       const store = sapAdeRpcCallerStore.getStore();
-      if (store === undefined) return null;
-      if (store.isMutating === true && !store.canOperate) return null;
-      const requested = store.caller?.workspaceId;
-      if (requested === undefined || requested.length === 0) return null;
-      const threadId = store.caller?.threadId;
+      const requested = store?.caller?.workspaceId;
+      if (!store || !requested || (store.isMutating === true && !store.canOperate)) return null;
       const { workspaces, truncated } = await listWorkspaces();
       if (truncated) return null;
-
-      const matchInWorkspaces = () => {
-        const canonicalRequested = canonicalWorkspacePath(requested);
-        return workspaces.find(
-          (workspace) => workspace.id === requested || workspace.path === canonicalRequested,
-        );
-      };
+      const matchWs = () =>
+        workspaces.find((w) => w.id === requested || w.path === canonicalWorkspacePath(requested));
 
       let expectedPath: string;
-      if (threadId !== undefined) {
-        const thread = (await activeThreads()).find((candidate) => candidate.id === threadId);
-        if (thread !== undefined) {
-          const project = (await activeProjects()).find(
-            (candidate) => candidate.id === thread.projectId,
-          );
-          if (project === undefined) return null;
+      if (store.caller?.threadId !== undefined) {
+        const thread = (await activeThreads()).find((c) => c.id === store.caller?.threadId);
+        if (thread) {
+          const project = (await activeProjects()).find((c) => c.id === thread.projectId);
+          if (!project) return null;
           expectedPath = canonicalWorkspacePath(thread.worktreePath ?? project.workspaceRoot);
         } else {
-          // Allow /sap/new bootstrap RPCs while the client draft thread is not yet persisted.
-          const match = matchInWorkspaces();
-          if (match?.path === undefined || !pendingWorktrees.has(match.path)) return null;
+          const match = matchWs();
+          if (!match?.path || !pendingWorktrees.has(match.path)) return null;
           expectedPath = match.path;
         }
       } else {
-        const match = matchInWorkspaces();
-        if (match?.path === undefined) return null;
-        // A mutation without a thread fails closed unless this is a just-created pending worktree.
-        if (store.isMutating === true && !pendingWorktrees.has(match.path)) return null;
+        const match = matchWs();
+        if (!match?.path || (store.isMutating === true && !pendingWorktrees.has(match.path)))
+          return null;
         expectedPath = match.path;
       }
-
       if (isWsl(expectedPath)) return null;
       const expectedId = workspaceIdForPath(expectedPath);
-      if (requested !== expectedId && canonicalWorkspacePath(requested) !== expectedPath) {
+      if (requested !== expectedId && canonicalWorkspacePath(requested) !== expectedPath)
         return null;
-      }
-      const registered = workspaces.find(
-        (workspace) => workspace.id === expectedId && workspace.path === expectedPath,
-      );
-      if (registered === undefined) return null;
-      return {
-        workspaceId: expectedId,
-        hostId: registered.hostId === "wsl" ? "wsl" : "local",
-      };
+      const reg = workspaces.find((w) => w.id === expectedId && w.path === expectedPath);
+      return reg
+        ? { workspaceId: expectedId, hostId: reg.hostId === "wsl" ? "wsl" : "local" }
+        : null;
     },
-
-    resolveWorkspaceHost(context: FocusedWorkspaceContext | null | undefined): string | undefined {
-      const encodedHost = HOSTLESS_IDENTITY_PATTERN.exec(context?.workspaceId ?? "")?.[1];
-      if (encodedHost === undefined) return context?.hostId;
+    resolveWorkspaceHost(ctx) {
+      const encoded = HOSTLESS_ID_RE.exec(ctx?.workspaceId ?? "")?.[1];
+      if (!encoded) return ctx?.hostId;
       try {
-        return decodeURIComponent(encodedHost);
+        return decodeURIComponent(encoded);
       } catch {
         return undefined;
       }
     },
-
-    async createWorktree(input: CreateWorktreeInput): Promise<{
-      readonly workspaceId: string;
-      readonly worktreePath: string;
-      readonly branch: string;
-    }> {
-      const project = (await activeProjects()).find(
-        (candidate) => candidate.id === input.projectId,
-      );
-      if (project === undefined) {
-        throw new Error("Project not found for SAP ADE worktree creation.");
-      }
+    async createWorktree(input) {
+      const project = (await activeProjects()).find((c) => c.id === input.projectId);
+      if (!project) throw new Error("Project not found for SAP ADE worktree creation.");
       const slug = slugify(input.name);
-      const targetPath = NodePath.join(options.worktreesDir, slugify(project.title), slug);
-      const baseBranch = input.baseBranch ?? "HEAD";
+      const base = (input.baseBranch ?? "HEAD").replace(/^refs\/heads\//, "");
       const created = await options.git.createWorktree({
         projectCwd: project.workspaceRoot,
-        branch: stripHeadsRef(baseBranch),
+        branch: base,
         newBranch: `sap/${slug}`,
-        path: targetPath,
+        path: NodePath.join(options.worktreesDir, slugify(project.title), slug),
       });
       const canonicalPath = canonicalWorkspacePath(created.worktreePath);
       const workspaceId = workspaceIdForPath(canonicalPath);
@@ -325,14 +259,16 @@ export function createSapAdeWorkspacePort(
       }
       return { workspaceId, worktreePath: canonicalPath, branch: created.branch };
     },
-
-    registerPendingWorktree(input): void {
+    registerPendingWorktree(input) {
       const canonicalPath = canonicalWorkspacePath(input.worktreePath);
-      if (isWsl(canonicalPath) || !NodeFS.existsSync(canonicalPath)) return;
-      if (pendingWorktrees.has(canonicalPath)) return;
-      const workspaceId = input.workspaceId ?? workspaceIdForPath(canonicalPath);
+      if (
+        isWsl(canonicalPath) ||
+        !NodeFS.existsSync(canonicalPath) ||
+        pendingWorktrees.has(canonicalPath)
+      )
+        return;
       pendingWorktrees.set(canonicalPath, {
-        id: workspaceId,
+        id: input.workspaceId ?? workspaceIdForPath(canonicalPath),
         kind: "worktree",
         path: canonicalPath,
         hostId: "local",
@@ -342,52 +278,32 @@ export function createSapAdeWorkspacePort(
         branch: input.branch ?? null,
       });
     },
-
-    async openWorkspace(workspaceId: string): Promise<boolean> {
-      const { workspaces } = await listWorkspaces();
-      const match = workspaces.find(
-        (workspace) => workspace.id === workspaceId || workspace.path === workspaceId,
+    async openWorkspace(workspaceId) {
+      const match = (await listWorkspaces()).workspaces.find(
+        (w) => w.id === workspaceId || w.path === workspaceId,
       );
-      return match?.path !== undefined && NodeFS.existsSync(match.path);
+      return Boolean(match?.path && NodeFS.existsSync(match.path));
     },
-
-    onWorkspaceChanged(
-      listener: (event?: { readonly workspaceId?: string }) => unknown | Promise<unknown>,
-    ): () => void {
-      changedListeners.add(listener);
+    onWorkspaceChanged: (l) => {
+      changedListeners.add(l);
       return () => {
-        changedListeners.delete(listener);
+        changedListeners.delete(l);
       };
     },
-
-    onWorkspaceRemoved(
-      listener: (event: {
-        readonly workspaceId?: string;
-        readonly workspaceListId?: string;
-      }) => unknown | Promise<unknown>,
-    ): () => void {
-      removedListeners.add(listener);
+    onWorkspaceRemoved: (l) => {
+      removedListeners.add(l);
       return () => {
-        removedListeners.delete(listener);
+        removedListeners.delete(l);
       };
     },
-
-    emitWorkspaceChanged(event?: { readonly workspaceId?: string }): void {
-      for (const listener of changedListeners) void listener(event);
+    emitWorkspaceChanged: (e) => {
+      for (const l of changedListeners) void l(e);
     },
-
-    emitWorkspaceRemoved(event: {
-      readonly workspaceId?: string;
-      readonly workspaceListId?: string;
-    }): void {
-      const canonicalEventPath =
-        event.workspaceId !== undefined ? canonicalWorkspacePath(event.workspaceId) : undefined;
-      for (const [path, entry] of pendingWorktrees) {
-        if (entry.id === event.workspaceId || canonicalEventPath === entry.path) {
-          pendingWorktrees.delete(path);
-        }
-      }
-      for (const listener of removedListeners) void listener(event);
+    emitWorkspaceRemoved: (e) => {
+      const cPath = e.workspaceId ? canonicalWorkspacePath(e.workspaceId) : undefined;
+      for (const [p, entry] of pendingWorktrees)
+        if (entry.id === e.workspaceId || cPath === entry.path) pendingWorktrees.delete(p);
+      for (const l of removedListeners) void l(e);
     },
   };
 }

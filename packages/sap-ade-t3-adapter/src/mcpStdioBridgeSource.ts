@@ -1,7 +1,6 @@
 /**
- * A dependency-free Node ESM script the server writes to `<stateDir>/sap-ade/` and agents run
- * over stdio. Every provider spawns stdio MCP servers in the thread's worktree, so the bridge
- * pins the worktree from its own cwd and forwards JSON-RPC to the loopback HTTP route.
+ * Dependency-free Node ESM script written to `<stateDir>/sap-ade/` and run over stdio by agents.
+ * Pins the worktree from its own cwd and forwards JSON-RPC to the loopback HTTP route.
  */
 export const SAP_ADE_MCP_STDIO_BRIDGE_SOURCE = String.raw`#!/usr/bin/env node
 import * as NodeFS from "node:fs";
@@ -13,407 +12,159 @@ const token = NodeProcess.env.SAP_ADE_MCP_TOKEN || "";
 const worktreeRoot = NodeFS.realpathSync.native(NodeProcess.cwd());
 const threadId = NodeProcess.env.T3CODE_THREAD_ID || "";
 const roleProfile = (NodeProcess.env.SAP_ADE_MCP_ROLE_PROFILE || "").trim();
-
 if (!baseUrl || !token) {
   NodeProcess.stderr.write("SAP ADE MCP bridge: SAP_ADE_MCP_URL and SAP_ADE_MCP_TOKEN are required.\n");
   NodeProcess.exit(1);
 }
-
-const parsePositiveTimeout = (raw, fallback) => {
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
-};
-
-const pollTimeoutMs = parsePositiveTimeout(NodeProcess.env.SAP_ADE_MCP_POLL_TIMEOUT_MS, 30_000);
-const longTimeoutMs = parsePositiveTimeout(NodeProcess.env.SAP_ADE_MCP_LONG_TIMEOUT_MS, 330_000);
-
+const parseTimeout = (raw, fb) => { const n = Number(raw); return Number.isFinite(n) && n > 0 ? Math.floor(n) : fb; };
+const pollTimeoutMs = parseTimeout(NodeProcess.env.SAP_ADE_MCP_POLL_TIMEOUT_MS, 30_000);
+const longTimeoutMs = parseTimeout(NodeProcess.env.SAP_ADE_MCP_LONG_TIMEOUT_MS, 330_000);
 const baseHeaders = {
-  accept: "application/json",
-  authorization: "Bearer " + token,
-  "content-type": "application/json",
+  accept: "application/json", authorization: "Bearer " + token, "content-type": "application/json",
   "x-sap-ade-worktree-root": worktreeRoot,
   ...(threadId ? { "x-sap-ade-thread-id": threadId } : {}),
   ...(roleProfile ? { "x-sap-ade-mcp-profile": roleProfile } : {}),
 };
-
 let mcpSessionId = "";
 let mcpProtocolVersion = "";
 const inFlight = new Set();
 const inFlightById = new Map();
+const idKeyOf = (id) => (id === undefined || id === null ? undefined : JSON.stringify(id));
+const isRec = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const hdr = (h, k) => { const v = h?.[k]; return typeof v === "string" ? v.trim() : Array.isArray(v) && typeof v[0] === "string" ? v[0].trim() : ""; };
+const respond = (p) => NodeProcess.stdout.write(JSON.stringify(p) + "\n");
+const errResp = (id, code, message, data) => ({ jsonrpc: "2.0", id, error: { code, message, ...(data === undefined ? {} : { data }) } });
+const fail = (e) => NodeProcess.stderr.write("SAP ADE MCP bridge: " + (e instanceof Error ? e.message : String(e)) + "\n");
 
-const requestIdKey = (id) => (id === undefined || id === null ? undefined : JSON.stringify(id));
-
-const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-
-const parseRequestMeta = (message) => {
+const parseMeta = (buf) => {
   try {
-    const parsed = JSON.parse(message.toString("utf8"));
-    if (!isRecord(parsed)) return {};
-    return {
-      id: Object.hasOwn(parsed, "id") ? parsed.id : undefined,
-      method: typeof parsed.method === "string" ? parsed.method : undefined,
-      params: isRecord(parsed.params) ? parsed.params : undefined,
-    };
-  } catch {
-    return {};
-  }
-};
-
-const isTaskAugmentedCall = (meta) =>
-  meta.method === "tools/call" && isRecord(meta.params?.task);
-
-const isLongRunningRequest = (meta) =>
-  meta.method === "tasks/result" || (meta.method === "tools/call" && !isTaskAugmentedCall(meta));
-
-const isConcurrentRequest = (meta) =>
-  meta.method === "tasks/result" || meta.method === "tools/call";
-
-const timeoutForRequest = (meta) => (isLongRunningRequest(meta) ? longTimeoutMs : pollTimeoutMs);
-
-const headerString = (headers, name) => {
-  const value = headers?.[name];
-  if (typeof value === "string") return value.trim();
-  if (Array.isArray(value) && typeof value[0] === "string") return value[0].trim();
-  return "";
+    const p = JSON.parse(buf.toString("utf8"));
+    return isRec(p) ? { id: Object.hasOwn(p, "id") ? p.id : undefined, method: typeof p.method === "string" ? p.method : undefined, params: isRec(p.params) ? p.params : undefined } : {};
+  } catch { return {}; }
 };
 
 const post = (body, meta) => {
-  const timeoutMs = timeoutForRequest(meta);
-  const idKey = requestIdKey(meta.id);
+  const isLong = meta.method === "tasks/result" || (meta.method === "tools/call" && !isRec(meta.params?.task));
+  const timeoutMs = isLong ? longTimeoutMs : pollTimeoutMs;
+  const key = idKeyOf(meta.id);
   const state = { request: null, cancelled: false };
-
-  const promise = new Promise((resolve, reject) => {
-    let settled = false;
-    const settleResolve = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    const settleReject = (error) => {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    };
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const ok = (v) => { if (!done) { done = true; resolve(v); } };
+    const no = (e) => { if (!done) { done = true; reject(e); } };
     const url = new URL(baseUrl);
-    const requestHeaders = {
-      ...baseHeaders,
-      ...(mcpSessionId ? { "mcp-session-id": mcpSessionId } : {}),
-      ...(mcpProtocolVersion && meta.method !== "initialize"
-        ? { "mcp-protocol-version": mcpProtocolVersion }
-        : {}),
-      "content-length": body.length,
-    };
-    const request = NodeHTTP.request(
-      {
-        protocol: url.protocol,
-        hostname: url.hostname,
-        port: url.port,
-        path: url.pathname + url.search,
-        method: "POST",
-        headers: requestHeaders,
+    const req = NodeHTTP.request({
+      protocol: url.protocol, hostname: url.hostname, port: url.port, path: url.pathname + url.search, method: "POST",
+      headers: {
+        ...baseHeaders,
+        ...(mcpSessionId ? { "mcp-session-id": mcpSessionId } : {}),
+        ...(mcpProtocolVersion && meta.method !== "initialize" ? { "mcp-protocol-version": mcpProtocolVersion } : {}),
+        "content-length": body.length,
       },
-      (response) => {
-        const chunks = [];
-        response.on("data", (chunk) => chunks.push(chunk));
-        response.on("end", () =>
-          settleResolve({
-            status: response.statusCode || 0,
-            headers: response.headers || {},
-            body: Buffer.concat(chunks),
-          }),
-        );
-        response.on("error", (error) => {
-          if (state.cancelled) {
-            settleResolve({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true });
-            return;
-          }
-          settleReject(error);
-        });
-        response.on("close", () => {
-          if (settled) return;
-          if (state.cancelled) {
-            settleResolve({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true });
-            return;
-          }
-          settleReject(new Error("response closed prematurely"));
-        });
-      },
-    );
-    state.request = request;
-    if (idKey !== undefined) {
-      inFlightById.set(idKey, state);
-    }
-    request.setTimeout(timeoutMs, () => {
-      const label = meta.method ? " (" + meta.method + ")" : "";
-      request.destroy(new Error("request timed out after " + timeoutMs + "ms" + label));
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => ok({ status: res.statusCode || 0, headers: res.headers || {}, body: Buffer.concat(chunks) }));
+      res.on("error", (e) => (state.cancelled ? ok({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true }) : no(e)));
+      res.on("close", () => { if (!done) state.cancelled ? ok({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true }) : no(new Error("response closed prematurely")); });
     });
-    request.on("error", (error) => {
-      if (state.cancelled) {
-        settleResolve({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true });
-        return;
-      }
-      settleReject(error);
-    });
-    request.end(body);
-  });
-
-  return promise.finally(() => {
-    if (idKey !== undefined && inFlightById.get(idKey) === state) {
-      inFlightById.delete(idKey);
-    }
-  });
-};
-
-const respond = (payload) => {
-  NodeProcess.stdout.write(JSON.stringify(payload) + "\n");
-};
-
-const errorResponse = (id, code, message, data) => ({
-  jsonrpc: "2.0",
-  id,
-  error: {
-    code,
-    message,
-    ...(data === undefined ? {} : { data }),
-  },
-});
-
-const tryParseJsonRpcError = (text) => {
-  try {
-    const parsed = JSON.parse(text);
-    if (
-      isRecord(parsed) &&
-      parsed.jsonrpc === "2.0" &&
-      isRecord(parsed.error) &&
-      typeof parsed.error.code === "number" &&
-      typeof parsed.error.message === "string"
-    ) {
-      return parsed;
-    }
-  } catch {
-    // Non-JSON or non-JSON-RPC HTTP error body.
-  }
-  return null;
-};
-
-const captureSessionHeaders = (meta, responseHeaders, parsedBody) => {
-  const nextSessionId = headerString(responseHeaders, "mcp-session-id");
-  if (nextSessionId) {
-    mcpSessionId = nextSessionId;
-  }
-  const nextProtocolHeader = headerString(responseHeaders, "mcp-protocol-version");
-  if (nextProtocolHeader) {
-    mcpProtocolVersion = nextProtocolHeader;
-  } else if (
-    meta.method === "initialize" &&
-    isRecord(parsedBody) &&
-    isRecord(parsedBody.result) &&
-    typeof parsedBody.result.protocolVersion === "string" &&
-    parsedBody.result.protocolVersion.trim().length > 0
-  ) {
-    mcpProtocolVersion = parsedBody.result.protocolVersion.trim();
-  }
+    state.request = req;
+    if (key !== undefined) inFlightById.set(key, state);
+    req.setTimeout(timeoutMs, () => req.destroy(new Error("request timed out after " + timeoutMs + "ms" + (meta.method ? " (" + meta.method + ")" : ""))));
+    req.on("error", (e) => (state.cancelled ? ok({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true }) : no(e)));
+    req.end(body);
+  }).finally(() => { if (key !== undefined && inFlightById.get(key) === state) inFlightById.delete(key); });
 };
 
 const forward = async (message, meta) => {
   const { id } = meta;
-  let status;
-  let responseHeaders;
-  let body;
-  let cancelled;
-  try {
-    ({ status, headers: responseHeaders, body, cancelled } = await post(message, meta));
-  } catch (error) {
-    fail(error);
+  let res;
+  try { res = await post(message, meta); } catch (e) {
+    fail(e);
+    if (id !== undefined) respond(errResp(id, -32000, "SAP ADE MCP bridge network error: " + (e instanceof Error ? e.message : String(e))));
+    return;
+  }
+  if (res.cancelled) return;
+  const text = res.body.toString("utf8");
+  if (res.status < 200 || res.status >= 300) {
     if (id !== undefined) {
-      respond(
-        errorResponse(
-          id,
-          -32000,
-          "SAP ADE MCP bridge network error: " +
-            (error instanceof Error ? error.message : String(error)),
-        ),
-      );
+      let rpcErr = null;
+      try { const p = JSON.parse(text); if (isRec(p) && p.jsonrpc === "2.0" && isRec(p.error) && typeof p.error.code === "number" && typeof p.error.message === "string") rpcErr = p; } catch {}
+      respond(rpcErr ? { ...rpcErr, id: rpcErr.id ?? id } : errResp(id, -32000, "SAP ADE MCP bridge HTTP " + res.status + ": " + (text || "request failed")));
     }
     return;
   }
-  if (cancelled) return;
-  const text = body.toString("utf8");
-  if (status < 200 || status >= 300) {
-    if (id !== undefined) {
-      const rpcErr = tryParseJsonRpcError(text);
-      if (rpcErr !== null) {
-        respond({
-          ...rpcErr,
-          id: rpcErr.id === undefined || rpcErr.id === null ? id : rpcErr.id,
-        });
-      } else {
-        respond(
-          errorResponse(
-            id,
-            -32000,
-            "SAP ADE MCP bridge HTTP " + status + ": " + (text || "request failed"),
-          ),
-        );
-      }
-    }
-    return;
-  }
-  if (status === 202 || status === 204 || text.length === 0) {
-    captureSessionHeaders(meta, responseHeaders, undefined);
-    return;
-  }
+  const capture = (parsed) => {
+    const sid = hdr(res.headers, "mcp-session-id");
+    if (sid) mcpSessionId = sid;
+    const pv = hdr(res.headers, "mcp-protocol-version") || (meta.method === "initialize" && isRec(parsed?.result) && typeof parsed.result.protocolVersion === "string" ? parsed.result.protocolVersion.trim() : "");
+    if (pv) mcpProtocolVersion = pv;
+  };
+  if (res.status === 202 || res.status === 204 || !text) { capture(undefined); return; }
   let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    if (id !== undefined) {
-      respond(errorResponse(id, -32700, "SAP ADE MCP bridge received a non-JSON response."));
-    }
-    return;
-  }
-  captureSessionHeaders(meta, responseHeaders, parsed);
-  if (Array.isArray(parsed)) {
-    for (const entry of parsed) respond(entry);
-    return;
-  }
-  respond(parsed);
-};
-
-const handleCancelledNotification = (meta) => {
-  if (!isRecord(meta.params) || !Object.hasOwn(meta.params, "requestId")) return false;
-  const key = requestIdKey(meta.params.requestId);
-  if (key === undefined) return false;
-  const active = inFlightById.get(key);
-  if (active === undefined) return false;
-  active.cancelled = true;
-  inFlightById.delete(key);
-  try {
-    active.request?.destroy();
-  } catch {
-    // Request already closed.
-  }
-  return true;
+  try { parsed = JSON.parse(text); } catch { if (id !== undefined) respond(errResp(id, -32700, "SAP ADE MCP bridge received a non-JSON response.")); return; }
+  capture(parsed);
+  if (Array.isArray(parsed)) for (const e of parsed) respond(e); else respond(parsed);
 };
 
 let buffer = Buffer.alloc(0);
 let draining = false;
 let stdinEnded = false;
-
-const CONTENT_LENGTH_HEADER = "content-length:";
-
 const takeMessage = () => {
   for (;;) {
     if (buffer.length === 0) return undefined;
-    if (
-      buffer.length >= CONTENT_LENGTH_HEADER.length &&
-      buffer.subarray(0, CONTENT_LENGTH_HEADER.length).toString("latin1").toLowerCase() ===
-        CONTENT_LENGTH_HEADER
-    ) {
-      const separator = buffer.indexOf("\r\n\r\n");
-      if (separator === -1) return undefined;
-      const length = Number(
-        /content-length:\s*(\d+)/i.exec(buffer.subarray(0, separator).toString("latin1"))?.[1] || 0,
-      );
-      const start = separator + 4;
-      if (buffer.length < start + length) return undefined;
-      const message = buffer.subarray(start, start + length);
-      buffer = buffer.subarray(start + length);
-      if (message.length === 0) continue;
-      return message;
-    }
-    const newline = buffer.indexOf(0x0a);
-    if (newline === -1) {
-      if (!stdinEnded) return undefined;
-      const tail = buffer;
-      buffer = Buffer.alloc(0);
-      const trimmed = tail.toString("utf8").trim();
-      return trimmed.length === 0 ? undefined : Buffer.from(trimmed, "utf8");
-    }
-    let line = buffer.subarray(0, newline);
-    buffer = buffer.subarray(newline + 1);
-    if (line.length > 0 && line[line.length - 1] === 0x0d) {
-      line = line.subarray(0, line.length - 1);
-    }
-    if (line.length === 0 || line.toString("utf8").trim().length === 0) {
+    if (buffer.length >= 15 && buffer.subarray(0, 15).toString("latin1").toLowerCase() === "content-length:") {
+      const sep = buffer.indexOf("\r\n\r\n");
+      if (sep === -1) return undefined;
+      const len = Number(/content-length:\s*(\d+)/i.exec(buffer.subarray(0, sep).toString("latin1"))?.[1] || 0);
+      if (buffer.length < sep + 4 + len) return undefined;
+      const msg = buffer.subarray(sep + 4, sep + 4 + len);
+      buffer = buffer.subarray(sep + 4 + len);
+      if (msg.length > 0) return msg;
       continue;
     }
-    return line;
+    const nl = buffer.indexOf(0x0a);
+    if (nl === -1) {
+      if (!stdinEnded) return undefined;
+      const t = buffer.toString("utf8").trim();
+      buffer = Buffer.alloc(0);
+      return t ? Buffer.from(t, "utf8") : undefined;
+    }
+    let line = buffer.subarray(0, nl);
+    buffer = buffer.subarray(nl + 1);
+    if (line.length > 0 && line[line.length - 1] === 0x0d) line = line.subarray(0, line.length - 1);
+    if (line.toString("utf8").trim()) return line;
   }
 };
-
-const maybeExit = () => {
-  if (!stdinEnded || draining || inFlight.size > 0) return;
-  NodeProcess.stdout.write("", () => NodeProcess.exit(0));
-};
-
-const launchConcurrent = (message, meta) => {
-  const task = forward(message, meta)
-    .catch((error) => {
-      fail(error);
-    })
-    .finally(() => {
-      inFlight.delete(task);
-      maybeExit();
-    });
-  inFlight.add(task);
-};
-
+const maybeExit = () => { if (stdinEnded && !draining && inFlight.size === 0) NodeProcess.stdout.write("", () => NodeProcess.exit(0)); };
 const drain = async () => {
   if (draining) return;
   draining = true;
   try {
-    for (;;) {
-      const message = takeMessage();
-      if (message === undefined) return;
-      const meta = parseRequestMeta(message);
+    for (let msg = takeMessage(); msg !== undefined; msg = takeMessage()) {
+      const meta = parseMeta(msg);
       if (meta.id === undefined && meta.method === "notifications/cancelled") {
-        handleCancelledNotification(meta);
+        const key = isRec(meta.params) && Object.hasOwn(meta.params, "requestId") ? idKeyOf(meta.params.requestId) : undefined;
+        const active = key !== undefined ? inFlightById.get(key) : undefined;
+        if (active) { active.cancelled = true; inFlightById.delete(key); try { active.request?.destroy(); } catch {} }
         continue;
       }
-      if (isConcurrentRequest(meta)) {
-        launchConcurrent(message, meta);
+      if (meta.method === "tasks/result" || meta.method === "tools/call") {
+        const task = forward(msg, meta).catch(fail).finally(() => { inFlight.delete(task); maybeExit(); });
+        inFlight.add(task);
         continue;
       }
-      try {
-        await forward(message, meta);
-      } catch (error) {
-        fail(error);
-      }
+      await forward(msg, meta).catch(fail);
     }
   } finally {
     draining = false;
-    if (buffer.length > 0 && takeMessage !== undefined) {
-      const nextReady =
-        buffer.indexOf(0x0a) !== -1 ||
-        buffer.indexOf("\r\n\r\n") !== -1 ||
-        stdinEnded;
-      if (nextReady && buffer.toString("utf8").trim().length > 0) {
-        void drain();
-        return;
-      }
-    }
-    maybeExit();
+    if (buffer.length > 0 && (buffer.indexOf(0x0a) !== -1 || buffer.indexOf("\r\n\r\n") !== -1 || stdinEnded) && buffer.toString("utf8").trim()) void drain();
+    else maybeExit();
   }
 };
-
-const fail = (error) => {
-  NodeProcess.stderr.write(
-    "SAP ADE MCP bridge: " + (error instanceof Error ? error.message : String(error)) + "\n",
-  );
-};
-
-NodeProcess.stdin.on("data", (chunk) => {
-  buffer = Buffer.concat([buffer, chunk]);
-  void drain();
-});
-NodeProcess.stdin.on("end", () => {
-  stdinEnded = true;
-  if (draining) return;
-  void drain();
-});
+NodeProcess.stdin.on("data", (c) => { buffer = Buffer.concat([buffer, c]); void drain(); });
+NodeProcess.stdin.on("end", () => { stdinEnded = true; if (!draining) void drain(); });
 `;
 
 export const SAP_ADE_MCP_STDIO_BRIDGE_FILE_NAME = "mcp-stdio-bridge.mjs";
-
 export const renderSapAdeMcpStdioBridge = (): string => SAP_ADE_MCP_STDIO_BRIDGE_SOURCE;

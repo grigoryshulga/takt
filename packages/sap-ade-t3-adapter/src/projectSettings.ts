@@ -4,25 +4,16 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type { SapPrWritingStyleConfig } from "@sap-ade/core/ports";
+import { resolveSapAtcGatePolicy } from "./atcGatePolicy.ts";
+import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
 import type {
-  SapAbapUnitGateModeSetting,
-  SapAutoGroupModeSetting,
-  SapAutoSettleActionSetting,
-  SapAutoSettleTriggerSetting,
-  SapConcurrentEditModeSetting,
-  SapDiffDefaultLayoutSetting,
   SapProjectSettings,
   SapProjectSettingsGetParams,
   SapProjectSettingsSetParams,
-  SapSe16DefaultRowLimitSetting,
   SapUiPreferences,
   SapWorkflowSettings,
 } from "./protocol.ts";
-import { resolveSapAtcGatePolicy } from "./atcGatePolicy.ts";
-import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
 import { normalizeSapPrWritingStyle, sanitizeSapPrWritingStyle } from "./prWritingStyle.ts";
-
-const PROJECT_SETTINGS_SCHEMA_VERSION = 1 as const;
 
 export const DEFAULT_SAP_WORKFLOW_SETTINGS: SapWorkflowSettings = {
   atcGateMode: "block",
@@ -58,17 +49,18 @@ interface StoredProjectEntry {
   readonly updatedAt: string;
 }
 
-interface StoredDetachedEntry {
-  readonly workspaceId: string;
-  readonly worktreePath: string | null;
-  readonly detachedAt: string;
-}
-
-interface ProjectSettingsFileDocument {
+interface ProjectSettingsDoc {
   readonly schemaVersion: 1;
   readonly projectsById: Record<string, StoredProjectEntry>;
   readonly projectsByRoot: Record<string, StoredProjectEntry>;
-  readonly detachedWorkspaces: Record<string, StoredDetachedEntry>;
+  readonly detachedWorkspaces: Record<
+    string,
+    {
+      readonly workspaceId: string;
+      readonly worktreePath: string | null;
+      readonly detachedAt: string;
+    }
+  >;
 }
 
 export interface SapAdeProjectSettingsStore {
@@ -80,121 +72,73 @@ export interface SapAdeProjectSettingsStore {
   clearWorktreeDetached(workspaceId: string, worktreePath?: string | undefined): void;
   reload(): void;
 }
-
 export interface SapAdeProjectSettingsStoreOptions {
   readonly filePath: string;
 }
-
 export type SapContextBindingStatus = "bound" | "detached" | "unbound";
 
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const normalizeOptionalId = (value: unknown): string | null => {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const normalizeOptionalRoot = (value: unknown): string | null => {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? canonicalWorkspacePath(trimmed) : null;
-};
-
-const normalizeRawResolvedRoot = (value: unknown): string | null => {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? NodePath.resolve(trimmed) : null;
-};
-
-const nowIso = (): string => {
-  // oxlint-disable-next-line effecttsgo/global-date -- Project settings record wall-clock update timestamps outside Effect services.
-  return new Date().toISOString();
-};
-
-const emptyDocument = (): ProjectSettingsFileDocument => ({
-  schemaVersion: PROJECT_SETTINGS_SCHEMA_VERSION,
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const optId = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+const optRoot = (v: unknown): string | null =>
+  typeof v === "string" && v.trim() ? canonicalWorkspacePath(v.trim()) : null;
+const nowIso = (): string => new Date().toISOString(); // oxlint-disable-line effecttsgo/global-date -- persisted settings timestamp
+const pick = <T>(v: unknown, allowed: readonly T[], fallback: T): T =>
+  allowed.includes(v as T) ? (v as T) : fallback;
+const emptyDoc = (): ProjectSettingsDoc => ({
+  schemaVersion: 1,
   projectsById: {},
   projectsByRoot: {},
   detachedWorkspaces: {},
 });
 
-const normalizeAbapUnitGateMode = (
-  value: unknown,
-  fallback: SapAbapUnitGateModeSetting,
-): SapAbapUnitGateModeSetting =>
-  value === "off" || value === "warn" || value === "block" ? value : fallback;
-
-const normalizeAutoGroupMode = (
-  value: unknown,
-  fallback: SapAutoGroupModeSetting,
-): SapAutoGroupModeSetting =>
-  value === "jira_cts" || value === "jira" || value === "cts" || value === "off" ? value : fallback;
-
-const normalizeAutoSettleTrigger = (
-  value: unknown,
-  fallback: SapAutoSettleTriggerSetting,
-): SapAutoSettleTriggerSetting =>
-  value === "off" || value === "after_test" || value === "after_prod" ? value : fallback;
-
-const normalizeAutoSettleAction = (
-  value: unknown,
-  fallback: SapAutoSettleActionSetting,
-): SapAutoSettleActionSetting =>
-  value === "settle" || value === "settle_archive" ? value : fallback;
-
-const normalizeConcurrentEditMode = (
-  value: unknown,
-  fallback: SapConcurrentEditModeSetting,
-): SapConcurrentEditModeSetting =>
-  value === "pause_warn" || value === "warn_only" || value === "off" ? value : fallback;
-
-const normalizeDiffLayout = (
-  value: unknown,
-  fallback: SapDiffDefaultLayoutSetting,
-): SapDiffDefaultLayoutSetting => (value === "unified" || value === "split" ? value : fallback);
-
-const normalizeSe16RowLimit = (
-  value: unknown,
-  fallback: SapSe16DefaultRowLimitSetting,
-): SapSe16DefaultRowLimitSetting =>
-  value === 50 || value === 100 || value === 200 || value === 500 ? value : fallback;
-
 export const normalizeSapWorkflowSettings = (
   raw: unknown,
   base: SapWorkflowSettings = DEFAULT_SAP_WORKFLOW_SETTINGS,
 ): SapWorkflowSettings => {
-  if (!isPlainRecord(raw)) return base;
-  const atcPolicy = resolveSapAtcGatePolicy(raw, base);
-  const atcCheckVariant =
-    typeof raw.atcCheckVariant === "string"
-      ? raw.atcCheckVariant.trim().slice(0, 60)
-      : base.atcCheckVariant;
-  const architectureRulesPath =
-    typeof raw.architectureRulesPath === "string" && raw.architectureRulesPath.trim().length > 0
-      ? raw.architectureRulesPath.trim().slice(0, 256)
-      : base.architectureRulesPath;
+  if (!isRec(raw)) return base;
+  const atc = resolveSapAtcGatePolicy(raw, base);
   return {
-    atcGateMode: atcPolicy.atcGateMode,
-    atcGateThreshold: atcPolicy.atcGateThreshold,
-    atcGateAction: atcPolicy.atcGateAction,
-    atcCheckVariant,
+    ...atc,
+    atcCheckVariant:
+      typeof raw.atcCheckVariant === "string"
+        ? raw.atcCheckVariant.trim().slice(0, 60)
+        : base.atcCheckVariant,
     architectureRulesEnabled:
       typeof raw.architectureRulesEnabled === "boolean"
         ? raw.architectureRulesEnabled
         : base.architectureRulesEnabled,
-    architectureRulesPath,
-    abapUnitGateMode: normalizeAbapUnitGateMode(raw.abapUnitGateMode, base.abapUnitGateMode),
+    architectureRulesPath:
+      typeof raw.architectureRulesPath === "string" && raw.architectureRulesPath.trim()
+        ? raw.architectureRulesPath.trim().slice(0, 256)
+        : base.architectureRulesPath,
+    abapUnitGateMode: pick(
+      raw.abapUnitGateMode,
+      ["off", "warn", "block"] as const,
+      base.abapUnitGateMode,
+    ),
     autoGroupEnabled:
       typeof raw.autoGroupEnabled === "boolean" ? raw.autoGroupEnabled : base.autoGroupEnabled,
-    autoGroupMode: normalizeAutoGroupMode(raw.autoGroupMode, base.autoGroupMode),
-    autoSettleTrigger: normalizeAutoSettleTrigger(raw.autoSettleTrigger, base.autoSettleTrigger),
-    autoSettleAction: normalizeAutoSettleAction(raw.autoSettleAction, base.autoSettleAction),
+    autoGroupMode: pick(
+      raw.autoGroupMode,
+      ["jira_cts", "jira", "cts", "off"] as const,
+      base.autoGroupMode,
+    ),
+    autoSettleTrigger: pick(
+      raw.autoSettleTrigger,
+      ["off", "after_test", "after_prod"] as const,
+      base.autoSettleTrigger,
+    ),
+    autoSettleAction: pick(
+      raw.autoSettleAction,
+      ["settle", "settle_archive"] as const,
+      base.autoSettleAction,
+    ),
     agentSyncEnabled:
       typeof raw.agentSyncEnabled === "boolean" ? raw.agentSyncEnabled : base.agentSyncEnabled,
-    concurrentEditMode: normalizeConcurrentEditMode(
+    concurrentEditMode: pick(
       raw.concurrentEditMode,
+      ["pause_warn", "warn_only", "off"] as const,
       base.concurrentEditMode,
     ),
   };
@@ -203,333 +147,249 @@ export const normalizeSapWorkflowSettings = (
 export const normalizeSapUiPreferences = (
   raw: unknown,
   base: SapUiPreferences = DEFAULT_SAP_UI_PREFERENCES,
-): SapUiPreferences => {
-  if (!isPlainRecord(raw)) return base;
-  return {
-    diffLayout: normalizeDiffLayout(raw.diffLayout, base.diffLayout),
-    se16RowLimit: normalizeSe16RowLimit(raw.se16RowLimit, base.se16RowLimit),
-    collapsePublicationSteps:
-      typeof raw.collapsePublicationSteps === "boolean"
-        ? raw.collapsePublicationSteps
-        : base.collapsePublicationSteps,
-  };
-};
+): SapUiPreferences =>
+  isRec(raw)
+    ? {
+        diffLayout: pick(raw.diffLayout, ["unified", "split"] as const, base.diffLayout),
+        se16RowLimit: pick(raw.se16RowLimit, [50, 100, 200, 500] as const, base.se16RowLimit),
+        collapsePublicationSteps:
+          typeof raw.collapsePublicationSteps === "boolean"
+            ? raw.collapsePublicationSteps
+            : base.collapsePublicationSteps,
+      }
+    : base;
 
-const parseProjectEntry = (raw: unknown): StoredProjectEntry | null => {
-  if (!isPlainRecord(raw)) return null;
-  const projectId = normalizeOptionalId(raw.projectId);
-  const workspaceRoot = normalizeOptionalRoot(raw.workspaceRoot);
-  if (projectId === null && workspaceRoot === null) return null;
-  const workflow = isPlainRecord(raw.workflow)
-    ? normalizeSapWorkflowSettings(raw.workflow)
-    : undefined;
-  const ui = isPlainRecord(raw.ui) ? normalizeSapUiPreferences(raw.ui) : undefined;
-  const prWritingStyle =
-    raw.prWritingStyle !== undefined ? sanitizeSapPrWritingStyle(raw.prWritingStyle) : undefined;
+const parseEntry = (raw: unknown): StoredProjectEntry | null => {
+  if (!isRec(raw)) return null;
+  const projectId = optId(raw.projectId);
+  const workspaceRoot = optRoot(raw.workspaceRoot);
+  if (!projectId && !workspaceRoot) return null;
   return {
     projectId,
     workspaceRoot,
     isSapRepository: raw.isSapRepository === true,
-    defaultProfileId: normalizeOptionalId(raw.defaultProfileId),
+    defaultProfileId: optId(raw.defaultProfileId),
     autoAttachWorktrees: raw.autoAttachWorktrees === true,
-    ...(workflow === undefined ? {} : { workflow }),
-    ...(ui === undefined ? {} : { ui }),
-    ...(prWritingStyle === undefined ? {} : { prWritingStyle }),
-    updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt.length > 0 ? raw.updatedAt : "",
+    ...(isRec(raw.workflow) ? { workflow: normalizeSapWorkflowSettings(raw.workflow) } : {}),
+    ...(isRec(raw.ui) ? { ui: normalizeSapUiPreferences(raw.ui) } : {}),
+    ...(raw.prWritingStyle !== undefined
+      ? { prWritingStyle: sanitizeSapPrWritingStyle(raw.prWritingStyle) }
+      : {}),
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
   };
 };
 
-const parseDetachedEntry = (key: string, raw: unknown): StoredDetachedEntry | null => {
-  if (!isPlainRecord(raw)) return null;
-  const workspaceId = normalizeOptionalId(raw.workspaceId) ?? normalizeOptionalId(key);
-  if (workspaceId === null) return null;
-  return {
-    workspaceId,
-    worktreePath: normalizeOptionalRoot(raw.worktreePath),
-    detachedAt:
-      typeof raw.detachedAt === "string" && raw.detachedAt.length > 0 ? raw.detachedAt : "",
-  };
-};
-
-const readDocument = (filePath: string): ProjectSettingsFileDocument => {
+const readDoc = (filePath: string): ProjectSettingsDoc => {
   try {
     const parsed: unknown = JSON.parse(NodeFS.readFileSync(filePath, "utf8"));
-    if (!isPlainRecord(parsed)) return emptyDocument();
-    const doc = emptyDocument();
-    if (isPlainRecord(parsed.projectsById)) {
-      for (const [key, value] of Object.entries(parsed.projectsById)) {
-        const entry = parseProjectEntry(value);
-        if (entry !== null) {
-          const id = entry.projectId ?? normalizeOptionalId(key);
-          if (id !== null) doc.projectsById[id] = { ...entry, projectId: id };
-        }
+    if (!isRec(parsed)) return emptyDoc();
+    const doc = emptyDoc();
+    if (isRec(parsed.projectsById)) {
+      for (const [k, v] of Object.entries(parsed.projectsById)) {
+        const e = parseEntry(v);
+        const id = e?.projectId ?? optId(k);
+        if (e && id) doc.projectsById[id] = { ...e, projectId: id };
       }
     }
-    if (isPlainRecord(parsed.projectsByRoot)) {
-      for (const [key, value] of Object.entries(parsed.projectsByRoot)) {
-        const entry = parseProjectEntry(value);
-        if (entry !== null) {
-          const root = entry.workspaceRoot ?? normalizeOptionalRoot(key);
-          if (root !== null) doc.projectsByRoot[root] = { ...entry, workspaceRoot: root };
-        }
+    if (isRec(parsed.projectsByRoot)) {
+      for (const [k, v] of Object.entries(parsed.projectsByRoot)) {
+        const e = parseEntry(v);
+        const root = e?.workspaceRoot ?? optRoot(k);
+        if (e && root) doc.projectsByRoot[root] = { ...e, workspaceRoot: root };
       }
     }
-    if (isPlainRecord(parsed.detachedWorkspaces)) {
-      for (const [key, value] of Object.entries(parsed.detachedWorkspaces)) {
-        const entry = parseDetachedEntry(key, value);
-        if (entry !== null) {
-          doc.detachedWorkspaces[entry.workspaceId] = entry;
-        }
+    if (isRec(parsed.detachedWorkspaces)) {
+      for (const [k, v] of Object.entries(parsed.detachedWorkspaces)) {
+        if (!isRec(v)) continue;
+        const workspaceId = optId(v.workspaceId) ?? optId(k);
+        if (workspaceId)
+          doc.detachedWorkspaces[workspaceId] = {
+            workspaceId,
+            worktreePath: optRoot(v.worktreePath),
+            detachedAt: typeof v.detachedAt === "string" ? v.detachedAt : "",
+          };
       }
     }
     return doc;
   } catch {
-    return emptyDocument();
+    return emptyDoc();
   }
 };
 
-const writeAtomic = (filePath: string, doc: ProjectSettingsFileDocument): void => {
-  const directory = NodePath.dirname(filePath);
-  NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+const writeAtomic = (filePath: string, doc: ProjectSettingsDoc): void => {
+  const dir = NodePath.dirname(filePath);
+  NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    NodeFS.chmodSync(directory, 0o700);
-  } catch {
-    // Shared parent directories may reject chmod; the file mode below is authoritative.
-  }
-  const temporary = `${filePath}.${NodeCrypto.randomUUID()}.tmp`;
-  NodeFS.writeFileSync(temporary, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
+    NodeFS.chmodSync(dir, 0o700);
+  } catch {}
+  const tmp = `${filePath}.${NodeCrypto.randomUUID()}.tmp`;
+  NodeFS.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
   try {
-    NodeFS.renameSync(temporary, filePath);
-  } catch (error) {
+    NodeFS.renameSync(tmp, filePath);
+  } catch (err) {
     try {
-      NodeFS.unlinkSync(temporary);
-    } catch {
-      // Temp file was already cleaned up.
-    }
-    throw error;
+      NodeFS.unlinkSync(tmp);
+    } catch {}
+    throw err;
   }
   try {
     NodeFS.chmodSync(filePath, 0o600);
-  } catch {
-    // Write mode already applied on a new file.
-  }
+  } catch {}
 };
 
-export function defaultSapProjectSettings(
+export const defaultSapProjectSettings = (
   query: SapProjectSettingsGetParams = {},
-): SapProjectSettings {
-  return {
-    projectId: normalizeOptionalId(query.projectId),
-    workspaceRoot: normalizeOptionalRoot(query.workspaceRoot),
-    isSapRepository: false,
-    defaultProfileId: null,
-    autoAttachWorktrees: false,
-    updatedAt: null,
-  };
-}
+): SapProjectSettings => ({
+  projectId: optId(query.projectId),
+  workspaceRoot: optRoot(query.workspaceRoot),
+  isSapRepository: false,
+  defaultProfileId: null,
+  autoAttachWorktrees: false,
+  updatedAt: null,
+});
 
-/**
- * Classifies a `sap.context` payload (JS core or Go host) to decide whether
- * auto-attach must skip the worktree because it is already bound or detached.
- */
 export function classifySapContextBinding(data: unknown): SapContextBindingStatus {
-  if (!isPlainRecord(data)) return "unbound";
-  const workspace = isPlainRecord(data.workspace) ? data.workspace : null;
-  if (data.detached === true || workspace?.detached === true) {
-    return "detached";
-  }
-  if (data.bound === true) {
-    return "bound";
-  }
-  const directProfile = isPlainRecord(data.profile) ? data.profile : null;
-  if (
-    directProfile !== null &&
-    typeof directProfile.id === "string" &&
-    directProfile.id.trim().length > 0
-  ) {
-    return "bound";
-  }
-  const nestedProfile =
-    workspace !== null && isPlainRecord(workspace.profile) ? workspace.profile : null;
-  if (
-    nestedProfile !== null &&
-    typeof nestedProfile.id === "string" &&
-    nestedProfile.id.trim().length > 0
-  ) {
-    return "bound";
-  }
-  return "unbound";
+  if (!isRec(data)) return "unbound";
+  const ws = isRec(data.workspace) ? data.workspace : null;
+  if (data.detached === true || ws?.detached === true) return "detached";
+  if (data.bound === true) return "bound";
+  const profile = isRec(data.profile) ? data.profile : isRec(ws?.profile) ? ws.profile : null;
+  return profile && typeof profile.id === "string" && profile.id.trim() ? "bound" : "unbound";
 }
 
-/**
- * Persistent SAP ADE project settings and detached-worktree registry stored in
- * `<stateDir>/sap-ade/project-settings.json` (0o600 atomic writes, lazy on first write).
- * Inspects a `sap.context` payload returned by the Go sidecar to determine binding state.
- */
 export function createSapAdeProjectSettingsStore(
   options: SapAdeProjectSettingsStoreOptions,
 ): SapAdeProjectSettingsStore {
   const filePath = NodePath.resolve(options.filePath);
-  let doc = readDocument(filePath);
-
-  const persist = (): void => {
-    writeAtomic(filePath, doc);
-  };
+  let doc = readDoc(filePath);
+  const persist = () => writeAtomic(filePath, doc);
+  const toResult = (
+    e: StoredProjectEntry,
+    projectId = e.projectId,
+    workspaceRoot = e.workspaceRoot,
+  ): SapProjectSettings => ({
+    projectId,
+    workspaceRoot,
+    isSapRepository: e.isSapRepository,
+    defaultProfileId: e.defaultProfileId,
+    autoAttachWorktrees: e.autoAttachWorktrees,
+    ...(e.workflow ? { workflow: e.workflow } : {}),
+    ...(e.ui ? { ui: e.ui } : {}),
+    ...(e.prWritingStyle ? { prWritingStyle: e.prWritingStyle } : {}),
+    updatedAt: e.updatedAt || null,
+  });
 
   return {
     filePath,
-
-    get(query: SapProjectSettingsGetParams): SapProjectSettings {
-      const projectId = normalizeOptionalId(query.projectId);
-      const workspaceRoot = normalizeOptionalRoot(query.workspaceRoot);
-      const rawResolvedRoot = normalizeRawResolvedRoot(query.workspaceRoot);
-      const byId = projectId !== null ? doc.projectsById[projectId] : undefined;
-      let byRoot =
-        workspaceRoot !== null
-          ? (doc.projectsByRoot[workspaceRoot] ??
-            (rawResolvedRoot !== null && rawResolvedRoot !== workspaceRoot
-              ? doc.projectsByRoot[rawResolvedRoot]
-              : undefined))
-          : undefined;
-      if (byRoot === undefined && workspaceRoot !== null) {
-        const findByCanonicalRoot = (
-          entries: Record<string, StoredProjectEntry>,
-        ): StoredProjectEntry | undefined =>
-          Object.values(entries).find(
-            (entry) =>
-              entry.workspaceRoot !== null &&
-              canonicalWorkspacePath(entry.workspaceRoot) === workspaceRoot,
-          );
-        byRoot = findByCanonicalRoot(doc.projectsByRoot) ?? findByCanonicalRoot(doc.projectsById);
-      }
+    get(query) {
+      const projectId = optId(query.projectId);
+      const workspaceRoot = optRoot(query.workspaceRoot);
+      const rawRoot =
+        typeof query.workspaceRoot === "string" && query.workspaceRoot.trim()
+          ? NodePath.resolve(query.workspaceRoot.trim())
+          : null;
+      const byId = projectId ? doc.projectsById[projectId] : undefined;
+      const byRoot = workspaceRoot
+        ? (doc.projectsByRoot[workspaceRoot] ??
+          (rawRoot && rawRoot !== workspaceRoot ? doc.projectsByRoot[rawRoot] : undefined) ??
+          [...Object.values(doc.projectsByRoot), ...Object.values(doc.projectsById)].find(
+            (e) => e.workspaceRoot && canonicalWorkspacePath(e.workspaceRoot) === workspaceRoot,
+          ))
+        : undefined;
       const matched = byId ?? byRoot;
-      if (matched === undefined) {
-        return defaultSapProjectSettings({
-          ...(projectId === null ? {} : { projectId }),
-          ...(workspaceRoot === null ? {} : { workspaceRoot }),
-        });
-      }
-      return {
-        projectId: projectId ?? matched.projectId,
-        workspaceRoot: workspaceRoot ?? matched.workspaceRoot,
-        isSapRepository: matched.isSapRepository,
-        defaultProfileId: matched.defaultProfileId,
-        autoAttachWorktrees: matched.autoAttachWorktrees,
-        ...(matched.workflow === undefined ? {} : { workflow: matched.workflow }),
-        ...(matched.ui === undefined ? {} : { ui: matched.ui }),
-        ...(matched.prWritingStyle === undefined ? {} : { prWritingStyle: matched.prWritingStyle }),
-        updatedAt: matched.updatedAt || null,
-      };
+      return matched
+        ? toResult(matched, projectId ?? matched.projectId, workspaceRoot ?? matched.workspaceRoot)
+        : defaultSapProjectSettings({
+            ...(projectId ? { projectId } : {}),
+            ...(workspaceRoot ? { workspaceRoot } : {}),
+          });
     },
-
-    set(input: SapProjectSettingsSetParams): SapProjectSettings {
-      const projectId = normalizeOptionalId(input.projectId);
-      const workspaceRoot = normalizeOptionalRoot(input.workspaceRoot);
-      if (projectId === null && workspaceRoot === null) {
+    set(input) {
+      const projectId = optId(input.projectId);
+      const workspaceRoot = optRoot(input.workspaceRoot);
+      if (!projectId && !workspaceRoot)
         throw new Error(
           "Укажите проект (projectId или workspaceRoot) для сохранения настроек SAP ADE.",
         );
-      }
       const existing =
-        (projectId !== null ? doc.projectsById[projectId] : undefined) ??
-        (workspaceRoot !== null ? doc.projectsByRoot[workspaceRoot] : undefined);
-      const resolvedProjectId = projectId ?? existing?.projectId ?? null;
-      const resolvedWorkspaceRoot = workspaceRoot ?? existing?.workspaceRoot ?? null;
-      const mergedWorkflow =
-        input.workflow !== undefined
-          ? normalizeSapWorkflowSettings(
-              input.workflow,
-              existing?.workflow ?? DEFAULT_SAP_WORKFLOW_SETTINGS,
-            )
-          : existing?.workflow;
-      const mergedUi =
-        input.ui !== undefined
-          ? normalizeSapUiPreferences(input.ui, existing?.ui ?? DEFAULT_SAP_UI_PREFERENCES)
-          : existing?.ui;
-      const mergedPrWritingStyle =
-        input.prWritingStyle !== undefined
-          ? normalizeSapPrWritingStyle(input.prWritingStyle)
-          : existing?.prWritingStyle;
+        (projectId ? doc.projectsById[projectId] : undefined) ??
+        (workspaceRoot ? doc.projectsByRoot[workspaceRoot] : undefined);
+      const resolvedId = projectId ?? existing?.projectId ?? null;
+      const resolvedRoot = workspaceRoot ?? existing?.workspaceRoot ?? null;
       const entry: StoredProjectEntry = {
-        projectId: resolvedProjectId,
-        workspaceRoot: resolvedWorkspaceRoot,
+        projectId: resolvedId,
+        workspaceRoot: resolvedRoot,
         isSapRepository: input.isSapRepository === true,
-        defaultProfileId: normalizeOptionalId(input.defaultProfileId),
+        defaultProfileId: optId(input.defaultProfileId),
         autoAttachWorktrees: input.autoAttachWorktrees === true,
-        ...(mergedWorkflow === undefined ? {} : { workflow: mergedWorkflow }),
-        ...(mergedUi === undefined ? {} : { ui: mergedUi }),
-        ...(mergedPrWritingStyle === undefined ? {} : { prWritingStyle: mergedPrWritingStyle }),
+        ...(input.workflow !== undefined
+          ? {
+              workflow: normalizeSapWorkflowSettings(
+                input.workflow,
+                existing?.workflow ?? DEFAULT_SAP_WORKFLOW_SETTINGS,
+              ),
+            }
+          : existing?.workflow
+            ? { workflow: existing.workflow }
+            : {}),
+        ...(input.ui !== undefined
+          ? { ui: normalizeSapUiPreferences(input.ui, existing?.ui ?? DEFAULT_SAP_UI_PREFERENCES) }
+          : existing?.ui
+            ? { ui: existing.ui }
+            : {}),
+        ...(input.prWritingStyle !== undefined
+          ? { prWritingStyle: normalizeSapPrWritingStyle(input.prWritingStyle) }
+          : existing?.prWritingStyle
+            ? { prWritingStyle: existing.prWritingStyle }
+            : {}),
         updatedAt: nowIso(),
       };
-      if (resolvedProjectId !== null) {
-        doc.projectsById[resolvedProjectId] = entry;
-      }
-      if (resolvedWorkspaceRoot !== null) {
-        doc.projectsByRoot[resolvedWorkspaceRoot] = entry;
-      }
+      if (resolvedId) doc.projectsById[resolvedId] = entry;
+      if (resolvedRoot) doc.projectsByRoot[resolvedRoot] = entry;
       persist();
-      return {
-        projectId: entry.projectId,
-        workspaceRoot: entry.workspaceRoot,
-        isSapRepository: entry.isSapRepository,
-        defaultProfileId: entry.defaultProfileId,
-        autoAttachWorktrees: entry.autoAttachWorktrees,
-        ...(entry.workflow === undefined ? {} : { workflow: entry.workflow }),
-        ...(entry.ui === undefined ? {} : { ui: entry.ui }),
-        ...(entry.prWritingStyle === undefined ? {} : { prWritingStyle: entry.prWritingStyle }),
-        updatedAt: entry.updatedAt,
-      };
+      return toResult(entry);
     },
-
-    isWorktreeDetached(workspaceId: string, worktreePath?: string | undefined): boolean {
-      const normalizedId = normalizeOptionalId(workspaceId);
-      if (normalizedId !== null && doc.detachedWorkspaces[normalizedId] !== undefined) {
-        return true;
-      }
-      const normalizedPath = normalizeOptionalRoot(worktreePath);
-      if (normalizedPath === null) return false;
-      return Object.values(doc.detachedWorkspaces).some(
-        (entry) =>
-          entry.worktreePath !== null &&
-          (entry.worktreePath === normalizedPath ||
-            canonicalWorkspacePath(entry.worktreePath) === normalizedPath),
+    isWorktreeDetached(workspaceId, worktreePath) {
+      const id = optId(workspaceId);
+      if (id && doc.detachedWorkspaces[id]) return true;
+      const p = optRoot(worktreePath);
+      return (
+        p !== null &&
+        Object.values(doc.detachedWorkspaces).some(
+          (e) =>
+            e.worktreePath &&
+            (e.worktreePath === p || canonicalWorkspacePath(e.worktreePath) === p),
+        )
       );
     },
-
-    markWorktreeDetached(workspaceId: string, worktreePath?: string | undefined): void {
-      const normalizedId = normalizeOptionalId(workspaceId);
-      if (normalizedId === null) return;
-      doc.detachedWorkspaces[normalizedId] = {
-        workspaceId: normalizedId,
-        worktreePath: normalizeOptionalRoot(worktreePath),
+    markWorktreeDetached(workspaceId, worktreePath) {
+      const id = optId(workspaceId);
+      if (!id) return;
+      doc.detachedWorkspaces[id] = {
+        workspaceId: id,
+        worktreePath: optRoot(worktreePath),
         detachedAt: nowIso(),
       };
       persist();
     },
-
-    clearWorktreeDetached(workspaceId: string, worktreePath?: string | undefined): void {
-      const normalizedId = normalizeOptionalId(workspaceId);
-      const normalizedPath = normalizeOptionalRoot(worktreePath);
+    clearWorktreeDetached(workspaceId, worktreePath) {
+      const id = optId(workspaceId);
+      const p = optRoot(worktreePath);
       let changed = false;
-      if (normalizedId !== null && doc.detachedWorkspaces[normalizedId] !== undefined) {
-        delete doc.detachedWorkspaces[normalizedId];
+      if (id && doc.detachedWorkspaces[id]) {
+        delete doc.detachedWorkspaces[id];
         changed = true;
       }
-      if (normalizedPath !== null) {
-        for (const [key, entry] of Object.entries(doc.detachedWorkspaces)) {
-          if (entry.worktreePath !== null && entry.worktreePath === normalizedPath) {
-            delete doc.detachedWorkspaces[key];
+      if (p)
+        for (const [k, e] of Object.entries(doc.detachedWorkspaces))
+          if (e.worktreePath === p) {
+            delete doc.detachedWorkspaces[k];
             changed = true;
           }
-        }
-      }
-      if (changed) {
-        persist();
-      }
+      if (changed) persist();
     },
-
-    reload(): void {
-      doc = readDocument(filePath);
+    reload() {
+      doc = readDoc(filePath);
     },
   };
 }
