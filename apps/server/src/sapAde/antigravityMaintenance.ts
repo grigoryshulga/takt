@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 // oxlint-disable effecttsgo/node-builtin-import -- Needs win32/posix path rules when platform differs from host.
@@ -20,6 +21,7 @@ import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkill
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
 export const DEFAULT_STALE_LOCK_MAX_AGE_MS = 20 * 60 * 1000;
+const MAX_SMALL_FILE_BYTES = 16_384;
 const OPENCODE = ProviderDriverKind.make("opencode");
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 
@@ -87,6 +89,17 @@ function defaultAlive(pid: number): boolean {
   }
 }
 
+function isLockReadBusyError(error: PlatformError.PlatformError): boolean {
+  if (error.reason._tag === "Busy" || error.reason._tag === "PermissionDenied") return true;
+  const cause = error.reason.cause;
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    (cause.code === "EBUSY" || cause.code === "EACCES")
+  );
+}
+
 const readSmall = Effect.fn("antigravityMaintenance.readSmall")(function* (
   fs: FileSystem.FileSystem,
   p: string,
@@ -94,11 +107,18 @@ const readSmall = Effect.fn("antigravityMaintenance.readSmall")(function* (
   const info = yield* fs.stat(p).pipe(Effect.option);
   if (Option.isNone(info) || info.value.type !== "File") return null;
   const mtime = Option.getOrUndefined(info.value.mtime);
+  const size = Number(info.value.size);
+  let locked = false;
   const content =
-    Number(info.value.size) <= 16_384
-      ? yield* fs.readFileString(p).pipe(Effect.orElseSucceed(() => ""))
+    size <= MAX_SMALL_FILE_BYTES
+      ? yield* fs.readFileString(p).pipe(
+          Effect.catch((error) => {
+            if (isLockReadBusyError(error)) locked = true;
+            return Effect.succeed("");
+          }),
+        )
       : "";
-  return { content, mtime, mtimeMs: mtime ? mtime.getTime() : null };
+  return { content, size, locked, mtime, mtimeMs: mtime ? mtime.getTime() : null };
 });
 
 export const inspectAntigravityUpdaterStatus = Effect.fn(
@@ -129,15 +149,22 @@ export const inspectAntigravityUpdaterStatus = Effect.fn(
     const pid = parseAntigravityLockPid(lockFile.content);
     const ageMs = lockFile.mtimeMs !== null ? Math.max(0, nowMs - lockFile.mtimeMs) : null;
     const alive = i.isProcessAlive ?? defaultAlive;
-    const state =
-      pid !== null
-        ? alive(pid)
-          ? "active"
-          : "stale"
-        : ageMs !== null && ageMs >= (i.staleLockMaxAgeMs ?? DEFAULT_STALE_LOCK_MAX_AGE_MS)
+    // Windows agy leaves a persistent 0-byte LockFileEx sentinel behind after updates finish;
+    // only treat it as active when reading hits an OS lock error (EBUSY/EACCES).
+    if (lockFile.locked) {
+      lock = { state: "active", path: lockPath, pid: null, ageMs };
+    } else if (pid !== null) {
+      lock = { state: alive(pid) ? "active" : "stale", path: lockPath, pid, ageMs };
+    } else if (
+      lockFile.size > 0 &&
+      (lockFile.size > MAX_SMALL_FILE_BYTES || lockFile.content.trim() !== "")
+    ) {
+      const state =
+        ageMs !== null && ageMs >= (i.staleLockMaxAgeMs ?? DEFAULT_STALE_LOCK_MAX_AGE_MS)
           ? "stale"
           : "active";
-    lock = { state, path: lockPath, pid, ageMs };
+      lock = { state, path: lockPath, pid: null, ageMs };
+    }
   }
   const decoded = statusFile?.content.trim() ? decodeStatus(statusFile.content) : Option.none();
   const lastStatus = Option.isSome(decoded)
@@ -268,7 +295,7 @@ export const makeAntigravityMaintenanceHooks = Effect.fn(
       const message = st ? formatAntigravityLockMessage(st) : null;
       return message
         ? {
-            status: "unchanged",
+            status: "failed",
             startedAt,
             finishedAt: DateTime.formatIso(yield* DateTime.now),
             message,
