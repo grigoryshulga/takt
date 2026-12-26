@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "uri_scheme": "skill://takt",
   "bundle_sha256": "7e60798121d4dded1efd537ceb91295f4a97536c9765b0d0cff800b3a281cb5a",
   "skills": [
@@ -9,7 +9,7 @@
       "uri": "skill://takt/takt-abap-coding",
       "name": "takt-abap-coding",
       "description": "Classic ABAP 7.02 conventions, naming, Open SQL, error handling, and SAP architecture boundaries for writing and reviewing ABAP code: pre-publish verification with sap_format and sap_check only, and post-publish ATC verification via sap_atc on code already activated in SAP.",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": [],
       "files": [
         {
@@ -82,7 +82,7 @@
       "uri": "skill://takt/takt-atc-fix",
       "name": "takt-atc-fix",
       "description": "ABAP Test Cockpit (ATC) triage and remediation in DEV via sap-ade MCP for code already published in SAP: automatic post-publish ATC and manual sap_atc (action: variants|check), triaging P1/P2/P3 findings, separating true defects from false positives, applying minimal ABAP 7.02 fixes via a follow-up commit in the same SAP PR, republishing, re-running ATC with the same variant, and verifying with ABAP Unit.",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": ["takt-abap-coding"],
       "files": [
         {
@@ -99,7 +99,7 @@
       "uri": "skill://takt/takt-data-explorer",
       "name": "takt-data-explorer",
       "description": "Focused SAP data exploration, SE16 table extraction, multi-table JOIN reconciliation, lookup enrichment (T001W, MAKT, DD07T), GROUP BY and window aggregations, and WHERE benchmarking across DEV/TEST/PRD through sap-ade MCP (sap_table_definition, sap_table_data, sap_dataset_fetch, sap_dataset_transform, sap_query_benchmark) with pre-flight index coverage and engine error recovery.",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": [],
       "files": [
         {
@@ -123,7 +123,7 @@
       "uri": "skill://takt/takt-investigation",
       "name": "takt-investigation",
       "description": "Read-only ABAP and SAP investigation across DEV/TEST/PRD through sap-ade MCP (including targetEnv routing, sap_context_pack, and compact typed passthrough tools): batch context packing into .sap-ade/refs/, repository source, static impact/where-used, enhancements and BAdIs, change documents, long texts, PFCG roles, STMS/VRSD transport and version history, DDIC inspection (routing table data analytics to takt-data-explorer), ST22 dump/lock/access diagnosis, and gated DEV/sandbox ABAP/RFC execution.",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": [],
       "files": [
         {
@@ -154,7 +154,7 @@
       "uri": "skill://takt/takt-workflow",
       "name": "takt-workflow",
       "description": "Unified SAP ADE worktree workflow for T3Code and Orca: session bootstrap (bound, binding, profiles, openPrs, stack graph, prWritingStyle), sap_bind_system thread profile switching, DEV/TEST/PRD landscape routing with targetEnv, sap-ade MCP priority, sap_context_pack batch context packing into .sap-ade/refs/, reading and investigation routing, pre-publish sap_format + sap_check (+ optional abaplint) verification, post-publish automatic and manual ATC only on code already published in SAP (sap_atc), read-only sandbox verification (commit: false only) and Phase 1A DEV code execution (sap_code_execute), native ADR-0003 SAP Pull Requests (sap_pr_commit with typed steps[]/sourceFile and paths[]+steps[] combination, sap_pr_update for draft/metadata/dependsOn/close, sap_pr_status, follow-up commits in the same SAP PR after action_required post-ATC, stacked PRs via dependsOn, prWritingStyle, strict ban on autonomous agent merge), ABAP 7.02 compatibility, interactive sap://pr/<number> and sap:// deep links, local file citations, and sanitized Takt/sidecar/MCP bug reporting via sap_report_bug.",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": [
         "takt-abap-coding",
         "takt-atc-fix",
