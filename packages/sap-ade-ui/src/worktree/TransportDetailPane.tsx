@@ -251,6 +251,7 @@ export function TransportDetailPane({
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+      data-cts-trkorr={normalizedTrkorr}
       data-slot="sap-transport-detail-pane"
     >
       <div
@@ -263,7 +264,12 @@ export function TransportDetailPane({
               <ArrowLeftIcon aria-hidden className="size-3.5" />
             </SapButton>
           ) : null}
-          <span className="truncate font-mono font-medium text-xs">{normalizedTrkorr}</span>
+          <span
+            className="truncate font-mono font-medium text-xs"
+            data-slot="sap-cts-detail-trkorr"
+          >
+            {normalizedTrkorr}
+          </span>
           {inspect ? (
             <SapBadge size="sm" variant={released ? "success" : "outline"}>
               {released ? "Освобождён" : "Изменяемый"}

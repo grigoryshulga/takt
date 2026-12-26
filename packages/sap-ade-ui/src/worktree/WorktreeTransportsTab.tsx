@@ -131,10 +131,13 @@ export function WorktreeTransportsTab({
     stmsStatus?: string;
     subtitle: string;
     count?: number;
+    slot?: string;
     actions: ReactNode;
   }) => (
     <div
       className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-card/40 p-2.5"
+      data-cts-trkorr={row.code}
+      data-slot={row.slot}
       key={row.code}
     >
       <div className="flex items-center justify-between gap-2">
@@ -273,6 +276,7 @@ export function WorktreeTransportsTab({
               stmsStatus: tr.status,
               subtitle: tr.text || "Без описания",
               count: tr.total ?? tr.objects.length,
+              slot: "bound-transport-card",
               actions: (
                 <>
                   {!pendingTransports.has(code) ? (
@@ -288,7 +292,8 @@ export function WorktreeTransportsTab({
                     </SapButton>
                   ) : null}
                   <SapButton
-                    aria-label="Открыть транспорт"
+                    aria-label={`Открыть CTS-запрос ${code}`}
+                    data-slot="sap-cts-open-detail"
                     onClick={() => openDetail(code)}
                     size="xs"
                     variant="ghost"
