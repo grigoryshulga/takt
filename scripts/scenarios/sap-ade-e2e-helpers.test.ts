@@ -15,6 +15,7 @@ function makeMockRpc(opts: {
   boundTransport?: string;
   openPrIds?: string[];
   stickyBlocker?: boolean;
+  bindingSetErrorByThread?: Record<string, string>;
 }) {
   const calls: RpcCall[] = [];
   const threads = [...(opts.boundThreads ?? [])];
@@ -54,6 +55,8 @@ function makeMockRpc(opts: {
     }
     if (method === "sap.binding.set") {
       const tid = String(params?.threadId ?? "");
+      const forcedErr = opts.bindingSetErrorByThread?.[tid];
+      if (forcedErr) throw new Error(forcedErr);
       if (params?.profileId === "" && !opts.stickyBlocker) {
         const idx = threads.indexOf(tid);
         if (idx >= 0) {
@@ -64,14 +67,16 @@ function makeMockRpc(opts: {
       return { threadId: tid, profileId: "" } as T;
     }
     if (method === "sap.settingsDeleteProfile") {
-      const nextThread = threads[0];
+      const targetId = String(params?.id ?? "");
+      const nextThread = threads.find((t) => !t.includes("::") || t.startsWith(`${targetId}::`));
       if (nextThread) {
-        const msg = nextThread.startsWith("scenario:")
-          ? `Profile is in use by thread "${nextThread}". Unbind it first.`
-          : `Профиль используется в треде «${nextThread}». Сначала отвяжите его в настройках треда.`;
+        const displayTid = nextThread.includes("::") ? nextThread.split("::")[1]! : nextThread;
+        const msg = displayTid.startsWith("scenario:")
+          ? `Profile is in use by thread "${displayTid}". Unbind it first.`
+          : `Профиль используется в треде «${displayTid}». Сначала отвяжите его в настройках треда.`;
         throw new Error(`SAP RPC sap.settingsDeleteProfile failed (rpc_error): ${msg}`);
       }
-      const idx = opts.profiles.findIndex((p) => p.id === params?.id);
+      const idx = opts.profiles.findIndex((p) => p.id === targetId);
       if (idx >= 0) opts.profiles.splice(idx, 1);
       revision += 1;
       return { revision, profiles: [...opts.profiles] } as T;
@@ -154,5 +159,25 @@ describe("cleanupSapProfile", () => {
       /Failed to delete SAP profile "prof-stuck".*mcp:stuck/,
     );
     expect(mock.calls.filter((c) => c.method === "sap.settingsDeleteProfile")).toHaveLength(2);
+  });
+
+  it("skips profiles with unreachable mock BINDING_STATE_UNKNOWN when ignoreStaleBindingErrors is set", async () => {
+    const profiles = [
+      { id: "prof-dead", label: "DEV PR Lifecycle E2E #dead01" },
+      { id: "prof-live", label: "DEV PR Lifecycle E2E #live02" },
+    ];
+    const mock = makeMockRpc({
+      profiles,
+      boundThreads: ["prof-dead::thread-attempt-1"],
+      bindingSetErrorByThread: {
+        "thread-attempt-1":
+          "SAP RPC sap.binding.set failed (BINDING_STATE_UNKNOWN): mock server stopped",
+      },
+    });
+    await cleanupSapProfile(mock.sapRpc, {
+      labelPrefix: "DEV PR Lifecycle E2E #",
+      ignoreStaleBindingErrors: true,
+    });
+    expect(profiles).toEqual([{ id: "prof-dead", label: "DEV PR Lifecycle E2E #dead01" }]);
   });
 });

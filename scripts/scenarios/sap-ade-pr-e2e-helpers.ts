@@ -26,17 +26,6 @@ export type SapJobsListOutput = {
     readonly state: string;
   }>;
 };
-export type SapPublicationsHistoryOutput = {
-  readonly entries: ReadonlyArray<{
-    readonly id: string;
-    readonly kind: string;
-    readonly status: string;
-    readonly title: string;
-    readonly objectType?: string | null;
-    readonly objectName?: string | null;
-    readonly transport?: string | null;
-  }>;
-};
 export type SapPrRowSnapshot = {
   readonly found: boolean;
   readonly text: string;
