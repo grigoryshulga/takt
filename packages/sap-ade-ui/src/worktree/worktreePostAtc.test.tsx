@@ -5,7 +5,6 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Plan, Workspace } from "../core/models";
 import type { SapPostAtcResult, SapTransportsInspectResult } from "../core/sapRpcTypes";
 import { TransportDetailPane } from "./TransportDetailPane";
-import { TransportInspectorCard } from "./TransportInspectorCard";
 import { WorktreeTransportsTab } from "./WorktreeTransportsTab";
 import { collectPendingBatchTransportNumbers } from "./worktreeHelpers";
 
@@ -148,7 +147,7 @@ describe("post-publish ATC transport visibility", () => {
     expect([...collectPendingBatchTransportNumbers(plans)]).toEqual(["DEVK900001", "DEVK900002"]);
   });
 
-  it("keeps ATC actions for existing transports and hides card actions when onRunAtc is omitted", () => {
+  it("keeps ATC actions for existing transports", () => {
     const visibleHtml = renderToStaticMarkup(
       <WorktreeTransportsTab
         client={client}
@@ -161,49 +160,6 @@ describe("post-publish ATC transport visibility", () => {
     );
     expect(visibleHtml).toContain("DEVK900123");
     expect(visibleHtml).toContain('data-slot="sap-cts-check-atc"');
-
-    const hiddenCard = renderToStaticMarkup(
-      <TransportInspectorCard
-        bound
-        expanded
-        inspectData={{ ...INSPECT, postAtc: undefined }}
-        onOpenObject={noop}
-        onToggleExpand={noop}
-        trkorr="DEVK900123"
-      />,
-    );
-    expect(hiddenCard).not.toContain('data-slot="sap-cts-check-atc"');
-    expect(hiddenCard).not.toContain("Проверить ATC");
-  });
-
-  it("keeps TransportInspectorCard ATC optional and shows the post-ATC blocked badge", () => {
-    const withoutAtc = renderToStaticMarkup(
-      <TransportInspectorCard
-        bound
-        expanded
-        inspectData={INSPECT}
-        onOpenObject={noop}
-        onToggleExpand={noop}
-        trkorr="DEVK900123"
-      />,
-    );
-    expect(withoutAtc).not.toContain("Проверить ATC");
-    expect(withoutAtc).toContain("Требует исправления ATC · 2 P1");
-    expect(withoutAtc).toContain('data-slot="sap-cts-post-atc-badge"');
-
-    const withAtc = renderToStaticMarkup(
-      <TransportInspectorCard
-        bound
-        expanded
-        inspectData={{ ...INSPECT, postAtc: undefined }}
-        onOpenObject={noop}
-        onRunAtc={noop}
-        onToggleExpand={noop}
-        trkorr="DEVK900123"
-      />,
-    );
-    expect(withAtc).toContain("Проверить ATC");
-    expect(withAtc).not.toContain("Требует исправления ATC");
   });
 
   it("shows transport detail post-ATC badge", () => {

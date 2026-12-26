@@ -5,9 +5,6 @@ import type {
   NormalizedAbapUnitResult,
 } from "../inspector/abapUnitModel";
 
-/**
- * Structural subset matching `sap.navigation.outline` nodes.
- */
 export type AbapMethodOutlineNode = Pick<AbapOutlineNode, "name" | "kind" | "line"> &
   Partial<
     Pick<
@@ -21,7 +18,6 @@ export type AbapMethodOutlineNode = Pick<AbapOutlineNode, "name" | "kind" | "lin
 export interface AbapMethodAnchor {
   readonly name: string;
   readonly normalizedName: string;
-  /** 1-based line number on the new/addition side. */
   readonly line: number;
   readonly endLine?: number | undefined;
   readonly source: "outline" | "fallback";
@@ -39,9 +35,8 @@ export interface MethodUnitBadgeSummary {
   readonly testMethods: readonly NormalizedAbapUnitMethod[];
 }
 
-const METHOD_HEADER_RE =
+const METHOD_RE =
   /^\s*METHOD\s+((?:\/[A-Za-z0-9_]+\/)?[A-Za-z_][A-Za-z0-9_~/]*)(?:\s*\.\s*(?:".*)?|\s+BY\s+DATABASE\s+(?:PROCEDURE|FUNCTION)\b.*)$/i;
-
 const TEST_PREFIXES = [
   "test_should_",
   "should_fail_",
@@ -52,192 +47,72 @@ const TEST_PREFIXES = [
   "ut_",
   "t_",
 ] as const;
+const posNum = (...vals: readonly (number | undefined)[]) =>
+  vals.find((v): v is number => typeof v === "number" && v > 0);
 
-export function normalizeAbapMethodName(name: string): string {
-  return name.trim().toLowerCase().replace(/\s+/g, "");
-}
+export const normalizeAbapMethodName = (name: string): string =>
+  name.trim().toLowerCase().replace(/\s+/g, "");
 
-function stripMethodInterfaceQualifier(normalizedName: string): string {
-  const tilde = normalizedName.lastIndexOf("~");
-  return tilde >= 0 ? normalizedName.slice(tilde + 1) : normalizedName;
-}
-
-function collectOutlineMethodAnchors(
-  nodes: readonly AbapMethodOutlineNode[],
-  out: AbapMethodAnchor[],
-  seenKeys: Set<string>,
-): void {
-  for (const node of nodes) {
-    if (node.kind === "method" && node.name.trim()) {
-      const resolvedLine =
-        (typeof node.implementationLine === "number" && node.implementationLine > 0
-          ? node.implementationLine
-          : undefined) ??
-        (typeof node.definitionLine === "number" && node.definitionLine > 0
-          ? node.definitionLine
-          : undefined) ??
-        (typeof node.line === "number" && node.line > 0 ? node.line : undefined);
-      if (resolvedLine !== undefined) {
-        const name = node.name.trim();
-        const normalizedName = normalizeAbapMethodName(name);
-        const key = `${normalizedName}:${resolvedLine}`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          const endLine =
-            typeof node.implementationEndLine === "number" && node.implementationEndLine > 0
-              ? node.implementationEndLine
-              : typeof node.endLine === "number" && node.endLine > 0
-                ? node.endLine
-                : undefined;
-          out.push({
-            name,
-            normalizedName,
-            line: resolvedLine,
-            ...(endLine !== undefined ? { endLine } : {}),
-            source: "outline",
-          });
-        }
-      }
-    }
-    if (node.children && node.children.length > 0) {
-      collectOutlineMethodAnchors(node.children, out, seenKeys);
-    }
-  }
-}
-
-function parseMethodHeaderFromLine(text: string): string | null {
-  const trimmed = text.trim();
-  if (!trimmed || trimmed.startsWith("*") || trimmed.startsWith('"')) return null;
-  const match = METHOD_HEADER_RE.exec(trimmed);
-  return match?.[1]?.trim() ?? null;
-}
-
-function extractFallbackMethodAnchors(
-  fileDiff: FileDiffMetadata,
-  existingByName: ReadonlySet<string>,
-): AbapMethodAnchor[] {
-  const anchors: AbapMethodAnchor[] = [];
-  const seenKeys = new Set<string>();
-  const { hunks, additionLines } = fileDiff;
-
-  const pushAnchor = (name: string, line: number) => {
-    const normalizedName = normalizeAbapMethodName(name);
-    if (existingByName.has(normalizedName)) return;
-    const key = `${normalizedName}:${line}`;
-    if (seenKeys.has(key)) return;
-    seenKeys.add(key);
-    anchors.push({
-      name,
-      normalizedName,
-      line,
-      source: "fallback",
-    });
-  };
-
-  if (!fileDiff.isPartial && additionLines.length > 0) {
-    for (let i = 0; i < additionLines.length; i += 1) {
-      const methodName = parseMethodHeaderFromLine(additionLines[i] ?? "");
-      if (methodName) pushAnchor(methodName, i + 1);
-    }
-    return anchors;
-  }
-
-  if (hunks.length > 0) {
-    for (const hunk of hunks) {
-      let addLine = hunk.additionStart;
-      for (const content of hunk.hunkContent) {
-        if (content.type === "context") {
-          for (let i = 0; i < content.lines; i += 1) {
-            const text = additionLines[content.additionLineIndex + i] ?? "";
-            const methodName = parseMethodHeaderFromLine(text);
-            if (methodName) pushAnchor(methodName, addLine + i);
-          }
-          addLine += content.lines;
-          continue;
-        }
-        for (let i = 0; i < content.additions; i += 1) {
-          const text = additionLines[content.additionLineIndex + i] ?? "";
-          const methodName = parseMethodHeaderFromLine(text);
-          if (methodName) pushAnchor(methodName, addLine + i);
-        }
-        addLine += content.additions;
-      }
-    }
-    return anchors;
-  }
-
-  for (let i = 0; i < additionLines.length; i += 1) {
-    const methodName = parseMethodHeaderFromLine(additionLines[i] ?? "");
-    if (methodName) pushAnchor(methodName, i + 1);
-  }
-  return anchors;
-}
-
-/**
- * Extracts `METHOD <name>.` anchors from tree-sitter outline nodes (when provided by `#129`)
- * with a deterministic fallback parser over the diff lines when outline data is absent or loading.
- */
 export function extractAbapMethodAnchors(input: {
   readonly fileDiff: FileDiffMetadata;
   readonly outlineNodes?: readonly AbapMethodOutlineNode[] | null | undefined;
 }): readonly AbapMethodAnchor[] {
   const anchors: AbapMethodAnchor[] = [];
-  const seenKeys = new Set<string>();
-  if (input.outlineNodes && input.outlineNodes.length > 0) {
-    collectOutlineMethodAnchors(input.outlineNodes, anchors, seenKeys);
-  }
-  const outlineNames = new Set(anchors.map((anchor) => anchor.normalizedName));
-  const fallback = extractFallbackMethodAnchors(input.fileDiff, outlineNames);
-  return [...anchors, ...fallback].sort((left, right) => left.line - right.line);
-}
-
-function stripTestPrefix(name: string): string {
-  for (const prefix of TEST_PREFIXES) {
-    if (name.startsWith(prefix) && name.length > prefix.length) {
-      return name.slice(prefix.length);
+  const seen = new Set<string>();
+  const walk = (nodes: readonly AbapMethodOutlineNode[]) => {
+    for (const n of nodes) {
+      const line =
+        n.kind === "method" && n.name.trim()
+          ? posNum(n.implementationLine, n.definitionLine, n.line)
+          : undefined;
+      if (line !== undefined) {
+        const name = n.name.trim();
+        const normalizedName = normalizeAbapMethodName(name);
+        const key = `${normalizedName}:${line}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          const endLine = posNum(n.implementationEndLine, n.endLine);
+          anchors.push({
+            name,
+            normalizedName,
+            line,
+            ...(endLine ? { endLine } : {}),
+            source: "outline",
+          });
+        }
+      }
+      if (n.children?.length) walk(n.children);
     }
-  }
-  return name;
-}
-
-function matchAnchorForTestMethod(
-  testMethod: NormalizedAbapUnitMethod,
-  anchors: readonly AbapMethodAnchor[],
-): AbapMethodAnchor | null {
-  if (anchors.length === 0) return null;
-  const rawTestName = normalizeAbapMethodName(testMethod.name);
-  const strippedTestName = stripTestPrefix(rawTestName);
-  const haystack = `${testMethod.message ?? ""} ${testMethod.detail ?? ""}`.toLowerCase();
-
-  let bestAnchor: AbapMethodAnchor | null = null;
-  let bestScore = 0;
-
-  for (const anchor of anchors) {
-    const bare = stripMethodInterfaceQualifier(anchor.normalizedName);
-    if (!bare) continue;
-    let score = 0;
-
-    if (rawTestName === anchor.normalizedName || rawTestName === bare) {
-      score = 1000 + bare.length;
-    } else if (strippedTestName === anchor.normalizedName || strippedTestName === bare) {
-      score = 900 + bare.length;
-    } else if (strippedTestName.startsWith(`${bare}_`) || strippedTestName === bare) {
-      score = 700 + bare.length;
-    } else if (rawTestName.includes(`_${bare}_`) || rawTestName.endsWith(`_${bare}`)) {
-      score = 500 + bare.length;
-    } else if (rawTestName.includes(bare) && bare.length >= 4) {
-      score = 300 + bare.length;
-    } else if (haystack.includes(`=>${bare}`) || haystack.includes(`method ${bare}`)) {
-      score = 200 + bare.length;
+  };
+  if (input.outlineNodes?.length) walk(input.outlineNodes);
+  const outlineNames = new Set(anchors.map((a) => a.normalizedName));
+  const check = (t: string, line: number) => {
+    const s = t.trim();
+    const m =
+      !s || s.startsWith("*") || s.startsWith('"')
+        ? null
+        : (METHOD_RE.exec(s)?.[1]?.trim() ?? null);
+    if (!m) return;
+    const normalizedName = normalizeAbapMethodName(m);
+    const key = `${normalizedName}:${line}`;
+    if (!outlineNames.has(normalizedName) && !seen.has(key)) {
+      seen.add(key);
+      anchors.push({ name: m, normalizedName, line, source: "fallback" });
     }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestAnchor = anchor;
+  };
+  const { hunks, additionLines, isPartial } = input.fileDiff;
+  if (isPartial && hunks.length) {
+    for (const h of hunks) {
+      let line = h.additionStart;
+      for (const c of h.hunkContent) {
+        const count = c.type === "context" ? c.lines : c.additions;
+        for (let i = 0; i < count; i += 1)
+          check(additionLines[c.additionLineIndex + i] ?? "", line + i);
+        line += count;
+      }
     }
-  }
-
-  return bestAnchor;
+  } else additionLines.forEach((t, i) => check(t, i + 1));
+  return anchors.sort((a, b) => a.line - b.line);
 }
 
 export function matchUnitTestsToMethods(input: {
@@ -250,56 +125,70 @@ export function matchUnitTestsToMethods(input: {
   const badgesByLine = new Map<number, MethodUnitBadgeSummary>();
   const targetMethodByTestKey = new Map<string, string>();
   const allMethods = input.unitResult?.allMethods ?? [];
-  if (input.anchors.length === 0 || allMethods.length === 0) {
-    return { badgesByLine, targetMethodByTestKey };
-  }
+  if (!input.anchors.length || !allMethods.length) return { badgesByLine, targetMethodByTestKey };
 
   const grouped = new Map<
     number,
     { anchor: AbapMethodAnchor; tests: NormalizedAbapUnitMethod[] }
   >();
-
-  for (const testMethod of allMethods) {
-    const matched = matchAnchorForTestMethod(testMethod, input.anchors);
-    if (!matched) continue;
-    targetMethodByTestKey.set(testMethod.key, matched.name);
-    const existing = grouped.get(matched.line);
-    if (existing) {
-      existing.tests.push(testMethod);
-    } else {
-      grouped.set(matched.line, { anchor: matched, tests: [testMethod] });
+  for (const tm of allMethods) {
+    const raw = normalizeAbapMethodName(tm.name);
+    const stripped = TEST_PREFIXES.reduce(
+      (acc, p) =>
+        acc === raw && raw.startsWith(p) && raw.length > p.length ? raw.slice(p.length) : acc,
+      raw,
+    );
+    const hay = `${tm.message ?? ""} ${tm.detail ?? ""}`.toLowerCase();
+    let best: AbapMethodAnchor | null = null;
+    let bestScore = 0;
+    for (const a of input.anchors) {
+      const bare = a.normalizedName.includes("~")
+        ? a.normalizedName.slice(a.normalizedName.lastIndexOf("~") + 1)
+        : a.normalizedName;
+      if (!bare) continue;
+      const score =
+        raw === a.normalizedName || raw === bare
+          ? 1000 + bare.length
+          : stripped === a.normalizedName || stripped === bare
+            ? 900 + bare.length
+            : stripped.startsWith(`${bare}_`)
+              ? 700 + bare.length
+              : raw.includes(`_${bare}_`) || raw.endsWith(`_${bare}`)
+                ? 500 + bare.length
+                : bare.length >= 4 && raw.includes(bare)
+                  ? 300 + bare.length
+                  : hay.includes(`=>${bare}`) || hay.includes(`method ${bare}`)
+                    ? 200 + bare.length
+                    : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        best = a;
+      }
     }
+    if (!best) continue;
+    targetMethodByTestKey.set(tm.key, best.name);
+    const g = grouped.get(best.line) ?? { anchor: best, tests: [] };
+    g.tests.push(tm);
+    grouped.set(best.line, g);
   }
-
-  for (const [line, entry] of grouped) {
-    let passed = 0;
-    let failed = 0;
-    let skipped = 0;
-    for (const test of entry.tests) {
-      if (test.status === "failed") failed += 1;
-      else if (test.status === "skipped") skipped += 1;
-      else passed += 1;
-    }
+  for (const [line, { anchor, tests }] of grouped) {
+    const failed = tests.filter((t) => t.status === "failed").length;
+    const skipped = tests.filter((t) => t.status === "skipped").length;
     badgesByLine.set(line, {
-      methodName: entry.anchor.name,
-      normalizedName: entry.anchor.normalizedName,
+      methodName: anchor.name,
+      normalizedName: anchor.normalizedName,
       line,
-      total: entry.tests.length,
-      passed,
+      total: tests.length,
+      passed: tests.length - failed - skipped,
       failed,
       skipped,
       status: failed > 0 ? "failed" : "passed",
-      testMethods: entry.tests,
+      testMethods: tests,
     });
   }
-
   return { badgesByLine, targetMethodByTestKey };
 }
 
-export function formatMethodUnitBadgeLabel(
-  badge: Pick<MethodUnitBadgeSummary, "passed" | "failed" | "total" | "status">,
-): string {
-  return badge.status === "failed"
-    ? `× ${badge.passed}/${badge.total}`
-    : `✓ ${badge.passed}/${badge.total}`;
-}
+export const formatMethodUnitBadgeLabel = (
+  b: Pick<MethodUnitBadgeSummary, "passed" | "failed" | "total" | "status">,
+): string => `${b.status === "failed" ? "×" : "✓"} ${b.passed}/${b.total}`;

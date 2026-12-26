@@ -1,224 +1,151 @@
-import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import {
-  normalizeInspectorDocument,
-  normalizeTableDocument,
-  normalizeUnitObjectType,
-  objectTypeCode,
-} from "../core/models";
-import type { FooterObject } from "./ObjectFooterCard";
-import { isDefinitionObject, isTableObject, objectKeyOf } from "./worktreeHelpers";
+import { normalizeInspectorDocument, objectTypeCode } from "../core/models";
+import type { SapApiClient } from "../core/sapApiClient";
+import { errorText, toWhereUsedResult } from "./worktreeHelpers";
 
-const defaultSourceTypes = new Set(["CLAS", "INTF", "PROG", "INCL", "FUNC", "DDLS"]);
+export interface ObjectTarget {
+  readonly type: string;
+  readonly name: string;
+}
 
 export interface ObjectLaunchers {
-  compare(
-    object: FooterObject,
-    transport: string | undefined,
-    signal: AbortSignal | undefined,
-    isCurrent: () => boolean,
-  ): Promise<string>;
-  localDiff(
-    object: FooterObject,
-    signal: AbortSignal | undefined,
-    isCurrent: () => boolean,
-  ): Promise<string>;
-  allDiff(signal: AbortSignal | undefined, isCurrent: () => boolean): Promise<string>;
-  source(
-    object: FooterObject,
-    signal: AbortSignal | undefined,
-    isCurrent: () => boolean,
-  ): Promise<string>;
-  defaultOpen(
-    object: FooterObject,
-    signal: AbortSignal | undefined,
-    isCurrent: () => boolean,
-  ): Promise<string>;
-  table(
-    object: FooterObject,
-    mode: "data" | "struct",
-    signal: AbortSignal | undefined,
-    isCurrent: () => boolean,
-  ): Promise<string>;
-  inspector(
-    object: FooterObject,
-    kind: "class" | "where" | "unit" | "fm",
-    signal: AbortSignal | undefined,
-    isCurrent: () => boolean,
-  ): Promise<string>;
+  openSource(target: ObjectTarget): Promise<void>;
+  openDiff(target: ObjectTarget): Promise<void>;
+  openClassOverview(target: ObjectTarget): Promise<void>;
+  openTable(target: ObjectTarget): void;
+  openDefinition(target: ObjectTarget): void;
+  openWhereUsed(target: ObjectTarget): Promise<void>;
+  openHistory(target: ObjectTarget): void;
+  runUnit(target: ObjectTarget): Promise<void>;
+  runAtc(target: ObjectTarget): Promise<void>;
 }
 
 export function createObjectLaunchers({
   client,
   workspaceId,
   nav,
+  onError,
+  onInfo,
 }: {
   readonly client: SapApiClient;
   readonly workspaceId: string;
   readonly nav: SapLaneNavigation;
+  readonly onError?: ((message: string) => void) | undefined;
+  readonly onInfo?: ((message: string) => void) | undefined;
 }): ObjectLaunchers {
+  const report = (err: unknown, fallback: string) => onError?.(errorText(err, fallback));
+
   return {
-    async compare(object, _transport, signal, isCurrent) {
-      const opened = await client.request(
-        "sap.openDiff",
-        {
-          workspaceId,
-          object: {
-            type: object.type,
-            name: object.name,
-            ...(object.comparable !== undefined ? { comparable: object.comparable } : {}),
-          },
-        },
-        { signal },
-      );
-      if (!isCurrent()) return "";
-      const payload = await loadDiffSnapshotPayload(
-        client,
-        workspaceId,
-        { path: opened.path },
-        { signal },
-      ).catch(() => null);
-      if (!isCurrent()) return "";
-      if (payload) nav.openDiff(payload);
-      return "Diff SAP открыт.";
-    },
-
-    async localDiff(object, signal, isCurrent) {
-      const opened = await client.request(
-        "sap.local.objectDiff",
-        { workspaceId, object: objectKeyOf(object.type, object.name) },
-        { signal },
-      );
-      if (!isCurrent()) return "";
-      const payload = await loadDiffSnapshotPayload(
-        client,
-        workspaceId,
-        { path: opened.path },
-        { signal },
-      ).catch(() => null);
-      if (!isCurrent()) return "";
-      if (payload) nav.openDiff(payload);
-      return "Diff SAP открыт.";
-    },
-
-    async allDiff(signal, isCurrent) {
-      const opened = await client.request("sap.local.allDiff", { workspaceId }, { signal });
-      if (!isCurrent()) return "";
-      const payload = await loadDiffSnapshotPayload(
-        client,
-        workspaceId,
-        { path: opened.path },
-        { signal },
-      ).catch(() => null);
-      if (!isCurrent()) return "";
-      if (payload) nav.openDiff(payload);
-      return "Сводный diff открыт.";
-    },
-
-    async source(object, signal, isCurrent) {
+    async openSource(target) {
+      const object = { type: objectTypeCode(target.type), name: target.name };
       try {
-        const result = await client.request(
-          "sap.openLocal",
-          {
-            workspaceId,
-            object: {
-              type: object.type,
-              name: object.name,
-              ...(object.comparable !== undefined ? { comparable: object.comparable } : {}),
-            },
-          },
-          { signal },
-        );
-        if (!isCurrent()) return "";
-        if (result.path) {
-          nav.openLocalFile(result.path);
-          return "Исходник открыт.";
+        const local = await client.request("sap.openLocal", { workspaceId, object });
+        if (local?.path) {
+          nav.openLocalFile(local.path);
+          return;
         }
-      } catch (error) {
-        if (signal?.aborted || !isCurrent()) throw error;
+      } catch {
+        /* fallback */
       }
-      if (!isCurrent()) return "";
-      const opened = await client.request(
-        "sap.repository.openSource",
-        {
-          workspaceId,
-          object: {
-            type: objectTypeCode(object.type),
-            name: object.name,
-          },
-        },
-        {
-          signal,
-          timeoutMs: 75_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      );
-      if (!isCurrent()) return "";
-      if (opened.path) {
-        nav.openLocalFile(opened.path);
-        return "Исходник открыт.";
+      try {
+        const remote = await client.request("sap.repository.openSource", { workspaceId, object });
+        if (remote?.path) {
+          nav.openLocalFile(remote.path);
+          return;
+        }
+        onInfo?.("Исходник объекта не найден.");
+      } catch (err) {
+        report(err, "Не удалось открыть исходник.");
       }
-      return "Исходник не найден.";
     },
 
-    async defaultOpen(object, signal, isCurrent) {
-      const code = objectTypeCode(object.type);
-      if (isTableObject(code)) {
-        return this.table(
-          object,
-          code === "STRU" || code === "STRUCTURE" ? "struct" : "data",
-          signal,
-          isCurrent,
+    async openDiff(target) {
+      const object = { type: objectTypeCode(target.type), name: target.name };
+      try {
+        const res = await client.request("sap.compare", { workspaceId, object });
+        nav.openDiff({
+          version: 1,
+          title: `${object.type} ${object.name}`,
+          target: object,
+          files: res.files,
+          warnings: res.warnings,
+          rawText: res.patch,
+        });
+      } catch (err) {
+        report(err, "Не удалось загрузить сравнение.");
+      }
+    },
+
+    async openClassOverview(target) {
+      try {
+        const res = await client.request("sap.classOverview", { workspaceId, name: target.name });
+        nav.openInspector(
+          normalizeInspectorDocument({
+            viewKind: "class",
+            objectType: objectTypeCode(target.type),
+            objectName: target.name,
+            overview: res,
+          }),
         );
+      } catch (err) {
+        report(err, "Не удалось открыть обзор класса.");
       }
-      if (defaultSourceTypes.has(code)) {
-        return this.source(object, signal, isCurrent);
-      }
-      if (isDefinitionObject(code)) {
-        nav.openObjectDefinition({ type: object.type, name: object.name });
-        return "";
-      }
-      return this.source(object, signal, isCurrent);
     },
 
-    async table(object, mode, signal, isCurrent) {
-      const opened = await client.request(
-        "sap.view.openTable",
-        {
-          workspaceId,
-          name: object.name,
-          ...(mode === "struct" ? { mode: "struct" as const } : { mode: "data" as const }),
-        },
-        { signal, timeoutMs: 120_000 },
-      );
-      if (!isCurrent()) return "";
-      if (opened.document) {
-        nav.openTable(normalizeTableDocument(opened.document, opened.viewId));
-      }
-      return mode === "struct" ? "Структура SAP открыта." : "Данные SAP открыты.";
+    openTable(target) {
+      nav.openTable({ tableName: target.name, mode: "data" });
     },
 
-    async inspector(object, kind, signal, isCurrent) {
-      const viewKind = kind === "where" ? "whereUsed" : kind;
-      const objectType = kind === "unit" ? normalizeUnitObjectType(object.type) : object.type;
-      const opened = await client.request(
-        "sap.view.openInspector",
-        {
-          workspaceId,
-          kind: viewKind,
-          name: object.name,
-          objectType,
-        },
-        { signal, timeoutMs: 120_000 },
-      );
-      if (!isCurrent()) return "";
-      if (opened.document) {
-        nav.openInspector(normalizeInspectorDocument(opened.document, opened.viewId));
+    openDefinition(target) {
+      nav.openObjectDefinition({ type: objectTypeCode(target.type), name: target.name });
+    },
+
+    async openWhereUsed(target) {
+      try {
+        const res = await client.request("sap.whereUsed", { workspaceId, name: target.name });
+        nav.openInspector(
+          normalizeInspectorDocument({
+            viewKind: "whereUsed",
+            objectType: objectTypeCode(target.type),
+            objectName: target.name,
+            whereUsed: toWhereUsedResult(res),
+          }),
+        );
+      } catch (err) {
+        report(err, "Не удалось выполнить поиск использований.");
       }
-      if (kind === "class") return "Обзор класса открыт.";
-      if (kind === "where") return "Где используется открыто.";
-      if (kind === "unit") return "ABAP Unit открыт.";
-      return "Диагностика SE37 открыта.";
+    },
+
+    openHistory(target) {
+      nav.openHistory({ type: objectTypeCode(target.type), name: target.name });
+    },
+
+    async runUnit(target) {
+      try {
+        const res = await client.request(
+          "sap.unit.run",
+          { workspaceId, type: objectTypeCode(target.type), name: target.name },
+          { timeoutMs: 180_000 },
+        );
+        nav.openInspector(
+          normalizeInspectorDocument({
+            viewKind: "unit",
+            objectType: objectTypeCode(target.type),
+            objectName: target.name,
+            unit: res,
+          }),
+        );
+      } catch (err) {
+        report(err, "Не удалось запустить ABAP Unit.");
+      }
+    },
+
+    async runAtc(target) {
+      nav.openAtc?.({
+        scopeKind: "object",
+        objectType: objectTypeCode(target.type),
+        objectName: target.name,
+      });
     },
   };
 }
