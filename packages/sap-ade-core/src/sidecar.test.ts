@@ -54,7 +54,7 @@ describe("@sap-ade/core Go-only contracts and bundled sidecar", () => {
     if (!NodeFS.existsSync(sidecarPath)) {
       if (sidecarRequired) {
         throw new Error(
-          `SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1, but ${sidecarPath} is missing. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto`,
+          `SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1, but ${sidecarPath} is missing. Run: node scripts/sap-ade/ensure-sidecar.mjs`,
         );
       }
       return;

@@ -201,11 +201,7 @@ NodeTest.test("buildMissingSidecarMessage points at ensure-sidecar for the host 
     },
   );
   NodeAssert.match(message, /requires the real compiled Go sidecar/);
-  NodeAssert.match(
-    message,
-    /node scripts\/sap-ade\/ensure-sidecar\.mjs --target linux-x64 --source auto/,
-  );
-  NodeAssert.match(message, /--source local-build/);
+  NodeAssert.match(message, /node scripts\/sap-ade\/ensure-sidecar\.mjs --target linux-x64/);
 });
 
 NodeTest.describe("resolveSapAdeE2eEnv", () => {

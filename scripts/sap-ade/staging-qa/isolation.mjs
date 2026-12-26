@@ -5,8 +5,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeSqlite from "node:sqlite";
+import {
+  SORTED_TARGETS,
+  targetSpec,
+} from "../../../packages/sap-ade-core/scripts/sidecar-release-lib.mjs";
 import * as RC from "../lib/releaseCommon.mjs";
-import * as SL from "../sidecar-lock.mjs";
 import { assertIsolatedBaseDir } from "./config.mjs";
 const [Crypto, FS, Path, Proc] = [NodeCrypto, NodeFS, NodePath, NodeProcess];
 
@@ -88,13 +91,32 @@ export function getGitHeadCommit(repoRoot) {
   const r = RC.spawnUtf8("git", ["rev-parse", "HEAD"], { cwd: repoRoot });
   return !r.error && r.status === 0 && r.stdout.trim() ? r.stdout.trim() : "unknown";
 }
+export function readCorePackageVersion(repoRoot) {
+  const pkgPath = Path.join(repoRoot, "packages/sap-ade-core/package.json");
+  let pkg;
+  try {
+    pkg = JSON.parse(FS.readFileSync(pkgPath, "utf8"));
+  } catch (e) {
+    throw new StagingQaIsolationError(
+      `Cannot read ${pkgPath}: ${RC.errMsg(e)}`,
+      "CORE_PACKAGE_INVALID",
+    );
+  }
+  const version = typeof pkg?.version === "string" ? pkg.version.trim() : "";
+  fail(
+    !version || !SEMVER_RE.test(version),
+    `Invalid @sap-ade/core version in ${pkgPath}: "${version}".`,
+    "CORE_PACKAGE_INVALID",
+  );
+  return version;
+}
 export function readRepoPackageVersion(repoRoot) {
   try {
     const v = JSON.parse(RC.readTextOr(Path.join(repoRoot, "package.json"), "{}")).version;
     if (typeof v === "string" && v.trim()) return v.trim();
   } catch {}
   try {
-    return SL.readSidecarLock(Path.join(repoRoot, SL.SIDECAR_LOCK_RELATIVE_PATH)).version;
+    return readCorePackageVersion(repoRoot);
   } catch {
     return "0.0.0";
   }
@@ -111,29 +133,38 @@ export function verifySidecarBinary(o = {}) {
     env = Proc.env,
   } = o;
   const target = `${platform}-${arch}`;
-  const lock = SL.readSidecarLock(Path.join(repoRoot, SL.SIDECAR_LOCK_RELATIVE_PATH));
-  const tl = lock.targets[target];
-  fail(!tl, `Target "${target}" not in sidecar.lock.json.`, "SIDECAR_UNSUPPORTED_TARGET");
-  const binaryPath = SL.resolveSidecarDestination(
-    Path.join(repoRoot, "packages/sap-ade-core/bin"),
-    tl,
+  fail(
+    !SORTED_TARGETS.includes(target),
+    `Unsupported sidecar target "${target}". Supports: ${SORTED_TARGETS.join(", ")}.`,
+    "SIDECAR_UNSUPPORTED_TARGET",
   );
-  let insp = SL.inspectSidecarBinary(binaryPath, tl);
-  if (!insp.ok && materialize) {
-    const script = Path.join(repoRoot, "scripts/sap-ade/ensure-sidecar.mjs");
-    const r = RC.spawnUtf8(
-      Proc.execPath,
-      [script, "--target", target, "--source", "auto", "--json"],
-      { cwd: repoRoot, env, timeout: 180_000 },
-    );
+  const expectedVersion = readCorePackageVersion(repoRoot);
+  const spec = targetSpec(target);
+  const binaryPath = Path.join(repoRoot, "packages/sap-ade-core/bin", ...spec.relPath.split("/"));
+  const ensureScript = Path.join(repoRoot, "scripts/sap-ade/ensure-sidecar.mjs");
+  if (materialize && FS.existsSync(ensureScript)) {
+    const r = RC.spawnUtf8(Proc.execPath, [ensureScript, "--target", target, "--json"], {
+      cwd: repoRoot,
+      env,
+      timeout: 180_000,
+    });
     fail(
       r.error || r.status !== 0,
       `ensure-sidecar failed: ${(r.stderr || r.stdout || "").slice(-500)}`,
       "SIDECAR_ENSURE_FAILED",
     );
-    insp = SL.inspectSidecarBinary(binaryPath, tl);
   }
-  fail(!insp.ok, `Sidecar binary at ${binaryPath} does not match lock.`, "SIDECAR_LOCK_MISMATCH");
+  let st;
+  try {
+    st = FS.statSync(binaryPath);
+  } catch {
+    st = undefined;
+  }
+  fail(
+    !st || !st.isFile() || st.size === 0,
+    `Sidecar binary missing or empty at ${binaryPath}.`,
+    "SIDECAR_MISSING",
+  );
   const vr = RC.spawnUtf8(binaryPath, ["--version"], { cwd: repoRoot, timeout: 15_000 });
   fail(
     vr.error || vr.status !== 0,
@@ -142,17 +173,17 @@ export function verifySidecarBinary(o = {}) {
   );
   const actualVersion = parseSidecarVersionOutput(`${vr.stdout ?? ""}\n${vr.stderr ?? ""}`);
   fail(
-    actualVersion !== lock.version,
-    `Sidecar "${actualVersion}" != lock "${lock.version}".`,
+    actualVersion !== expectedVersion,
+    `Sidecar "${actualVersion}" != @sap-ade/core "${expectedVersion}".`,
     "SIDECAR_VERSION_MISMATCH",
   );
   return {
     target,
     binaryPath,
-    lockVersion: lock.version,
+    expectedVersion,
     actualVersion,
-    sha256: insp.sha256,
-    size: insp.size,
+    sha256: RC.hashFileSha256(binaryPath),
+    size: st.size,
   };
 }
 

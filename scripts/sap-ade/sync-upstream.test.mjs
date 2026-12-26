@@ -464,7 +464,6 @@ NodeTest.test("verify-desktop-packaging.mjs passes on the real checkout", () => 
     "binary:.gitkeep",
     "binary:.gitignore",
     "sidecar-no-tracked-binaries",
-    "sidecar-lock",
     "sidecar-path-parity",
   ]) {
     NodeAssert.ok(names.includes(name), `missing static packaging check ${name}`);

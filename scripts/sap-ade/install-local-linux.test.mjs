@@ -495,19 +495,10 @@ NodeTest.test("install-local-linux.mjs never shells out", () => {
 NodeTest.test(
   "buildEnsureSidecarArgs and buildPackagingPreflightArgs target the requested Linux arch",
   () => {
-    const ensureArgs = MODULE.buildEnsureSidecarArgs("linux-x64", "auto");
-    NodeAssert.equal(ensureArgs.length, 5);
+    const ensureArgs = MODULE.buildEnsureSidecarArgs("linux-x64");
+    NodeAssert.equal(ensureArgs.length, 3);
     NodeAssert.match(ensureArgs[0], /ensure-sidecar\.mjs$/);
-    NodeAssert.deepEqual(ensureArgs.slice(1), ["--target", "linux-x64", "--source", "auto"]);
-
-    const localBuildArgs = MODULE.buildEnsureSidecarArgs("linux-arm64", "local-build");
-    NodeAssert.match(localBuildArgs[0], /ensure-sidecar\.mjs$/);
-    NodeAssert.deepEqual(localBuildArgs.slice(1), [
-      "--target",
-      "linux-arm64",
-      "--source",
-      "local-build",
-    ]);
+    NodeAssert.deepEqual(ensureArgs.slice(1), ["--target", "linux-x64"]);
 
     const preflightArgs = MODULE.buildPackagingPreflightArgs("linux-x64");
     NodeAssert.match(preflightArgs[0], /verify-desktop-packaging\.mjs$/);

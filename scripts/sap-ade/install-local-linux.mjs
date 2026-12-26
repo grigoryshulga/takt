@@ -336,13 +336,7 @@ export function installFromPrebuiltDir(sourceDir, o) {
   };
 }
 
-export const buildEnsureSidecarArgs = (target, source = "auto") => [
-  ENSURE_SIDECAR,
-  "--target",
-  target,
-  "--source",
-  source,
-];
+export const buildEnsureSidecarArgs = (target) => [ENSURE_SIDECAR, "--target", target];
 export const buildPackagingPreflightArgs = (target) => [
   PREFLIGHT,
   "--json",
@@ -460,21 +454,13 @@ async function main() {
     }
     if (!c.prebuiltDir) {
       const target = `linux-${c.arch}`;
-      let fail;
-      for (const src of ["auto", "local-build"]) {
-        progress(c, `Ensuring sidecar ${target} (--source ${src})...`);
-        const r = RC.spawnUtf8(Proc.execPath, buildEnsureSidecarArgs(target, src), {
-          cwd: RC.REPO_ROOT,
-        });
-        if (r.status === 0) {
-          fail = undefined;
-          break;
-        }
-        fail = r;
-      }
-      must(Boolean(fail), `Could not ensure sidecar for ${target}.`, {
-        stdoutTail: RC.tailText(fail?.stdout, 4000),
-        stderrTail: RC.tailText(fail?.stderr, 4000),
+      progress(c, `Ensuring sidecar ${target}...`);
+      const r = RC.spawnUtf8(Proc.execPath, buildEnsureSidecarArgs(target), {
+        cwd: RC.REPO_ROOT,
+      });
+      must(r.status !== 0, `Could not ensure sidecar for ${target}.`, {
+        stdoutTail: RC.tailText(r.stdout, 4000),
+        stderrTail: RC.tailText(r.stderr, 4000),
       });
       const pre = RC.spawnUtf8(Proc.execPath, buildPackagingPreflightArgs(target), {
         cwd: RC.REPO_ROOT,

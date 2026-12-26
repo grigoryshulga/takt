@@ -27,8 +27,6 @@ const SHARED_TESTS = Object.fromEntries(
     ["seam-tests-manifest.mjs", "verify"],
     ["vitest.sap-browser.config.ts", "verify"],
     ["vitest.sap-seam.config.ts", "verify"],
-    ["sidecar-lock.mjs", "ensure-sidecar sync-core verify-desktop-packaging"],
-    ["skillsBundle.mjs", "sync-core"],
     ["sap-mock-server.d.mts", "sap-mock-server"],
   ].map(([k, v]) => [
     `scripts/sap-ade/${k}`,
