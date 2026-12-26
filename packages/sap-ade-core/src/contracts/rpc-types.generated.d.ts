@@ -175,6 +175,37 @@ export type SapPrStatus =
   | "merged"
   | "closed";
 
+export type SapPrStepAction =
+  | "create"
+  | "update"
+  | "write"
+  | "delete"
+  | "activate"
+  | "move"
+  | "record"
+  | "revert"
+  | "other";
+
+export type SapPrStepDetailAction = "add" | "modify" | "remove";
+
+export type SapPrStepDetailKind =
+  | "field"
+  | "component"
+  | "method"
+  | "part"
+  | "package"
+  | "visibility";
+
+export type SapPrStepExecutionState =
+  | "pending"
+  | "running"
+  | "applied"
+  | "failed"
+  | "unknown"
+  | "skipped";
+
+export type SapPrStepsCompleteness = "complete" | "partial" | "unavailable";
+
 export type SapVerificationStatus = "VERIFIED" | "MISMATCH" | "UNVERIFIABLE";
 
 export interface AgentMcpSpilledResult {
@@ -1441,6 +1472,11 @@ export interface SapPrCommit {
 
 export type SapPrCommitRecord = SapPrCommit;
 
+export interface SapPrCommitStepsView {
+  readonly commitOid: string;
+  readonly steps: readonly SapPrStepView[];
+}
+
 export interface SapPrMergeApprovalGrant {
   readonly id: string;
   readonly prId: string;
@@ -1623,6 +1659,42 @@ export interface SapPrStackMembership {
   readonly blockedByParent: boolean;
 }
 
+export interface SapPrStepDetail {
+  readonly kind: SapPrStepDetailKind;
+  readonly action?: SapPrStepDetailAction;
+  readonly name: string;
+}
+
+export interface SapPrStepExecution {
+  readonly state: SapPrStepExecutionState;
+  readonly reason?: string;
+}
+
+export interface SapPrStepView {
+  readonly index: number;
+  readonly operation: string;
+  readonly action: SapPrStepAction;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly method?: string;
+  readonly component?: string;
+  readonly part?: string;
+  readonly path?: string;
+  readonly commitOid?: string;
+  readonly sourceIndex?: number;
+  readonly packageName?: string;
+  readonly details?: readonly SapPrStepDetail[];
+  readonly execution?: SapPrStepExecution;
+}
+
+export interface SapPrStepsView {
+  readonly headCommitOid: string;
+  readonly completeness: SapPrStepsCompleteness;
+  readonly plan: readonly SapPrStepView[];
+  readonly history: readonly SapPrCommitStepsView[];
+  readonly reason?: string;
+}
+
 export interface SapPrThread {
   readonly id: string;
   readonly path: string;
@@ -1689,6 +1761,7 @@ export interface SapPullRequest {
   readonly additions?: number;
   readonly deletions?: number;
   readonly changedFiles?: number;
+  readonly planStepCount?: number;
   readonly reviewDecision?: string;
   readonly createdAt: string;
   readonly updatedAt: string;

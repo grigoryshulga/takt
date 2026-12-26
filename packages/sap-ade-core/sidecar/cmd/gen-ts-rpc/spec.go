@@ -27,6 +27,11 @@ var defaultEnumSpecs = []enumSpec{
 	en("domain/failure/failure.go", "RetryPolicy", "CoreFailureRetryPolicy"),
 	en("sap/verification.go", "VerificationStatus", "SapVerificationStatus"),
 	en("sappr/types.go", "PrState", "SapPrStatus"),
+	en("sappr/step_view.go", "SapPrStepAction", "SapPrStepAction"),
+	en("sappr/step_view.go", "SapPrStepDetailKind", "SapPrStepDetailKind"),
+	en("sappr/step_view.go", "SapPrStepDetailAction", "SapPrStepDetailAction"),
+	en("sappr/step_view.go", "SapPrStepExecutionState", "SapPrStepExecutionState"),
+	en("sappr/step_view.go", "SapPrStepsCompleteness", "SapPrStepsCompleteness"),
 	ep("jobs/types.go", "Kind", "SapJobKind"),
 	ep("jobs/types.go", "State", "SapJobStatus"),
 	ep("views/post_atc.go", "PostAtcStatus", "SapPrPostAtcStatus"),
@@ -78,6 +83,11 @@ var defaultStructSpecs = []structSpec{
 	st("jobs/types.go", "BackgroundJob", "SapBackgroundJob"),
 
 	// sappr & engine/rpc_pr
+	st("sappr/step_view.go", "SapPrStepDetail", "SapPrStepDetail"),
+	st("sappr/step_view.go", "SapPrStepExecution", "SapPrStepExecution"),
+	st("sappr/step_view.go", "SapPrStepView", "SapPrStepView"),
+	st("sappr/step_view.go", "SapPrCommitStepsView", "SapPrCommitStepsView"),
+	st("sappr/step_view.go", "SapPrStepsView", "SapPrStepsView"),
 	st("sappr/types.go", "StackLayer", "SapPrStackLayer"),
 	st("sappr/types.go", "PullRequestStackMembership", "SapPrStackMembership"),
 	st("sappr/types.go", "MergeApprovalGrant", "SapPrMergeApprovalGrant"),
