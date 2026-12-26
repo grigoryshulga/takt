@@ -41,7 +41,6 @@ import type {
   SapPrUpdateParams,
   SapPrUpdateResult,
 } from "@sap-ade/core/ports";
-
 import * as Effect from "effect/Effect";
 
 import type { SapAdeGoHostClient } from "./goHostClient.ts";
@@ -61,7 +60,6 @@ export const SAP_PR_EVENT_TOPICS = [
   "sap.pr.mergeProgress",
   "sap.pr.reviewSubmitted",
 ] as const;
-
 export type SapPrEventTopic = (typeof SAP_PR_EVENT_TOPICS)[number];
 
 export type SapPrBridgeEvent =
@@ -86,7 +84,6 @@ export interface SapPrBridgeCallOptions {
   readonly caller?: RpcCaller | undefined;
   readonly signal?: AbortSignal | undefined;
 }
-
 export interface SapPrWorkspaceProfileRef {
   readonly profileId: string;
 }
@@ -120,7 +117,6 @@ export class SapPrBridgeError extends Error {
   readonly code: SapAdeRpcErrorCode;
   readonly details?: Readonly<Record<string, unknown>> | undefined;
   override readonly cause?: unknown;
-
   constructor(
     code: SapAdeRpcErrorCode,
     message: string,
@@ -198,292 +194,186 @@ export interface SapPrBridge {
 }
 
 const DEFAULT_PANEL_CALLER: RpcCaller = { surface: "panel", contributionId: "sap" };
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const trimmedString = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+const PR_TOPIC_SET: ReadonlySet<string> = new Set(SAP_PR_EVENT_TOPICS);
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 const extractActiveProfileIds = (data: unknown): Map<string, string> | null => {
-  if (!isPlainRecord(data)) return null;
-  const rawProfiles = data.profiles;
+  if (!isRec(data)) return null;
+  const raw = data.profiles;
   const ids = new Map<string, string>();
-  if (Array.isArray(rawProfiles)) {
-    for (const item of rawProfiles) {
-      if (!isPlainRecord(item)) continue;
-      const id = trimmedString(item.id) || trimmedString(item.profileId);
-      if (id.length > 0) ids.set(id.toLowerCase(), id);
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const id = isRec(item) ? str(item.id) || str(item.profileId) : "";
+      if (id) ids.set(id.toLowerCase(), id);
     }
     return ids;
   }
-  if (isPlainRecord(rawProfiles)) {
-    for (const [key, item] of Object.entries(rawProfiles)) {
-      const id =
-        (isPlainRecord(item) ? trimmedString(item.id) || trimmedString(item.profileId) : "") ||
-        key.trim();
-      if (id.length > 0) ids.set(id.toLowerCase(), id);
+  if (isRec(raw)) {
+    for (const [key, item] of Object.entries(raw)) {
+      const id = (isRec(item) ? str(item.id) || str(item.profileId) : "") || key.trim();
+      if (id) ids.set(id.toLowerCase(), id);
     }
     return ids;
   }
   return null;
 };
 
-/**
- * Resolves exact SAP profile IDs bound to a project without collapsing distinct profiles that
- * share the same SAP system/client scope. Coalesces concurrent in-flight snapshot reads.
- */
 export function createSapPrWorkspaceProfileResolver(
   deps: SapPrWorkspaceProfileResolverDeps,
 ): NonNullable<SapPrBridge["resolveProfilesForWorkspace"]> {
-  interface WorkspaceProfileSnapshot {
-    readonly activeProfileIds: ReadonlyMap<string, string> | null;
+  let inFlight: Promise<{
+    readonly activeIds: ReadonlyMap<string, string> | null;
     readonly workspaces: ReadonlyArray<{
       readonly id: string;
       readonly projectId?: string | undefined;
       readonly path?: string | undefined;
     }>;
-    readonly activeThreads: ReadonlyArray<{
+    readonly threads: ReadonlyArray<{
       readonly id?: string | undefined;
       readonly projectId: string;
       readonly deletedAt: string | null;
       readonly archivedAt: string | null;
       readonly worktreePath: string | null;
     }>;
-    readonly bindingsSummary: Readonly<Record<string, unknown>> | null;
-  }
+    readonly summary: Readonly<Record<string, unknown>> | null;
+  }> | null = null;
 
-  let inFlightSnapshot: Promise<WorkspaceProfileSnapshot> | null = null;
   deps.subscribeTopic?.((topic) => {
     if (
       topic === "sap.settings.changed" ||
       topic === "sap.binding.changed" ||
       topic === "sap.pr.changed"
-    ) {
-      inFlightSnapshot = null;
-    }
+    )
+      inFlight = null;
   });
 
-  const readSnapshot = (): Promise<WorkspaceProfileSnapshot> => {
-    if (inFlightSnapshot !== null) return inFlightSnapshot;
+  const readSnapshot = () => {
+    if (inFlight) return inFlight;
     const promise = Promise.all([
-      deps.goHost
-        .rpcCall("sap.settings", {}, DEFAULT_PANEL_CALLER)
-        .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" })),
+      deps.goHost.rpcCall("sap.settings", {}, DEFAULT_PANEL_CALLER).catch(() => null),
       deps.workspace.listWorkspaces().catch(() => ({ workspaces: [], truncated: false })),
       Effect.runPromise(
         deps.host.listActiveThreads().pipe(Effect.catchCause(() => Effect.succeed([]))),
       ),
-      deps.goHost
-        .rpcCall("sap.bindings.summary", {}, DEFAULT_PANEL_CALLER)
-        .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" })),
+      deps.goHost.rpcCall("sap.bindings.summary", {}, DEFAULT_PANEL_CALLER).catch(() => null),
     ])
-      .then(([settingsRes, workspacesRes, activeThreads, summaryRes]): WorkspaceProfileSnapshot => {
-        const activeProfileIds = settingsRes.ok ? extractActiveProfileIds(settingsRes.data) : null;
-        const bindingsSummary =
-          summaryRes.ok && isPlainRecord(summaryRes.data) ? summaryRes.data : null;
-        return {
-          activeProfileIds,
-          workspaces: workspacesRes.workspaces,
-          activeThreads,
-          bindingsSummary,
-        };
-      })
+      .then(([settingsRes, wsRes, threads, summaryRes]) => ({
+        activeIds: settingsRes?.ok ? extractActiveProfileIds(settingsRes.data) : null,
+        workspaces: wsRes.workspaces,
+        threads,
+        summary: summaryRes?.ok && isRec(summaryRes.data) ? summaryRes.data : null,
+      }))
       .finally(() => {
-        if (inFlightSnapshot === promise) {
-          inFlightSnapshot = null;
-        }
+        if (inFlight === promise) inFlight = null;
       });
-    inFlightSnapshot = promise;
+    inFlight = promise;
     return promise;
   };
 
   return async (input) => {
-    const snapshot = await readSnapshot();
+    const snap = await readSnapshot();
     const seen = new Set<string>();
-    const resolved: Array<SapPrWorkspaceProfileRef> = [];
-
-    const addProfileId = (rawProfileId: string | null | undefined) => {
-      const profileId = trimmedString(rawProfileId);
-      if (profileId.length === 0) return;
-      const normalized = profileId.toLowerCase();
-      let canonicalId = profileId;
-      if (snapshot.activeProfileIds !== null) {
-        const matched = snapshot.activeProfileIds.get(normalized);
-        if (matched === undefined) return;
-        canonicalId = matched;
-      }
-      if (seen.has(normalized)) return;
-      seen.add(normalized);
-      resolved.push({ profileId: canonicalId });
+    const resolved: SapPrWorkspaceProfileRef[] = [];
+    const add = (raw?: string | null) => {
+      const id = str(raw);
+      if (!id) return;
+      const key = id.toLowerCase();
+      const canonical = snap.activeIds ? snap.activeIds.get(key) : id;
+      if (!canonical || seen.has(key)) return;
+      seen.add(key);
+      resolved.push({ profileId: canonical });
     };
-
-    const projectConfig = deps.projectSettings.get({
-      projectId: input.projectId,
-      workspaceRoot: input.workspaceRoot,
-    });
-    if (projectConfig.defaultProfileId !== null) {
-      addProfileId(projectConfig.defaultProfileId);
-    }
+    add(
+      deps.projectSettings.get({ projectId: input.projectId, workspaceRoot: input.workspaceRoot })
+        .defaultProfileId,
+    );
 
     let matchedSummary = false;
-    if (snapshot.bindingsSummary !== null) {
-      const projectPaths = new Set<string>();
-      const projectWorkspaceIds = new Set<string>();
-      const trimmedRoot = trimmedString(input.workspaceRoot);
-      if (trimmedRoot.length > 0) {
-        const canonicalRoot = canonicalWorkspacePath(trimmedRoot);
-        projectPaths.add(canonicalRoot);
-        projectWorkspaceIds.add(workspaceIdForPath(canonicalRoot));
-      }
+    if (snap.summary) {
+      const paths = new Set<string>();
+      const wsIds = new Set<string>();
+      const addPath = (p?: string | null) => {
+        const t = str(p);
+        if (!t) return;
+        const c = canonicalWorkspacePath(t);
+        paths.add(c);
+        wsIds.add(workspaceIdForPath(c));
+      };
+      addPath(input.workspaceRoot);
       if (input.projectId !== undefined) {
-        for (const ws of snapshot.workspaces) {
-          if (ws.projectId !== input.projectId) continue;
-          if (ws.id.trim().length > 0) {
-            projectWorkspaceIds.add(ws.id);
+        for (const ws of snap.workspaces)
+          if (ws.projectId === input.projectId) {
+            if (ws.id.trim()) wsIds.add(ws.id);
+            addPath(ws.path);
           }
-          const trimmedPath = trimmedString(ws.path);
-          if (trimmedPath.length > 0) {
-            const canonical = canonicalWorkspacePath(trimmedPath);
-            projectPaths.add(canonical);
-            projectWorkspaceIds.add(workspaceIdForPath(canonical));
-          }
-        }
-        for (const thread of snapshot.activeThreads) {
-          if (
-            thread.projectId !== input.projectId ||
-            thread.deletedAt !== null ||
-            thread.archivedAt !== null ||
-            thread.worktreePath === null
-          ) {
-            continue;
-          }
-          const trimmedWorktree = trimmedString(thread.worktreePath);
-          if (trimmedWorktree.length === 0) continue;
-          const canonical = canonicalWorkspacePath(trimmedWorktree);
-          projectPaths.add(canonical);
-          projectWorkspaceIds.add(workspaceIdForPath(canonical));
-        }
+        for (const t of snap.threads)
+          if (t.projectId === input.projectId && !t.deletedAt && !t.archivedAt)
+            addPath(t.worktreePath);
       }
-
-      for (const [pathKey, rawEntry] of Object.entries(snapshot.bindingsSummary)) {
-        if (!isPlainRecord(rawEntry)) continue;
-        const wsId = trimmedString(rawEntry.workspaceId);
-        const trimmedKey = trimmedString(pathKey);
-        const matchesPath =
-          trimmedKey.length > 0 && projectPaths.has(canonicalWorkspacePath(trimmedKey));
-        const matchesWsId = wsId.length > 0 && projectWorkspaceIds.has(wsId);
-        if (!matchesPath && !matchesWsId) continue;
-        matchedSummary = true;
-        addProfileId(trimmedString(rawEntry.profileId));
+      for (const [k, raw] of Object.entries(snap.summary)) {
+        if (!isRec(raw)) continue;
+        if (
+          (k.trim() && paths.has(canonicalWorkspacePath(k))) ||
+          (str(raw.workspaceId) && wsIds.has(str(raw.workspaceId)))
+        ) {
+          matchedSummary = true;
+          add(str(raw.profileId));
+        }
       }
     }
 
-    // Sidecar 1.4.0 stores manual/auto attaches as thread-scoped bindings (`thread-binding-v1-*`)
-    // and returns `{}` from `sap.bindings.summary`; fall back to `sap.binding.get` per active thread.
     if (!matchedSummary && input.projectId !== undefined) {
-      const threadIds: string[] = [];
-      const seenThreadIds = new Set<string>();
-      for (const thread of snapshot.activeThreads) {
-        if (
-          thread.projectId !== input.projectId ||
-          thread.deletedAt !== null ||
-          thread.archivedAt !== null
-        ) {
-          continue;
-        }
-        const threadId = trimmedString(thread.id);
-        if (threadId.length === 0 || seenThreadIds.has(threadId)) continue;
-        seenThreadIds.add(threadId);
-        threadIds.push(threadId);
-      }
-
-      const BATCH_SIZE = 8;
-      for (let i = 0; i < threadIds.length; i += BATCH_SIZE) {
-        const batch = threadIds.slice(i, i + BATCH_SIZE);
+      const threadIds = [
+        ...new Set(
+          snap.threads
+            .filter((t) => t.projectId === input.projectId && !t.deletedAt && !t.archivedAt)
+            .map((t) => str(t.id))
+            .filter(Boolean),
+        ),
+      ];
+      for (let i = 0; i < threadIds.length; i += 8) {
         const results = await Promise.all(
-          batch.map((threadId) =>
-            deps.goHost
-              .rpcCall(
-                "sap.binding.get",
-                { threadId },
-                { surface: "panel", contributionId: "sap", threadId },
-              )
-              .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" })),
-          ),
+          threadIds
+            .slice(i, i + 8)
+            .map((threadId) =>
+              deps.goHost
+                .rpcCall(
+                  "sap.binding.get",
+                  { threadId },
+                  { surface: "panel", contributionId: "sap", threadId },
+                )
+                .catch(() => null),
+            ),
         );
         for (const res of results) {
-          if (!res.ok || !isPlainRecord(res.data)) continue;
-          const mode = trimmedString(res.data.mode);
-          if (mode.length > 0 && mode !== "bound" && mode !== "mixed") continue;
-          addProfileId(trimmedString(res.data.profileId));
+          if (!res?.ok || !isRec(res.data)) continue;
+          const mode = str(res.data.mode);
+          if (!mode || mode === "bound" || mode === "mixed") add(str(res.data.profileId));
         }
       }
     }
-
     return resolved;
   };
 }
 
-const toSapPrBridgeEvent = (
-  topic: SapAdePushTopic,
-  payload: Record<string, unknown>,
-): SapPrBridgeEvent | null => {
-  switch (topic) {
-    case "sap.pr.changed":
-      return {
-        topic,
-        payload: payload as SapPrChangedEvent & Readonly<Record<string, unknown>>,
-      };
-    case "sap.job.changed":
-      return {
-        topic,
-        payload: payload as SapJobChangedEvent & Readonly<Record<string, unknown>>,
-      };
-    case "sap.pr.mergeProgress":
-      return {
-        topic,
-        payload: payload as SapPrMergeProgressEvent & Readonly<Record<string, unknown>>,
-      };
-    case "sap.pr.reviewSubmitted":
-      return {
-        topic,
-        payload: payload as SapPrReviewSubmittedEvent & Readonly<Record<string, unknown>>,
-      };
-    default:
-      return null;
-  }
-};
-
-/**
- * Deep facade over `GoHostClient` and push-topic subscriptions for SAP Pull Requests and
- * background jobs. Enforces ADR-0003 human-only guards before any merge/reconcile/resume/accept
- * RPC reaches the Go sidecar.
- */
+/** Deep facade over GoHostClient for SAP Pull Requests. Enforces ADR-0003 human-only guards. */
 export function createSapPrBridge(deps: SapPrBridgeDeps): SapPrBridge {
   const defaultCaller = deps.defaultCaller ?? DEFAULT_PANEL_CALLER;
-
-  const resolveCaller = (options?: SapPrBridgeCallOptions): RpcCaller =>
-    options?.caller ?? defaultCaller;
-
-  const assertHumanCaller = (method: string, caller: RpcCaller): void => {
-    if (isAgentCallerSurface(caller) || deps.isAgentCaller?.() === true) {
-      throw new SapPrBridgeError(
-        "ADR_0003_HUMAN_APPROVAL_REQUIRED",
-        `ADR-0003: "${method}" requires direct human confirmation and cannot be invoked by an agent caller.`,
-        { details: { method, surface: caller.surface } },
-      );
-    }
-  };
-
   const invoke = async <TResult>(
     method: string,
     params: object,
     options?: SapPrBridgeCallOptions,
     humanOnly = false,
   ): Promise<TResult> => {
-    const caller = resolveCaller(options);
-    if (humanOnly) {
-      assertHumanCaller(method, caller);
+    const caller = options?.caller ?? defaultCaller;
+    if (humanOnly && (isAgentCallerSurface(caller) || deps.isAgentCaller?.() === true)) {
+      throw new SapPrBridgeError(
+        "ADR_0003_HUMAN_APPROVAL_REQUIRED",
+        `ADR-0003: "${method}" requires direct human confirmation and cannot be invoked by an agent caller.`,
+        { details: { method, surface: caller.surface } },
+      );
     }
     const response = await deps.goHost.rpcCall(
       method,
@@ -491,74 +381,53 @@ export function createSapPrBridge(deps: SapPrBridgeDeps): SapPrBridge {
       caller,
       options?.signal,
     );
-    if (!response.ok) {
-      throw new SapPrBridgeError(response.code, response.error, {
-        details: response.details,
-      });
-    }
+    if (!response.ok)
+      throw new SapPrBridgeError(response.code, response.error, { details: response.details });
     return response.data as TResult;
   };
 
   return {
-    listPrs: (params = {}, options) => invoke<SapPrListResult>("sap.pr.list", params, options),
-    getPr: (params, options) => invoke<SapPrGetResult>("sap.pr.get", params, options),
-    getActivity: (params, options) =>
-      invoke<SapPrActivityResult>("sap.pr.activity", params, options),
-    getDiff: (params, options) => invoke<SapPrDiffResult>("sap.pr.diff", params, options),
-    getDiffFileContents: (params, options) =>
-      invoke<SapPrDiffFileContentsResult>("sap.pr.diffFileContents", params, options),
-    listJobs: (params = {}, options) => invoke<SapJobsListResult>("sap.jobs.list", params, options),
-    recheck: (params, options) => invoke<SapPrRecheckResult>("sap.pr.recheck", params, options),
-    updatePr: (params, options) => invoke<SapPrUpdateResult>("sap.pr.update", params, options),
-    comment: (params, options) => invoke<SapPrCommentResult>("sap.pr.comment", params, options),
-    submitReview: (params, options) =>
-      invoke<SapPrSubmitReviewResult>("sap.pr.submitReview", params, options),
-    replyThread: (params, options) =>
-      invoke<SapPrReplyThreadResult>("sap.pr.replyThread", params, options),
-    resolveThread: (params, options) =>
-      invoke<SapPrResolveThreadResult>("sap.pr.resolveThread", params, options),
-    close: (params, options) => invoke<SapPrCloseResult>("sap.pr.close", params, options),
-    merge: (params, options) => invoke<SapPrMergeResult>("sap.pr.merge", params, options, true),
-    reconcile: (params, options) =>
-      invoke<SapPrReconcileResult>("sap.pr.reconcile", params, options, true),
-    resumeMerge: (params, options) =>
-      invoke<SapPrResumeMergeResult>("sap.pr.resumeMerge", params, options, true),
-    acceptSapState: (params, options) =>
-      invoke<SapPrAcceptSapStateResult>("sap.pr.acceptSapState", params, options, true),
-
-    ...(deps.resolveProfilesForWorkspace === undefined
-      ? {}
-      : { resolveProfilesForWorkspace: deps.resolveProfilesForWorkspace }),
-
-    subscribePrEvents(listener: (event: SapPrBridgeEvent) => void): () => void {
+    listPrs: (params = {}, o) => invoke("sap.pr.list", params, o),
+    getPr: (params, o) => invoke("sap.pr.get", params, o),
+    getActivity: (params, o) => invoke("sap.pr.activity", params, o),
+    getDiff: (params, o) => invoke("sap.pr.diff", params, o),
+    getDiffFileContents: (params, o) => invoke("sap.pr.diffFileContents", params, o),
+    listJobs: (params = {}, o) => invoke("sap.jobs.list", params, o),
+    recheck: (params, o) => invoke("sap.pr.recheck", params, o),
+    updatePr: (params, o) => invoke("sap.pr.update", params, o),
+    comment: (params, o) => invoke("sap.pr.comment", params, o),
+    submitReview: (params, o) => invoke("sap.pr.submitReview", params, o),
+    replyThread: (params, o) => invoke("sap.pr.replyThread", params, o),
+    resolveThread: (params, o) => invoke("sap.pr.resolveThread", params, o),
+    close: (params, o) => invoke("sap.pr.close", params, o),
+    merge: (params, o) => invoke("sap.pr.merge", params, o, true),
+    reconcile: (params, o) => invoke("sap.pr.reconcile", params, o, true),
+    resumeMerge: (params, o) => invoke("sap.pr.resumeMerge", params, o, true),
+    acceptSapState: (params, o) => invoke("sap.pr.acceptSapState", params, o, true),
+    ...(deps.resolveProfilesForWorkspace
+      ? { resolveProfilesForWorkspace: deps.resolveProfilesForWorkspace }
+      : {}),
+    subscribePrEvents(listener) {
       let active = true;
-      const unsubscribeRaw = deps.subscribeTopic((topic, payload) => {
-        if (!active) return;
-        const event = toSapPrBridgeEvent(topic, payload);
-        if (event === null) return;
+      const unsub = deps.subscribeTopic((topic, payload) => {
+        if (!active || !PR_TOPIC_SET.has(topic)) return;
         try {
-          listener(event);
-        } catch {
-          // Isolate listener errors so one faulty consumer never breaks sibling subscribers.
-        }
+          listener({ topic, payload } as SapPrBridgeEvent);
+        } catch {}
       });
       return () => {
-        if (!active) return;
-        active = false;
-        unsubscribeRaw();
+        if (active) {
+          active = false;
+          unsub();
+        }
       };
     },
   };
 }
 
 let activeSapPrBridge: SapPrBridge | null = null;
-
-export function registerActiveSapPrBridge(bridge: SapPrBridge | null): void {
+export const registerActiveSapPrBridge = (bridge: SapPrBridge | null): void => {
   activeSapPrBridge = bridge;
-}
-
-export function getActiveSapPrBridge(): SapPrBridge | null {
-  return activeSapPrBridge;
-}
-
+};
+export const getActiveSapPrBridge = (): SapPrBridge | null => activeSapPrBridge;
 export type { SapBackgroundJob };

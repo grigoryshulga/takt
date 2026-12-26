@@ -4,11 +4,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type { SapAdeMcpRoleProfile, SettingsPort } from "@sap-ade/core/ports";
-
 import { DEFAULT_SAP_ADE_MCP_ROLE_PROFILE, parseSapAdeMcpRoleProfile } from "../mcpToolCatalog.ts";
 
 export const SAP_ADE_DEFAULT_MCP_SPILL_THRESHOLD_BYTES = 8 * 1024;
-
 export const SAP_ADE_SETTINGS_DEFAULTS = {
   agentMcp: true,
   allowUnprotectedFileSecrets: false,
@@ -24,116 +22,93 @@ export interface SapAdeSettingsValues {
   mcpRoleProfile: SapAdeMcpRoleProfile;
   mcpSpillThresholdBytes: number;
 }
-
 export interface SapAdeSettingsPort extends SettingsPort {
   readonly settingsPath: string;
   readonly values: SapAdeSettingsValues;
   reload(): SapAdeSettingsValues;
 }
-
 export interface SapAdeSettingsPortOptions {
   readonly settingsPath: string;
   readonly defaults?: Partial<SapAdeSettingsValues>;
 }
 
-const sanitize = (raw: unknown, defaults: SapAdeSettingsValues): SapAdeSettingsValues => {
-  if (typeof raw !== "object" || raw === null) return { ...defaults };
-  const record = raw as Record<string, unknown>;
-  const parsedProfile = parseSapAdeMcpRoleProfile(record.mcpRoleProfile);
-  const rawThreshold = record.mcpSpillThresholdBytes;
-  const mcpSpillThresholdBytes =
-    typeof rawThreshold === "number" && Number.isFinite(rawThreshold) && rawThreshold >= 0
-      ? Math.floor(rawThreshold)
-      : defaults.mcpSpillThresholdBytes;
+const sanitize = (raw: unknown, d: SapAdeSettingsValues): SapAdeSettingsValues => {
+  if (typeof raw !== "object" || raw === null) return { ...d };
+  const r = raw as Record<string, unknown>;
   return {
-    agentMcp: typeof record.agentMcp === "boolean" ? record.agentMcp : defaults.agentMcp,
+    agentMcp: typeof r.agentMcp === "boolean" ? r.agentMcp : d.agentMcp,
     allowUnprotectedFileSecrets:
-      typeof record.allowUnprotectedFileSecrets === "boolean"
-        ? record.allowUnprotectedFileSecrets
-        : defaults.allowUnprotectedFileSecrets,
-    executable: typeof record.executable === "string" ? record.executable : defaults.executable,
-    mcpRoleProfile: parsedProfile ?? defaults.mcpRoleProfile,
-    mcpSpillThresholdBytes,
+      typeof r.allowUnprotectedFileSecrets === "boolean"
+        ? r.allowUnprotectedFileSecrets
+        : d.allowUnprotectedFileSecrets,
+    executable: typeof r.executable === "string" ? r.executable : d.executable,
+    mcpRoleProfile: parseSapAdeMcpRoleProfile(r.mcpRoleProfile) ?? d.mcpRoleProfile,
+    mcpSpillThresholdBytes:
+      typeof r.mcpSpillThresholdBytes === "number" &&
+      Number.isFinite(r.mcpSpillThresholdBytes) &&
+      r.mcpSpillThresholdBytes >= 0
+        ? Math.floor(r.mcpSpillThresholdBytes)
+        : d.mcpSpillThresholdBytes,
   };
 };
 
-const readRecord = (settingsPath: string): Record<string, unknown> => {
+const readRec = (p: string): Record<string, unknown> => {
   try {
-    const parsed: unknown = JSON.parse(NodeFS.readFileSync(settingsPath, "utf8"));
+    const parsed: unknown = JSON.parse(NodeFS.readFileSync(p, "utf8"));
     return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
   } catch {
-    // A missing or corrupt file starts from defaults; the next commit rewrites it.
     return {};
   }
 };
 
-/**
- * `<stateDir>/sap-ade/settings.json`, written atomically with 0o600. `onDidChange` fires after
- * this process commits, which is what the MCP seam needs when a user flips `agentMcp`.
- */
 export function createSapAdeSettingsPort(options: SapAdeSettingsPortOptions): SapAdeSettingsPort {
   const settingsPath = NodePath.resolve(options.settingsPath);
   const defaults: SapAdeSettingsValues = { ...SAP_ADE_SETTINGS_DEFAULTS, ...options.defaults };
-  const listeners = new Set<(event: { readonly key: string }) => void>();
-  let record = readRecord(settingsPath);
-
-  const writeAtomic = (next: Record<string, unknown>): void => {
-    const directory = NodePath.dirname(settingsPath);
-    NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    try {
-      NodeFS.chmodSync(directory, 0o700);
-    } catch {
-      // A shared parent may refuse chmod; the file mode below is the hard guarantee.
-    }
-    const temporary = `${settingsPath}.${NodeCrypto.randomUUID()}.tmp`;
-    NodeFS.writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-    try {
-      NodeFS.renameSync(temporary, settingsPath);
-    } catch (error) {
-      try {
-        NodeFS.unlinkSync(temporary);
-      } catch {
-        // The temporary file is already gone.
-      }
-      throw error;
-    }
-    try {
-      NodeFS.chmodSync(settingsPath, 0o600);
-    } catch {
-      // The write mode already applied on a fresh file.
-    }
-  };
+  const listeners = new Set<(e: { readonly key: string }) => void>();
+  let record = readRec(settingsPath);
 
   return {
     settingsPath,
     supportsWatch: true,
-    get values(): SapAdeSettingsValues {
+    get values() {
       return sanitize(record, defaults);
     },
-    get<T = unknown>(key: string): Promise<T | undefined> {
-      const stored = record[key];
-      if (stored !== undefined) return Promise.resolve(stored as T);
-      const fallback = (defaults as unknown as Record<string, unknown>)[key];
-      return Promise.resolve(fallback as T | undefined);
-    },
-    getAll(): Promise<Record<string, unknown>> {
-      return Promise.resolve({ ...sanitize(record, defaults), ...record });
-    },
-    async set(key: string, value: unknown): Promise<void> {
+    get: <T = unknown>(key: string) =>
+      Promise.resolve(
+        (record[key] ?? (defaults as unknown as Record<string, unknown>)[key]) as T | undefined,
+      ),
+    getAll: () => Promise.resolve({ ...sanitize(record, defaults), ...record }),
+    async set(key, value) {
       const next = { ...record, [key]: value };
-      writeAtomic(next);
+      const dir = NodePath.dirname(settingsPath);
+      NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      try {
+        NodeFS.chmodSync(dir, 0o700);
+      } catch {}
+      const tmp = `${settingsPath}.${NodeCrypto.randomUUID()}.tmp`;
+      NodeFS.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+      try {
+        NodeFS.renameSync(tmp, settingsPath);
+      } catch (e) {
+        try {
+          NodeFS.unlinkSync(tmp);
+        } catch {}
+        throw e;
+      }
+      try {
+        NodeFS.chmodSync(settingsPath, 0o600);
+      } catch {}
       record = next;
-      for (const listener of listeners) listener({ key });
-      return Promise.resolve();
+      for (const l of listeners) l({ key });
     },
-    onDidChange(listener: (event: { readonly key: string }) => void): () => void {
-      listeners.add(listener);
+    onDidChange: (l) => {
+      listeners.add(l);
       return () => {
-        listeners.delete(listener);
+        listeners.delete(l);
       };
     },
-    reload(): SapAdeSettingsValues {
-      record = readRecord(settingsPath);
+    reload: () => {
+      record = readRec(settingsPath);
       return sanitize(record, defaults);
     },
   };
