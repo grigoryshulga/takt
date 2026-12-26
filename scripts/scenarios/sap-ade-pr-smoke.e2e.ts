@@ -322,6 +322,9 @@ test(
 
       const originBefore = (await browser.evaluate(() => globalThis.location.origin)) as string;
       await browser.locator('[data-slot="sap-pr-header-transport-link"]').first().tap();
+      await expect(browser.locator('[data-slot="sap-pr-transport-detail"]')).toBeVisible({
+        timeout: 15_000,
+      });
       await drain();
       expect(
         collectedOpenedUrls.filter((u) => /^https?:\/\/sap-(?:pr|transport)\.local\//i.test(u)),
@@ -329,6 +332,10 @@ test(
       expect((await browser.evaluate(() => globalThis.location.origin)) as string).toBe(
         originBefore,
       );
+      await browser.locator('[data-slot="sap-pr-transport-back"]').first().tap();
+      await expect(browser.locator('[data-slot="sap-pr-transport-detail"]')).toHaveCount(0, {
+        timeout: 15_000,
+      });
 
       const barrier = sapMock.pauseNextWrite({ objectName: "ZCL_ORDER_SERVICE" });
       const mergingBanner = browser.locator(
