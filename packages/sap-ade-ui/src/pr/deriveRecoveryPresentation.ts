@@ -65,7 +65,6 @@ const DOMAIN_ERR_RE =
   /\b(THREAD_REQUIRED|PROFILE_NOT_FOUND|PREFLIGHT_FAILED|SYNTAX_CHECK_FAILED|VALIDATION_FAILED|ACTIVATION_FAILED|OPERATION_UNSUPPORTED|LANDSCAPE_WRITE_FORBIDDEN|FORBIDDEN|UNAUTHORIZED)\b/i;
 const INTERNAL_CODE_RE =
   /^(transport_lookup_failed|ambiguous_created_transport|transport_adopt_failed|transport_create_outcome_unknown|transport_unresolved|reconcile_unknown|reconcile_start_failed|cts_missing|cts_unknown|cts_unverified|sap_pr_pending_publication|unknown_mutation|partial_write|reconcile_required|pending_publication)$/i;
-
 const TR_UNRES = new Set(
   "transport_lookup_failed ambiguous_created_transport transport_adopt_failed transport_create_outcome_unknown transport_unresolved".split(
     " ",
@@ -87,7 +86,7 @@ const CTS_UNK = [
 
 export const resolveStepCount = (
   v: SapPrReconcileReport["recordedSteps"] | number | null | undefined,
-): number | undefined =>
+) =>
   typeof v === "number" && Number.isFinite(v)
     ? Math.max(0, Math.trunc(v))
     : Array.isArray(v)
@@ -97,7 +96,7 @@ export const resolveStepItems = (
   v: SapPrReconcileReport["recordedSteps"] | null | undefined,
 ): readonly Readonly<Record<string, unknown>>[] => (Array.isArray(v) ? v : []);
 
-const tokensOf = (raw: string | undefined): readonly string[] =>
+const tokensOf = (raw?: string) =>
   raw
     ? raw
         .split(";")
@@ -107,15 +106,13 @@ const tokensOf = (raw: string | undefined): readonly string[] =>
 const matchPfx = (t: string, codes: readonly string[]) =>
   codes.some((c) => t === c || t.startsWith(`${c} `) || t.startsWith(`${c}:`));
 
-export const isTransportUnresolvedReason = (raw: string | undefined) =>
+export const isTransportUnresolvedReason = (raw?: string) =>
   tokensOf(raw).some((t) => TR_UNRES.has(t));
-export const isReconcileUnknownReason = (raw: string | undefined) =>
+export const isReconcileUnknownReason = (raw?: string) =>
   tokensOf(raw).includes("reconcile_unknown");
-export const isRecoveryRequiredReason = (raw: string | undefined) =>
+export const isRecoveryRequiredReason = (raw?: string) =>
   tokensOf(raw).some((t) => matchPfx(t, REC_REQ));
-export const resolveCtsBlockKind = (
-  raw: string | undefined,
-): "cts_missing" | "cts_unknown" | null => {
+export const resolveCtsBlockKind = (raw?: string): "cts_missing" | "cts_unknown" | null => {
   for (const t of tokensOf(raw)) {
     if (matchPfx(t, CTS_MISS)) return "cts_missing";
     if (matchPfx(t, CTS_UNK)) return "cts_unknown";
@@ -123,10 +120,10 @@ export const resolveCtsBlockKind = (
   return null;
 };
 
-const isSuppressedOpenError = (code?: string, msg?: string) =>
-  isStaleSourceError(code, msg) || isForeignLockSignal(code) || isForeignLockSignal(msg);
+const isSuppressedOpen = (c?: string, m?: string) =>
+  isStaleSourceError(c, m) || isForeignLockSignal(c) || isForeignLockSignal(m);
 
-const selectLatestCommit = (commits: SapPullRequest["commits"]) =>
+const latestCommitOf = (commits: SapPullRequest["commits"]) =>
   commits.reduce<SapPullRequest["commits"][number] | undefined>((lat, cur) => {
     if (!lat) return cur;
     if (typeof lat.seq === "number" && typeof cur.seq === "number")
@@ -167,6 +164,16 @@ export function getActiveRecoveryBlock(
     : null;
 }
 
+const BLOCK_BADGE: Partial<Record<RecoveryKind, RecoveryBadge>> = {
+  transport_unresolved: {
+    id: "transport_unresolved",
+    label: "Транспорт не подтверждён",
+    tone: "warning",
+  },
+  cts_blocked: { id: "blocked", label: "Блокировка CTS", tone: "warning" },
+  recovery_blocked: { id: "blocked", label: "Заблокировано до сверки", tone: "warning" },
+};
+
 function buildBadges(
   kind: RecoveryKind,
   rec: number,
@@ -175,14 +182,12 @@ function buildBadges(
   safety: boolean,
 ): readonly RecoveryBadge[] {
   const out: RecoveryBadge[] = [];
-  if (kind === "transport_unresolved")
-    out.push({ id: "transport_unresolved", label: "Транспорт не подтверждён", tone: "warning" });
-  else if (kind === "cts_blocked")
-    out.push({ id: "blocked", label: "Блокировка CTS", tone: "warning" });
-  else if (kind === "recovery_blocked")
-    out.push({ id: "blocked", label: "Заблокировано до сверки", tone: "warning" });
-  else if (kind === "unknown_mutation" && unk === 0)
-    out.push({ id: "blocked", label: "Требуется сверка", tone: "warning" });
+  const head =
+    BLOCK_BADGE[kind] ??
+    (kind === "unknown_mutation" && unk === 0
+      ? { id: "blocked", label: "Требуется сверка", tone: "warning" }
+      : undefined);
+  if (head) out.push(head);
   if (rec > 0 || (safety && (rem > 0 || unk > 0)))
     out.push({ id: "recorded", label: `Записано: ${rec}`, tone: "info" });
   if (rem > 0 || (safety && (rec > 0 || unk > 0)))
@@ -214,13 +219,14 @@ export function deriveRecoveryPresentation(
   pr: SapPullRequest,
   activeJob?: SapBackgroundJob | null,
 ): RecoveryPresentation {
-  const rep = pr.reconcileReport ?? pr.lastReconcile;
-  const mj = pr.mergeJob ?? pr.lastMergeJob;
-  const blk = getActiveRecoveryBlock(pr);
-  const latest = selectLatestCommit(pr.commits);
+  const [rep, mj, blk, latest] = [
+    pr.reconcileReport ?? pr.lastReconcile,
+    pr.mergeJob ?? pr.lastMergeJob,
+    getActiveRecoveryBlock(pr),
+    latestCommitOf(pr.commits),
+  ];
   const headOid = (pr.headCommitOid ?? latest?.oid)?.trim() || undefined;
   const headTs = latest?.createdAt ?? latest?.timestamp;
-
   const histMerged =
     Boolean(rep) &&
     pr.state !== "merged" &&
@@ -229,7 +235,6 @@ export function deriveRecoveryPresentation(
     Boolean(rep!.commitOid?.trim()) &&
     Boolean(headOid) &&
     rep!.commitOid!.trim() !== headOid;
-
   const safeRep = pr.state === "merged" || pr.state === "closed" || histMerged ? undefined : rep;
   const effRep =
     safeRep && !isAttemptOutdatedForHead(safeRep.commitOid, safeRep.checkedAt, headOid, headTs)
@@ -251,10 +256,14 @@ export function deriveRecoveryPresentation(
       : undefined;
   const effFail = effAj?.state === "failed" ? effAj : undefined;
 
-  const completed = effAj?.completedSteps ?? effMj?.completedSteps ?? 0;
-  const total = effAj?.totalSteps ?? effMj?.totalSteps ?? 0;
-  const recordedItems = resolveStepItems(safeRep?.recordedSteps);
-  const remainingItems = resolveStepItems(safeRep?.remainingSteps);
+  const [completed, total] = [
+    effAj?.completedSteps ?? effMj?.completedSteps ?? 0,
+    effAj?.totalSteps ?? effMj?.totalSteps ?? 0,
+  ];
+  const [recordedItems, remainingItems] = [
+    resolveStepItems(safeRep?.recordedSteps),
+    resolveStepItems(safeRep?.remainingSteps),
+  ];
   const [recRec, blkRec] = [
     resolveStepCount(safeRep?.recordedSteps),
     resolveStepCount(blk?.recordedSteps),
@@ -312,7 +321,6 @@ export function deriveRecoveryPresentation(
     humanDetail(effMj?.errorMessage) ??
     humanDetail(effFail?.errorMessage) ??
     humanDetail(safeRep?.conflictReason);
-
   const safety = (
     kind: RecoveryKind,
     heading: string,
@@ -341,10 +349,7 @@ export function deriveRecoveryPresentation(
       "transport_unresolved",
       "Не удалось подтвердить создание транспорта",
       "Повторное создание транспорта заблокировано до проверки состояния в SAP.",
-      {
-        hint: TRANSPORT_UNRESOLVED_HINT,
-        isTransportUnresolved: true,
-      },
+      { hint: TRANSPORT_UNRESOLVED_HINT, isTransportUnresolved: true },
     );
   }
   if (
@@ -458,9 +463,9 @@ export function deriveRecoveryPresentation(
     hasForeignLockInDetails(effRep?.details) ||
     (activeJob?.kind === "pr_merge" &&
       (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage))) ||
-    isSuppressedOpenError(effMj?.errorCode, effMj?.errorMessage) ||
-    isSuppressedOpenError(effFail?.errorCode, effFail?.errorMessage) ||
-    isSuppressedOpenError(effRep?.conflictReason, effRep?.summary);
+    isSuppressedOpen(effMj?.errorCode, effMj?.errorMessage) ||
+    isSuppressedOpen(effFail?.errorCode, effFail?.errorMessage) ||
+    isSuppressedOpen(effRep?.conflictReason, effRep?.summary);
 
   const zeroMut =
     !suppressed &&

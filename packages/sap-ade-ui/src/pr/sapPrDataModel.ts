@@ -26,20 +26,17 @@ import {
 } from "./sapPrFormatting";
 
 export type SapPrStaleBannerState = "none" | "foreign-lock" | "sync-conflict";
-
 export interface SapPrForeignLockDetail {
   readonly objectName?: string | undefined;
   readonly method?: string | undefined;
   readonly transport?: string | undefined;
   readonly label: string;
 }
-
 export interface SapPrForeignLockSummary {
   readonly heading: string;
   readonly details: readonly SapPrForeignLockDetail[];
   readonly hasMethod: boolean;
 }
-
 export interface SapPrLookup {
   readonly environmentId?: string | undefined;
   readonly prId?: string | undefined;
@@ -48,7 +45,6 @@ export interface SapPrLookup {
   readonly workspaceId?: string | undefined;
   readonly prNumber?: number | undefined;
 }
-
 type PrStaleInput = Pick<
   Rpc.SapPullRequest,
   "state" | "checks" | "reasons" | "lastMergeJob" | "mergeJob" | "reconcileReport" | "lastReconcile"
@@ -59,10 +55,9 @@ type ActiveJobInput =
   | undefined;
 
 export const SYNC_BASELINE_ERROR_FALLBACK = "Проверьте подключение к SAP и повторите попытку.";
-
 export const makeHumanSapCaller = (
-  workspaceId: string | undefined,
-  threadId: string | undefined,
+  workspaceId?: string,
+  threadId?: string,
 ): Rpc.SapCallerContext => ({
   surface: "panel",
   contributionId: "sap",
@@ -70,12 +65,14 @@ export const makeHumanSapCaller = (
   ...(threadId ? { threadId } : {}),
 });
 
-const str = (v: unknown): string | undefined =>
-  typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
-
-const firstLine = (text: string): string | null => {
-  const line = text.trim().split("\n")[0]?.trim() ?? "";
-  return !line || /^at\s+/.test(line) || /^(\{.*\}|\[.*\])$/.test(line) ? null : line;
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const norm = (v: unknown) =>
+  String(v ?? "")
+    .trim()
+    .toLowerCase();
+const firstLine = (t: string) => {
+  const l = t.trim().split("\n")[0]?.trim() ?? "";
+  return !l || /^at\s+|^(\{.*\}|\[.*\])$/.test(l) ? null : l;
 };
 
 export function formatReadableSapPrSyncError(error: unknown): string {
@@ -87,23 +84,18 @@ export function formatReadableSapPrSyncError(error: unknown): string {
     .join("\n")
     .trim();
   if (!body) return SYNC_BASELINE_ERROR_FALLBACK;
-
-  const jsonStart = body.search(/[[{]/);
-  if (jsonStart !== -1) {
+  const idx = body.search(/[[{]/);
+  if (idx !== -1) {
     try {
-      const parsed = JSON.parse(body.slice(jsonStart).trim()) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const rec = parsed as Record<string, unknown>;
+      const p = JSON.parse(body.slice(idx)) as Record<string, unknown>;
+      if (p && typeof p === "object" && !Array.isArray(p)) {
         for (const k of ["message", "error", "detail"]) {
-          const line = typeof rec[k] === "string" ? firstLine(rec[k]) : null;
+          const line = typeof p[k] === "string" ? firstLine(p[k]) : null;
           if (line) return line;
         }
       }
-      const prefix = body
-        .slice(0, jsonStart)
-        .trim()
-        .replace(/[:\-\s]+$/, "");
-      return (prefix ? firstLine(prefix) : null) ?? SYNC_BASELINE_ERROR_FALLBACK;
+      const pfx = body.slice(0, idx).replace(/[:\-\s]+$/, "");
+      return (pfx ? firstLine(pfx) : null) ?? SYNC_BASELINE_ERROR_FALLBACK;
     } catch {
       // Not JSON; fall through.
     }
@@ -115,26 +107,20 @@ export function resolveSapPrStaleBannerState(
   pr: PrStaleInput,
   activeJob?: ActiveJobInput,
 ): SapPrStaleBannerState {
-  if (pr.state === "merged" || pr.state === "closed" || pr.state === "checkpoint_pending") {
+  if (pr.state === "merged" || pr.state === "closed" || pr.state === "checkpoint_pending")
     return "none";
-  }
   if (hasForeignLockInDetails(pr.reasons)) return "foreign-lock";
   const etag = (pr.checks ?? []).find(isPreflightEtagCheck);
-  const etagStatus = String(etag?.status ?? "")
-    .trim()
-    .toLowerCase();
+  const st = norm(etag?.status);
   if (isPreflightEtagForeignLockFailure(etag)) return "foreign-lock";
   if (pr.reasons?.stale === true) return "sync-conflict";
-  if (pr.reasons?.stale === false || etagStatus === "success") return "none";
-  if (etagStatus === "failure" || etagStatus === "failed") return "sync-conflict";
-
+  if (pr.reasons?.stale === false || st === "success") return "none";
+  if (st === "failure" || st === "failed") return "sync-conflict";
   const jobs = [pr.lastMergeJob, pr.mergeJob, activeJob?.kind === "pr_merge" ? activeJob : null];
-  const reports = [pr.reconcileReport, pr.lastReconcile];
+  const reps = [pr.reconcileReport, pr.lastReconcile];
   if (
     jobs.some((j) => isForeignLockSignal(j?.errorCode) || isForeignLockSignal(j?.errorMessage)) ||
-    reports.some(
-      (r) => isForeignLockSignal(r?.conflictReason) || hasForeignLockInDetails(r?.details),
-    )
+    reps.some((r) => isForeignLockSignal(r?.conflictReason) || hasForeignLockInDetails(r?.details))
   ) {
     return "foreign-lock";
   }
@@ -143,46 +129,42 @@ export function resolveSapPrStaleBannerState(
     : "none";
 }
 
-export const isSapPrStaleSource = (pr: PrStaleInput, activeJob?: ActiveJobInput): boolean =>
+export const isSapPrStaleSource = (pr: PrStaleInput, activeJob?: ActiveJobInput) =>
   resolveSapPrStaleBannerState(pr, activeJob) !== "none";
 
-function pushLockDetail(
-  target: SapPrForeignLockDetail[],
-  entry: {
+function pushLock(
+  out: SapPrForeignLockDetail[],
+  e: {
     objectName?: string | undefined;
     method?: string | undefined;
     transport?: string | undefined;
   },
-): void {
-  const objectName = str(entry.objectName);
-  const method = str(entry.method);
-  const transport = str(entry.transport);
+) {
+  const [objectName, method, transport] = [str(e.objectName), str(e.method), str(e.transport)];
   const label =
     objectName && method ? `${objectName} · ${method}` : method ? `Метод ${method}` : objectName;
   if (!label) return;
-  const uObj = (objectName ?? "").toUpperCase();
-  const uMeth = (method ?? "").toUpperCase();
-  for (let i = 0; i < target.length; i += 1) {
-    const cur = target[i]!;
-    const cObj = (cur.objectName ?? "").toUpperCase();
-    const cMeth = (cur.method ?? "").toUpperCase();
-    if (cObj === uObj && cMeth === uMeth) {
-      if (!cur.transport && transport) target[i] = { ...cur, transport };
-      return;
-    }
-    if (uMeth && cMeth === uMeth) {
-      if (!uObj && cObj) {
-        if (!cur.transport && transport) target[i] = { ...cur, transport };
-        return;
-      }
-      if (uObj && !cObj) {
-        const merged = transport ?? cur.transport;
-        target[i] = { objectName, method, ...(merged ? { transport: merged } : {}), label };
-        return;
-      }
-    }
+  const [uO, uM] = [(objectName ?? "").toUpperCase(), (method ?? "").toUpperCase()];
+  const i = out.findIndex((c) => {
+    const [cO, cM] = [(c.objectName ?? "").toUpperCase(), (c.method ?? "").toUpperCase()];
+    return (cO === uO && cM === uM) || (Boolean(uM) && cM === uM && (!uO || !cO));
+  });
+  if (i >= 0) {
+    const cur = out[i]!;
+    const [mO, mM, mT] = [
+      cur.objectName ?? objectName,
+      method ?? cur.method,
+      cur.transport ?? transport,
+    ];
+    out[i] = {
+      ...(mO ? { objectName: mO } : {}),
+      ...(mM ? { method: mM } : {}),
+      ...(mT ? { transport: mT } : {}),
+      label: mO && mM ? `${mO} · ${mM}` : cur.label,
+    };
+    return;
   }
-  target.push({
+  out.push({
     ...(objectName ? { objectName } : {}),
     ...(method ? { method } : {}),
     ...(transport ? { transport } : {}),
@@ -190,52 +172,52 @@ function pushLockDetail(
   });
 }
 
-function collectLockConflicts(
-  value: unknown,
-  fallbackTr: string | undefined,
-  target: SapPrForeignLockDetail[],
-): void {
-  if (!Array.isArray(value)) return;
-  for (const item of value) {
+const pushTexts = (
+  out: SapPrForeignLockDetail[],
+  texts: readonly (string | undefined)[],
+  tr?: string,
+  baseObj?: string,
+) => {
+  for (const t of texts)
+    for (const p of extractLimuMethodTargetsFromText(t, baseObj))
+      pushLock(out, { ...p, transport: tr });
+};
+
+const trOf = (d: Readonly<Record<string, unknown>> | undefined, fb?: string) =>
+  d ? (str(d.foreignTransport) ?? str(d.transport) ?? str(d.trkorr) ?? fb) : fb;
+
+function collectLocks(val: unknown, fbTr: string | undefined, out: SapPrForeignLockDetail[]) {
+  if (!Array.isArray(val)) return;
+  for (const item of val) {
     if (typeof item === "string") {
-      for (const p of extractLimuMethodTargetsFromText(item))
-        pushLockDetail(target, { ...p, transport: fallbackTr });
+      pushTexts(out, [item], fbTr);
       continue;
     }
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const rec = item as Readonly<Record<string, unknown>>;
-    const [base = "", methodPart] = (str(rec.objectKey) ?? "").split("|", 2);
-    const keyObj = str(base.includes(":") ? base.slice(base.lastIndexOf(":") + 1) : base);
-    const baseObj = str(rec.objectName) ?? keyObj;
-    const rawToken = str(rec.method) ?? str(methodPart) ?? str(rec.part);
-    const transport = str(rec.transport) ?? str(rec.trkorr) ?? fallbackTr;
-    if (rawToken) {
-      pushLockDetail(target, { ...normalizeAbapMethodToken(rawToken, baseObj), transport });
-      continue;
-    }
-    const textTargets = extractLimuMethodTargetsFromText(str(rec.message), baseObj);
-    if (textTargets.length > 0) {
-      for (const p of textTargets) pushLockDetail(target, { ...p, transport });
-    } else {
-      pushLockDetail(target, { objectName: baseObj, transport });
+    const r = item as Readonly<Record<string, unknown>>;
+    const [base = "", mPart] = (str(r.objectKey) ?? "").split("|", 2);
+    const obj =
+      str(r.objectName) ?? str(base.includes(":") ? base.slice(base.lastIndexOf(":") + 1) : base);
+    const tok = str(r.method) ?? str(mPart) ?? str(r.part);
+    const tr = str(r.transport) ?? str(r.trkorr) ?? fbTr;
+    if (tok) pushLock(out, { ...normalizeAbapMethodToken(tok, obj), transport: tr });
+    else {
+      const found = extractLimuMethodTargetsFromText(str(r.message), obj);
+      if (found.length) for (const p of found) pushLock(out, { ...p, transport: tr });
+      else pushLock(out, { objectName: obj, transport: tr });
     }
   }
 }
 
-const transportFrom = (
+const collectRec = (
   d: Readonly<Record<string, unknown>> | undefined,
-  fallback: string | undefined,
-) => (d ? (str(d.foreignTransport) ?? str(d.transport) ?? str(d.trkorr) ?? fallback) : fallback);
-
-const collectRecord = (
-  d: Readonly<Record<string, unknown>> | undefined,
-  fallback: string | undefined,
-  target: SapPrForeignLockDetail[],
+  fb: string | undefined,
+  out: SapPrForeignLockDetail[],
 ) => {
   if (!d) return;
-  const tr = transportFrom(d, fallback);
-  collectLockConflicts(d.lockConflicts, tr, target);
-  if (str(d.method) || str(d.part)) collectLockConflicts([d], tr, target);
+  const tr = trOf(d, fb);
+  collectLocks(d.lockConflicts, tr, out);
+  if (str(d.method) || str(d.part)) collectLocks([d], tr, out);
 };
 
 export function resolveSapPrForeignLockDetails(
@@ -243,76 +225,58 @@ export function resolveSapPrForeignLockDetails(
   activeJob?: ActiveJobInput,
 ): readonly SapPrForeignLockDetail[] {
   if (resolveSapPrStaleBannerState(pr, activeJob) !== "foreign-lock") return [];
-  const target: SapPrForeignLockDetail[] = [];
-  const foreignTr = str(pr.reasons?.foreignTransport);
-  collectLockConflicts(pr.reasons?.lockConflicts, foreignTr, target);
-
-  for (const check of pr.checks ?? []) {
-    const st = String(check.status ?? "")
-      .trim()
-      .toLowerCase();
+  const out: SapPrForeignLockDetail[] = [];
+  const fTr = str(pr.reasons?.foreignTransport);
+  collectLocks(pr.reasons?.lockConflicts, fTr, out);
+  for (const c of pr.checks ?? []) {
+    const st = norm(c.status);
     if (st === "success" || st === "skipped" || st === "neutral") continue;
     const failed = st === "failure" || st === "failed" || st === "action-required";
     const hasLock =
-      [check.reason, check.summary, check.description].some(isForeignLockSignal) ||
-      hasForeignLockInDetails(check.details);
+      [c.reason, c.summary, c.description].some(isForeignLockSignal) ||
+      hasForeignLockInDetails(c.details);
     if (!failed && !hasLock) continue;
-    const tr = transportFrom(check.details, foreignTr);
-    if (hasLock || (failed && isPreflightEtagCheck(check)))
-      collectRecord(check.details, tr, target);
-    if (hasLock) {
-      for (const t of [check.summary, check.description, check.reason]) {
-        for (const p of extractLimuMethodTargetsFromText(t))
-          pushLockDetail(target, { ...p, transport: tr });
-      }
-    }
+    const tr = trOf(c.details, fTr);
+    if (hasLock || (failed && isPreflightEtagCheck(c))) collectRec(c.details, tr, out);
+    if (hasLock) pushTexts(out, [c.summary, c.description, c.reason], tr);
   }
-
-  const etag = (pr.checks ?? []).find(isPreflightEtagCheck);
-  if (
-    String(etag?.status ?? "")
-      .trim()
-      .toLowerCase() !== "success"
-  ) {
+  if (norm((pr.checks ?? []).find(isPreflightEtagCheck)?.status) !== "success") {
     for (const rep of [pr.reconcileReport, pr.lastReconcile]) {
       if (
         !rep ||
         (!isForeignLockSignal(rep.conflictReason) && !hasForeignLockInDetails(rep.details))
       )
         continue;
-      const tr = transportFrom(rep.details, foreignTr);
-      collectRecord(rep.details, tr, target);
-      for (const t of [rep.conflictReason, rep.summary]) {
-        for (const p of extractLimuMethodTargetsFromText(t))
-          pushLockDetail(target, { ...p, transport: tr });
-      }
+      const tr = trOf(rep.details, fTr);
+      collectRec(rep.details, tr, out);
+      pushTexts(out, [rep.conflictReason, rep.summary], tr);
     }
-    for (const job of [
+    for (const j of [
       pr.mergeJob,
       pr.lastMergeJob,
       activeJob?.kind === "pr_merge" ? activeJob : null,
     ]) {
-      if (!job || (!isForeignLockSignal(job.errorCode) && !isForeignLockSignal(job.errorMessage)))
-        continue;
-      for (const p of extractLimuMethodTargetsFromText(job.errorMessage)) {
-        pushLockDetail(target, { ...p, transport: foreignTr });
-      }
+      if (j && (isForeignLockSignal(j.errorCode) || isForeignLockSignal(j.errorMessage)))
+        pushTexts(out, [j.errorMessage], fTr);
     }
   }
-  return target;
+  return out;
 }
 
-export function formatSapPrForeignLockSummary(
+export const formatSapPrForeignLockSummary = (
   details: readonly SapPrForeignLockDetail[],
-): SapPrForeignLockSummary | null {
-  if (details.length === 0) return null;
-  const heading = details.every((d) => Boolean(d.method))
-    ? details.length === 1
-      ? "Метод заблокирован другим запросом"
-      : "Методы заблокированы другим запросом"
-    : "Объект заблокирован другим запросом";
-  return { heading, details, hasMethod: details.some((d) => Boolean(d.method)) };
-}
+): SapPrForeignLockSummary | null =>
+  details.length
+    ? {
+        heading: details.every((d) => Boolean(d.method))
+          ? details.length === 1
+            ? "Метод заблокирован другим запросом"
+            : "Методы заблокированы другим запросом"
+          : "Объект заблокирован другим запросом",
+        details,
+        hasMethod: details.some((d) => Boolean(d.method)),
+      }
+    : null;
 
 export function selectRebindAncestorCandidate(
   pr: Rpc.SapPullRequest | null,
@@ -336,33 +300,29 @@ export function selectRebindAncestorCandidate(
   );
 }
 
-export function selectSapPrRecord(
-  state: SapStoreState,
-  lookup: SapPrLookup,
-): Rpc.SapPullRequest | null {
-  if (lookup.prId) {
-    return selectSapPrById(
-      state,
-      lookup.prId,
-      lookup.environmentId ? { environmentId: lookup.environmentId } : undefined,
-    );
-  }
-  return lookup.prNumber !== undefined ? selectSapPrByNumber(state, lookup.prNumber, lookup) : null;
-}
+export const selectSapPrRecord = (state: SapStoreState, l: SapPrLookup) =>
+  l.prId
+    ? selectSapPrById(
+        state,
+        l.prId,
+        l.environmentId ? { environmentId: l.environmentId } : undefined,
+      )
+    : l.prNumber !== undefined
+      ? selectSapPrByNumber(state, l.prNumber, l)
+      : null;
 
 export function selectSapPrActiveJob(
   state: SapStoreState,
-  lookup: SapPrLookup,
-  resolvedPr?: Rpc.SapPullRequest | null,
-): Rpc.SapBackgroundJob | null {
-  const prId = resolvedPr?.id ?? lookup.prId;
-  const prNumber = resolvedPr?.number ?? lookup.prNumber;
+  l: SapPrLookup,
+  pr?: Rpc.SapPullRequest | null,
+) {
+  const [prId, prNumber] = [pr?.id ?? l.prId, pr?.number ?? l.prNumber];
   if (!prId && prNumber === undefined) return null;
   return selectActiveJobForPr(state, {
-    ...lookup,
+    ...l,
     ...(prId ? { prId } : {}),
-    ...(resolvedPr?.profileId ? { profileId: resolvedPr.profileId } : {}),
-    ...(resolvedPr?.workspaceId ? { workspaceId: resolvedPr.workspaceId } : {}),
+    ...(pr?.profileId ? { profileId: pr.profileId } : {}),
+    ...(pr?.workspaceId ? { workspaceId: pr.workspaceId } : {}),
     ...(prNumber !== undefined ? { prNumber } : {}),
   });
 }
@@ -370,31 +330,27 @@ export function selectSapPrActiveJob(
 export const selectSapPrJobs = (
   state: SapStoreState,
   prId: string | null | undefined,
-  environmentId?: string | undefined,
-): readonly Rpc.SapBackgroundJob[] =>
-  selectJobsForPr(state, prId, environmentId ? { environmentId } : undefined);
+  envId?: string,
+) => selectJobsForPr(state, prId, envId ? { environmentId: envId } : undefined);
 
 export function buildSapPrViewState(
   pr: Rpc.SapPullRequest,
   activeJob: Rpc.SapBackgroundJob | null,
-  environmentId?: string | undefined,
+  environmentId?: string,
 ) {
-  const diffTotals = resolvePrDiffTotals(pr);
-  const changedFiles =
-    typeof pr.changedFiles === "number"
-      ? pr.changedFiles
-      : pr.commits.reduce((sum, c) => sum + (c.changedFiles ?? 0), 0);
   const comments: readonly Rpc.SapPrComment[] = pr.comments ?? [];
   const reviewThreads: readonly Rpc.SapPrThread[] = pr.reviewThreads ?? [];
-  const transport = resolvePrTransportCode(pr, activeJob);
-  const reconcile = pr.reconcileReport ?? pr.lastReconcile;
-  const mergeJob = pr.mergeJob ?? pr.lastMergeJob;
-  const completedSteps = activeJob?.completedSteps ?? mergeJob?.completedSteps ?? 0;
-  const totalSteps = activeJob?.totalSteps ?? mergeJob?.totalSteps ?? 0;
+  const [reconcile, mergeJob] = [
+    pr.reconcileReport ?? pr.lastReconcile,
+    pr.mergeJob ?? pr.lastMergeJob,
+  ];
+  const [completedSteps, totalSteps] = [
+    activeJob?.completedSteps ?? mergeJob?.completedSteps ?? 0,
+    activeJob?.totalSteps ?? mergeJob?.totalSteps ?? 0,
+  ];
   const checksSummary = summarizePrChecks(pr.checks);
   const recovery = deriveRecoveryPresentation(pr, activeJob);
   const isPausedNeedsAttention = pr.state === "needs_attention";
-
   return {
     environmentId,
     pr,
@@ -406,18 +362,20 @@ export function buildSapPrViewState(
       workspaceId: pr.workspaceId,
       profileId: pr.profileId,
       ownerThreadId: pr.ownerThreadId,
-      hasOwnerThread: typeof pr.ownerThreadId === "string" && pr.ownerThreadId.trim().length > 0,
+      hasOwnerThread: Boolean(pr.ownerThreadId?.trim()),
       baseEnv: formatSapPrEnv(pr.baseEnv),
       title: pr.title,
       body: pr.body,
       state: pr.state,
       isDraft: pr.isDraft === true,
-      transport,
+      transport: resolvePrTransportCode(pr, activeJob),
       author: pr.author,
       stack: pr.stack,
-      additions: diffTotals.additions,
-      deletions: diffTotals.deletions,
-      changedFiles,
+      ...resolvePrDiffTotals(pr),
+      changedFiles:
+        typeof pr.changedFiles === "number"
+          ? pr.changedFiles
+          : pr.commits.reduce((s, c) => s + (c.changedFiles ?? 0), 0),
       commitCount: pr.commits.length,
       commentCount: comments.length,
       threadCount: reviewThreads.length,
@@ -443,11 +401,7 @@ export function buildSapPrViewState(
     },
     checks: {
       checks: visiblePrChecks(pr.checks),
-      total: checksSummary.total,
-      completed: checksSummary.completed,
-      running: checksSummary.running,
-      failed: checksSummary.failed,
-      hasActive: checksSummary.hasActive,
+      ...checksSummary,
       isRunning:
         checksSummary.hasActive ||
         (activeJob?.kind === "pr_checks" &&
@@ -471,13 +425,9 @@ export type SapPrViewState = ReturnType<typeof buildSapPrViewState>;
 export type SapPrMetadataState = SapPrViewState["metadata"];
 export type SapPrPublishStepsState = SapPrViewState["publishSteps"];
 export type SapPrChecksState = SapPrViewState["checks"];
-
-export function selectSapPrViewState(
-  state: SapStoreState,
-  lookup: SapPrLookup,
-): SapPrViewState | null {
+export const selectSapPrViewState = (state: SapStoreState, lookup: SapPrLookup) => {
   const pr = selectSapPrRecord(state, lookup);
   return pr
     ? buildSapPrViewState(pr, selectSapPrActiveJob(state, lookup, pr), lookup.environmentId)
     : null;
-}
+};

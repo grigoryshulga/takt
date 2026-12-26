@@ -68,82 +68,70 @@ import {
 import { formatSapPrTime, resolveCommitTitle } from "./sapPrFormatting";
 import { EMPTY_SAP_PR_REVIEW_DRAFTS, type SapPrReviewDraftComment } from "./sapPrReviewDrafts";
 
+type Opt<T> = { readonly [K in keyof T]?: T[K] | undefined };
+type InlineInput = {
+  readonly path: string;
+  readonly line: number;
+  readonly side: "LEFT" | "RIGHT";
+  readonly body: string;
+};
 export interface SapPrCodeJumpTarget {
   readonly path?: string | undefined;
   readonly objectName?: string | undefined;
   readonly line: number;
   readonly nonce: number;
 }
-
-export interface SapPrCodeTabProps {
+export interface SapPrCodeTabProps extends Opt<{
+  loading: boolean;
+  error: string | null;
+  commitOid: string | null;
+  commits: readonly SapPrCommit[];
+  onSelectCommitOid: (oid: string | null) => void;
+  onClearCommitFilter: () => void;
+  onRetryDiff: () => Promise<void> | void;
+  diffScopeKey: string;
+  onLoadDiffFileContents: SapPrLoadDiffFileContents;
+  pendingReviewComments: readonly SapPrReviewDraftComment[];
+  onAddReviewDraft: (input: InlineInput) => void;
+  onUpdateReviewDraft: (input: { readonly id: string; readonly body: string }) => void;
+  onRemoveReviewDraft: (id: string) => void;
+  atcLoading: boolean;
+  atcError: string | null;
+  onRetryAtc: () => Promise<void> | void;
+  onDismissAtcError: () => void;
+  showCleanRunBanner: boolean;
+  onDismissCleanRunBanner: () => void;
+  outlineNodesByPath: Readonly<Record<string, readonly AbapMethodOutlineNode[]>>;
+  jumpTarget: SapPrCodeJumpTarget | null;
+  onSelectUnitMethod: (badge: MethodUnitBadgeSummary) => void;
+  onFixAtcWithAgent: (finding: MappedDiffAtcFinding) => Promise<void> | void;
+  onReplyThread: (input: {
+    readonly threadId: string;
+    readonly body: string;
+  }) => Promise<void> | void;
+  onResolveThread: (input: {
+    readonly threadId: string;
+    readonly resolved: boolean;
+  }) => Promise<void> | void;
+  onCreateInlineComment: (input: InlineInput) => Promise<void> | void;
+  onUpdateInlineComment: (input: {
+    readonly threadId: string;
+    readonly commentId: string;
+    readonly body: string;
+  }) => Promise<void> | void;
+  onDeleteInlineComment: (input: {
+    readonly threadId: string;
+    readonly commentId: string;
+  }) => Promise<void> | void;
+  FileDiffComponent: typeof FileDiff;
+  hideTestFiles: boolean;
+  onHideTestFilesChange: (hidden: boolean) => void;
+  className: string;
+}> {
   readonly patch: string;
-  readonly loading?: boolean | undefined;
-  readonly error?: string | null | undefined;
-  readonly commitOid?: string | null | undefined;
-  readonly commits?: readonly SapPrCommit[] | undefined;
-  readonly onSelectCommitOid?: ((oid: string | null) => void) | undefined;
-  readonly onClearCommitFilter?: (() => void) | undefined;
-  readonly onRetryDiff?: (() => Promise<void> | void) | undefined;
-  readonly diffScopeKey?: string | undefined;
-  readonly onLoadDiffFileContents?: SapPrLoadDiffFileContents | undefined;
   readonly reviewThreads: readonly SapPrThread[];
-  readonly pendingReviewComments?: readonly SapPrReviewDraftComment[] | undefined;
-  readonly onAddReviewDraft?:
-    | ((input: {
-        readonly path: string;
-        readonly line: number;
-        readonly side: "LEFT" | "RIGHT";
-        readonly body: string;
-      }) => void)
-    | undefined;
-  readonly onUpdateReviewDraft?:
-    | ((input: { readonly id: string; readonly body: string }) => void)
-    | undefined;
-  readonly onRemoveReviewDraft?: ((id: string) => void) | undefined;
   readonly atcResult: SapAtcCheckResult | null;
-  readonly atcLoading?: boolean | undefined;
-  readonly atcError?: string | null | undefined;
-  readonly onRetryAtc?: (() => Promise<void> | void) | undefined;
-  readonly onDismissAtcError?: (() => void) | undefined;
   readonly unitResult: SapUnitRunResult | null;
-  readonly showCleanRunBanner?: boolean | undefined;
-  readonly onDismissCleanRunBanner?: (() => void) | undefined;
-  readonly outlineNodesByPath?:
-    | Readonly<Record<string, readonly AbapMethodOutlineNode[]>>
-    | undefined;
-  readonly jumpTarget?: SapPrCodeJumpTarget | null | undefined;
-  readonly onSelectUnitMethod?: ((badge: MethodUnitBadgeSummary) => void) | undefined;
-  readonly onFixAtcWithAgent?:
-    | ((finding: MappedDiffAtcFinding) => Promise<void> | void)
-    | undefined;
-  readonly onReplyThread?:
-    | ((input: { readonly threadId: string; readonly body: string }) => Promise<void> | void)
-    | undefined;
-  readonly onResolveThread?:
-    | ((input: { readonly threadId: string; readonly resolved: boolean }) => Promise<void> | void)
-    | undefined;
-  readonly onCreateInlineComment?:
-    | ((input: {
-        readonly path: string;
-        readonly line: number;
-        readonly side: "LEFT" | "RIGHT";
-        readonly body: string;
-      }) => Promise<void> | void)
-    | undefined;
-  readonly onUpdateInlineComment?:
-    | ((input: {
-        readonly threadId: string;
-        readonly commentId: string;
-        readonly body: string;
-      }) => Promise<void> | void)
-    | undefined;
-  readonly onDeleteInlineComment?:
-    | ((input: { readonly threadId: string; readonly commentId: string }) => Promise<void> | void)
-    | undefined;
-  readonly FileDiffComponent?: typeof FileDiff | undefined;
-  readonly hideTestFiles?: boolean | undefined;
-  readonly onHideTestFilesChange?: ((hidden: boolean) => void) | undefined;
-  readonly className?: string | undefined;
 }
 
 interface PrInlineCommentAnnotation {
@@ -161,7 +149,6 @@ ${SAP_DIFF_EXPAND_FAILED_CSS}`;
 
 export const formatSapPrTestClassesToggleLabel = (hideTestFiles: boolean, count: number) =>
   hideTestFiles ? `Показать тест-классы (${count})` : `Скрыть тест-классы (${count})`;
-
 export const resolvePrReviewerLabel = (c: SapPrComment) =>
   c.author?.name?.trim() || c.author?.login?.trim() || "Ревьюер";
 
@@ -175,60 +162,27 @@ const getThemeSnapshot = (): "dark" | "light" =>
   typeof document === "undefined" || document.documentElement.classList.contains("dark")
     ? "dark"
     : "light";
-
 const filePath = (f: FileDiffMetadata) => f.name || f.prevName || "";
 const fileCounts = (f: FileDiffMetadata) => {
-  let additions = 0;
-  let deletions = 0;
-  for (const h of f.hunks) {
-    for (const p of h.hunkContent) {
+  let [additions, deletions] = [0, 0];
+  for (const h of f.hunks)
+    for (const p of h.hunkContent)
       if (p.type === "change") {
         additions += p.additions;
         deletions += p.deletions;
       }
-    }
-  }
   return { additions, deletions };
 };
 
-export function SapPrCodeTab({
-  patch,
-  loading = false,
-  error,
-  commitOid,
-  commits,
-  onSelectCommitOid,
-  onClearCommitFilter,
-  onRetryDiff,
-  diffScopeKey,
-  onLoadDiffFileContents,
-  reviewThreads,
-  pendingReviewComments = EMPTY_SAP_PR_REVIEW_DRAFTS,
-  onAddReviewDraft,
-  onUpdateReviewDraft,
-  onRemoveReviewDraft,
-  atcResult,
-  atcLoading = false,
-  atcError,
-  onRetryAtc,
-  onDismissAtcError,
-  unitResult,
-  showCleanRunBanner = false,
-  onDismissCleanRunBanner,
-  outlineNodesByPath,
-  jumpTarget,
-  onSelectUnitMethod,
-  onFixAtcWithAgent,
-  onReplyThread,
-  onResolveThread,
-  onCreateInlineComment,
-  onUpdateInlineComment,
-  onDeleteInlineComment,
-  FileDiffComponent = FileDiff,
-  hideTestFiles: controlledHideTests,
-  onHideTestFilesChange,
-  className,
-}: SapPrCodeTabProps) {
+export function SapPrCodeTab(p: SapPrCodeTabProps) {
+  const {
+    patch,
+    loading = false,
+    pendingReviewComments = EMPTY_SAP_PR_REVIEW_DRAFTS,
+    atcLoading = false,
+    showCleanRunBanner = false,
+    FileDiffComponent = FileDiff,
+  } = p;
   const host = useSapHost();
   const diffThemes = useSapCodeThemes();
   const themeType = useSyncExternalStore<"dark" | "light">(
@@ -239,11 +193,11 @@ export function SapPrCodeTab({
   const showSkeleton = useDelayedLoading(loading, { delayMs: 120, minVisibleMs: 250 });
 
   const [internalHideTests, setInternalHideTests] = useState(false);
-  const hideTestFiles = controlledHideTests ?? internalHideTests;
-  const setHideTestFiles = (next: boolean | ((p: boolean) => boolean)) => {
+  const hideTestFiles = p.hideTestFiles ?? internalHideTests;
+  const setHideTestFiles = (next: boolean | ((v: boolean) => boolean)) => {
     const val = typeof next === "function" ? next(hideTestFiles) : next;
-    if (controlledHideTests === undefined) setInternalHideTests(val);
-    onHideTestFilesChange?.(val);
+    if (p.hideTestFiles === undefined) setInternalHideTests(val);
+    p.onHideTestFilesChange?.(val);
   };
 
   const [layout, setLayout] = useState<"unified" | "split">("unified");
@@ -262,7 +216,7 @@ export function SapPrCodeTab({
   const lastJumpNonceRef = useRef<number | null>(null);
 
   const files = useMemo(() => parseSapPatchFiles(patch), [patch]);
-  const expandScopeKey = `${diffScopeKey ?? "sap-pr"}:${commitOid ?? "all"}:${patch.length}`;
+  const expandScopeKey = `${p.diffScopeKey ?? "sap-pr"}:${p.commitOid ?? "all"}:${patch.length}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears diff expand failure state when scope/patch changes or unmounts
   useEffect(() => {
     expandFailures.clear(expandScopeKey);
@@ -274,14 +228,16 @@ export function SapPrCodeTab({
     [files],
   );
   const jumpFileIndex = useMemo(() => {
-    if (!jumpTarget || files.length === 0) return -1;
+    if (!p.jumpTarget || !files.length) return -1;
     const entries = files.map((f) => ({ path: filePath(f) }));
-    if (jumpTarget.path) {
-      const idx = entries.findIndex((e) => e.path.toLowerCase() === jumpTarget.path!.toLowerCase());
+    if (p.jumpTarget.path) {
+      const idx = entries.findIndex(
+        (e) => e.path.toLowerCase() === p.jumpTarget!.path!.toLowerCase(),
+      );
       if (idx >= 0) return idx;
     }
-    return findDiffFileIndexForUnitTarget(entries, jumpTarget.objectName);
-  }, [files, jumpTarget]);
+    return findDiffFileIndexForUnitTarget(entries, p.jumpTarget.objectName);
+  }, [files, p.jumpTarget]);
 
   const effectiveHideTests =
     hideTestFiles &&
@@ -297,37 +253,37 @@ export function SapPrCodeTab({
         .filter((e) => !effectiveHideTests || !isSapTestClassPath(e.path)),
     [effectiveHideTests, files],
   );
-
   const atcMap = useMemo(
     () =>
       mapAtcFindingsToDiffFiles({
         files: files.map((f) => ({ path: filePath(f) })),
-        findings: atcResult?.findings ?? [],
-        declaredSummary: atcResult?.summary ?? null,
+        findings: p.atcResult?.findings ?? [],
+        declaredSummary: p.atcResult?.summary ?? null,
       }),
-    [atcResult, files],
+    [p.atcResult, files],
   );
   const normalizedUnit = useMemo(
-    () => (unitResult ? normalizeAbapUnitResult(unitResult) : null),
-    [unitResult],
+    () => (p.unitResult ? normalizeAbapUnitResult(p.unitResult) : null),
+    [p.unitResult],
   );
-
   const methodBadgesByFile = useMemo(() => {
     const out = new Map<number, ReadonlyMap<number, MethodUnitBadgeSummary>>();
     if (!normalizedUnit?.allMethods.length) return out;
     files.forEach((file, idx) => {
-      const p = filePath(file);
-      if (isSapTestClassPath(p)) return;
-      void hydratedPaths.has(p);
-      const anchors = extractAbapMethodAnchors({
-        fileDiff: file,
-        outlineNodes: outlineNodesByPath?.[p],
+      const path = filePath(file);
+      if (isSapTestClassPath(path)) return;
+      void hydratedPaths.has(path);
+      const matched = matchUnitTestsToMethods({
+        anchors: extractAbapMethodAnchors({
+          fileDiff: file,
+          outlineNodes: p.outlineNodesByPath?.[path],
+        }),
+        unitResult: normalizedUnit,
       });
-      const matched = matchUnitTestsToMethods({ anchors, unitResult: normalizedUnit });
       if (matched.badgesByLine.size > 0) out.set(idx, matched.badgesByLine);
     });
     return out;
-  }, [files, hydratedPaths, normalizedUnit, outlineNodesByPath]);
+  }, [files, hydratedPaths, normalizedUnit, p.outlineNodesByPath]);
 
   const totalAtc = atcMap.orderedFindings.length;
   const clampedAtcIdx = totalAtc > 0 ? Math.min(totalAtc - 1, Math.max(0, activeAtcIndex ?? 0)) : 0;
@@ -353,10 +309,9 @@ export function SapPrCodeTab({
       if (scroller instanceof HTMLElement) scroller.scrollLeft = prevLeft;
     }
   };
-
   const handleSelectAtc = useCallback(
-    (finding: MappedDiffAtcFinding) => {
-      const idx = atcMap.orderedFindings.findIndex((i) => i.key === finding.key);
+    (f: MappedDiffAtcFinding) => {
+      const idx = atcMap.orderedFindings.findIndex((i) => i.key === f.key);
       if (idx >= 0) setActiveAtcIndex(idx);
     },
     [atcMap.orderedFindings],
@@ -364,31 +319,30 @@ export function SapPrCodeTab({
 
   const applyOverlay = useCallback(
     (section: Element, fileIndex: number) => {
-      const isJump = Boolean(jumpTarget && jumpFileIndex === fileIndex);
+      const isJump = Boolean(p.jumpTarget && jumpFileIndex === fileIndex);
       const didScroll = applyDiffDiagnosticsOverlay({
         section,
         atcMarkers: atcMap.markersByFileIndex.get(fileIndex),
         activeAtcFindingKey: activeAtc?.key ?? null,
         methodBadges: methodBadgesByFile.get(fileIndex),
-        highlightLine: isJump ? jumpTarget?.line : null,
+        highlightLine: isJump ? p.jumpTarget?.line : null,
         scrollToHighlight:
-          isJump && jumpTarget != null && lastJumpNonceRef.current !== jumpTarget.nonce,
+          isJump && p.jumpTarget != null && lastJumpNonceRef.current !== p.jumpTarget.nonce,
         onSelectAtcFinding: handleSelectAtc,
-        onSelectUnitMethod,
+        onSelectUnitMethod: p.onSelectUnitMethod,
       });
-      if (didScroll && jumpTarget) lastJumpNonceRef.current = jumpTarget.nonce;
+      if (didScroll && p.jumpTarget) lastJumpNonceRef.current = p.jumpTarget.nonce;
     },
     [
       activeAtc?.key,
       atcMap.markersByFileIndex,
       handleSelectAtc,
       jumpFileIndex,
-      jumpTarget,
       methodBadgesByFile,
-      onSelectUnitMethod,
+      p.jumpTarget,
+      p.onSelectUnitMethod,
     ],
   );
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies ATC markers and ABAP Unit badges inside @pierre/diffs shadow DOM
   useEffect(() => {
     const el = containerRef.current;
@@ -402,21 +356,20 @@ export function SapPrCodeTab({
   const cleanPassed = normalizedUnit?.summary.passed ?? 0;
   const isCleanRun =
     !atcLoading &&
-    !atcError &&
-    atcResult !== null &&
+    !p.atcError &&
+    p.atcResult !== null &&
     atcMap.summary.total === 0 &&
     Boolean(normalizedUnit?.testsFound) &&
-    unitResult?.passed !== false &&
-    (unitResult?.failureCount ?? 0) === 0 &&
+    p.unitResult?.passed !== false &&
+    (p.unitResult?.failureCount ?? 0) === 0 &&
     !normalizedUnit?.warning &&
     (normalizedUnit?.summary.failed ?? 0) === 0 &&
     cleanPassed > 0;
-
-  const canCommentInline = Boolean(onAddReviewDraft || onCreateInlineComment);
+  const canCommentInline = Boolean(p.onAddReviewDraft || p.onCreateInlineComment);
   const loadDiffFiles = useMemo(() => {
-    if (!onLoadDiffFileContents) return undefined;
-    const base = createSapDiffFileContentsLoader(onLoadDiffFileContents, {
-      commitOid,
+    if (!p.onLoadDiffFileContents) return undefined;
+    const base = createSapDiffFileContentsLoader(p.onLoadDiffFileContents, {
+      commitOid: p.commitOid,
       cacheKey: expandScopeKey,
     });
     return expandFailures.wrapLoader(expandScopeKey, base, {
@@ -424,7 +377,7 @@ export function SapPrCodeTab({
       onFailure: (description) =>
         host.toast.add({ type: "error", title: "Не удалось раскрыть контекст файла", description }),
     });
-  }, [commitOid, expandFailures, expandScopeKey, host.toast, onLoadDiffFileContents]);
+  }, [expandFailures, expandScopeKey, host.toast, p.commitOid, p.onLoadDiffFileContents]);
 
   const baseOptions = useMemo<
     Omit<FileDiffOptions<PrInlineCommentAnnotation, undefined>, "onPostRender">
@@ -446,29 +399,28 @@ export function SapPrCodeTab({
     }),
     [canCommentInline, diffThemes, layout, loadDiffFiles, themeType],
   );
-
   const TypedFileDiff = FileDiffComponent as (
     props: FileDiffProps<PrInlineCommentAnnotation, undefined>,
   ) => ReturnType<typeof FileDiff>;
   const commitOptions = useMemo(
     () =>
-      commits?.length
+      p.commits?.length
         ? [
             { value: "__all__", label: "Весь PR" },
-            ...commits.map((c) => ({
+            ...p.commits.map((c) => ({
               value: c.oid,
               label: `${c.oid.slice(0, 7)} ${resolveCommitTitle(c)}`,
             })),
           ]
         : [],
-    [commits],
+    [p.commits],
   );
 
   return (
     <div
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground",
-        className,
+        p.className,
       )}
       data-slot="sap-pr-code-tab"
     >
@@ -485,12 +437,11 @@ export function SapPrCodeTab({
               data-slot="sap-pr-object-list-toggle"
               icon={PanelLeftIcon}
               label={objectListOpen ? "Скрыть список объектов" : "Показать список объектов"}
-              onClick={() => setObjectListOpen((p) => !p)}
+              onClick={() => setObjectListOpen((v) => !v)}
               size="icon-sm"
               variant={objectListOpen ? "secondary" : "ghost"}
             />
           )}
-
           {atcLoading ? (
             <span
               className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 text-2xs text-muted-foreground"
@@ -553,8 +504,7 @@ export function SapPrCodeTab({
               )}
             </div>
           )}
-
-          {commitOptions.length > 0 && onSelectCommitOid ? (
+          {commitOptions.length > 0 && p.onSelectCommitOid ? (
             <div className="min-w-0 max-w-[100px] shrink @[440px]:max-w-[180px]">
               <host.controls.Select
                 aria-label="Фильтр по коммиту"
@@ -562,23 +512,23 @@ export function SapPrCodeTab({
                 data-slot="sap-pr-commit-select"
                 onValueChange={(v) => {
                   if (v === "__all__") {
-                    onClearCommitFilter?.();
-                    onSelectCommitOid(null);
-                  } else onSelectCommitOid(v);
+                    p.onClearCommitFilter?.();
+                    p.onSelectCommitOid!(null);
+                  } else p.onSelectCommitOid!(v);
                 }}
                 options={commitOptions}
                 size="compact"
-                value={commitOid ?? "__all__"}
+                value={p.commitOid ?? "__all__"}
               />
             </div>
-          ) : commitOid ? (
+          ) : p.commitOid ? (
             <div className="inline-flex min-w-0 shrink items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
-              <span className="truncate">{commitOid.slice(0, 7)}</span>
-              {onClearCommitFilter && (
+              <span className="truncate">{p.commitOid.slice(0, 7)}</span>
+              {p.onClearCommitFilter && (
                 <button
                   aria-label="Показать весь дифф PR"
                   className="shrink-0 cursor-pointer whitespace-nowrap text-foreground hover:underline"
-                  onClick={onClearCommitFilter}
+                  onClick={p.onClearCommitFilter}
                   type="button"
                 >
                   Весь PR
@@ -587,7 +537,6 @@ export function SapPrCodeTab({
             </div>
           ) : null}
         </div>
-
         <div className="flex shrink-0 flex-nowrap items-center gap-1">
           {testFileCount > 0 && (
             <SapTooltip
@@ -597,7 +546,7 @@ export function SapPrCodeTab({
                 aria-label={formatSapPrTestClassesToggleLabel(effectiveHideTests, testFileCount)}
                 aria-pressed={effectiveHideTests}
                 data-slot="sap-pr-test-classes-toggle"
-                onClick={() => setHideTestFiles((p) => !p)}
+                onClick={() => setHideTestFiles((v) => !v)}
                 size="xs"
                 variant={effectiveHideTests ? "secondary" : "ghost"}
               >
@@ -614,20 +563,20 @@ export function SapPrCodeTab({
             className="hidden shrink-0 @[560px]:inline-flex"
             icon={layout === "unified" ? Columns2Icon : Rows3Icon}
             label={layout === "unified" ? "Показать рядом" : "Показать единым потоком"}
-            onClick={() => setLayout((p) => (p === "unified" ? "split" : "unified"))}
+            onClick={() => setLayout((v) => (v === "unified" ? "split" : "unified"))}
             size="icon-sm"
           />
         </div>
       </div>
 
-      {atcError && (
+      {p.atcError && (
         <div className="px-3 pt-2" data-slot="sap-pr-atc-error">
           <SapAlert
             action={
-              onRetryAtc ? (
+              p.onRetryAtc ? (
                 <SapButton
                   data-slot="sap-pr-atc-retry"
-                  onClick={() => void onRetryAtc()}
+                  onClick={() => void p.onRetryAtc!()}
                   size="xs"
                   variant="outline"
                 >
@@ -636,12 +585,12 @@ export function SapPrCodeTab({
                 </SapButton>
               ) : undefined
             }
-            onDismiss={onDismissAtcError}
+            onDismiss={p.onDismissAtcError}
             size="compact"
             title="Не удалось выполнить проверку ATC"
             tone="danger"
           >
-            <span className="break-words">{atcError}</span>
+            <span className="break-words">{p.atcError}</span>
           </SapAlert>
         </div>
       )}
@@ -651,7 +600,7 @@ export function SapPrCodeTab({
           <SapAlert
             autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
             dismissKey={`clean-run-code:${cleanPassed}`}
-            onDismiss={onDismissCleanRunBanner}
+            onDismiss={p.onDismissCleanRunBanner}
             size="compact"
             tone="success"
           >
@@ -745,11 +694,11 @@ export function SapPrCodeTab({
           ref={containerRef}
         >
           {showSkeleton && files.length === 0 && <SapDiffSkeleton />}
-          {error && (
+          {p.error && (
             <SapAlert
               action={
-                onRetryDiff ? (
-                  <SapButton onClick={() => void onRetryDiff()} size="xs" variant="outline">
+                p.onRetryDiff ? (
+                  <SapButton onClick={() => void p.onRetryDiff!()} size="xs" variant="outline">
                     <RefreshCwIcon aria-hidden className="size-3" />
                     <span>Повторить</span>
                   </SapButton>
@@ -759,17 +708,17 @@ export function SapPrCodeTab({
               title="Не удалось загрузить дифф"
               tone="danger"
             >
-              <span className="break-words">{error}</span>
+              <span className="break-words">{p.error}</span>
             </SapAlert>
           )}
-          {!loading && !error && files.length === 0 && (
+          {!loading && !p.error && files.length === 0 && (
             <SapEmptyState
               description="Изменения кода появятся здесь после первого коммита."
               title="Изменений пока нет"
             />
           )}
           {!loading &&
-            !error &&
+            !p.error &&
             files.length > 0 &&
             visibleFiles.length === 0 &&
             testFileCount > 0 && (
@@ -791,7 +740,7 @@ export function SapPrCodeTab({
             const fileDraft =
               draftAnchor && draftAnchor.path.toLowerCase() === pathLower ? draftAnchor : null;
             const annotations = buildAnnotations(
-              reviewThreads.filter((t) => t.path.toLowerCase() === pathLower),
+              p.reviewThreads.filter((t) => t.path.toLowerCase() === pathLower),
               pendingReviewComments.filter((d) => d.path.toLowerCase() === pathLower),
               fileDraft,
             );
@@ -815,7 +764,7 @@ export function SapPrCodeTab({
                 if (phase === "unmount") return;
                 if (!file.isPartial && !hydratedFilesRef.current.has(file)) {
                   hydratedFilesRef.current.add(file);
-                  setHydratedPaths((p) => (p.has(path) ? p : new Set(p).add(path)));
+                  setHydratedPaths((prev) => (prev.has(path) ? prev : new Set(prev).add(path)));
                 }
                 const sec = hostNode?.closest?.(`#sap-pr-diff-file-${fileIndex}`);
                 if (sec) applyOverlay(sec, fileIndex);
@@ -885,7 +834,6 @@ export function SapPrCodeTab({
                     )}
                   </div>
                 </div>
-
                 <TypedFileDiff
                   fileDiff={file}
                   lineAnnotations={annotations}
@@ -902,10 +850,10 @@ export function SapPrCodeTab({
                         <PrInlineThreadCard
                           key={t.id}
                           lineNumber={t.line ?? ann.metadata.lineNumber}
-                          onDeleteComment={onDeleteInlineComment}
-                          onReply={onReplyThread}
-                          onResolve={onResolveThread}
-                          onUpdateComment={onUpdateInlineComment}
+                          onDeleteComment={p.onDeleteInlineComment}
+                          onReply={p.onReplyThread}
+                          onResolve={p.onResolveThread}
+                          onUpdateComment={p.onUpdateInlineComment}
                           thread={t}
                         />
                       ))}
@@ -913,8 +861,8 @@ export function SapPrCodeTab({
                         <PrPendingDraftCard
                           draft={d}
                           key={d.id}
-                          onRemove={onRemoveReviewDraft}
-                          onUpdate={onUpdateReviewDraft}
+                          onRemove={p.onRemoveReviewDraft}
+                          onUpdate={p.onUpdateReviewDraft}
                         />
                       ))}
                       {ann.metadata.hasDraft && fileDraft && canCommentInline && (
@@ -928,13 +876,13 @@ export function SapPrCodeTab({
                             inputSlot="sap-pr-inline-composer-input"
                             onCancel={() => setDraftAnchor(null)}
                             onSave={async (body) => {
-                              if (onAddReviewDraft) onAddReviewDraft({ ...fileDraft, body });
-                              else if (onCreateInlineComment)
-                                await onCreateInlineComment({ ...fileDraft, body });
+                              if (p.onAddReviewDraft) p.onAddReviewDraft({ ...fileDraft, body });
+                              else if (p.onCreateInlineComment)
+                                await p.onCreateInlineComment({ ...fileDraft, body });
                               setDraftAnchor(null);
                             }}
                             placeholder={`Комментарий к строке ${fileDraft.line}...`}
-                            submitLabel={onAddReviewDraft ? "Добавить в ревью" : "Добавить"}
+                            submitLabel={p.onAddReviewDraft ? "Добавить в ревью" : "Добавить"}
                             submitSlot="sap-pr-inline-composer-submit"
                           />
                         </div>
@@ -953,7 +901,7 @@ export function SapPrCodeTab({
           finding={activeAtc}
           index={clampedAtcIdx}
           onClose={() => setActiveAtcIndex(null)}
-          onFixWithAgent={onFixAtcWithAgent}
+          onFixWithAgent={p.onFixAtcWithAgent}
           onNext={() => openAtcIndex(resolveNextAtcIndex(clampedAtcIdx, totalAtc, 1))}
           onPrev={() => openAtcIndex(resolveNextAtcIndex(clampedAtcIdx, totalAtc, -1))}
           total={totalAtc}
@@ -982,19 +930,17 @@ function buildAnnotations(
     };
     map.set(k, { ...cur, metadata: fn(cur.metadata) });
   };
-  for (const t of threads) {
+  for (const t of threads)
     upsert(
       t.side?.toUpperCase() === "LEFT" ? "deletions" : "additions",
       typeof t.line === "number" && t.line > 0 ? t.line : 1,
       (m) => ({ ...m, threads: [...m.threads, t] }),
     );
-  }
-  for (const d of pendingDrafts) {
+  for (const d of pendingDrafts)
     upsert(d.side === "LEFT" ? "deletions" : "additions", d.line > 0 ? d.line : 1, (m) => ({
       ...m,
       pendingDrafts: [...m.pendingDrafts, d],
     }));
-  }
   if (draft)
     upsert(draft.side === "LEFT" ? "deletions" : "additions", draft.line, (m) => ({
       ...m,
@@ -1029,10 +975,8 @@ function InlineEditor({
   const [text, setText] = useState(initialValue);
   const saveAction = useAsyncAction(async () => {
     const body = text.trim();
-    if (!body) return;
-    await onSave(body);
+    if (body) await onSave(body);
   });
-
   return (
     <div className="flex flex-col gap-1.5">
       <textarea
