@@ -2,137 +2,84 @@ import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import type { SapPrDiffFileContentsResult } from "../core/sapRpcTypes";
 import { stripGitDiffPrefix } from "./sapDiffObjectLabel";
 
-const EXPAND_FAILED_ATTR = "data-expand-failed";
-const EXPAND_FAILURE_NOTE_ATTR = "data-expand-failure-note";
+const FAILED_ATTR = "data-expand-failed";
+const NOTE_ATTR = "data-expand-failure-note";
+const SEP = `:is([data-separator="line-info"],[data-separator="line-info-basic"])[data-expand-index]`;
+const VIS_SEP = `:is([data-unified],[data-deletions]) [data-gutter] ${SEP}`;
 
-const VISIBLE_SEPARATOR = `:is([data-unified], [data-deletions]) [data-gutter] :is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index]`;
-
-/**
- * Shadow-DOM rules for `@pierre/diffs` when loading full file contents fails.
- * Scoped strictly to visible gutter separators so duplicate split/content separators stay hidden.
- */
 export const SAP_DIFF_EXPAND_FAILED_CSS = `
-:host([${EXPAND_FAILED_ATTR}]) :is([data-expand-button], [data-expand-all-button]) {
-  display: none;
-}
-:host([${EXPAND_FAILED_ATTR}]) ${VISIBLE_SEPARATOR} :is([data-separator-wrapper], [data-separator-wrapper][data-separator-multi-button]) {
-  display: flex;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto;
-}
-:host([${EXPAND_FAILED_ATTR}]) [data-overflow="scroll"] [data-deletions] [data-gutter] :is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index] :is([data-separator-wrapper], [data-separator-wrapper][data-separator-multi-button]) {
-  width: 100cqi;
-}
-:host([${EXPAND_FAILED_ATTR}]) [data-overflow="wrap"] [data-deletions] [data-gutter] :is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index] :is([data-separator-wrapper], [data-separator-wrapper][data-separator-multi-button]) {
-  display: grid;
-  grid-template-columns: auto;
-  grid-template-rows: auto;
-}
-:host([${EXPAND_FAILED_ATTR}]) ${VISIBLE_SEPARATOR} [data-separator-content] {
-  grid-area: auto;
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  width: 100%;
-  border-top-left-radius: 6px;
-  border-bottom-left-radius: 6px;
-  cursor: default;
-  pointer-events: none;
-}
-:host([${EXPAND_FAILED_ATTR}]) [data-overflow="wrap"] [data-deletions] [data-gutter] :is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index] [data-separator-content] {
-  min-width: min-content;
-  width: auto;
-}
-:host([${EXPAND_FAILED_ATTR}]) ${VISIBLE_SEPARATOR} [data-unmodified-lines] {
-  flex-shrink: 0;
-  pointer-events: none;
-}
-:host([${EXPAND_FAILED_ATTR}]) ${VISIBLE_SEPARATOR} [data-separator-content]:hover {
-  background-color: var(--diffs-bg-separator) !important;
-  color: var(--diffs-fg-number) !important;
-  text-decoration: none !important;
-  cursor: default !important;
-}
-[${EXPAND_FAILURE_NOTE_ATTR}] {
-  color: var(--color-warning-foreground, var(--diffs-fg-number));
-  font-size: 0.92em;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: default;
-}`;
+:host([${FAILED_ATTR}]) :is([data-expand-button],[data-expand-all-button]){display:none}
+:host([${FAILED_ATTR}]) ${VIS_SEP} :is([data-separator-wrapper],[data-separator-wrapper][data-separator-multi-button]){display:flex;grid-template-columns:minmax(0,1fr);grid-template-rows:auto}
+:host([${FAILED_ATTR}]) [data-overflow="scroll"] [data-deletions] [data-gutter] ${SEP} :is([data-separator-wrapper],[data-separator-wrapper][data-separator-multi-button]){width:100cqi}
+:host([${FAILED_ATTR}]) [data-overflow="wrap"] [data-deletions] [data-gutter] ${SEP} :is([data-separator-wrapper],[data-separator-wrapper][data-separator-multi-button]){display:grid;grid-template-columns:auto;grid-template-rows:auto}
+:host([${FAILED_ATTR}]) ${VIS_SEP} [data-separator-content]{grid-area:auto;flex:1 1 auto;display:flex;align-items:center;gap:.5rem;min-width:0;width:100%;border-top-left-radius:6px;border-bottom-left-radius:6px;cursor:default;pointer-events:none}
+:host([${FAILED_ATTR}]) [data-overflow="wrap"] [data-deletions] [data-gutter] ${SEP} [data-separator-content]{min-width:min-content;width:auto}
+:host([${FAILED_ATTR}]) ${VIS_SEP} [data-unmodified-lines]{flex-shrink:0;pointer-events:none}
+:host([${FAILED_ATTR}]) ${VIS_SEP} [data-separator-content]:hover{background-color:var(--diffs-bg-separator)!important;color:var(--diffs-fg-number)!important;text-decoration:none!important;cursor:default!important}
+[${NOTE_ATTR}]{color:var(--color-warning-foreground,var(--diffs-fg-number));font-size:.92em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto;cursor:default}`;
 
-function splitLines(contents: string): readonly string[] {
-  const lines: string[] = [];
+const splitLines = (s: string): readonly string[] => {
+  const out: string[] = [];
   let start = 0;
-  for (let end = contents.indexOf("\n"); end !== -1; end = contents.indexOf("\n", start)) {
-    lines.push(contents.slice(start, end + 1));
+  for (let end = s.indexOf("\n"); end !== -1; end = s.indexOf("\n", start)) {
+    out.push(s.slice(start, end + 1));
     start = end + 1;
   }
-  if (start < contents.length) lines.push(contents.slice(start));
-  return lines;
-}
+  if (start < s.length) out.push(s.slice(start));
+  return out;
+};
 
-function sameLine(patchLine: string | undefined, fileLine: string | undefined): boolean {
-  return (
-    patchLine !== undefined &&
-    fileLine !== undefined &&
-    (patchLine === fileLine || patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, ""))
-  );
-}
-
-function hunkSideEnd(start: number, count: number): number {
-  return start - (count === 0 ? 0 : 1) + count;
-}
-
-function hunkSideMatches(
-  patchLines: readonly string[],
-  patchIndex: number,
-  fileLines: readonly string[],
+const sideEnd = (start: number, count: number) => start - (count === 0 ? 0 : 1) + count;
+const sideMatches = (
+  pLines: readonly string[],
+  pIdx: number,
+  fLines: readonly string[],
   start: number,
   count: number,
-): boolean {
-  const fileIndex = hunkSideEnd(start, count) - count;
-  for (let offset = 0; offset < count; offset += 1) {
-    if (!sameLine(patchLines[patchIndex + offset], fileLines[fileIndex + offset])) return false;
+) => {
+  const fIdx = sideEnd(start, count) - count;
+  for (let i = 0; i < count; i += 1) {
+    const a = pLines[pIdx + i];
+    const b = fLines[fIdx + i];
+    if (
+      a === undefined ||
+      b === undefined ||
+      (a !== b && a.replace(/\s/g, "") !== b.replace(/\s/g, ""))
+    )
+      return false;
   }
   return true;
-}
+};
 
 export function reproducesSapPatch(
   fileDiff: FileDiffMetadata,
-  beforeContent: string,
-  afterContent: string,
+  before: string,
+  after: string,
 ): boolean {
-  const lastHunk = fileDiff.hunks.at(-1);
-  if (lastHunk === undefined) return true;
-  const oldLines = splitLines(beforeContent);
-  const newLines = splitLines(afterContent);
-  const hunksMatch = fileDiff.hunks.every(
-    (hunk) =>
-      hunkSideMatches(
-        fileDiff.deletionLines,
-        hunk.deletionLineIndex,
-        oldLines,
-        hunk.deletionStart,
-        hunk.deletionCount,
-      ) &&
-      hunkSideMatches(
-        fileDiff.additionLines,
-        hunk.additionLineIndex,
-        newLines,
-        hunk.additionStart,
-        hunk.additionCount,
-      ),
-  );
+  const last = fileDiff.hunks.at(-1);
+  if (!last) return true;
+  const oldLines = splitLines(before);
+  const newLines = splitLines(after);
   return (
-    hunksMatch &&
-    oldLines.length - hunkSideEnd(lastHunk.deletionStart, lastHunk.deletionCount) ===
-      newLines.length - hunkSideEnd(lastHunk.additionStart, lastHunk.additionCount)
+    fileDiff.hunks.every(
+      (h) =>
+        sideMatches(
+          fileDiff.deletionLines,
+          h.deletionLineIndex,
+          oldLines,
+          h.deletionStart,
+          h.deletionCount,
+        ) &&
+        sideMatches(
+          fileDiff.additionLines,
+          h.additionLineIndex,
+          newLines,
+          h.additionStart,
+          h.additionCount,
+        ),
+    ) &&
+    oldLines.length - sideEnd(last.deletionStart, last.deletionCount) ===
+      newLines.length - sideEnd(last.additionStart, last.additionCount)
   );
 }
 
@@ -142,33 +89,26 @@ export type SapPrLoadDiffFileContents = (input: {
 }) => Promise<SapPrDiffFileContentsResult>;
 
 export function createSapDiffFileContentsLoader(
-  loadFileContents: SapPrLoadDiffFileContents,
-  options: {
-    readonly commitOid?: string | null | undefined;
-    readonly cacheKey: string;
-  },
+  load: SapPrLoadDiffFileContents,
+  options: { readonly commitOid?: string | null | undefined; readonly cacheKey: string },
 ): FileDiffContentsLoader {
   return async (fileDiff) => {
     const newPath = stripGitDiffPrefix(fileDiff.name || fileDiff.prevName || "");
     const oldPath = fileDiff.prevName ? stripGitDiffPrefix(fileDiff.prevName) : newPath;
-    const result = await loadFileContents({
+    const res = await load({
       path: newPath,
       ...(options.commitOid ? { commitOid: options.commitOid } : {}),
     });
-    if (result.binary) {
-      throw new Error("Неизменённые строки недоступны для бинарного файла.");
-    }
+    if (res.binary) throw new Error("Неизменённые строки недоступны для бинарного файла.");
     const newFile = {
       name: newPath,
-      contents: result.afterContent,
+      contents: res.afterContent,
       cacheKey: `${options.cacheKey}:new:${newPath}`,
     };
-    if (fileDiff.type === "rename-pure") {
-      return { oldFile: null, newFile };
-    }
-    if (!reproducesSapPatch(fileDiff, result.beforeContent, result.afterContent)) {
+    if (fileDiff.type === "rename-pure") return { oldFile: null, newFile };
+    if (!reproducesSapPatch(fileDiff, res.beforeContent, res.afterContent)) {
       throw new Error(
-        result.truncated
+        res.truncated
           ? "Файл слишком большой для полного раскрытия контекста."
           : "Файл изменился с момента загрузки диффа. Обновите дифф, чтобы раскрыть контекст.",
       );
@@ -176,7 +116,7 @@ export function createSapDiffFileContentsLoader(
     return {
       oldFile: {
         name: oldPath,
-        contents: result.beforeContent,
+        contents: res.beforeContent,
         cacheKey: `${options.cacheKey}:old:${oldPath}`,
       },
       newFile,
@@ -184,55 +124,31 @@ export function createSapDiffFileContentsLoader(
   };
 }
 
-function failureKey(scopeKey: string, fileDiff: FileDiffMetadata): string {
-  return `${scopeKey}\0${fileDiff.cacheKey ?? fileDiff.name}`;
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-  if (typeof error === "object" && error !== null && "detail" in error) {
-    const detail = (error as { readonly detail?: unknown }).detail;
-    if (typeof detail === "string" && detail.trim().length > 0) {
-      return detail.trim();
-    }
-  }
-  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}
-
-export function applySapExpandFailure(fileContainer: HTMLElement, message: string | null): void {
-  fileContainer.toggleAttribute(EXPAND_FAILED_ATTR, message !== null);
-  const root = fileContainer.shadowRoot;
-  if (root === null) return;
-  const existing = root.querySelectorAll(`[${EXPAND_FAILURE_NOTE_ATTR}]`);
+export function applySapExpandFailure(container: HTMLElement, message: string | null): void {
+  container.toggleAttribute(FAILED_ATTR, message !== null);
+  const root = container.shadowRoot;
+  if (!root) return;
+  const existing = root.querySelectorAll(`[${NOTE_ATTR}]`);
   if (message === null) {
-    for (const node of existing) node.remove();
+    existing.forEach((n) => n.remove());
     return;
   }
-  const contents = Array.from(
-    root.querySelectorAll(
-      `:is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index] [data-separator-content]`,
-    ),
-  ).filter((content) => content.closest("[data-additions], [data-content]") === null);
-  for (const node of existing) {
-    if (!node.parentElement || !contents.includes(node.parentElement)) {
-      node.remove();
-    }
-  }
-  for (const content of contents) {
-    let note = content.querySelector<HTMLElement>(`[${EXPAND_FAILURE_NOTE_ATTR}]`);
-    if (note === null) {
-      note = fileContainer.ownerDocument.createElement("span");
-      note.setAttribute(EXPAND_FAILURE_NOTE_ATTR, "");
+  const contents = Array.from(root.querySelectorAll(`${SEP} [data-separator-content]`)).filter(
+    (el) => el.closest("[data-additions], [data-content]") === null,
+  );
+  existing.forEach((n) => {
+    if (!n.parentElement || !contents.includes(n.parentElement)) n.remove();
+  });
+  for (const el of contents) {
+    let note = el.querySelector<HTMLElement>(`[${NOTE_ATTR}]`);
+    if (!note) {
+      note = container.ownerDocument.createElement("span");
+      note.setAttribute(NOTE_ATTR, "");
       note.setAttribute("role", "status");
-      content.append(note);
+      el.append(note);
     }
-    if (note.textContent !== message) {
-      note.textContent = message;
-    }
-    if (note.getAttribute("title") !== message) {
-      note.setAttribute("title", message);
-    }
+    if (note.textContent !== message) note.textContent = message;
+    if (note.getAttribute("title") !== message) note.setAttribute("title", message);
   }
 }
 
@@ -243,16 +159,11 @@ export interface SapDiffExpandFailureTracker {
   wrapLoader(
     scopeKey: string,
     load: FileDiffContentsLoader,
-    options: {
-      readonly fallbackMessage: string;
-      readonly onFailure: (message: string) => void;
-    },
+    options: { readonly fallbackMessage: string; readonly onFailure: (message: string) => void },
   ): FileDiffContentsLoader;
 }
 
-function isFileDiffMetadata(value: unknown): value is FileDiffMetadata {
-  return typeof value === "object" && value !== null && "name" in value;
-}
+const fKey = (scope: string, fd: FileDiffMetadata) => `${scope}\0${fd.cacheKey ?? fd.name}`;
 
 export function createSapDiffExpandFailureTracker(): SapDiffExpandFailureTracker {
   const failures = new Map<string, string>();
@@ -260,78 +171,69 @@ export function createSapDiffExpandFailureTracker(): SapDiffExpandFailureTracker
   const containerKeys = new WeakMap<HTMLElement, string>();
   let epoch = 0;
 
-  const detachContainer = (fileContainer: HTMLElement): void => {
-    const previousKey = containerKeys.get(fileContainer);
-    if (previousKey === undefined) return;
-    const set = containers.get(previousKey);
-    if (set !== undefined) {
-      set.delete(fileContainer);
-      if (set.size === 0) containers.delete(previousKey);
-    }
-    containerKeys.delete(fileContainer);
+  const detach = (el: HTMLElement) => {
+    const prev = containerKeys.get(el);
+    if (!prev) return;
+    const set = containers.get(prev);
+    set?.delete(el);
+    if (set?.size === 0) containers.delete(prev);
+    containerKeys.delete(el);
   };
 
   return {
-    getFailure(scopeKey, fileDiff) {
-      return failures.get(failureKey(scopeKey, fileDiff)) ?? null;
-    },
-
-    apply(fileContainer, fileDiff, scopeKey, phase) {
-      detachContainer(fileContainer);
-      if (phase === "unmount" || !isFileDiffMetadata(fileDiff)) {
-        applySapExpandFailure(fileContainer, null);
+    getFailure: (scope, fd) => failures.get(fKey(scope, fd)) ?? null,
+    apply(el, fd, scope, phase) {
+      detach(el);
+      if (phase === "unmount" || typeof fd !== "object" || fd === null || !("name" in fd)) {
+        applySapExpandFailure(el, null);
         return;
       }
-      const key = failureKey(scopeKey, fileDiff);
-      let set = containers.get(key);
-      if (set === undefined) {
-        set = new Set();
-        containers.set(key, set);
-      }
-      set.add(fileContainer);
-      containerKeys.set(fileContainer, key);
-      applySapExpandFailure(fileContainer, failures.get(key) ?? null);
+      const key = fKey(scope, fd as FileDiffMetadata);
+      const set = containers.get(key) ?? new Set<HTMLElement>();
+      set.add(el);
+      containers.set(key, set);
+      containerKeys.set(el, key);
+      applySapExpandFailure(el, failures.get(key) ?? null);
     },
-
-    clear(_scopeKey) {
+    clear() {
       epoch += 1;
       failures.clear();
-      for (const [key, set] of containers) {
-        for (const container of set) {
-          applySapExpandFailure(container, null);
-          if (!container.isConnected) {
-            set.delete(container);
-            containerKeys.delete(container);
+      for (const [k, set] of containers) {
+        for (const el of set) {
+          applySapExpandFailure(el, null);
+          if (!el.isConnected) {
+            set.delete(el);
+            containerKeys.delete(el);
           }
         }
-        if (set.size === 0) containers.delete(key);
+        if (set.size === 0) containers.delete(k);
       }
     },
-
-    wrapLoader(scopeKey, load, options) {
-      return async (fileDiff) => {
-        const key = failureKey(scopeKey, fileDiff);
-        const existing = failures.get(key);
-        if (existing !== undefined) {
-          throw new Error(existing);
-        }
+    wrapLoader(scope, load, opts) {
+      return async (fd) => {
+        const key = fKey(scope, fd);
+        const prev = failures.get(key);
+        if (prev !== undefined) throw new Error(prev);
         const callEpoch = epoch;
         try {
-          return await load(fileDiff);
-        } catch (error) {
-          const message = errorMessage(error, options.fallbackMessage);
-          if (callEpoch !== epoch) {
-            throw error instanceof Error ? error : new Error(message);
+          return await load(fd);
+        } catch (e) {
+          const detail =
+            typeof e === "object" &&
+            e &&
+            "detail" in e &&
+            typeof (e as { detail?: unknown }).detail === "string"
+              ? (e as { detail: string }).detail.trim()
+              : "";
+          const raw =
+            detail || (e instanceof Error ? e.message : typeof e === "string" ? e : "").trim();
+          const msg = raw || opts.fallbackMessage;
+          if (callEpoch === epoch) {
+            failures.set(key, msg);
+            containers.get(key)?.forEach((el) => applySapExpandFailure(el, msg));
+            opts.onFailure(msg);
           }
-          failures.set(key, message);
-          const set = containers.get(key);
-          if (set !== undefined) {
-            for (const container of set) {
-              applySapExpandFailure(container, message);
-            }
-          }
-          options.onFailure(message);
-          throw error instanceof Error ? error : new Error(message);
+          throw e instanceof Error ? e : new Error(msg);
         }
       };
     },

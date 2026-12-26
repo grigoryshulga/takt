@@ -1,3 +1,4 @@
+import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
 import { inferSapObjectFromPath } from "../worktree/unifiedObjectsModel";
 
 export type SapDiffClassPart = "TESTCLASSES" | "LOCALS_DEF" | "LOCALS_IMP" | "MACROS";
@@ -29,80 +30,60 @@ export interface SapDiffFileLabel {
 
 export type ParsedSapDiffObjectLabel = SapDiffObjectLabel | SapDiffFileLabel;
 
-const CLASS_PART_SUFFIX_PATTERNS: ReadonlyArray<{
-  readonly suffix: string;
-  readonly part: SapDiffClassPart;
-}> = [
-  { suffix: ".clas.testclasses.abap", part: "TESTCLASSES" },
-  { suffix: ".clas.locals_def.abap", part: "LOCALS_DEF" },
-  { suffix: ".clas.locals_imp.abap", part: "LOCALS_IMP" },
-  { suffix: ".clas.macros.abap", part: "MACROS" },
+const CLASS_PARTS: readonly [string, SapDiffClassPart][] = [
+  [".clas.testclasses.abap", "TESTCLASSES"],
+  [".clas.locals_def.abap", "LOCALS_DEF"],
+  [".clas.locals_imp.abap", "LOCALS_IMP"],
+  [".clas.macros.abap", "MACROS"],
 ];
+const INCL_RE = /^([a-z0-9_#]+)\.incl\.(?:abap|xml)$/;
+const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
 
-const INCLUDE_FILE_PATTERN = /^([a-z0-9_#]+)\.incl\.(?:abap|xml)$/;
-const UNIFIED_HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
-
-/**
- * Reconciles the trailing-newline off-by-one hunk header emitted by the Go sidecar
- * when both old/new counts include an unemitted EOF split element.
- */
+/** Reconciles Go sidecar off-by-one EOF hunk headers when both counts exceed actual lines by 1. */
 export function normalizeSapUnifiedDiffHunks(patch: string): string {
   if (!patch.includes("@@ -")) return patch;
   const lines = patch.split("\n");
   let changed = false;
-  let i = 0;
-
-  const isFileHeaderAt = (index: number): boolean => {
-    const cur = (lines[index] ?? "").replace(/\r$/, "");
-    if (cur.startsWith("diff --git ")) return true;
-    if (!cur.startsWith("--- ")) return false;
-    const next = (lines[index + 1] ?? "").replace(/\r$/, "");
-    const afterNext = (lines[index + 2] ?? "").replace(/\r$/, "");
-    return next.startsWith("+++ ") && UNIFIED_HUNK_HEADER_RE.test(afterNext);
+  const stripCr = (s: string | undefined) => (s ?? "").replace(/\r$/, "");
+  const isFileHdr = (idx: number) => {
+    const cur = stripCr(lines[idx]);
+    return (
+      cur.startsWith("diff --git ") ||
+      (cur.startsWith("--- ") &&
+        stripCr(lines[idx + 1]).startsWith("+++ ") &&
+        HUNK_RE.test(stripCr(lines[idx + 2])))
+    );
   };
 
-  while (i < lines.length) {
-    const line = lines[i]!;
-    const hasCr = line.endsWith("\r");
-    const stripped = hasCr ? line.slice(0, -1) : line;
-    const match = UNIFIED_HUNK_HEADER_RE.exec(stripped);
-    if (!match) {
+  for (let i = 0; i < lines.length;) {
+    const raw = lines[i]!;
+    const hasCr = raw.endsWith("\r");
+    const m = HUNK_RE.exec(hasCr ? raw.slice(0, -1) : raw);
+    if (!m) {
       i += 1;
       continue;
     }
-
-    const oldStart = match[1]!;
-    const declaredOld = match[2] === undefined ? 1 : Number.parseInt(match[2], 10);
-    const newStart = match[3]!;
-    const declaredNew = match[4] === undefined ? 1 : Number.parseInt(match[4], 10);
-    const suffix = match[5] ?? "";
-
-    let actualOld = 0;
-    let actualNew = 0;
+    const declOld = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
+    const declNew = m[4] === undefined ? 1 : Number.parseInt(m[4], 10);
+    let actOld = 0;
+    let actNew = 0;
     let intact = true;
     let j = i + 1;
     while (j < lines.length) {
-      const bodyRaw = lines[j]!;
-      const body = bodyRaw.endsWith("\r") ? bodyRaw.slice(0, -1) : bodyRaw;
-      if (body.startsWith("@@ ") || isFileHeaderAt(j)) {
-        break;
-      }
-      if (body.startsWith(" ")) {
-        actualOld += 1;
-        actualNew += 1;
-      } else if (body.startsWith("-")) {
-        actualOld += 1;
-      } else if (body.startsWith("+")) {
-        actualNew += 1;
-      } else if (body.startsWith("\\")) {
-        // "\ No newline at end of file" does not affect line counts.
-      } else if (body.length === 0) {
+      const b = stripCr(lines[j]);
+      if (b.startsWith("@@ ") || isFileHdr(j)) break;
+      if (b.startsWith(" ")) {
+        actOld += 1;
+        actNew += 1;
+      } else if (b.startsWith("-")) actOld += 1;
+      else if (b.startsWith("+")) actNew += 1;
+      else if (b.startsWith("\\")) {
+        // "\ No newline at end of file"
+      } else if (b.length === 0) {
         let k = j + 1;
-        while (k < lines.length && lines[k]!.replace(/\r$/, "").length === 0) k += 1;
-        const nextLine = k < lines.length ? lines[k]!.replace(/\r$/, "") : "";
-        if (k < lines.length && !nextLine.startsWith("@@ ") && !isFileHeaderAt(k)) {
+        while (k < lines.length && stripCr(lines[k]).length === 0) k += 1;
+        if (k < lines.length && !stripCr(lines[k]).startsWith("@@ ") && !isFileHdr(k))
           intact = false;
-        }
         break;
       } else {
         intact = false;
@@ -110,63 +91,42 @@ export function normalizeSapUnifiedDiffHunks(patch: string): string {
       }
       j += 1;
     }
-
-    if (
-      intact &&
-      (actualOld > 0 || actualNew > 0) &&
-      declaredOld - actualOld === 1 &&
-      declaredNew - actualNew === 1
-    ) {
-      lines[i] =
-        `@@ -${oldStart},${actualOld} +${newStart},${actualNew} @@${suffix}${hasCr ? "\r" : ""}`;
+    if (intact && (actOld > 0 || actNew > 0) && declOld - actOld === 1 && declNew - actNew === 1) {
+      lines[i] = `@@ -${m[1]},${actOld} +${m[3]},${actNew} @@${m[5] ?? ""}${hasCr ? "\r" : ""}`;
       changed = true;
     }
-
     i = j;
   }
-
   return changed ? lines.join("\n") : patch;
 }
 
-export function stripGitDiffPrefix(path: string): string {
-  const trimmed = path.trim();
-  return trimmed.replace(/^(?:a|b)\//, "");
+export function parseSapPatchFiles(patch: string): readonly FileDiffMetadata[] {
+  const trimmed = patch.trim();
+  if (!trimmed) return [];
+  try {
+    return parsePatchFiles(normalizeSapUnifiedDiffHunks(trimmed)).flatMap((g) => g.files);
+  } catch {
+    return [];
+  }
 }
 
-export function isSapTestClassPath(path: string): boolean {
-  const clean = stripGitDiffPrefix(path).toLowerCase();
-  return clean.endsWith(".clas.testclasses.abap");
-}
+export const stripGitDiffPrefix = (path: string): string => path.trim().replace(/^(?:a|b)\//, "");
+export const isSapTestClassPath = (path: string): boolean =>
+  stripGitDiffPrefix(path).toLowerCase().endsWith(".clas.testclasses.abap");
 
-function detectClassPart(cleanPath: string): SapDiffClassPart | null {
-  const lower = cleanPath.toLowerCase();
-  for (const { suffix, part } of CLASS_PART_SUFFIX_PATTERNS) {
-    if (lower.endsWith(suffix)) return part;
+function parseSingle(clean: string) {
+  const inf = inferSapObjectFromPath(clean);
+  if (inf) {
+    const type = inf.type.toUpperCase();
+    const lower = clean.toLowerCase();
+    const part =
+      type === "CLAS" ? (CLASS_PARTS.find(([s]) => lower.endsWith(s))?.[1] ?? null) : null;
+    return { type, name: inf.name.toUpperCase(), part };
   }
-  return null;
-}
-
-function parseSingleSapObject(
-  cleanPath: string,
-): { readonly type: string; readonly name: string; readonly part: SapDiffClassPart | null } | null {
-  const inferred = inferSapObjectFromPath(cleanPath);
-  if (inferred) {
-    return {
-      type: inferred.type.toUpperCase(),
-      name: inferred.name.toUpperCase(),
-      part: inferred.type.toUpperCase() === "CLAS" ? detectClassPart(cleanPath) : null,
-    };
-  }
-  const fileName = (cleanPath.split(/[\\/]/).pop() ?? "").toLowerCase();
-  const inclMatch = INCLUDE_FILE_PATTERN.exec(fileName);
-  if (inclMatch?.[1]) {
-    return {
-      type: "INCL",
-      name: inclMatch[1].replaceAll("#", "/").toUpperCase(),
-      part: null,
-    };
-  }
-  return null;
+  const m = INCL_RE.exec((clean.split(/[\\/]/).pop() ?? "").toLowerCase());
+  return m?.[1]
+    ? { type: "INCL", name: m[1].replaceAll("#", "/").toUpperCase(), part: null }
+    : null;
 }
 
 export function parseSapDiffObjectLabel(
@@ -175,40 +135,38 @@ export function parseSapDiffObjectLabel(
 ): ParsedSapDiffObjectLabel {
   const rawPath = path.trim();
   const cleanPath = stripGitDiffPrefix(rawPath);
-  const previousClean =
-    typeof previousPath === "string" && previousPath.trim().length > 0
+  const prevClean =
+    typeof previousPath === "string" && previousPath.trim()
       ? stripGitDiffPrefix(previousPath)
       : null;
-  const isRename = previousClean !== null && previousClean !== cleanPath;
-  const tooltip = isRename ? `${previousClean} → ${cleanPath}` : rawPath || cleanPath;
+  const isRename = prevClean !== null && prevClean !== cleanPath;
+  const tooltip = isRename ? `${prevClean} → ${cleanPath}` : rawPath || cleanPath;
+  const cur = parseSingle(cleanPath);
+  const prev = isRename && prevClean ? parseSingle(prevClean) : null;
 
-  const currentObj = parseSingleSapObject(cleanPath);
-  const previousObj = isRename && previousClean ? parseSingleSapObject(previousClean) : null;
-
-  if (currentObj && (!isRename || previousObj)) {
+  if (cur && (!isRename || prev)) {
     return {
       kind: "sap-object",
-      objectType: currentObj.type,
-      name: currentObj.name,
-      part: currentObj.part,
+      objectType: cur.type,
+      name: cur.name,
+      part: cur.part,
       isRename,
-      previousName: isRename ? (previousObj?.name ?? null) : null,
-      previousPart: isRename ? (previousObj?.part ?? null) : null,
+      previousName: isRename ? (prev?.name ?? null) : null,
+      previousPart: isRename ? (prev?.part ?? null) : null,
       rawPath,
       cleanPath,
-      previousCleanPath: isRename ? previousClean : null,
+      previousCleanPath: isRename ? prevClean : null,
       tooltip,
     };
   }
-
   return {
     kind: "file",
     path: cleanPath,
     isRename,
-    previousPath: isRename ? previousClean : null,
+    previousPath: isRename ? prevClean : null,
     rawPath,
     cleanPath,
-    previousCleanPath: isRename ? previousClean : null,
+    previousCleanPath: isRename ? prevClean : null,
     tooltip,
   };
 }
