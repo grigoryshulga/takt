@@ -11,34 +11,16 @@ import { SapBadge } from "./SapBadge";
 import { SapObjectIcon } from "./SapObjectIcon";
 import { cn } from "./cn";
 
-const ATC_MENU_OBJECT_TYPES: ReadonlySet<string> = new Set([
-  "CLAS",
-  "PROG",
-  "FUGR",
-  "INTF",
-  "DEVC",
-]);
+const ATC_TYPES = new Set(["CLAS", "PROG", "FUGR", "INTF", "DEVC"]);
+const NO_PKG_TYPES = new Set(["DEVC", "FUNC", "FUNCTION", "FILE", "TRKORR"]);
 
-export function supportsAtcObjectAction(objectType: string | undefined): boolean {
-  if (!objectType) return false;
-  return ATC_MENU_OBJECT_TYPES.has(objectTypeCode(objectType));
-}
-
-const UNSUPPORTED_CHANGE_PACKAGE_OBJECT_TYPES: ReadonlySet<string> = new Set([
-  "DEVC",
-  "FUNC",
-  "FUNCTION",
-  "FILE",
-  "TRKORR",
-]);
-
-export function supportsChangePackageObjectAction(objectType: string | undefined): boolean {
-  if (!objectType) return false;
-  const raw = objectType.trim().toUpperCase();
-  if (!raw || UNSUPPORTED_CHANGE_PACKAGE_OBJECT_TYPES.has(raw)) return false;
+export const supportsAtcObjectAction = (t?: string): boolean =>
+  Boolean(t && ATC_TYPES.has(objectTypeCode(t)));
+export function supportsChangePackageObjectAction(t?: string): boolean {
+  if (!t) return false;
+  const raw = t.trim().toUpperCase();
   const code = objectTypeCode(raw).trim().toUpperCase();
-  if (!code || UNSUPPORTED_CHANGE_PACKAGE_OBJECT_TYPES.has(code)) return false;
-  return true;
+  return Boolean(raw && code && !NO_PKG_TYPES.has(raw) && !NO_PKG_TYPES.has(code));
 }
 
 export interface SapObjectActionItem {
@@ -51,19 +33,16 @@ export interface SapObjectActionItem {
   readonly badge?: string | undefined;
   readonly onSelect: () => void;
 }
-
 export interface SapObjectActionGroup {
   readonly id: string;
   readonly label?: string | undefined;
   readonly items: readonly SapObjectActionItem[];
 }
-
 export interface SapObjectActionMetadataItem {
   readonly label: string;
   readonly value: string;
   readonly mono?: boolean | undefined;
 }
-
 export interface SapObjectActionMenuProps {
   readonly title: string;
   readonly objectType?: string | undefined;
@@ -81,63 +60,69 @@ export interface SapObjectActionMenuProps {
   readonly className?: string | undefined;
 }
 
-export function resolveSapObjectActionGroups(params: {
+function appendItem(
+  groups: readonly SapObjectActionGroup[],
+  targetId: string,
+  fallback: { readonly id: string; readonly label: string },
+  item: SapObjectActionItem,
+): readonly SapObjectActionGroup[] {
+  const idx = groups.findIndex((g) => g.id === targetId);
+  return idx >= 0
+    ? groups.map((g, i) => (i === idx ? { ...g, items: [...g.items, item] } : g))
+    : [...groups, { ...fallback, items: [item] }];
+}
+
+export function resolveSapObjectActionGroups({
+  groups,
+  objectType,
+  disabled = false,
+  onRunAtc,
+  onChangePackage,
+}: {
   readonly groups: readonly SapObjectActionGroup[];
   readonly objectType?: string | undefined;
   readonly disabled?: boolean | undefined;
   readonly onRunAtc?: (() => void) | undefined;
   readonly onChangePackage?: (() => void) | undefined;
 }): readonly SapObjectActionGroup[] {
-  const { groups, objectType, disabled = false, onRunAtc, onChangePackage } = params;
-  const hasExistingAtcItem = groups.some((group) =>
-    group.items.some((item) => item.id === "atc-check" || item.id === "atc"),
-  );
-  const canShowAtcItem =
-    Boolean(onRunAtc) && !hasExistingAtcItem && supportsAtcObjectAction(objectType);
-  const groupsWithAtc: readonly SapObjectActionGroup[] = canShowAtcItem
-    ? (() => {
-        const atcItem: SapObjectActionItem = {
-          id: "atc-check",
-          label: "Проверить ATC",
-          icon: ShieldCheckIcon,
-          disabled,
-          onSelect: () => onRunAtc?.(),
-        };
-        const inspectorIndex = groups.findIndex((group) => group.id === "inspector");
-        if (inspectorIndex >= 0) {
-          return groups.map((group, idx) =>
-            idx === inspectorIndex ? { ...group, items: [...group.items, atcItem] } : group,
-          );
-        }
-        return [...groups, { id: "quality", label: "Проверки", items: [atcItem] }];
-      })()
-    : groups;
-
-  const hasExistingChangePackageItem = groupsWithAtc.some((group) =>
-    group.items.some((item) => item.id === "change-package"),
-  );
-  const canShowChangePackageItem =
-    Boolean(onChangePackage) &&
-    !hasExistingChangePackageItem &&
-    supportsChangePackageObjectAction(objectType);
-  return canShowChangePackageItem
-    ? (() => {
-        const changePackageItem: SapObjectActionItem = {
-          id: "change-package",
-          label: "Сменить пакет",
-          icon: FolderInputIcon,
-          disabled,
-          onSelect: () => onChangePackage?.(),
-        };
-        const packageIndex = groupsWithAtc.findIndex((group) => group.id === "package");
-        if (packageIndex >= 0) {
-          return groupsWithAtc.map((group, idx) =>
-            idx === packageIndex ? { ...group, items: [...group.items, changePackageItem] } : group,
-          );
-        }
-        return [...groupsWithAtc, { id: "package", label: "Пакет", items: [changePackageItem] }];
-      })()
-    : groupsWithAtc;
+  let next = groups;
+  if (
+    onRunAtc &&
+    supportsAtcObjectAction(objectType) &&
+    !next.some((g) => g.items.some((i) => i.id === "atc-check" || i.id === "atc"))
+  ) {
+    next = appendItem(
+      next,
+      "inspector",
+      { id: "quality", label: "Проверки" },
+      {
+        id: "atc-check",
+        label: "Проверить ATC",
+        icon: ShieldCheckIcon,
+        disabled,
+        onSelect: () => onRunAtc(),
+      },
+    );
+  }
+  if (
+    onChangePackage &&
+    supportsChangePackageObjectAction(objectType) &&
+    !next.some((g) => g.items.some((i) => i.id === "change-package"))
+  ) {
+    next = appendItem(
+      next,
+      "package",
+      { id: "package", label: "Пакет" },
+      {
+        id: "change-package",
+        label: "Сменить пакет",
+        icon: FolderInputIcon,
+        disabled,
+        onSelect: () => onChangePackage(),
+      },
+    );
+  }
+  return next;
 }
 
 export function SapObjectActionMenu({
@@ -156,27 +141,21 @@ export function SapObjectActionMenu({
   onChangePackage,
   className,
 }: SapObjectActionMenuProps) {
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-  const isControlled = open !== undefined;
-  const isOpen = isControlled ? open : uncontrolledOpen;
-
-  const setOpen = (nextOpen: boolean) => {
-    if (!isControlled) {
-      setUncontrolledOpen(nextOpen);
-    }
-    onOpenChange?.(nextOpen);
+  const [uncontrolled, setUncontrolled] = useState(false);
+  const isOpen = open !== undefined ? open : uncontrolled;
+  const setOpen = (v: boolean) => {
+    if (open === undefined) setUncontrolled(v);
+    onOpenChange?.(v);
   };
-
-  const effectiveGroups = resolveSapObjectActionGroups({
+  const visibleGroups = resolveSapObjectActionGroups({
     groups,
     objectType,
     disabled,
     onRunAtc,
     onChangePackage,
-  });
-
-  const visibleGroups = effectiveGroups.filter((group) => group.items.length > 0);
-  const visibleMetadata = metadata?.filter((entry) => entry.value.trim().length > 0) ?? [];
+  }).filter((g) => g.items.length > 0);
+  const visibleMeta = metadata?.filter((e) => e.value.trim().length > 0) ?? [];
+  const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
 
   return (
     <Popover.Root onOpenChange={setOpen} open={isOpen}>
@@ -188,8 +167,8 @@ export function SapObjectActionMenu({
         )}
         data-slot="sap-object-action-menu-trigger"
         disabled={disabled}
-        onClick={(event) => event.stopPropagation()}
-        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={stop}
+        onDoubleClick={stop}
         type="button"
       >
         <MoreHorizontalIcon aria-hidden className="size-3.5" />
@@ -199,8 +178,8 @@ export function SapObjectActionMenu({
           <Popover.Popup
             className="dropdown-glass min-w-64 w-max max-w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-lg text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
             data-slot="sap-object-action-menu"
-            onClick={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
+            onClick={stop}
+            onDoubleClick={stop}
           >
             <div className="px-3 py-2.5">
               <div className="flex min-w-0 items-center gap-1.5">
@@ -218,35 +197,28 @@ export function SapObjectActionMenu({
                 <p className="mt-0.5 truncate text-2xs text-muted-foreground">{subtitle}</p>
               ) : null}
             </div>
-
-            {visibleMetadata.length > 0 ? (
+            {visibleMeta.length > 0 ? (
               <dl className="grid grid-cols-2 gap-x-2 gap-y-1 border-border/50 border-t bg-muted/25 px-3 py-2">
-                {visibleMetadata.map((item) => (
-                  <div className="min-w-0" key={`${item.label}:${item.value}`}>
-                    <dt className="truncate text-3xs text-muted-foreground">{item.label}</dt>
-                    <dd
-                      className={cn(
-                        "truncate text-2xs text-foreground",
-                        item.mono ? "font-mono" : undefined,
-                      )}
-                    >
-                      {item.value}
+                {visibleMeta.map((m) => (
+                  <div className="min-w-0" key={`${m.label}:${m.value}`}>
+                    <dt className="truncate text-3xs text-muted-foreground">{m.label}</dt>
+                    <dd className={cn("truncate text-2xs text-foreground", m.mono && "font-mono")}>
+                      {m.value}
                     </dd>
                   </div>
                 ))}
               </dl>
             ) : null}
-
-            {visibleGroups.map((group) => (
-              <div className="border-border/50 border-t p-1" key={group.id}>
-                {group.label ? (
+            {visibleGroups.map((g) => (
+              <div className="border-border/50 border-t p-1" key={g.id}>
+                {g.label ? (
                   <div className="flex items-center gap-2 px-2.5 py-1 font-medium text-muted-foreground text-xs">
-                    <span className="shrink-0">{group.label}</span>
+                    <span className="shrink-0">{g.label}</span>
                     <span aria-hidden className="h-px flex-1 bg-border/50" />
                   </div>
                 ) : null}
                 <div className="flex flex-col gap-0.5">
-                  {group.items.map((item) => {
+                  {g.items.map((item) => {
                     const Icon = item.icon;
                     return (
                       <button
@@ -263,7 +235,7 @@ export function SapObjectActionMenu({
                           setOpen(false);
                           item.onSelect();
                         }}
-                        // oxlint-disable-next-line t3code/no-native-title-tooltip -- exposes full action description on hover for disabled/compact menu items
+                        // oxlint-disable-next-line t3code/no-native-title-tooltip -- exposes full action description on hover for compact menu items
                         title={item.description}
                         type="button"
                       >
@@ -272,7 +244,7 @@ export function SapObjectActionMenu({
                             aria-hidden
                             className={cn(
                               "size-3.5 shrink-0",
-                              item.description ? "mt-0.5" : undefined,
+                              item.description && "mt-0.5",
                               item.tone === "danger"
                                 ? "text-destructive-foreground"
                                 : "text-muted-foreground",
@@ -298,11 +270,9 @@ export function SapObjectActionMenu({
                 </div>
               </div>
             ))}
-
             {footerSlot ? (
               <div className="border-border/50 border-t bg-muted/20 px-2.5 py-2">{footerSlot}</div>
             ) : null}
-
             {hint ? (
               <div
                 className="whitespace-normal border-border/50 border-t px-2.5 py-2 text-2xs text-muted-foreground leading-snug"

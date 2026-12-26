@@ -143,6 +143,7 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@pierre/diffs": "catalog:",
+    "@sap-ade/core": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "lucide-react": "^0.564.0",
     "react": "catalog:",

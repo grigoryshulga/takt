@@ -273,10 +273,7 @@ describe("sapApiClient HTTP", () => {
         )) as typeof fetch,
     });
     const deterministic = await rpcError
-      .request("sap.operations.prepare", {
-        workspaceId: "w1",
-        name: "sap_write_source",
-      })
+      .request("sap.pr.merge", { prId: "pr-1" })
       .catch((cause: unknown) => cause);
     expect((deterministic as SapRpcError).deterministicRejection).toBe(true);
 
@@ -288,10 +285,7 @@ describe("sapApiClient HTTP", () => {
         )) as typeof fetch,
     });
     const uncertainError = await uncertain
-      .request("sap.operations.prepare", {
-        workspaceId: "w1",
-        name: "sap_write_source",
-      })
+      .request("sap.pr.merge", { prId: "pr-1" })
       .catch((cause: unknown) => cause);
     expect((uncertainError as SapRpcError).deterministicRejection).toBe(false);
 
@@ -339,7 +333,7 @@ describe("sapApiClient HTTP", () => {
         )) as typeof fetch,
     });
     const unresolvedError = await unresolvedClient
-      .request("sap.agent.prepareReview", { workspaceId: "w1", id: "rev-1" })
+      .request("sap.pr.merge", { prId: "pr-1" })
       .catch((cause: unknown) => cause);
     expect(unresolvedError).toBeInstanceOf(SapRpcError);
     expect((unresolvedError as SapRpcError).code).toBe("SAP_OPERATION_UNRESOLVED");
@@ -357,7 +351,7 @@ describe("sapApiClient HTTP", () => {
           jsonResponse({ ok: false, code, error: `Blocked by ${code}` }, 200)) as typeof fetch,
       });
       const domainError = await domainClient
-        .request("sap.agent.prepareReview", { workspaceId: "w1", id: "rev-1" })
+        .request("sap.pr.merge", { prId: "pr-1" })
         .catch((cause: unknown) => cause);
       expect(domainError).toBeInstanceOf(SapRpcError);
       expect((domainError as SapRpcError).deterministicRejection).toBe(true);
@@ -373,7 +367,7 @@ describe("sapApiClient HTTP", () => {
         fetch: (async () => jsonResponse(payload, 200)) as typeof fetch,
       });
       const uncertainError = await uncertainClient
-        .request("sap.agent.prepareReview", { workspaceId: "w1", id: "rev-1" })
+        .request("sap.pr.merge", { prId: "pr-1" })
         .catch((cause: unknown) => cause);
       expect(uncertainError).toBeInstanceOf(SapRpcError);
       expect((uncertainError as SapRpcError).deterministicRejection).toBe(false);
@@ -389,11 +383,7 @@ describe("sapApiClient HTTP", () => {
         )) as typeof fetch,
     });
     const timeoutError = await timeout
-      .request("sap.operations.confirm", {
-        workspaceId: "w1",
-        id: "plan-1",
-        confirmed: true,
-      })
+      .request("sap.pr.merge", { prId: "pr-1" })
       .catch((cause: unknown) => cause);
     expect((timeoutError as SapRpcError).deterministicRejection).toBe(false);
 
@@ -1185,37 +1175,32 @@ describe("sapApiClient WebSocket", () => {
     unsubscribe();
   });
 
-  it("exposes typed bug-reporting helper methods on SapApiClient", async () => {
-    const calls: Array<{ url: string; body: unknown }> = [];
-    const fetchMock: typeof fetch = async (input, init) => {
-      const url = String(input);
-      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      return new Response(JSON.stringify({ ok: true, data: { ok: true } }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    };
+  it("exposes typed bug-reporting helper methods and RPCs on SapApiClient", async () => {
+    const calls: string[] = [];
+    const client = createSapApiClient(connection, {
+      fetch: async (input) => {
+        calls.push(new URL(String(input)).pathname);
+        return jsonResponse({ ok: true, data: { ok: true } });
+      },
+    });
 
-    const client = createSapApiClient(connection, { fetch: fetchMock });
-    await client.settingsSetBugReporting!({
+    await client.request("sap.settingsSetBugReporting", {
       revision: 2,
       mode: "consent",
       gitlabHost: "gitlab.example.com",
       gitlabProject: "team/takt",
     });
-    await client.bugReportsList!({});
-    await client.bugReportsGet!({ reportId: "rep-1" });
+    await client.request("sap.bugReports.list", {});
     await client.bugReportsConfirm!({ reportId: "rep-1" });
     await client.bugReportsReject!({ reportId: "rep-1", reason: "dup" });
-    await client.bugReportsCheckGlab!({
+    await client.request("sap.bugReports.checkGlab", {
       gitlabHost: "gitlab.example.com",
       gitlabProject: "team/takt",
     });
 
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual([
+    expect(calls).toEqual([
       "/api/sap-ade/rpc/sap.settingsSetBugReporting",
       "/api/sap-ade/rpc/sap.bugReports.list",
-      "/api/sap-ade/rpc/sap.bugReports.get",
       "/api/sap-ade/rpc/sap.bugReports.confirm",
       "/api/sap-ade/rpc/sap.bugReports.reject",
       "/api/sap-ade/rpc/sap.bugReports.checkGlab",
@@ -1320,11 +1305,13 @@ describe("sapApiClient WebSocket", () => {
     );
 
     const [first, second] = await Promise.all([
-      isolatedClient.bindingGet!(
+      isolatedClient.request(
+        "sap.binding.get",
         { threadId: "t-card" },
         { caller: { surface: "panel", contributionId: "sap", threadId: "t-card" } },
       ),
-      isolatedClient.bindingGet!(
+      isolatedClient.request(
+        "sap.binding.get",
         { threadId: "t-card" },
         { caller: { surface: "panel", contributionId: "sap", threadId: "t-card" } },
       ),
@@ -1338,7 +1325,8 @@ describe("sapApiClient WebSocket", () => {
       threadId: "t-card",
     });
 
-    const third = await isolatedClient.bindingGet!(
+    const third = await isolatedClient.request(
+      "sap.binding.get",
       { threadId: "t-card" },
       { caller: { surface: "panel", contributionId: "sap", threadId: "t-card" } },
     );
