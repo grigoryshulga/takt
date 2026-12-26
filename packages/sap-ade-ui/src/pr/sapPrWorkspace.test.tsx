@@ -15,7 +15,7 @@ import {
   makePr,
   noop,
   renderWithLiveStore,
-} from "./prTestFixtures";
+} from "./prTestFixtures.test-util";
 import {
   createSapDiffExpandFailureTracker,
   createSapDiffFileContentsLoader,

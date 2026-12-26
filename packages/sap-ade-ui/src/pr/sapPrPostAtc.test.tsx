@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { SapPrChatAnchorCard } from "./SapPrChatAnchorCard";
 import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
 import { SapPrRowProgressPill } from "./SapPrProgressPills";
-import { makePostAtc, makePr, noop, renderWithHost } from "./prTestFixtures";
+import { makePostAtc, makePr, noop, renderWithHost } from "./prTestFixtures.test-util";
 import { formatCheckDisplayName, isLegacyAtcPrCheck, summarizePrChecks } from "./sapPrFormatting";
 
 const mergedPr = (overrides: Parameters<typeof makePr>[0] = {}) =>

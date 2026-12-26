@@ -2,14 +2,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type SapAsyncActionStatus = "idle" | "pending" | "success" | "error";
-
 export interface UseAsyncActionOptions<TResult = unknown> {
-  /** Auto-reset from `"success"` or `"error"` back to `"idle"` after this delay (ms). Set `0` to disable. */
   readonly resetDelayMs?: number | undefined;
   readonly onSuccess?: ((result: TResult) => void) | undefined;
   readonly onError?: ((error: unknown) => void) | undefined;
 }
-
 export interface UseAsyncActionReturn<TArgs extends readonly unknown[], TResult> {
   readonly status: SapAsyncActionStatus;
   readonly pending: boolean;
@@ -19,11 +16,6 @@ export interface UseAsyncActionReturn<TArgs extends readonly unknown[], TResult>
   readonly reset: () => void;
 }
 
-/**
- * Deep lifecycle hook for async button actions (`idle -> pending -> success | error -> idle`).
- * Prevents duplicate in-flight invocations (double-click lock), guarantees `pending` cleanup in
- * `finally`, and avoids `setState` after unmount.
- */
 export function useAsyncAction<TArgs extends readonly unknown[], TResult>(
   action: (...args: TArgs) => Promise<TResult>,
   options: UseAsyncActionOptions<TResult> = {},
@@ -32,96 +24,79 @@ export function useAsyncAction<TArgs extends readonly unknown[], TResult>(
   const [status, setStatus] = useState<SapAsyncActionStatus>("idle");
   const [error, setError] = useState<unknown>(undefined);
   const [result, setResult] = useState<TResult | undefined>(undefined);
-
-  const actionRef = useRef(action);
-  const onSuccessRef = useRef(onSuccess);
-  const onErrorRef = useRef(onError);
-
+  const cbs = useRef({ action, onSuccess, onError });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest callback references without recreating stable run()
   useEffect(() => {
-    actionRef.current = action;
-    onSuccessRef.current = onSuccess;
-    onErrorRef.current = onError;
+    cbs.current = { action, onSuccess, onError };
   }, [action, onSuccess, onError]);
 
-  const inFlightRef = useRef(false);
-  const mountedRef = useRef(true);
-  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearResetTimer = useCallback(() => {
-    if (resetTimerRef.current !== null) {
-      clearTimeout(resetTimerRef.current);
-      resetTimerRef.current = null;
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearTimer = useCallback(() => {
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = null;
     }
   }, []);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifetime and clears pending reset timer on unmount
   useEffect(() => {
-    mountedRef.current = true;
+    mounted.current = true;
     return () => {
-      mountedRef.current = false;
-      clearResetTimer();
+      mounted.current = false;
+      clearTimer();
     };
-  }, [clearResetTimer]);
+  }, [clearTimer]);
 
   const scheduleReset = useCallback(() => {
-    clearResetTimer();
+    clearTimer();
     if (resetDelayMs <= 0) return;
-    resetTimerRef.current = setTimeout(() => {
-      resetTimerRef.current = null;
-      if (mountedRef.current) {
-        setStatus("idle");
-      }
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      if (mounted.current) setStatus("idle");
     }, resetDelayMs);
-  }, [clearResetTimer, resetDelayMs]);
+  }, [clearTimer, resetDelayMs]);
 
   const reset = useCallback(() => {
-    clearResetTimer();
-    if (!mountedRef.current) return;
+    clearTimer();
+    if (!mounted.current) return;
     setStatus("idle");
     setError(undefined);
     setResult(undefined);
-  }, [clearResetTimer]);
+  }, [clearTimer]);
 
   const run = useCallback(
     async (...args: TArgs): Promise<TResult | undefined> => {
-      if (inFlightRef.current) return undefined;
-      inFlightRef.current = true;
-      clearResetTimer();
-      if (mountedRef.current) {
+      if (inFlight.current) return undefined;
+      inFlight.current = true;
+      clearTimer();
+      if (mounted.current) {
         setStatus("pending");
         setError(undefined);
       }
       try {
-        const value = await actionRef.current(...args);
-        if (mountedRef.current) {
+        const value = await cbs.current.action(...args);
+        if (mounted.current) {
           setResult(value);
           setStatus("success");
           scheduleReset();
         }
-        onSuccessRef.current?.(value);
+        cbs.current.onSuccess?.(value);
         return value;
       } catch (caught) {
-        if (mountedRef.current) {
+        if (mounted.current) {
           setError(caught);
           setStatus("error");
           scheduleReset();
         }
-        onErrorRef.current?.(caught);
+        cbs.current.onError?.(caught);
         return undefined;
       } finally {
-        inFlightRef.current = false;
+        inFlight.current = false;
       }
     },
-    [clearResetTimer, scheduleReset],
+    [clearTimer, scheduleReset],
   );
 
-  return {
-    status,
-    pending: status === "pending",
-    error,
-    result,
-    run,
-    reset,
-  };
+  return { status, pending: status === "pending", error, result, run, reset };
 }

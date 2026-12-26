@@ -16,7 +16,7 @@ import {
   makePr,
   noop,
   renderWithHost,
-} from "./prTestFixtures";
+} from "./prTestFixtures.test-util";
 import { hasFatalUnsupportedPrError } from "./sapPrFormatting";
 
 const stackPr = (overrides: Parameters<typeof makePr>[0] = {}) =>

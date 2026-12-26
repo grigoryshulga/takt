@@ -164,7 +164,6 @@ export type SapAtcCheckRequest = R<P.SapAtcCheckParams>;
 export type SapAtcCheckResult = Omit<R<P.SapAtcCheckResult>, "findings"> & {
   readonly findings: readonly SapAtcFinding[];
 };
-export type SapPostAtcStatus = P.SapPrPostAtcStatus;
 export type SapPostAtcResult = Omit<
   R<P.SapPrPostAtcResult>,
   "trigger" | "findings" | "variant" | "scope"
@@ -212,8 +211,6 @@ export type SapNavigationOutlineResponse = Omit<
 export type SapNavigationResolveResult = R<P.SapNavigationResolveResult>;
 export type SapLocksStatusResult = R<P.SapLocksStatusResult>;
 export type SapCompareEnvsResult = R<P.SapCompareEnvsResult>;
-export type SapHoverDecodeParams = R<P.SapHoverDecodeParams>;
-export type SapHoverDecodeResult = R<P.SapHoverDecodeResult>;
 export type SapDescriptionComponent = R<P.SapDescriptionComponent>;
 export type SapDescriptionParameter = R<P.SapDescriptionParameter>;
 export type SapDescriptionsReadResult = R<P.SapDescriptionsReadResult>;
@@ -231,7 +228,6 @@ export type SapSyncSnapshot = R<P.SapSyncSnapshot>;
 export type SapSyncImportResult = R<P.SapSyncImportResult>;
 export type SapPrWritingStyleConfig = R<P.SapPrWritingStyleConfig>;
 export type SapEffectivePrWritingStyle = R<P.SapEffectivePrWritingStyle>;
-export type SapPrActor = R<P.SapPrActor>;
 type PrCheckState = P.SapPrCheckState | "failed";
 export type SapPrCheck = Omit<R<P.SapPrCheck>, "status" | "state"> & {
   readonly status?: PrCheckState | undefined;
@@ -248,7 +244,6 @@ export type SapPrComment = R<P.SapPrComment> & {
 export type SapPrThread = Omit<R<P.SapPrThread>, "comments"> & {
   readonly comments: readonly SapPrComment[];
 };
-export type SapPrStackInfo = R<P.SapPrStackInfo>;
 export type SapPrMergeJob = R<P.SapPrMergeJob>;
 export type SapPrReconcileReport = Omit<
   R<P.SapPrReconcileReport>,
@@ -1522,7 +1517,6 @@ export interface SapRpcMethodMap {
   readonly "sap.package.info": RP<P.SapPackageInfoParams, P.SapPackageInfoResult>;
   readonly "sap.package.change": RP<P.SapPackageChangeParams, P.SapPackageChangeResult>;
   readonly "sap.compare.envs": RP<P.SapCompareEnvsParams, P.SapCompareEnvsResult>;
-  readonly "sap.hover.decode": RP<P.SapHoverDecodeParams, P.SapHoverDecodeResult>;
   readonly "sap.descriptions.read": RP<P.SapDescriptionsReadParams, P.SapDescriptionsReadResult>;
   readonly "sap.descriptions.prepare": RP<
     P.SapDescriptionsPrepareParams,

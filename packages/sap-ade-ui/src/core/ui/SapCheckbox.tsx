@@ -11,6 +11,42 @@ export interface SapCheckboxProps {
   readonly id?: string | undefined;
   readonly className?: string | undefined;
 }
+export interface SapSwitchProps extends SapCheckboxProps {
+  readonly "aria-label"?: string | undefined;
+}
+
+const ToggleWrap = ({
+  id,
+  slot,
+  disabled,
+  className,
+  label,
+  description,
+  control,
+}: Pick<SapCheckboxProps, "id" | "disabled" | "className" | "label" | "description"> & {
+  slot: string;
+  control: ReactNode;
+}) => (
+  <label
+    className={cn(
+      "flex min-w-0 cursor-pointer text-sm",
+      disabled && "cursor-not-allowed",
+      className,
+    )}
+    data-slot={slot}
+    htmlFor={id}
+  >
+    {control}
+    {(label || description) && (
+      <span className={cn("min-w-0", disabled && "opacity-64")}>
+        {label && <span className="block font-medium text-foreground">{label}</span>}
+        {description && (
+          <span className="mt-0.5 block text-muted-foreground text-xs">{description}</span>
+        )}
+      </span>
+    )}
+  </label>
+);
 
 export function SapCheckbox({
   checked,
@@ -22,46 +58,25 @@ export function SapCheckbox({
   className,
 }: SapCheckboxProps) {
   const { controls } = useSapHost();
-  const hasDescription = Boolean(description);
   return (
-    <label
-      className={cn(
-        "flex min-w-0 cursor-pointer gap-2 text-sm",
-        hasDescription ? "items-start" : "items-center",
-        disabled && "cursor-not-allowed",
-        className,
-      )}
-      data-slot="sap-checkbox"
-      htmlFor={id}
-    >
-      <controls.Checkbox
-        checked={checked}
-        className={hasDescription ? "mt-0.5" : undefined}
-        disabled={disabled}
-        id={id}
-        onCheckedChange={onCheckedChange}
-      />
-      {label || description ? (
-        <span className={cn("min-w-0", disabled && "opacity-64")}>
-          {label ? <span className="block font-medium text-foreground">{label}</span> : null}
-          {description ? (
-            <span className="mt-0.5 block text-muted-foreground text-xs">{description}</span>
-          ) : null}
-        </span>
-      ) : null}
-    </label>
+    <ToggleWrap
+      className={cn("gap-2", description ? "items-start" : "items-center", className)}
+      control={
+        <controls.Checkbox
+          checked={checked}
+          className={description ? "mt-0.5" : undefined}
+          disabled={disabled}
+          id={id}
+          onCheckedChange={onCheckedChange}
+        />
+      }
+      description={description}
+      disabled={disabled}
+      id={id}
+      label={label}
+      slot="sap-checkbox"
+    />
   );
-}
-
-export interface SapSwitchProps {
-  readonly checked: boolean;
-  readonly onCheckedChange: (checked: boolean) => void;
-  readonly label?: ReactNode | undefined;
-  readonly description?: ReactNode | undefined;
-  readonly disabled?: boolean | undefined;
-  readonly id?: string | undefined;
-  readonly "aria-label"?: string | undefined;
-  readonly className?: string | undefined;
 }
 
 export function SapSwitch({
@@ -76,30 +91,22 @@ export function SapSwitch({
 }: SapSwitchProps) {
   const { controls } = useSapHost();
   return (
-    <label
-      className={cn(
-        "flex min-w-0 cursor-pointer items-start gap-2.5 text-sm",
-        disabled && "cursor-not-allowed",
-        className,
-      )}
-      data-slot="sap-switch"
-      htmlFor={id}
-    >
-      <controls.Switch
-        aria-label={ariaLabel}
-        checked={checked}
-        disabled={disabled}
-        id={id}
-        onCheckedChange={onCheckedChange}
-      />
-      {label || description ? (
-        <span className={cn("min-w-0", disabled && "opacity-64")}>
-          {label ? <span className="block font-medium text-foreground">{label}</span> : null}
-          {description ? (
-            <span className="mt-0.5 block text-muted-foreground text-xs">{description}</span>
-          ) : null}
-        </span>
-      ) : null}
-    </label>
+    <ToggleWrap
+      className={cn("items-start gap-2.5", className)}
+      control={
+        <controls.Switch
+          aria-label={ariaLabel}
+          checked={checked}
+          disabled={disabled}
+          id={id}
+          onCheckedChange={onCheckedChange}
+        />
+      }
+      description={description}
+      disabled={disabled}
+      id={id}
+      label={label}
+      slot="sap-switch"
+    />
   );
 }

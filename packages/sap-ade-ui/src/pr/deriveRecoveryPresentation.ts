@@ -25,16 +25,13 @@ export type RecoveryKind =
   | "conflict"
   | "partial_write"
   | "zero_mutation_retry";
-
 export type RecoveryTone = "info" | "warning" | "error" | "muted";
 export type RecoveryActionId = "reconcile" | "resume" | "fix_with_agent" | "accept_sap_state";
-
 export interface RecoveryBadge {
   readonly id: "recorded" | "remaining" | "unknown" | "blocked" | "transport_unresolved";
   readonly label: string;
   readonly tone: RecoveryTone;
 }
-
 export interface RecoveryPresentation {
   readonly kind: RecoveryKind;
   readonly tone: RecoveryTone;
@@ -62,27 +59,25 @@ export interface RecoveryPresentation {
 export const TRANSPORT_UNRESOLVED_HINT =
   "Сверьте состояние с SAP или проверьте запросы в SE09/SE10 и выберите конкретный существующий транспорт.";
 
-const SAP_UNAVAILABLE_RE =
+const SAP_UNAVAIL_RE =
   /\b(timeout|timed out|connection refused|econnrefused|etimedout|enotfound|econnreset|http\s*50[234]|unavailable|sap_unavailable|bridge_unavailable|network_error|offline|failed to fetch)\b|обрыв связи/i;
-const DOMAIN_NON_NETWORK_RE =
+const DOMAIN_ERR_RE =
   /\b(THREAD_REQUIRED|PROFILE_NOT_FOUND|PREFLIGHT_FAILED|SYNTAX_CHECK_FAILED|VALIDATION_FAILED|ACTIVATION_FAILED|OPERATION_UNSUPPORTED|LANDSCAPE_WRITE_FORBIDDEN|FORBIDDEN|UNAUTHORIZED)\b/i;
 const INTERNAL_CODE_RE =
   /^(transport_lookup_failed|ambiguous_created_transport|transport_adopt_failed|transport_create_outcome_unknown|transport_unresolved|reconcile_unknown|reconcile_start_failed|cts_missing|cts_unknown|cts_unverified|sap_pr_pending_publication|unknown_mutation|partial_write|reconcile_required|pending_publication)$/i;
 
-const TRANSPORT_UNRESOLVED_CODES = new Set([
-  "transport_lookup_failed",
-  "ambiguous_created_transport",
-  "transport_adopt_failed",
-  "transport_create_outcome_unknown",
-  "transport_unresolved",
-]);
-const RECOVERY_REQUIRED_CODES = [
+const TR_UNRES = new Set(
+  "transport_lookup_failed ambiguous_created_transport transport_adopt_failed transport_create_outcome_unknown transport_unresolved".split(
+    " ",
+  ),
+);
+const REC_REQ = [
   "reconcile_start_failed",
   "reconcile_required",
   "sap_pr_pending_publication",
 ] as const;
-const CTS_MISSING_CODES = ["cts_missing", "cts_transport_mismatch"] as const;
-const CTS_UNKNOWN_CODES = [
+const CTS_MISS = ["cts_missing", "cts_transport_mismatch"] as const;
+const CTS_UNK = [
   "cts_unknown",
   "cts_transport_unverified",
   "cts_transport_missing",
@@ -91,17 +86,16 @@ const CTS_UNKNOWN_CODES = [
 ] as const;
 
 export const resolveStepCount = (
-  value: SapPrReconcileReport["recordedSteps"] | number | null | undefined,
+  v: SapPrReconcileReport["recordedSteps"] | number | null | undefined,
 ): number | undefined =>
-  typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, Math.trunc(value))
-    : Array.isArray(value)
-      ? value.length
+  typeof v === "number" && Number.isFinite(v)
+    ? Math.max(0, Math.trunc(v))
+    : Array.isArray(v)
+      ? v.length
       : undefined;
-
 export const resolveStepItems = (
-  value: SapPrReconcileReport["recordedSteps"] | null | undefined,
-): readonly Readonly<Record<string, unknown>>[] => (Array.isArray(value) ? value : []);
+  v: SapPrReconcileReport["recordedSteps"] | null | undefined,
+): readonly Readonly<Record<string, unknown>>[] => (Array.isArray(v) ? v : []);
 
 const tokensOf = (raw: string | undefined): readonly string[] =>
   raw
@@ -110,53 +104,50 @@ const tokensOf = (raw: string | undefined): readonly string[] =>
         .map((p) => p.trim().toLowerCase())
         .filter(Boolean)
     : [];
+const matchPfx = (t: string, codes: readonly string[]) =>
+  codes.some((c) => t === c || t.startsWith(`${c} `) || t.startsWith(`${c}:`));
 
-const matchesPrefix = (token: string, codes: readonly string[]): boolean =>
-  codes.some((c) => token === c || token.startsWith(`${c} `) || token.startsWith(`${c}:`));
-
-export const isTransportUnresolvedReason = (raw: string | undefined): boolean =>
-  tokensOf(raw).some((t) => TRANSPORT_UNRESOLVED_CODES.has(t));
-
-export const isReconcileUnknownReason = (raw: string | undefined): boolean =>
+export const isTransportUnresolvedReason = (raw: string | undefined) =>
+  tokensOf(raw).some((t) => TR_UNRES.has(t));
+export const isReconcileUnknownReason = (raw: string | undefined) =>
   tokensOf(raw).includes("reconcile_unknown");
-
-export const isRecoveryRequiredReason = (raw: string | undefined): boolean =>
-  tokensOf(raw).some((t) => matchesPrefix(t, RECOVERY_REQUIRED_CODES));
-
-export function resolveCtsBlockKind(raw: string | undefined): "cts_missing" | "cts_unknown" | null {
+export const isRecoveryRequiredReason = (raw: string | undefined) =>
+  tokensOf(raw).some((t) => matchPfx(t, REC_REQ));
+export const resolveCtsBlockKind = (
+  raw: string | undefined,
+): "cts_missing" | "cts_unknown" | null => {
   for (const t of tokensOf(raw)) {
-    if (matchesPrefix(t, CTS_MISSING_CODES)) return "cts_missing";
-    if (matchesPrefix(t, CTS_UNKNOWN_CODES)) return "cts_unknown";
+    if (matchPfx(t, CTS_MISS)) return "cts_missing";
+    if (matchPfx(t, CTS_UNK)) return "cts_unknown";
   }
   return null;
-}
+};
 
-const isSuppressedOpenError = (code: string | undefined, msg: string | undefined) =>
+const isSuppressedOpenError = (code?: string, msg?: string) =>
   isStaleSourceError(code, msg) || isForeignLockSignal(code) || isForeignLockSignal(msg);
 
-function selectLatestCommit(commits: SapPullRequest["commits"]) {
-  return commits.reduce<SapPullRequest["commits"][number] | undefined>((latest, cur) => {
-    if (!latest) return cur;
-    if (typeof latest.seq === "number" && typeof cur.seq === "number")
-      return cur.seq >= latest.seq ? cur : latest;
-    const lMs = Date.parse(latest.createdAt ?? latest.timestamp ?? "");
-    const cMs = Date.parse(cur.createdAt ?? cur.timestamp ?? "");
-    if (Number.isFinite(lMs) && Number.isFinite(cMs)) return cMs >= lMs ? cur : latest;
-    return cur;
+const selectLatestCommit = (commits: SapPullRequest["commits"]) =>
+  commits.reduce<SapPullRequest["commits"][number] | undefined>((lat, cur) => {
+    if (!lat) return cur;
+    if (typeof lat.seq === "number" && typeof cur.seq === "number")
+      return cur.seq >= lat.seq ? cur : lat;
+    const [lMs, cMs] = [
+      Date.parse(lat.createdAt ?? lat.timestamp ?? ""),
+      Date.parse(cur.createdAt ?? cur.timestamp ?? ""),
+    ];
+    return Number.isFinite(lMs) && Number.isFinite(cMs) ? (cMs >= lMs ? cur : lat) : cur;
   }, undefined);
-}
 
 export function isAttemptOutdatedForHead(
-  attemptCommitOid: string | undefined,
-  attemptTimestamp: string | undefined,
-  currentHeadOid: string | undefined,
-  latestCommitTimestamp: string | undefined,
+  oid?: string,
+  ts?: string,
+  headOid?: string,
+  headTs?: string,
 ): boolean {
-  const oid = attemptCommitOid?.trim();
-  if (oid && currentHeadOid) return oid !== currentHeadOid;
-  if (!oid && attemptTimestamp && latestCommitTimestamp) {
-    const aMs = Date.parse(attemptTimestamp);
-    const cMs = Date.parse(latestCommitTimestamp);
+  const o = oid?.trim();
+  if (o && headOid) return o !== headOid;
+  if (!o && ts && headTs) {
+    const [aMs, cMs] = [Date.parse(ts), Date.parse(headTs)];
     if (Number.isFinite(aMs) && Number.isFinite(cMs)) return cMs > aMs;
   }
   return false;
@@ -169,59 +160,48 @@ export function getActiveRecoveryBlock(
     return null;
   if (pr.recoveryBlock?.active === true) return pr.recoveryBlock;
   if (pr.pendingPublication === true) return { active: true, reason: "pending_publication" };
-  if (
-    pr.pendingPublication &&
+  return pr.pendingPublication &&
     typeof pr.pendingPublication === "object" &&
     pr.pendingPublication.active === true
-  ) {
-    return pr.pendingPublication;
-  }
-  return null;
+    ? pr.pendingPublication
+    : null;
 }
 
 function buildBadges(
   kind: RecoveryKind,
-  recorded: number,
-  remaining: number,
-  unknown: number,
+  rec: number,
+  rem: number,
+  unk: number,
   safety: boolean,
 ): readonly RecoveryBadge[] {
-  const badges: RecoveryBadge[] = [];
+  const out: RecoveryBadge[] = [];
   if (kind === "transport_unresolved")
-    badges.push({ id: "transport_unresolved", label: "Транспорт не подтверждён", tone: "warning" });
+    out.push({ id: "transport_unresolved", label: "Транспорт не подтверждён", tone: "warning" });
   else if (kind === "cts_blocked")
-    badges.push({ id: "blocked", label: "Блокировка CTS", tone: "warning" });
+    out.push({ id: "blocked", label: "Блокировка CTS", tone: "warning" });
   else if (kind === "recovery_blocked")
-    badges.push({ id: "blocked", label: "Заблокировано до сверки", tone: "warning" });
-  else if (kind === "unknown_mutation" && unknown === 0)
-    badges.push({ id: "blocked", label: "Требуется сверка", tone: "warning" });
-
-  if (recorded > 0 || (safety && (remaining > 0 || unknown > 0))) {
-    badges.push({ id: "recorded", label: `Записано: ${recorded}`, tone: "info" });
-  }
-  if (remaining > 0 || (safety && (recorded > 0 || unknown > 0))) {
-    badges.push({ id: "remaining", label: `Осталось: ${remaining}`, tone: "muted" });
-  }
-  if (unknown > 0) badges.push({ id: "unknown", label: `Неизвестно: ${unknown}`, tone: "warning" });
-  return badges;
+    out.push({ id: "blocked", label: "Заблокировано до сверки", tone: "warning" });
+  else if (kind === "unknown_mutation" && unk === 0)
+    out.push({ id: "blocked", label: "Требуется сверка", tone: "warning" });
+  if (rec > 0 || (safety && (rem > 0 || unk > 0)))
+    out.push({ id: "recorded", label: `Записано: ${rec}`, tone: "info" });
+  if (rem > 0 || (safety && (rec > 0 || unk > 0)))
+    out.push({ id: "remaining", label: `Осталось: ${rem}`, tone: "muted" });
+  if (unk > 0) out.push({ id: "unknown", label: `Неизвестно: ${unk}`, tone: "warning" });
+  return out;
 }
 
-const humanDetail = (raw: string | undefined): string | undefined => {
-  const t = raw?.trim();
-  return t && !INTERNAL_CODE_RE.test(t) ? t : undefined;
-};
-
-const withDetail = (base: string, detail: string | undefined): string =>
-  detail && !base.includes(detail) ? `${base} ${detail}` : base;
-
-const hasPendingTransportCreate = (
+const humanDetail = (raw?: string) =>
+  raw?.trim() && !INTERNAL_CODE_RE.test(raw.trim()) ? raw.trim() : undefined;
+const withDetail = (base: string, d?: string) => (d && !base.includes(d) ? `${base} ${d}` : base);
+const hasPendingTrCreate = (
   pr: Pick<
     SapPullRequest,
     "resolvedTransport" | "pendingTransportCreate" | "transportCreateAttemptedAt"
   >,
-  mj: SapPrMergeJob | undefined,
-  aj: SapBackgroundJob | undefined,
-): boolean =>
+  mj?: SapPrMergeJob,
+  aj?: SapBackgroundJob,
+) =>
   !pr.resolvedTransport?.trim() &&
   (pr.pendingTransportCreate === true ||
     Boolean(pr.transportCreateAttemptedAt?.trim()) ||
@@ -232,45 +212,34 @@ const hasPendingTransportCreate = (
 
 export function deriveRecoveryPresentation(
   pr: SapPullRequest,
-  activeJob?: SapBackgroundJob | null | undefined,
+  activeJob?: SapBackgroundJob | null,
 ): RecoveryPresentation {
-  const reconcileReport = pr.reconcileReport ?? pr.lastReconcile;
-  const mergeJob = pr.mergeJob ?? pr.lastMergeJob;
-  const activeRecoveryBlock = getActiveRecoveryBlock(pr);
+  const rep = pr.reconcileReport ?? pr.lastReconcile;
+  const mj = pr.mergeJob ?? pr.lastMergeJob;
+  const blk = getActiveRecoveryBlock(pr);
+  const latest = selectLatestCommit(pr.commits);
+  const headOid = (pr.headCommitOid ?? latest?.oid)?.trim() || undefined;
+  const headTs = latest?.createdAt ?? latest?.timestamp;
 
-  const latestCommit = selectLatestCommit(pr.commits);
-  const headOid = (pr.headCommitOid ?? latestCommit?.oid)?.trim() || undefined;
-  const headTs = latestCommit?.createdAt ?? latestCommit?.timestamp;
-
-  const historicalMerged =
-    Boolean(reconcileReport) &&
+  const histMerged =
+    Boolean(rep) &&
     pr.state !== "merged" &&
-    reconcileReport!.outcome === "merged" &&
-    (resolveStepCount(reconcileReport!.unknownSteps) ?? 0) === 0 &&
-    Boolean(reconcileReport!.commitOid?.trim()) &&
+    rep!.outcome === "merged" &&
+    (resolveStepCount(rep!.unknownSteps) ?? 0) === 0 &&
+    Boolean(rep!.commitOid?.trim()) &&
     Boolean(headOid) &&
-    reconcileReport!.commitOid!.trim() !== headOid;
+    rep!.commitOid!.trim() !== headOid;
 
-  const safetyReconcile =
-    pr.state === "merged" || pr.state === "closed" || historicalMerged
-      ? undefined
-      : reconcileReport;
-  const effReconcile =
-    safetyReconcile &&
-    !isAttemptOutdatedForHead(safetyReconcile.commitOid, safetyReconcile.checkedAt, headOid, headTs)
-      ? safetyReconcile
+  const safeRep = pr.state === "merged" || pr.state === "closed" || histMerged ? undefined : rep;
+  const effRep =
+    safeRep && !isAttemptOutdatedForHead(safeRep.commitOid, safeRep.checkedAt, headOid, headTs)
+      ? safeRep
       : undefined;
-  const effMergeJob =
-    mergeJob &&
-    !isAttemptOutdatedForHead(
-      mergeJob.commitOid,
-      mergeJob.finishedAt ?? mergeJob.startedAt,
-      headOid,
-      headTs,
-    )
-      ? mergeJob
+  const effMj =
+    mj && !isAttemptOutdatedForHead(mj.commitOid, mj.finishedAt ?? mj.startedAt, headOid, headTs)
+      ? mj
       : undefined;
-  const effActiveJob =
+  const effAj =
     activeJob?.kind === "pr_merge" &&
     !isAttemptOutdatedForHead(
       activeJob.commitOid,
@@ -280,30 +249,33 @@ export function deriveRecoveryPresentation(
     )
       ? activeJob
       : undefined;
-  const effFailedJob = effActiveJob?.state === "failed" ? effActiveJob : undefined;
+  const effFail = effAj?.state === "failed" ? effAj : undefined;
 
-  const completedSteps = effActiveJob?.completedSteps ?? effMergeJob?.completedSteps ?? 0;
-  const totalSteps = effActiveJob?.totalSteps ?? effMergeJob?.totalSteps ?? 0;
-  const recordedItems = resolveStepItems(safetyReconcile?.recordedSteps);
-  const remainingItems = resolveStepItems(safetyReconcile?.remainingSteps);
-
-  const recRec = resolveStepCount(safetyReconcile?.recordedSteps);
-  const blkRec = resolveStepCount(activeRecoveryBlock?.recordedSteps);
+  const completed = effAj?.completedSteps ?? effMj?.completedSteps ?? 0;
+  const total = effAj?.totalSteps ?? effMj?.totalSteps ?? 0;
+  const recordedItems = resolveStepItems(safeRep?.recordedSteps);
+  const remainingItems = resolveStepItems(safeRep?.remainingSteps);
+  const [recRec, blkRec] = [
+    resolveStepCount(safeRep?.recordedSteps),
+    resolveStepCount(blk?.recordedSteps),
+  ];
   const recordedCount = Math.max(
     recRec ?? 0,
     blkRec ?? 0,
-    recRec === undefined && blkRec === undefined ? completedSteps : 0,
+    recRec === undefined && blkRec === undefined ? completed : 0,
   );
   const unknownCount = Math.max(
-    resolveStepCount(safetyReconcile?.unknownSteps) ?? 0,
-    resolveStepCount(activeRecoveryBlock?.unknownSteps) ?? 0,
+    resolveStepCount(safeRep?.unknownSteps) ?? 0,
+    resolveStepCount(blk?.unknownSteps) ?? 0,
   );
-  const recRem = resolveStepCount(safetyReconcile?.remainingSteps);
-  const blkRem = resolveStepCount(activeRecoveryBlock?.remainingSteps);
+  const [recRem, blkRem] = [
+    resolveStepCount(safeRep?.remainingSteps),
+    resolveStepCount(blk?.remainingSteps),
+  ];
   const remainingCount =
     recRem !== undefined || blkRem !== undefined
       ? Math.max(recRem ?? 0, blkRem ?? 0)
-      : Math.max(0, totalSteps - recordedCount - unknownCount);
+      : Math.max(0, total - recordedCount - unknownCount);
 
   const make = (over: Partial<RecoveryPresentation>): RecoveryPresentation => ({
     kind: "none",
@@ -325,34 +297,23 @@ export function deriveRecoveryPresentation(
     unknownCount,
     recordedItems,
     remainingItems,
-    activeRecoveryBlock,
+    activeRecoveryBlock: blk,
     ...over,
   });
 
-  if (
-    pr.state === "merging" ||
-    pr.state === "reconciling" ||
-    pr.state === "checkpoint_pending" ||
-    pr.state === "merged" ||
-    pr.state === "closed"
-  ) {
+  if (["merging", "reconciling", "checkpoint_pending", "merged", "closed"].includes(pr.state)) {
     return make({ tone: pr.state === "closed" ? "muted" : "info" });
   }
 
-  const codes = [
-    safetyReconcile?.conflictReason,
-    activeRecoveryBlock?.errorCode,
-    effMergeJob?.errorCode,
-    effFailedJob?.errorCode,
-  ];
+  const codes = [safeRep?.conflictReason, blk?.errorCode, effMj?.errorCode, effFail?.errorCode];
   const safeDetail =
-    humanDetail(safetyReconcile?.summary) ??
-    humanDetail(activeRecoveryBlock?.summary) ??
-    humanDetail(effMergeJob?.errorMessage) ??
-    humanDetail(effFailedJob?.errorMessage) ??
-    humanDetail(safetyReconcile?.conflictReason);
+    humanDetail(safeRep?.summary) ??
+    humanDetail(blk?.summary) ??
+    humanDetail(effMj?.errorMessage) ??
+    humanDetail(effFail?.errorMessage) ??
+    humanDetail(safeRep?.conflictReason);
 
-  const safetyBlock = (
+  const safety = (
     kind: RecoveryKind,
     heading: string,
     desc: string,
@@ -372,40 +333,41 @@ export function deriveRecoveryPresentation(
     });
 
   if (
-    hasPendingTransportCreate(pr, effMergeJob, effActiveJob) ||
-    activeRecoveryBlock?.reason === "transport_unresolved" ||
+    hasPendingTrCreate(pr, effMj, effAj) ||
+    blk?.reason === "transport_unresolved" ||
     (!pr.resolvedTransport?.trim() && codes.some(isTransportUnresolvedReason))
   ) {
-    return safetyBlock(
+    return safety(
       "transport_unresolved",
       "Не удалось подтвердить создание транспорта",
       "Повторное создание транспорта заблокировано до проверки состояния в SAP.",
-      { hint: TRANSPORT_UNRESOLVED_HINT, isTransportUnresolved: true },
+      {
+        hint: TRANSPORT_UNRESOLVED_HINT,
+        isTransportUnresolved: true,
+      },
     );
   }
-
   if (
     unknownCount > 0 ||
-    activeRecoveryBlock?.reason === "unknown_mutation" ||
-    safetyReconcile?.outcome === "unknown" ||
+    blk?.reason === "unknown_mutation" ||
+    safeRep?.outcome === "unknown" ||
     codes.some(isReconcileUnknownReason)
   ) {
-    return safetyBlock(
+    return safety(
       "unknown_mutation",
       unknownCount > 0 ? "Исход части шагов неизвестен" : "Требуется сверка с SAP",
       "Автоматический повтор и продолжение заблокированы до доказательной проверки состояния в SAP.",
     );
   }
-
   const ctsKind =
-    activeRecoveryBlock?.reason === "cts_missing" || activeRecoveryBlock?.reason === "cts_unknown"
-      ? activeRecoveryBlock.reason
+    blk?.reason === "cts_missing" || blk?.reason === "cts_unknown"
+      ? blk.reason
       : codes.reduce<"cts_missing" | "cts_unknown" | null>(
-          (acc, c) => acc ?? resolveCtsBlockKind(c),
+          (a, c) => a ?? resolveCtsBlockKind(c),
           null,
         );
   if (ctsKind) {
-    return safetyBlock(
+    return safety(
       "cts_blocked",
       ctsKind === "cts_missing"
         ? "Не подтверждено включение в транспорт CTS"
@@ -413,32 +375,27 @@ export function deriveRecoveryPresentation(
       "Публикация заблокирована до проверки записи в CTS/E071.",
     );
   }
-
-  if (activeRecoveryBlock !== null || codes.some(isRecoveryRequiredReason)) {
+  if (blk !== null || codes.some(isRecoveryRequiredReason)) {
     const isReq =
-      activeRecoveryBlock?.reason === "reconcile_required" ||
-      (!activeRecoveryBlock &&
-        [safetyReconcile?.conflictReason, effMergeJob?.errorCode, effFailedJob?.errorCode].some(
-          (r) =>
-            tokensOf(r).some((t) =>
-              matchesPrefix(t, ["reconcile_start_failed", "reconcile_required"]),
-            ),
+      blk?.reason === "reconcile_required" ||
+      (!blk &&
+        [safeRep?.conflictReason, effMj?.errorCode, effFail?.errorCode].some((r) =>
+          tokensOf(r).some((t) => matchPfx(t, ["reconcile_start_failed", "reconcile_required"])),
         ));
-    const heading = isReq
-      ? "Требуется сверка с SAP"
-      : activeRecoveryBlock?.reason === "conflict"
-        ? "Конфликт публикации"
-        : "Публикация заблокирована до сверки";
-    return safetyBlock(
+    return safety(
       "recovery_blocked",
-      heading,
+      isReq
+        ? "Требуется сверка с SAP"
+        : blk?.reason === "conflict"
+          ? "Конфликт публикации"
+          : "Публикация заблокирована до сверки",
       "Обнаружена незавершённая публикация. Автоповтор и слепое продолжение скрыты до сверки с SAP.",
     );
   }
 
   if (pr.state === "needs_attention") {
     const reason = resolvePrAttentionReason(pr, activeJob);
-    const attentionBase = {
+    const base = {
       tone: "warning" as const,
       heading: `Требует внимания: ${reason}`,
       unknownCount: 0,
@@ -446,7 +403,7 @@ export function deriveRecoveryPresentation(
     };
     if (hasFatalUnsupportedPrError(pr, activeJob)) {
       return make({
-        ...attentionBase,
+        ...base,
         kind: "fatal_unsupported",
         description: reason,
         badges: buildBadges("fatal_unsupported", recordedCount, remainingCount, 0, false),
@@ -456,9 +413,9 @@ export function deriveRecoveryPresentation(
         requiresReconcile: true,
       });
     }
-    if (safetyReconcile?.outcome === "conflict") {
+    if (safeRep?.outcome === "conflict") {
       return make({
-        ...attentionBase,
+        ...base,
         kind: "conflict",
         description: withDetail(
           "Обнаружен конфликт состояния в SAP. Продолжение остатка скрыто до сверки.",
@@ -471,10 +428,10 @@ export function deriveRecoveryPresentation(
       });
     }
     const canResume = remainingCount > 0;
-    const preferAgentFix = /активац|компиляц|синтакс|syntax|activat|compil/.test(
-      `${mergeJob?.errorCode ?? activeJob?.errorCode ?? ""} ${reason}`.toLowerCase(),
+    const preferFix = /активац|компиляц|синтакс|syntax|activat|compil/.test(
+      `${mj?.errorCode ?? activeJob?.errorCode ?? ""} ${reason}`.toLowerCase(),
     );
-    const allowedActions: RecoveryActionId[] = preferAgentFix
+    const allowedActions: RecoveryActionId[] = preferFix
       ? canResume
         ? ["fix_with_agent", "resume", "accept_sap_state", "reconcile"]
         : ["fix_with_agent", "accept_sap_state", "reconcile"]
@@ -482,12 +439,12 @@ export function deriveRecoveryPresentation(
         ? ["resume", "fix_with_agent", "accept_sap_state", "reconcile"]
         : ["fix_with_agent", "accept_sap_state", "reconcile"];
     return make({
-      ...attentionBase,
+      ...base,
       kind: "partial_write",
       description: reason,
       badges: buildBadges("partial_write", recordedCount, remainingCount, 0, false),
       allowedActions,
-      primaryAction: preferAgentFix ? "fix_with_agent" : canResume ? "resume" : "fix_with_agent",
+      primaryAction: preferFix ? "fix_with_agent" : canResume ? "resume" : "fix_with_agent",
       reconcileLabel:
         remainingCount === 0 && recordedCount === 0 ? "Сверить с SAP" : "Перепроверить SAP",
       canResume,
@@ -495,61 +452,57 @@ export function deriveRecoveryPresentation(
     });
   }
 
-  // pr.state === "open" without safety blocks: check safe zero-mutation retry state.
   const suppressed =
     hasForeignLockInDetails(pr.reasons) ||
     isPreflightEtagForeignLockFailure((pr.checks ?? []).find(isPreflightEtagCheck)) ||
-    hasForeignLockInDetails(effReconcile?.details) ||
+    hasForeignLockInDetails(effRep?.details) ||
     (activeJob?.kind === "pr_merge" &&
       (isForeignLockSignal(activeJob.errorCode) || isForeignLockSignal(activeJob.errorMessage))) ||
-    isSuppressedOpenError(effMergeJob?.errorCode, effMergeJob?.errorMessage) ||
-    isSuppressedOpenError(effFailedJob?.errorCode, effFailedJob?.errorMessage) ||
-    isSuppressedOpenError(effReconcile?.conflictReason, effReconcile?.summary);
+    isSuppressedOpenError(effMj?.errorCode, effMj?.errorMessage) ||
+    isSuppressedOpenError(effFail?.errorCode, effFail?.errorMessage) ||
+    isSuppressedOpenError(effRep?.conflictReason, effRep?.summary);
 
-  const zeroMutationRetry =
+  const zeroMut =
     !suppressed &&
-    ((effReconcile &&
-      (resolveStepCount(effReconcile.recordedSteps) ?? 0) === 0 &&
+    ((effRep &&
+      (resolveStepCount(effRep.recordedSteps) ?? 0) === 0 &&
       Boolean(
-        effReconcile.conflictReason ||
-        effReconcile.summary ||
-        effReconcile.outcome === "zero_mutations" ||
-        effReconcile.outcome === "reverted_to_open",
+        effRep.conflictReason ||
+        effRep.summary ||
+        effRep.outcome === "zero_mutations" ||
+        effRep.outcome === "reverted_to_open",
       )) ||
-      (effMergeJob?.state === "failed" && (effMergeJob.completedSteps ?? 0) === 0) ||
-      (effFailedJob !== undefined && effFailedJob.completedSteps === 0));
-
-  if (!zeroMutationRetry) return make({ unknownCount: 0, activeRecoveryBlock: null });
+      (effMj?.state === "failed" && (effMj.completedSteps ?? 0) === 0) ||
+      (effFail !== undefined && effFail.completedSteps === 0));
+  if (!zeroMut) return make({ unknownCount: 0, activeRecoveryBlock: null });
 
   const combined = [
-    effMergeJob?.errorCode,
-    effMergeJob?.errorMessage,
-    effFailedJob?.errorCode,
-    effFailedJob?.errorMessage,
-    effReconcile?.conflictReason,
-    effReconcile?.summary,
+    effMj?.errorCode,
+    effMj?.errorMessage,
+    effFail?.errorCode,
+    effFail?.errorMessage,
+    effRep?.conflictReason,
+    effRep?.summary,
   ]
     .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
     .join(" ");
-
   const isSapUnavailableOpenRetry =
-    !DOMAIN_NON_NETWORK_RE.test(combined) &&
-    (SAP_UNAVAILABLE_RE.test(combined) ||
-      ((effReconcile?.outcome === "zero_mutations" ||
-        effReconcile?.outcome === "reverted_to_open") &&
-        !(combined.length > 0 && !SAP_UNAVAILABLE_RE.test(combined))));
-
+    !DOMAIN_ERR_RE.test(combined) &&
+    (SAP_UNAVAIL_RE.test(combined) ||
+      ((effRep?.outcome === "zero_mutations" || effRep?.outcome === "reverted_to_open") &&
+        !(combined.length > 0 && !SAP_UNAVAIL_RE.test(combined))));
   const detail =
-    effMergeJob?.errorMessage ||
-    effFailedJob?.errorMessage ||
-    effReconcile?.conflictReason ||
-    effMergeJob?.errorCode ||
-    effFailedJob?.errorCode ||
-    effReconcile?.summary ||
+    effMj?.errorMessage ||
+    effFail?.errorMessage ||
+    effRep?.conflictReason ||
+    effMj?.errorCode ||
+    effFail?.errorCode ||
+    effRep?.summary ||
     "обнаружено расхождение при публикации";
-
-  const attempt = activeJob?.resumeAttempt ?? effMergeJob?.resumeAttempt;
-  const maxAttempts = activeJob?.maxResumeAttempts ?? effMergeJob?.maxResumeAttempts;
+  const [attempt, maxAttempts] = [
+    activeJob?.resumeAttempt ?? effMj?.resumeAttempt,
+    activeJob?.maxResumeAttempts ?? effMj?.maxResumeAttempts,
+  ];
   const suffix = attempt && maxAttempts ? ` (попытки ${attempt}/${maxAttempts})` : "";
 
   return make({
