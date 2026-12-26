@@ -65,6 +65,19 @@ describe("repository, DDIC & history", () => {
       { prefix: "cl", query: "ZCL_TEST", type: "CLAS" },
       { prefix: "tb", query: "MARA", type: "TABL" },
     ]);
+    expect([
+      rs.buildRepositorySearchRequest("ws-1", "Z*", "all"),
+      rs.buildRepositorySearchRequest("ws-1", "dd:Z*", "all"),
+      rs.buildRepositorySearchRequest("ws-1", "cl:ZCL_*", "all"),
+      rs.buildRepositorySearchRequest("ws-1", "Z*", "CLAS"),
+      rs.buildRepositorySearchRequest("ws-1", "Z*", "DDIC"),
+    ]).toEqual([
+      { payload: { workspaceId: "ws-1", query: "Z*" }, typeGroup: "" },
+      { payload: { workspaceId: "ws-1", query: "Z*", typeGroup: "DDIC" }, typeGroup: "DDIC" },
+      { payload: { workspaceId: "ws-1", query: "ZCL_*", type: "CLAS" }, typeGroup: "" },
+      { payload: { workspaceId: "ws-1", query: "Z*", type: "CLAS" }, typeGroup: "" },
+      { payload: { workspaceId: "ws-1", query: "Z*", typeGroup: "DDIC" }, typeGroup: "DDIC" },
+    ]);
     expect(
       groupSourceMatches([
         { objectType: "CLAS", objectName: "ZCL_A", lineNumber: 10, text: "a" },
