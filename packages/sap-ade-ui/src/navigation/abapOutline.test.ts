@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
-import type { AbapOutlineNode } from "../abaplint/abaplintTypes";
+import type { AbapOutlineNode } from "./abapOutlineTypes";
 import {
   filterOutlineEntries,
   flattenOutlineEntries,

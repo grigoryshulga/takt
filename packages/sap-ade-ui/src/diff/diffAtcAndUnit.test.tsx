@@ -2,7 +2,7 @@ import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import type { SapAtcCheckResult, SapPrThread, SapUnitRunResult } from "../core/sapRpcTypes";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 import {
   buildCreateUnitTestsActionEvent,
   buildUnitFixActionEvent,

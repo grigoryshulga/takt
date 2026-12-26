@@ -1,8 +1,4 @@
-import type {
-  AbapOutlineNode,
-  AbaplintSymbolKind,
-  AbaplintVisibility,
-} from "../abaplint/abaplintTypes";
+import type { AbapOutlineNode, AbapSymbolKind, AbapSymbolVisibility } from "./abapOutlineTypes";
 import { isEditableShortcutTarget } from "./navigationHistory";
 
 export type AbapOutlineSectionId =
@@ -21,9 +17,9 @@ export type AbapOutlineKindBadge = "I" | "M" | "A" | "T" | "C" | "F" | "E" | "K"
 export interface AbapOutlineEntry {
   readonly id: string;
   readonly name: string;
-  readonly kind: AbaplintSymbolKind;
+  readonly kind: AbapSymbolKind;
   readonly badge: AbapOutlineKindBadge;
-  readonly visibility?: AbaplintVisibility | undefined;
+  readonly visibility?: AbapSymbolVisibility | undefined;
   readonly sectionId: AbapOutlineSectionId;
   readonly sectionLabel: string;
   /** 1-based primary jump line (prefers implementation line when available). */
@@ -35,7 +31,7 @@ export interface AbapOutlineEntry {
   readonly implementationLine?: number | undefined;
   readonly implementationEndLine?: number | undefined;
   readonly parentName?: string | undefined;
-  readonly parentKind?: AbaplintSymbolKind | undefined;
+  readonly parentKind?: AbapSymbolKind | undefined;
   readonly isInterfaceMethod: boolean;
   readonly hasDefAndImpl: boolean;
 }

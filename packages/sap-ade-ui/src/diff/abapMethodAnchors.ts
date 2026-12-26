@@ -1,18 +1,17 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { AbaplintOutlineNode } from "../abaplint/abaplintTypes";
+import type { AbapOutlineNode } from "../navigation/abapOutlineTypes";
 import type {
   NormalizedAbapUnitMethod,
   NormalizedAbapUnitResult,
 } from "../inspector/abapUnitModel";
 
 /**
- * Structural subset matching both legacy `AbaplintOutlineNode` and `#129` (`takt!275`)
- * `sap.navigation.outline` nodes so this module integrates cleanly with zero merge conflicts.
+ * Structural subset matching `sap.navigation.outline` nodes.
  */
-export type AbapMethodOutlineNode = Pick<AbaplintOutlineNode, "name" | "kind" | "line"> &
+export type AbapMethodOutlineNode = Pick<AbapOutlineNode, "name" | "kind" | "line"> &
   Partial<
     Pick<
-      AbaplintOutlineNode,
+      AbapOutlineNode,
       "endLine" | "definitionLine" | "implementationLine" | "implementationEndLine"
     >
   > & {

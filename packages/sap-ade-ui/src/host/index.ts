@@ -14,7 +14,7 @@ export {
   createTestSapHost,
   type TestSapHostOverrides,
   type TestSapHostProviderProps,
-} from "./testHost";
+} from "./testHost.test-util";
 export type {
   SapHostAdapter,
   SapHostAgentBridge,

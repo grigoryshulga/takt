@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
 import { describeDatasetView, parseSapViewKey, parseSapViewSurfaceId } from "../core/sapViews";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
 import { SapDataExplorer } from "./SapDataExplorer";
 import type { SapDatasetColumnSchema, SapDatasetMetadata, SapDatasetPageResult } from "./types";

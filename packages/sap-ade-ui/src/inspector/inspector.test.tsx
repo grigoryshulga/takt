@@ -1,7 +1,7 @@
 import type { FileContents } from "@pierre/diffs";
 import { File, type FileOptions } from "@pierre/diffs/react";
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
@@ -39,7 +39,6 @@ import {
   normalizeAbapUnitResult,
   pluralizeUnitTests,
 } from "./AbapUnitPane";
-import { UnitPrePublishSummary, UnitSummaryCard } from "./UnitSummaryCard";
 import {
   ClassOverviewPane,
   formatClassChatReference,
@@ -2447,7 +2446,7 @@ describe("inspector lane", () => {
     expect(pendingHtml).not.toContain('data-slot="sap-skeleton"');
   });
 
-  it("takt #53: normalizes structured & legacy ABAP Unit results and renders 5.7 UI with UnitSummaryCard and ClassOverviewPane counter", () => {
+  it("takt #53: normalizes structured & legacy ABAP Unit results and renders 5.7 UI with ClassOverviewPane counter", () => {
     const structuredResult = {
       type: "CLAS",
       name: "ZCL_ORDER_PROCESSOR",
@@ -2548,37 +2547,6 @@ describe("inspector lane", () => {
     );
     expect(overviewWithUnitHtml).toContain('data-slot="object-overflow-menu-trigger"');
     expect(overviewWithUnitHtml).not.toContain("Unit-тесты");
-
-    const compactCardHtml = renderToStaticMarkup(
-      <UnitPrePublishSummary
-        env="DEV"
-        objectName="ZCL_ORDER_PROCESSOR"
-        onOpenReport={() => {}}
-        result={structuredResult}
-      />,
-    );
-    expect(compactCardHtml).toContain("Pre-publish");
-    expect(compactCardHtml).toContain("ABAP Unit");
-    expect(compactCardHtml).toContain("5/6 passed");
-    expect(compactCardHtml).toContain("1 failed");
-    expect(compactCardHtml).toContain("Открыть отчёт");
-    expect(compactCardHtml).not.toContain("/100");
-    expect(compactCardHtml).not.toMatch(/border-l-[234]/);
-
-    const fullCardHtml = renderToStaticMarkup(
-      <UnitSummaryCard
-        env="DEV"
-        objectName="ZCL_ORDER_PROCESSOR"
-        onFixFailed={() => {}}
-        onOpenMethod={() => {}}
-        onOpenReport={() => {}}
-        result={structuredResult}
-      />,
-    );
-    expect(fullCardHtml).toContain("test_vip_cap_overflow");
-    expect(fullCardHtml).toContain("ZCL_ORDER_PROCESSOR · L214");
-    expect(fullCardHtml).toContain("Исправить (1)");
-    expect(fullCardHtml).toContain("Открыть отчёт");
   });
 
   it("takt #53: renders 5.8 ST22 clickable call stack, clean header/footer, and structured agent handoff", () => {
@@ -2952,7 +2920,7 @@ describe("inspector lane", () => {
     expect(openLocalFile).toHaveBeenCalledWith("src/zcl_demo_service.clas.abap", 42);
   });
 
-  it("MR-10A: renders proportional skeletons, pending labels, compact alerts, and flat cards across ST22, Inspector, and UnitSummaryCard", () => {
+  it("MR-10A: renders proportional skeletons, pending labels, compact alerts, and flat cards across ST22 and Inspector", () => {
     const dumpsLoadingHtml = renderToStaticMarkup(
       <SapDumpsListPane client={stubClient()} nav={stubNav()} workspaceId="ws-dumps-loading" />,
     );
@@ -2997,32 +2965,6 @@ describe("inspector lane", () => {
     );
     expect(whereUsedLoadingHtml).toContain('data-slot="sap-inspector-tab-skeleton"');
     expect(whereUsedLoadingHtml).not.toContain("animate-spin");
-
-    const unitCardHtml = renderToStaticMarkup(
-      <UnitSummaryCard
-        busy
-        objectName="ZCL_DEMO"
-        onFixFailed={() => {}}
-        result={{
-          type: "CLAS",
-          name: "ZCL_DEMO",
-          passed: false,
-          testsFound: true,
-          failureCount: 1,
-          summary: { total: 2, passed: 1, failed: 1, skipped: 0, durationMs: 42 },
-          testClasses: [
-            {
-              name: "LTC_DEMO",
-              methods: [{ name: "test_fail", status: "failed", message: "boom" }],
-            },
-          ],
-        }}
-      />,
-    );
-    expect(unitCardHtml).toContain("rounded-[var(--control-radius)]");
-    expect(unitCardHtml).not.toContain("rounded-xl");
-    expect(unitCardHtml).toContain('aria-busy="true"');
-    expect(unitCardHtml).toContain("Отправка…");
   });
 
   it("takt #233: defaults ST22 to DEV-D with a single contour pill when DEV_DATA is configured and hides DEV-D in SapInspectorPane", () => {

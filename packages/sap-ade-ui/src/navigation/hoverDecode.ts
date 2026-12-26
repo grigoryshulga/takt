@@ -1,8 +1,4 @@
-import type {
-  AbaplintHoverInfo,
-  AbaplintSymbolKind,
-  AbaplintVisibility,
-} from "../abaplint/abaplintTypes";
+import type { AbapHoverInfo, AbapSymbolKind, AbapSymbolVisibility } from "./abapOutlineTypes";
 import { objectTypeCode, type SapEnvironment } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapRpcError } from "../core/sapApiClient";
@@ -558,7 +554,7 @@ export function parseAbapSignatureParameters(signatureText: string): AbapSignatu
   return results;
 }
 
-function symbolKindBadge(kind: AbaplintSymbolKind | undefined): string {
+function symbolKindBadge(kind: AbapSymbolKind | undefined): string {
   switch (kind) {
     case "method":
       return "M";
@@ -585,7 +581,7 @@ function symbolKindBadge(kind: AbaplintSymbolKind | undefined): string {
 }
 
 function formatVisibilityLabel(
-  visibility: AbaplintVisibility | string | undefined,
+  visibility: AbapSymbolVisibility | string | undefined,
 ): "Public" | "Protected" | "Private" | undefined {
   const upper = (visibility ?? "").trim().toUpperCase();
   if (upper === "PUBLIC") return "Public";
@@ -595,13 +591,13 @@ function formatVisibilityLabel(
 }
 
 export interface LocalDeclarationFallback {
-  readonly kind: AbaplintSymbolKind;
+  readonly kind: AbapSymbolKind;
   readonly symbol: string;
   readonly typeText: string;
 }
 
 /**
- * Lightweight local fallback for variable/type/constant declarations when abaplint hover returns no match.
+ * Lightweight local fallback for variable/type/constant declarations when hover metadata is unavailable.
  */
 export function findLocalDeclarationFallback(
   lines: readonly string[] | undefined,
@@ -620,7 +616,7 @@ export function findLocalDeclarationFallback(
     const match = declRe.exec(code);
     if (!match) continue;
     const kw = match[1]!.toUpperCase();
-    const kind: AbaplintSymbolKind =
+    const kind: AbapSymbolKind =
       kw === "CONSTANTS"
         ? "constant"
         : kw === "TYPES"
@@ -635,13 +631,13 @@ export function findLocalDeclarationFallback(
 }
 
 export interface BuildRichHoverCardInput {
-  readonly hoverInfo?: AbaplintHoverInfo | null | undefined;
+  readonly hoverInfo?: AbapHoverInfo | null | undefined;
   readonly localFallback?: LocalDeclarationFallback | null | undefined;
   readonly canNavigate?: boolean | undefined;
 }
 
 /**
- * Builds a structured signature/type hover card from abaplint hover info or local declaration fallback.
+ * Builds a structured signature/type hover card from hover metadata or local declaration fallback.
  */
 export function buildRichHoverCard(input: BuildRichHoverCardInput): SapRichHoverCard | null {
   const { hoverInfo, localFallback, canNavigate = true } = input;

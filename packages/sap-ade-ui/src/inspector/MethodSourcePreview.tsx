@@ -1,7 +1,5 @@
 import { File } from "@pierre/diffs/react";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { AbaplintClient } from "../abaplint/abaplintClient";
-import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapEnvironment } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
@@ -61,32 +59,6 @@ function emptyImplementationLabel(reason: "interface" | "abstract" | "empty"): s
   return "Реализация метода отсутствует.";
 }
 
-function wrapMethodSnippetForAbaplint(
-  objectName: string,
-  methodName: string,
-  code: string,
-  superClass?: string | undefined,
-): string {
-  const trimmed = code.trimStart();
-  if (/^(?:CLASS|INTERFACE|REPORT|PROGRAM)\b/i.test(trimmed)) {
-    return code;
-  }
-  const cleanClass = objectName.trim().toLowerCase() || "zcl_preview";
-  const cleanMethod = methodName.trim().toLowerCase() || "execute";
-  const superClause = superClass?.trim()
-    ? ` INHERITING FROM ${superClass.trim().toLowerCase()}`
-    : "";
-  const methodDecl = cleanMethod.includes("~")
-    ? `INTERFACES ${cleanMethod.slice(0, cleanMethod.indexOf("~"))}.`
-    : `METHODS ${cleanMethod}.`;
-  // Keeping the synthetic shell on line 1 preserves exact 1-based line numbers for all body lines.
-  const hasMethodHeader = /^METHOD\b/i.test(trimmed);
-  if (hasMethodHeader) {
-    return `CLASS ${cleanClass} DEFINITION PUBLIC${superClause}. PUBLIC SECTION. ${methodDecl} ENDCLASS. CLASS ${cleanClass} IMPLEMENTATION. ${code}\nENDCLASS.`;
-  }
-  return `CLASS ${cleanClass} DEFINITION PUBLIC${superClause}. PUBLIC SECTION. ${methodDecl} ENDCLASS. CLASS ${cleanClass} IMPLEMENTATION. METHOD ${cleanMethod}. ${code}\nENDMETHOD.\nENDCLASS.`;
-}
-
 export interface MethodSourcePreviewProps {
   readonly objectName: string;
   readonly objectType?: string | undefined;
@@ -97,7 +69,6 @@ export interface MethodSourcePreviewProps {
   readonly workspaceId?: string | undefined;
   readonly client?: SapApiClient | undefined;
   readonly nav?: SapLaneNavigation | undefined;
-  readonly abaplintClient?: AbaplintClient | undefined;
   readonly targetEnv?: SapEnvironment | undefined;
   readonly profileId?: string | undefined;
   readonly viewKey?: string | undefined;
@@ -109,13 +80,11 @@ export function MethodSourcePreview({
   objectName,
   objectType = "CLAS",
   methodName,
-  superClass,
   state,
   onRetry,
   workspaceId,
   client,
   nav,
-  abaplintClient,
   targetEnv = "DEV",
   profileId,
   viewKey,
@@ -133,18 +102,6 @@ export function MethodSourcePreview({
   const readyCode = state.status === "ready" ? state.code : "";
   const fileName = safeAbapFileName(objectName, methodName);
   const readyLines = useMemo(() => (readyCode ? readyCode.split(/\r?\n/) : []), [readyCode]);
-
-  const virtualFiles = useMemo<readonly AbaplintVirtualFile[]>(() => {
-    if (!readyCode) return [];
-    return [
-      {
-        filename: fileName,
-        content: wrapMethodSnippetForAbaplint(objectName, methodName, readyCode, superClass),
-        objectType,
-        objectName,
-      },
-    ];
-  }, [fileName, methodName, objectName, objectType, readyCode, superClass]);
 
   const fileContext = useMemo<PierreNavigableFileContext>(
     () => ({
@@ -180,8 +137,6 @@ export function MethodSourcePreview({
     workspaceId,
     apiClient: client,
     nav,
-    abaplintClient,
-    files: virtualFiles,
     targetEnv,
     profileId,
     inDiff: false,

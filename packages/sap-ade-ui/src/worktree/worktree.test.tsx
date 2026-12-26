@@ -1,5 +1,5 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
@@ -13,17 +13,9 @@ import {
   type InspectorViewDocument,
   type Plan,
   type TableViewDocument,
-  type TargetProfile,
   type Workspace,
 } from "../core/models";
-import type {
-  SapLocalFileChange,
-  SapPullRequest,
-  SapRollbackPreviewResult,
-} from "../core/sapRpcTypes";
-import { AgentReviewCard } from "./AgentReviewCard";
-import { PrPendingCard } from "./PrPendingCard";
-import { isSapPrListUnsupportedError, matchesSapPrFilter } from "./usePendingSapPrs";
+import type { SapLocalFileChange, SapRollbackPreviewResult } from "../core/sapRpcTypes";
 import { SapWorktreePane } from "./index";
 import {
   AttachmentPicker,
@@ -37,14 +29,8 @@ import {
 } from "./WorktreeAttachmentCard";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { RollbackReview } from "./LocalRollbackView";
-import { MrApprovalCard } from "./MrApprovalCard";
 import { ObjectFooterCard } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
-import {
-  OVERFLOW_TOLERANCE_PX,
-  hasClampedOverflow,
-  measureClampedOverflow,
-} from "./useClampedOverflow";
 import { fetchWorkspacePackageTree } from "./useWorktreeChanges";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import {
@@ -91,8 +77,6 @@ import {
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
-
-const devProfile: TargetProfile = { client: "100", label: "DEV", system: "erp-dev-100" };
 
 function step(index: number, state: BatchStep["state"]): BatchStep {
   return {
@@ -622,19 +606,6 @@ describe("ADR-0003 confirmation gating", () => {
     expect(operationConfirmGate(pending, proof).canConfirm).toBe(true);
     expect(operationConfirmGate(batchPlan({ state: "confirmed" }), proof).canConfirm).toBe(false);
   });
-
-  it("keeps generic MR cards readable for agent proposals", () => {
-    const html = renderToStaticMarkup(
-      <MrApprovalCard
-        actions={<span>Подтвердить</span>}
-        description="Агент предлагает изменить метод RUN."
-        meta={[{ label: "Класс", value: "ZCL_A" }]}
-        title="Предложение агента"
-      />,
-    );
-    expect(html).toContain("Предложение агента");
-    expect(html).toContain("ZCL_A");
-  });
 });
 
 describe("batch partial_stopped recovery", () => {
@@ -715,59 +686,6 @@ describe("incomplete diff provenance", () => {
     const confirm = operationConfirmGate(pending, token);
     expect(confirm.canConfirm).toBe(false);
     expect(confirm.reason).toContain("Сравнение неполное");
-  });
-});
-
-describe("agent review transport selector", () => {
-  it("keeps the transport picker visible while no transport is chosen", () => {
-    const html = renderToStaticMarkup(
-      <AgentReviewCard
-        canSubmit={false}
-        chosenTransport=""
-        onCancelReject={() => {}}
-        onChooseTransport={() => {}}
-        onDismiss={() => {}}
-        onOpenDiff={() => {}}
-        onPrepare={() => {}}
-        onReconcile={() => {}}
-        onSubmit={() => {}}
-        pending={false}
-        prepared={false}
-        profile={devProfile}
-        reason=""
-        rejecting={false}
-        review={{
-          description: "Изменить метод RUN.",
-          id: "review-1",
-          kind: "review",
-          state: "pending",
-          title: "Метод RUN",
-          transport: null,
-        }}
-        transports={[
-          {
-            number: "DEVK900123",
-            status: "D",
-            text: "SAP ADE task",
-            objects: [],
-            offset: 0,
-            total: 0,
-            pageSize: 50,
-          },
-          {
-            number: "DEVK900124",
-            status: "D",
-            text: "Second",
-            objects: [],
-            offset: 0,
-            total: 0,
-            pageSize: 50,
-          },
-        ]}
-      />,
-    );
-    expect(html).toContain("DEVK900123");
-    expect(html).toContain("Выберите запрос для предложения агента.");
   });
 });
 
@@ -965,55 +883,6 @@ describe("round-2 regressions", () => {
     );
     expect(dtelHtml).toContain("Определение");
     expect(dtelHtml).not.toContain("Обзор класса");
-  });
-
-  it("renders SapCardProgressOverlay on AgentReviewCard while checking", () => {
-    const html = renderToStaticMarkup(
-      <AgentReviewCard
-        canSubmit={false}
-        checking={true}
-        chosenTransport="DEVK900123"
-        onCancelReject={() => {}}
-        onChooseTransport={() => {}}
-        onDismiss={() => {}}
-        onOpenDiff={() => {}}
-        onPrepare={() => {}}
-        onReconcile={() => {}}
-        onSubmit={() => {}}
-        pending={true}
-        prepared={false}
-        profile={devProfile}
-        reason=""
-        rejecting={false}
-        review={{
-          description: "Изменить метод RUN.",
-          id: "review-check-1",
-          kind: "review",
-          state: "pending",
-          target: { name: "ZCL_ORDER_PROCESSOR", type: "CLAS" },
-          title: "Метод RUN",
-          transport: "DEVK900123",
-        }}
-        transports={[
-          {
-            number: "DEVK900123",
-            status: "D",
-            text: "SAP ADE task",
-            objects: [],
-            offset: 0,
-            total: 0,
-            pageSize: 50,
-          },
-        ]}
-      />,
-    );
-    expect(html).toContain('data-slot="sap-card-progress-overlay"');
-    expect(html).toContain("Проверка предложения агента...");
-    expect(html).toContain("Подготовка diff и проверка в SAP");
-    expect(html).not.toContain("Объект");
-    expect(html).not.toContain("CLAS ZCL_ORDER_PROCESSOR");
-    expect(html).toContain("opacity-45");
-    expect(html).toContain("disabled");
   });
 
   it("maps core workspacePackages, objectChanges, merge, format, and object launcher contracts", async () => {
@@ -2513,187 +2382,6 @@ describe("fetchWorkspacePackageTree recursive subpackages and pagination", () =>
     expect(byName.get("ZTDG_RUN")).toEqual(["ZCL_TDTG_ACTOR"]);
     expect(byName.get("Без пакета")).toEqual(["TDDAT"]);
     expect(calls.length).toBe(5);
-  });
-});
-
-describe("Issue #78: clamped overflow measurement and SSR safety", () => {
-  it("enforces OVERFLOW_TOLERANCE_PX = 1 for subpixel and fractional DPI scaling", () => {
-    expect(OVERFLOW_TOLERANCE_PX).toBe(1);
-    expect(hasClampedOverflow(100, 100)).toBe(false);
-    expect(hasClampedOverflow(101, 100)).toBe(false);
-    expect(hasClampedOverflow(102, 100)).toBe(true);
-  });
-
-  it("measures collapsed, hidden, and expanded cloned elements cleanly", () => {
-    expect(
-      measureClampedOverflow(null, { expanded: false, clampClassName: "line-clamp-2" }),
-    ).toBeNull();
-
-    const hiddenEl = { clientWidth: 0 } as unknown as HTMLElement;
-    expect(
-      measureClampedOverflow(hiddenEl, { expanded: false, clampClassName: "line-clamp-2" }),
-    ).toBeNull();
-
-    const collapsedOk = {
-      clientWidth: 320,
-      scrollHeight: 33,
-      clientHeight: 32,
-    } as unknown as HTMLElement;
-    expect(
-      measureClampedOverflow(collapsedOk, { expanded: false, clampClassName: "line-clamp-2" }),
-    ).toBe(false);
-
-    const collapsedOverflow = {
-      clientWidth: 320,
-      scrollHeight: 48,
-      clientHeight: 32,
-    } as unknown as HTMLElement;
-    expect(
-      measureClampedOverflow(collapsedOverflow, {
-        expanded: false,
-        clampClassName: "line-clamp-2",
-      }),
-    ).toBe(true);
-
-    const appended: unknown[] = [];
-    let removed = false;
-    const addedClasses: string[] = [];
-    const removedAttrs: string[] = [];
-    const setAttrs: Array<[string, string]> = [];
-    const cloneStub = {
-      style: {} as CSSStyleDeclaration,
-      classList: { add: (...tokens: string[]) => addedClasses.push(...tokens) },
-      removeAttribute: (name: string) => removedAttrs.push(name),
-      setAttribute: (name: string, value: string) => setAttrs.push([name, value]),
-      remove: () => {
-        removed = true;
-      },
-      scrollHeight: 54,
-      clientHeight: 32,
-    };
-    const expandedEl = {
-      clientWidth: 320,
-      parentElement: {
-        appendChild: (node: unknown) => {
-          appended.push(node);
-          return node;
-        },
-      },
-      getBoundingClientRect: () => ({ width: 320 }),
-      cloneNode: () => cloneStub,
-    } as unknown as HTMLElement;
-
-    expect(
-      measureClampedOverflow(expandedEl, { expanded: true, clampClassName: "line-clamp-2" }),
-    ).toBe(true);
-    expect(appended).toEqual([cloneStub]);
-    expect(removed).toBe(true);
-    expect(addedClasses).toEqual(["line-clamp-2"]);
-    expect(removedAttrs).toEqual(["id"]);
-    expect(setAttrs).toEqual([["aria-hidden", "true"]]);
-    expect(cloneStub.style.position).toBe("fixed");
-    expect(cloneStub.style.visibility).toBe("hidden");
-    expect(cloneStub.style.width).toBe("320px");
-  });
-});
-
-describe("Open SAP PRs in Pending tab (Issue #84)", () => {
-  const makePr = (overrides: Partial<SapPullRequest> = {}): SapPullRequest => ({
-    id: "pr-42",
-    number: 42,
-    repository: "sap-pr/dev-erp",
-    workspaceId: "ws-pr-84",
-    profileId: "dev-erp",
-    baseEnv: "DEV",
-    title: "Проверка кредитного лимита в заказах",
-    body: "Скорректирована проверка доступного лимита при сохранении документа.",
-    state: "open",
-    resolvedTransport: "DEVK900123",
-    additions: 88,
-    deletions: 12,
-    commits: [],
-    createdAt: "2026-12-17T09:45:00.000Z",
-    updatedAt: "2026-12-17T10:00:00.000Z",
-    ...overrides,
-  });
-
-  it("renders PrPendingCard cleanly with Takt Classic invariants and handles $NEW_TRANSPORT, draft, stack, merging, needs_attention", () => {
-    const html = renderToStaticMarkup(
-      <PrPendingCard onOpenDiff={() => {}} onOpenPr={() => {}} pr={makePr()} />,
-    );
-    expect(html).toContain("#42");
-    expect(html).toContain("Проверка кредитного лимита в заказах");
-    expect(html).toContain("SAP PR");
-    expect(html).toContain("DEV");
-    expect(html).toContain("DEVK900123");
-    expect(html).toContain("+88");
-    expect(html).toContain("-12");
-    expect(html).toContain("Diff");
-    expect(html).toContain("Открыть PR");
-    expect(html).not.toMatch(/border-l-[234]/);
-    expect(html).not.toMatch(/[·•]/);
-    expect(html).not.toContain("DEV/100");
-    expect(html).not.toContain("QAS");
-
-    // $NEW_TRANSPORT renders a human label and never leaks raw sentinel text.
-    const newTransportHtml = renderToStaticMarkup(
-      <PrPendingCard
-        onOpenDiff={() => {}}
-        onOpenPr={() => {}}
-        pr={makePr({
-          resolvedTransport: undefined,
-          transport: "$NEW_TRANSPORT",
-          isDraft: true,
-          dependsOnNumber: 40,
-          checks: [
-            { kind: "atc", status: "failure" },
-            { kind: "syntax", status: "failure" },
-          ],
-        })}
-      />,
-    );
-    expect(newTransportHtml).toContain("Новый транспорт");
-    expect(newTransportHtml).toContain("Черновик");
-    expect(newTransportHtml).toContain("После #40");
-    expect(newTransportHtml).toContain("Ошибки проверок: 1");
-    expect(newTransportHtml).not.toContain("$NEW_TRANSPORT");
-
-    const attentionHtml = renderToStaticMarkup(
-      <PrPendingCard
-        onOpenDiff={() => {}}
-        onOpenPr={() => {}}
-        pr={makePr({
-          state: "needs_attention",
-          reconcileReport: { checkedAt: "2026-12-17T10:00:00.000Z", summary: "Нужна сверка CTS" },
-        })}
-      />,
-    );
-    expect(attentionHtml).toContain("Требует внимания");
-    expect(attentionHtml).toContain("Нужна сверка CTS");
-  });
-
-  it("filters PRs by number, title, branch, and transport and classifies unsupported sap.pr.list errors", () => {
-    const pr = makePr({ branch: "feat/credit-limit" });
-    expect(matchesSapPrFilter(pr, "")).toBe(true);
-    expect(matchesSapPrFilter(pr, "pr#42")).toBe(true);
-    expect(matchesSapPrFilter(pr, "#42")).toBe(true);
-    expect(matchesSapPrFilter(pr, "кредитного")).toBe(true);
-    expect(matchesSapPrFilter(pr, "credit-limit")).toBe(true);
-    expect(matchesSapPrFilter(pr, "devk900123")).toBe(true);
-    expect(matchesSapPrFilter(pr, "nonexistent")).toBe(false);
-
-    expect(
-      isSapPrListUnsupportedError(
-        new SapRpcError({
-          message: "unknown",
-          code: "METHOD_NOT_FOUND",
-          httpStatus: 404,
-          deterministicRejection: true,
-        }),
-      ),
-    ).toBe(true);
-    expect(isSapPrListUnsupportedError(new Error("Unknown RPC method: sap.pr.list"))).toBe(true);
-    expect(isSapPrListUnsupportedError(new Error("SAP backend timeout"))).toBe(false);
   });
 });
 

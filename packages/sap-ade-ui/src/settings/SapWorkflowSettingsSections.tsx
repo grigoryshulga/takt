@@ -149,7 +149,6 @@ export interface SapWorkflowSettingsSectionsProps {
   readonly onWorkflowChange: (patch: Partial<SapWorkflowSettings>) => void;
   readonly onAtcVariantCommit?: ((variant: string) => void) | undefined;
   readonly onUiChange: (patch: Partial<SapUiPreferences>) => void;
-  readonly onOpenArchitectureRules?: ((path: string) => void) | undefined;
   readonly onArchitecturePathCommit?:
     | ((path: string) => Promise<boolean> | boolean | void)
     | undefined;
@@ -178,7 +177,6 @@ export function SapWorkflowSettingsSections({
   onWorkflowChange,
   onAtcVariantCommit,
   onUiChange,
-  onOpenArchitectureRules,
   onArchitecturePathCommit,
   prWritingStyle,
   effectivePrWritingStyle,
@@ -319,36 +317,6 @@ export function SapWorkflowSettingsSections({
     return true;
   };
 
-  const handleOpenArchitecture = () => {
-    const targetPath = archPathOpen
-      ? normalizeArchitectureRulesPath(archPathDraft)
-      : effectiveArchPath || DEFAULT_ARCHITECTURE_RULES_FILE;
-    if (!onOpenArchitectureRules) {
-      if (archPathOpen) {
-        void commitArchitecturePathValue(archPathDraft, true);
-      } else {
-        setArchPathOpen(true);
-      }
-      return;
-    }
-    const desiredProfilePath = architecturePathForProfile(targetPath);
-    const profilePath = architecturePathForProfile(profileArchitecturePath);
-    const shouldPersist = archPathOpen
-      ? targetPath !== effectiveArchPath || profilePath !== desiredProfilePath
-      : desiredProfilePath !== "" && profilePath !== desiredProfilePath;
-    if (shouldPersist) {
-      void commitArchitecturePathValue(targetPath, true).then((saved) => {
-        if (saved) onOpenArchitectureRules(targetPath);
-      });
-      return;
-    }
-    if (archPathOpen) {
-      setArchPathDraft(targetPath);
-      setArchPathOpen(false);
-    }
-    onOpenArchitectureRules(targetPath);
-  };
-
   const toggleArchitecturePathEditor = () => {
     if (archPathOpen) {
       void commitArchitecturePathValue(archPathDraft, true);
@@ -473,15 +441,6 @@ export function SapWorkflowSettingsSections({
       <SapSettingsRow
         control={
           <div className="flex items-center gap-2">
-            <SapButton
-              disabled={disabled}
-              onClick={handleOpenArchitecture}
-              size="xs"
-              variant="outline"
-            >
-              Открыть
-              <ArrowUpRightIcon aria-hidden className="size-3" />
-            </SapButton>
             <SapButton
               data-slot="sap-architecture-path-toggle"
               disabled={disabled}

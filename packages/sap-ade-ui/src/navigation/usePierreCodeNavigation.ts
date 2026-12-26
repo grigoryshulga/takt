@@ -3,8 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapEnvironment } from "../core/models";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
-import { useAbaplintClient, type AbaplintClient } from "../abaplint/abaplintClient";
-import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
 import {
   buildOptimisticNavigationPreview,
   executeCodeNavigationAction,
@@ -69,8 +67,6 @@ export interface UsePierreCodeNavigationOptions {
   readonly workspaceId?: string | undefined;
   readonly apiClient?: SapApiClient | null | undefined;
   readonly nav?: SapLaneNavigation | null | undefined;
-  readonly abaplintClient?: AbaplintClient | null | undefined;
-  readonly files: readonly AbaplintVirtualFile[];
   readonly targetEnv?: SapEnvironment | undefined;
   readonly profileId?: string | undefined;
   readonly inDiff?: boolean | undefined;
@@ -328,8 +324,6 @@ export function usePierreCodeNavigation({
   workspaceId,
   apiClient,
   nav,
-  abaplintClient: externalAbaplintClient,
-  files,
   targetEnv,
   profileId,
   inDiff = false,
@@ -341,11 +335,6 @@ export function usePierreCodeNavigation({
   resolveFileForNode,
   onJumpToLine,
 }: UsePierreCodeNavigationOptions): UsePierreCodeNavigationResult {
-  const ownedAbaplintClient = useAbaplintClient(
-    externalAbaplintClient ? { useInlineEngine: true } : undefined,
-  );
-  const abaplintClient = externalAbaplintClient ?? ownedAbaplintClient;
-
   const [hoverTarget, setHoverTarget] = useState<PierreCodeHoverTarget | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -354,7 +343,6 @@ export function usePierreCodeNavigation({
   const cleanupsRef = useRef<Map<ParentNode, () => void>>(new Map());
   const lastTargetRef = useRef<PierreCodeHoverTarget | null>(null);
   const hoverKeyRef = useRef("");
-  const previewAbortRef = useRef<AbortController | null>(null);
   const plainHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const plainHoverAbortRef = useRef<AbortController | null>(null);
   const plainHoverSeqRef = useRef(0);
@@ -362,19 +350,12 @@ export function usePierreCodeNavigation({
   const navAbortRef = useRef<AbortController | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modActiveRef = useRef(false);
-  const syncedFilesRef = useRef<readonly AbaplintVirtualFile[] | null>(null);
-  const syncInFlightRef = useRef<{
-    readonly files: readonly AbaplintVirtualFile[];
-    readonly promise: Promise<void>;
-  } | null>(null);
 
   const latestPropsRef = useRef({
     enabled,
     workspaceId,
     apiClient,
     nav,
-    abaplintClient,
-    files,
     targetEnv,
     profileId,
     inDiff,
@@ -392,8 +373,6 @@ export function usePierreCodeNavigation({
       workspaceId,
       apiClient,
       nav,
-      abaplintClient,
-      files,
       targetEnv,
       profileId,
       inDiff,
@@ -404,10 +383,8 @@ export function usePierreCodeNavigation({
       onJumpToLine,
     };
   }, [
-    abaplintClient,
     apiClient,
     enabled,
-    files,
     hoverDebounceMs,
     hoverDecodeCache,
     inDiff,
@@ -419,36 +396,6 @@ export function usePierreCodeNavigation({
     targetEnv,
     workspaceId,
   ]);
-
-  const ensureFilesSynced = useCallback(async (signal?: AbortSignal): Promise<void> => {
-    if (signal?.aborted) return;
-    const current = latestPropsRef.current;
-    if (!current.enabled || current.files.length === 0) return;
-    if (syncedFilesRef.current === current.files) return;
-    if (syncInFlightRef.current && syncInFlightRef.current.files === current.files) {
-      await syncInFlightRef.current.promise;
-      return;
-    }
-    const targetFiles = current.files;
-    // Do not bind the shared workspace sync to an ephemeral hover AbortSignal:
-    // clicking clears hover and aborts previewAbortRef, which would otherwise
-    // cancel the in-flight sync needed by performNavigation.
-    const promise = current.abaplintClient
-      .syncFiles(targetFiles, { replaceAll: false })
-      .then(() => {
-        syncedFilesRef.current = targetFiles;
-      })
-      .catch(() => {
-        // Non-fatal: server-side sap.navigation.resolve remains available.
-      })
-      .finally(() => {
-        if (syncInFlightRef.current?.promise === promise) {
-          syncInFlightRef.current = null;
-        }
-      });
-    syncInFlightRef.current = { files: targetFiles, promise };
-    await promise;
-  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- highlights and scrolls to requested target line inside @pierre/diffs shadow roots
   useEffect(() => {
@@ -496,8 +443,6 @@ export function usePierreCodeNavigation({
   }, []);
 
   const clearHover = useCallback(() => {
-    previewAbortRef.current?.abort();
-    previewAbortRef.current = null;
     cancelPlainHover();
     hoverKeyRef.current = "";
     setTokenCssHighlight(null);
@@ -520,14 +465,11 @@ export function usePierreCodeNavigation({
       navAbortRef.current = controller;
       setResolving(true);
       try {
-        await ensureFilesSynced(controller.signal);
-        if (controller.signal.aborted) return false;
         const action = await resolveHybridCodeNavigation({
           filename: target.file.filename,
           line: target.line,
           lineText: target.lineText,
           token: target.token,
-          abaplintClient: current.abaplintClient,
           apiClient: current.apiClient,
           workspaceId: current.workspaceId,
           profileId: current.profileId,
@@ -582,7 +524,7 @@ export function usePierreCodeNavigation({
         }
       }
     },
-    [containerRef, ensureFilesSynced, showTransientStatus],
+    [containerRef, showTransientStatus],
   );
 
   const navigateActiveToken = useCallback(async (): Promise<boolean> => {
@@ -683,53 +625,12 @@ export function usePierreCodeNavigation({
         if (hoverKeyRef.current !== key) {
           hoverKeyRef.current = key;
           setHoverTarget(candidate);
-          previewAbortRef.current?.abort();
-          const controller = new AbortController();
-          previewAbortRef.current = controller;
-          void ensureFilesSynced(controller.signal)
-            .then(() => {
-              if (controller.signal.aborted || hoverKeyRef.current !== key) {
-                return null;
-              }
-              return resolveHybridCodeNavigation({
-                filename: file.filename,
-                line: lineNumber,
-                lineText,
-                token,
-                abaplintClient: current.abaplintClient,
-                apiClient: current.apiClient,
-                workspaceId: current.workspaceId,
-                profileId: current.profileId,
-                targetEnv: current.targetEnv,
-                objectType: file.objectType,
-                objectName: file.objectName,
-                inDiff: current.inDiff,
-                signal: controller.signal,
-                previewOnly: true,
-              });
-            })
-            .then((resolved) => {
-              if (!resolved || controller.signal.aborted || hoverKeyRef.current !== key) return;
-              if (resolved.kind !== "notFound") {
-                setHoverTarget((prev) =>
-                  prev &&
-                  prev.file.filename === file.filename &&
-                  prev.line === lineNumber &&
-                  prev.token.startCol === token.startCol
-                    ? { ...prev, preview: resolved.preview }
-                    : prev,
-                );
-              }
-            })
-            .catch(() => {
-              // Keep optimistic preview when aborted or unavailable.
-            });
         }
       }
 
       return candidate;
     },
-    [ensureFilesSynced],
+    [],
   );
 
   const schedulePlainHover = useCallback(
@@ -863,24 +764,9 @@ export function usePierreCodeNavigation({
             }
 
             if (!token) return null;
-            let hoverInfo = null;
-            try {
-              await ensureFilesSynced(controller.signal);
-              if (controller.signal.aborted) return null;
-              hoverInfo = await latest.abaplintClient.getHoverInfo(
-                { filename: file.filename, line: lineNumber, col: token.resolveCol },
-                { signal: controller.signal, cancelPreviousKey: "plain-hover" },
-              );
-            } catch {
-              // Fall back to local line declaration lookup.
-            }
-            if (controller.signal.aborted) return null;
             const fallbackLines = side === "deletions" ? file.deletionLines : file.lines;
-            const localFallback = hoverInfo?.found
-              ? null
-              : findLocalDeclarationFallback(fallbackLines, token.symbol);
+            const localFallback = findLocalDeclarationFallback(fallbackLines, token.symbol);
             return buildRichHoverCard({
-              hoverInfo,
               localFallback,
               canNavigate: Boolean(latest.nav && latest.apiClient && latest.workspaceId),
             });
@@ -918,7 +804,7 @@ export function usePierreCodeNavigation({
         Math.max(0, current.hoverDebounceMs),
       );
     },
-    [cancelPlainHover, clearHover, ensureFilesSynced],
+    [cancelPlainHover, clearHover],
   );
 
   const attachRoot = useCallback(

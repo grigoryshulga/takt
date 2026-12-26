@@ -10,10 +10,6 @@
   },
   "type": "module",
   "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "import": "./src/index.ts"
-    },
     "./store": {
       "types": "./src/core/sapStore.ts",
       "import": "./src/core/sapStore.ts"
@@ -118,10 +114,6 @@
       "types": "./src/navigation/index.ts",
       "import": "./src/navigation/index.ts"
     },
-    "./abaplint": {
-      "types": "./src/abaplint/index.ts",
-      "import": "./src/abaplint/index.ts"
-    },
     "./settings": {
       "types": "./src/settings/index.tsx",
       "import": "./src/settings/index.tsx"
@@ -149,7 +141,6 @@
     "test": "vp test run --config ./vitest.config.ts"
   },
   "dependencies": {
-    "@abaplint/core": "^2.120.145",
     "@base-ui/react": "^1.9.0",
     "@pierre/diffs": "catalog:",
     "class-variance-authority": "^0.7.1",

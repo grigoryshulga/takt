@@ -1,6 +1,6 @@
 import { Code2Icon, FlaskConicalIcon, RefreshCwIcon } from "lucide-react";
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../../host/testHost";
+import { TestSapHostProvider } from "../../host/testHost.test-util";
 
 import { describe, expect, it } from "vite-plus/test";
 import { MethodActionBar } from "./MethodActionBar";

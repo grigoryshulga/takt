@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { computeAbapContentHash, type AbapOutlineNode } from "../abaplint/abaplintTypes";
+import { computeAbapContentHash, type AbapOutlineNode } from "./abapOutlineTypes";
 import type { SapApiClient } from "../core/sapApiClient";
 import type {
   SapNavigationOutlineRequest,

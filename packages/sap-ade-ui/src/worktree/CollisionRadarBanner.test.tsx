@@ -1,5 +1,5 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { Collision } from "../core/models";

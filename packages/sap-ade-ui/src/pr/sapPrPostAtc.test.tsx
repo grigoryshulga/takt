@@ -1,14 +1,12 @@
 import { renderToStaticMarkup as renderRaw } from "react-dom/server";
-import { TestSapHostProvider } from "../host/testHost";
+import { TestSapHostProvider } from "../host/testHost.test-util";
 
 import { describe, expect, it } from "vite-plus/test";
 import type { SapAtcFinding, SapPostAtcResult, SapPullRequest } from "../core/sapRpcTypes";
-import { PrPendingCard } from "../worktree/PrPendingCard";
 import { SapPrChatAnchorCard } from "./SapPrChatAnchorCard";
 import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
 import { SapPrRowProgressPill } from "./SapPrProgressPills";
 import { formatCheckDisplayName, isLegacyAtcPrCheck, summarizePrChecks } from "./sapPrFormatting";
-import { DEFAULT_SAP_PR_LIST_FILTERS, filterAndSortSapPrList } from "./sapPrListFilterModel";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
@@ -145,37 +143,6 @@ describe("pre-publish ATC cleanup", () => {
     );
     expect(pillHtml).toContain("Открыт");
     expect(pillHtml).not.toContain("Ошибки проверок");
-
-    const pendingHtml = renderToStaticMarkup(
-      <PrPendingCard
-        onOpenDiff={noop}
-        onOpenPr={noop}
-        pr={makePr({ checks: [{ kind: "atc_gate", status: "failure" }] })}
-      />,
-    );
-    expect(pendingHtml).not.toContain("Ошибки проверок");
-
-    const prWithLegacyFailure = makePr({
-      id: "pr-legacy",
-      number: 11,
-      state: "open",
-      checks: [
-        { kind: "atc_gate", status: "failure" },
-        { kind: "syntax", status: "success" },
-      ],
-    });
-    expect(
-      filterAndSortSapPrList([prWithLegacyFailure], {
-        ...DEFAULT_SAP_PR_LIST_FILTERS,
-        checks: "failing",
-      }),
-    ).toHaveLength(0);
-    expect(
-      filterAndSortSapPrList([prWithLegacyFailure], {
-        ...DEFAULT_SAP_PR_LIST_FILTERS,
-        checks: "passing",
-      }),
-    ).toHaveLength(1);
   });
 });
 
@@ -387,30 +354,5 @@ describe("post-ATC blockers in child PR, pending PR, pending batch, and history"
     expect(html).not.toContain("Сначала исправьте");
     expect(html).toContain('id="sap-post-atc-blocked-pr-2"');
     expect(html).not.toContain("Опубликовать в SAP");
-  });
-
-  it("renders blocked notice/badge in PrPendingCard", () => {
-    const blocker = {
-      prId: "pr-1",
-      prNumber: 1,
-      title: "Родительский PR",
-      summary: { p1: 2, p2: 1, p3: 0, total: 3 },
-      violatingSummary: { p1: 2, p2: 1, p3: 0, total: 3 },
-      status: "action_required" as const,
-    };
-    const pending = renderToStaticMarkup(
-      <PrPendingCard
-        onOpenBlockedPr={noop}
-        onOpenDiff={noop}
-        onOpenPr={noop}
-        pr={makePr({ state: "open", blockedByPostAtc: blocker })}
-      />,
-    );
-    expect(pending).toContain("Ждёт исправления ATC в #1");
-    expect(pending).toContain("Сначала исправьте замечания ATC в PR #1: 2 P1 · 1 P2");
-    expect(pending).toContain("Открыть PR #1");
-    expect(pending).toContain("bg-error/8");
-    expect(pending).toContain('role="group"');
-    expect(pending).not.toContain('role="button"');
   });
 });

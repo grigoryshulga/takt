@@ -1,6 +1,6 @@
 import { SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { AbaplintOutlineNode } from "../abaplint/abaplintTypes";
+import type { AbapOutlineNode } from "./abapOutlineTypes";
 import { cn } from "../core/ui/cn";
 import {
   filterOutlineEntries,
@@ -12,7 +12,7 @@ import {
 
 export interface AbapOutlinePopoverProps {
   readonly open: boolean;
-  readonly nodes: readonly AbaplintOutlineNode[];
+  readonly nodes: readonly AbapOutlineNode[];
   readonly loading?: boolean | undefined;
   readonly activeLine?: number | undefined;
   readonly onSelectSymbol: (entry: AbapOutlineEntry) => void;

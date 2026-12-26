@@ -49,7 +49,6 @@ import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
-import { formatResumeBatchStatus } from "../worktree/reconciliationModel";
 import { isUnitObject } from "../worktree/worktreeHelpers";
 import {
   CrossEnvCompareButton,
@@ -1480,42 +1479,7 @@ function DiffWorkspace({
         return;
       }
 
-      if (approval.kind === "method") {
-        let result;
-        try {
-          result = await client.request("sap.agent.reconcileReview", {
-            workspaceId,
-            id: approval.id,
-          });
-        } catch {
-          if (!primaryTarget?.name) throw new Error("Не удалось определить имя класса для сверки.");
-          result = await client.request("sap.publish.reconcile", {
-            workspaceId,
-            name: primaryTarget.name,
-          });
-        }
-        applyMethodReconcileResult(result, provenance);
-        return;
-      }
-
-      if (!primaryTarget?.type || !primaryTarget?.name) {
-        openSapPullRequests(nav);
-        return;
-      }
-      const result = await client.request("sap.source.reconcile", {
-        workspaceId,
-        type: primaryTarget.type,
-        name: primaryTarget.name,
-      });
-      if (result.state === "confirmed") {
-        provenance.markReconciled(result.diagnostic ?? "Результат подтверждён в SAP и CTS.");
-      } else {
-        const code = extractSapErrorCode(undefined, result.diagnostic ?? undefined);
-        provenance.recordReconcileDiagnostic(
-          result.diagnostic ?? "Состояние в SAP ещё не подтверждено.",
-          code ?? provenance.errorCode,
-        );
-      }
+      openSapPullRequests(nav);
     } catch (error) {
       const code = extractSapErrorCode(error);
       const message =
@@ -1547,67 +1511,6 @@ function DiffWorkspace({
     } catch (error) {
       const message =
         error instanceof Error && error.message ? error.message : "Не удалось завершить сверку.";
-      provenance.recordReconcileDiagnostic(
-        message,
-        extractSapErrorCode(error) ?? provenance.errorCode,
-      );
-    } finally {
-      setReconcileBusy(false);
-    }
-  };
-
-  const handleResumeReconciliation = async () => {
-    const modal = reconciliationModal;
-    if (
-      !modal ||
-      !modal.inspection.token ||
-      !reconciliationChecked ||
-      !modal.inspection.canResumeAfterReconcile ||
-      typeof modal.inspection.resumeFromStepIndex !== "number"
-    ) {
-      return;
-    }
-    const resumeFromStepIndex = modal.inspection.resumeFromStepIndex;
-    setReconcileBusy(true);
-    try {
-      const nextPlan = await client.request(
-        "sap.operations.prepareRemaining",
-        {
-          workspaceId,
-          id: modal.plan.id,
-          recoveryToken: modal.inspection.token,
-        },
-        { timeoutMs: 120_000 },
-      );
-      setReconciliationModal(null);
-      setReconciliationChecked(false);
-      await handleDecisionSettled();
-      const statusMessage = formatResumeBatchStatus(
-        resumeFromStepIndex,
-        nextPlan.steps?.length ?? modal.inspection.resumeStepCount,
-      );
-      if (nextPlan.id) {
-        try {
-          const review = await client.request(
-            "sap.operations.diff",
-            { workspaceId, id: nextPlan.id },
-            { timeoutMs: 120_000 },
-          );
-          const payload = await loadDiffSnapshotPayload(client, workspaceId, review);
-          if (payload) {
-            nav.openDiff(payload);
-            return;
-          }
-        } catch {
-          // Fall back to marking reconciled in place if the new diff could not be opened.
-        }
-      }
-      provenance.markReconciled(statusMessage);
-    } catch (error) {
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : "Не удалось подготовить продолжение батча.";
       provenance.recordReconcileDiagnostic(
         message,
         extractSapErrorCode(error) ?? provenance.errorCode,
@@ -2111,7 +2014,6 @@ function DiffWorkspace({
           if (!open) setReconciliationModal(null);
         }}
         onResolve={() => void handleResolveReconciliation()}
-        onResumeBatch={() => void handleResumeReconciliation()}
         onRetry={() => void handleReconcile()}
         onSendToChat={(text) => {
           void dispatchSapAgentActionViaNav(

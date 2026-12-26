@@ -723,33 +723,6 @@ async function resolveDiffSnapshotReadOnly(
     );
     return resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
   }
-  if (parsed.diffKind === "publish") {
-    const snap = await client.request(
-      "sap.publish.diff",
-      { workspaceId, previewId: parsed.id },
-      { caller: sapCaller },
-    );
-    return resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
-  }
-  if (parsed.diffKind === "review") {
-    const snap = await client.request(
-      "sap.agent.reviewDiff",
-      { workspaceId, id: parsed.id, previewId: parsed.id },
-      { caller: sapCaller },
-    );
-    return resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
-  }
-  try {
-    const snap = await client.request(
-      "sap.agent.reviewDiff",
-      { workspaceId, id: parsed.id, previewId: parsed.id },
-      { caller: sapCaller },
-    );
-    const payload = await resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
-    if (payload) return payload;
-  } catch {
-    // Fall through to operation/raw snapshot lookup.
-  }
   try {
     const snap = await client.request(
       "sap.operations.diff",
