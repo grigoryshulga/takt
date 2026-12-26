@@ -11,7 +11,6 @@ import type {
 import { SAP_PR_REPOSITORY_PREFIX } from "../shared/definition.ts";
 
 export type SapPrEnvTier = "DEV" | "TEST" | "PRD";
-
 export type SapPrState =
   | "open"
   | "merging"
@@ -20,6 +19,9 @@ export type SapPrState =
   | "needs_attention"
   | "merged"
   | "closed";
+export type SapBackgroundJobKind = "pr_merge" | "pr_checks" | "pr_reconcile" | "pr_commit_prepare";
+export type SapBackgroundJobState = "queued" | "running" | "succeeded" | "failed" | "superseded";
+export type SapPrRecoveryBlockReason = string;
 
 export interface SapPrActor {
   readonly login: string;
@@ -27,14 +29,12 @@ export interface SapPrActor {
   readonly avatarUrl?: string | null | undefined;
   readonly isBot?: boolean | undefined;
 }
-
 export interface SapPrObjectRef {
   readonly pgmid?: string | undefined;
   readonly objectType: string;
   readonly objectName: string;
   readonly packageName?: string | undefined;
 }
-
 export interface SapPrCommit {
   readonly oid: string;
   readonly contentHash?: string | undefined;
@@ -49,7 +49,6 @@ export interface SapPrCommit {
   readonly deletions: number;
   readonly changedFiles: number;
 }
-
 export interface SapPrCheck {
   readonly id?: string | undefined;
   readonly name: string;
@@ -60,7 +59,6 @@ export interface SapPrCheck {
   readonly log?: string | null | undefined;
   readonly rerunnable?: boolean | undefined;
 }
-
 export interface SapPrComment {
   readonly id: string;
   readonly kind?: PullRequestCommentKind | undefined;
@@ -71,7 +69,6 @@ export interface SapPrComment {
   readonly path?: string | null | undefined;
   readonly reviewState?: string | null | undefined;
 }
-
 export interface SapPrReviewThreadComment {
   readonly id: string;
   readonly author: SapPrActor | null;
@@ -79,7 +76,6 @@ export interface SapPrReviewThreadComment {
   readonly createdAt: string;
   readonly editedAt?: string | null | undefined;
 }
-
 export interface SapPrReviewThread {
   readonly id: string;
   readonly path: string;
@@ -90,7 +86,6 @@ export interface SapPrReviewThread {
   readonly comments: ReadonlyArray<SapPrReviewThreadComment>;
   readonly canResolve?: boolean | undefined;
 }
-
 export interface SapPrMergeJob {
   readonly jobId: string;
   readonly state: SapBackgroundJobState;
@@ -107,32 +102,12 @@ export interface SapPrMergeJob {
   readonly errorCode?: string | null | undefined;
   readonly errorMessage?: string | null | undefined;
 }
-
-export type SapPrRecoveryBlockReason =
-  | "unknown_mutation"
-  | "partial_write"
-  | "reconcile_required"
-  | "cts_missing"
-  | "cts_unknown"
-  | "conflict"
-  | "transport_unresolved"
-  | "pending_publication"
-  | (string & {});
-
 export interface SapPrRecoveryBlock {
   readonly active: boolean;
   readonly reason?: SapPrRecoveryBlockReason | undefined;
   readonly errorCode?: string | undefined;
   readonly summary?: string | undefined;
-  readonly commitOid?: string | undefined;
-  readonly transport?: string | undefined;
-  readonly jobId?: string | undefined;
-  readonly recordedSteps?: number | undefined;
-  readonly remainingSteps?: number | undefined;
-  readonly unknownSteps?: number | undefined;
-  readonly blockedAt?: string | undefined;
 }
-
 export interface SapPrReconcileReport {
   readonly outcome?: string | undefined;
   readonly summary?: string | undefined;
@@ -142,11 +117,6 @@ export interface SapPrReconcileReport {
   readonly conflictReason?: string | null | undefined;
   readonly checkedAt?: string | undefined;
 }
-
-export type SapBackgroundJobKind = "pr_merge" | "pr_checks" | "pr_reconcile" | "pr_commit_prepare";
-
-export type SapBackgroundJobState = "queued" | "running" | "succeeded" | "failed" | "superseded";
-
 export interface SapBackgroundJob {
   readonly id: string;
   readonly kind: SapBackgroundJobKind;
@@ -161,20 +131,13 @@ export interface SapBackgroundJob {
   readonly completedSteps: number;
   readonly totalSteps: number;
   readonly pct: number;
-  readonly stepStates?: ReadonlyArray<string> | undefined;
-  readonly resumeAttempt?: number | undefined;
-  readonly maxResumeAttempts?: number | undefined;
-  readonly nextRetryAt?: string | null | undefined;
-  readonly createdTransport?: string | null | undefined;
   readonly errorCode?: string | null | undefined;
   readonly errorMessage?: string | null | undefined;
   readonly startedAt: string;
   readonly updatedAt: string;
   readonly finishedAt?: string | null | undefined;
 }
-
 export interface SapPullRequestRecord {
-  readonly schemaVersion?: number | undefined;
   readonly id: string;
   readonly number: number;
   readonly repository: string;
@@ -213,7 +176,6 @@ export interface SapPullRequestRecord {
   readonly mergedAt?: string | null | undefined;
   readonly closedAt?: string | null | undefined;
 }
-
 export type SapPrEvent =
   | {
       readonly type: "sap.pr.changed";
@@ -227,10 +189,7 @@ export type SapPrEvent =
       readonly state?: SapPrState | undefined;
       readonly pr?: SapPullRequestRecord | undefined;
     }
-  | {
-      readonly type: "sap.job.changed";
-      readonly job: SapBackgroundJob;
-    }
+  | { readonly type: "sap.job.changed"; readonly job: SapBackgroundJob }
   | {
       readonly type: "sap.pr.mergeProgress";
       readonly repository?: string | undefined;
@@ -246,13 +205,11 @@ export interface SapWorkspaceProfileRef {
   readonly profileId: string;
   readonly workspaceId?: string | undefined;
 }
-
 export interface SapPrListResult {
   readonly items: ReadonlyArray<SapPullRequestRecord>;
   readonly viewer?: string | null | undefined;
   readonly truncated?: boolean | undefined;
 }
-
 export interface SapPrActivityResult {
   readonly author?: SapPrActor | null | undefined;
   readonly comments: ReadonlyArray<SapPrComment>;
@@ -261,7 +218,6 @@ export interface SapPrActivityResult {
   readonly reviewThreads: ReadonlyArray<SapPrReviewThread>;
   readonly commits: ReadonlyArray<SapPrCommit>;
 }
-
 export interface SapPrDiffResult {
   readonly patch: string;
   readonly truncated: boolean;
@@ -272,30 +228,25 @@ export interface SapPrDiffResult {
   readonly omittedFileStats?: ReadonlyArray<PullRequestOmittedFileStat> | undefined;
   readonly withheldFilesReadable?: boolean | undefined;
 }
-
 export interface SapPrDiffFileContentsResult {
   readonly oldContents: string;
   readonly newContents: string;
 }
-
 export interface SapPrRecheckResult {
   readonly jobId?: string | undefined;
   readonly checks?: ReadonlyArray<SapPrCheck> | undefined;
 }
-
 export interface SapPrMutationResult {
   readonly pr?: SapPullRequestRecord | undefined;
   readonly jobId?: string | undefined;
 }
-
 export interface SapPrRef {
   readonly cwd: string;
   readonly repository: string;
   readonly number: number;
 }
-
 export interface SapPullRequestBridge {
-  readonly getViewer: (input: {
+  readonly getViewer: (i: {
     readonly cwd: string;
     readonly repository?: string | undefined;
   }) => Promise<string | null>;
@@ -304,33 +255,30 @@ export interface SapPullRequestBridge {
     readonly account?: string | null | undefined;
     readonly detail?: string | null | undefined;
   }>;
-  readonly listPrs: (input: {
+  readonly listPrs: (i: {
     readonly cwd: string;
     readonly repository: string;
     readonly state?: "all" | "open" | "closed" | "merged" | undefined;
     readonly query?: string | undefined;
     readonly limit?: number | undefined;
   }) => Promise<SapPrListResult>;
-  readonly getPr: (input: SapPrRef) => Promise<SapPullRequestRecord | null>;
-  readonly getActivity: (input: SapPrRef) => Promise<SapPrActivityResult>;
+  readonly getPr: (i: SapPrRef) => Promise<SapPullRequestRecord | null>;
+  readonly getActivity: (i: SapPrRef) => Promise<SapPrActivityResult>;
   readonly getDiff: (
-    input: SapPrRef & {
+    i: SapPrRef & {
       readonly commit?: string | undefined;
       readonly path?: string | undefined;
       readonly cursor?: string | undefined;
     },
   ) => Promise<SapPrDiffResult>;
   readonly getDiffFilePaths?: (
-    input: SapPrRef & {
-      readonly commit?: string | undefined;
-      readonly cursor?: string | undefined;
-    },
+    i: SapPrRef & { readonly commit?: string | undefined; readonly cursor?: string | undefined },
   ) => Promise<{
     readonly files: ReadonlyArray<{ readonly oldPath: string; readonly newPath: string }>;
     readonly nextCursor: string | null;
   }>;
   readonly getDiffFileContents: (
-    input: SapPrRef & {
+    i: SapPrRef & {
       readonly commit?: string | undefined;
       readonly changeType: "change" | "rename-pure" | "rename-changed" | "new" | "deleted";
       readonly oldPath: string;
@@ -338,12 +286,10 @@ export interface SapPullRequestBridge {
     },
   ) => Promise<SapPrDiffFileContentsResult>;
   readonly recheck: (
-    input: SapPrRef & {
-      readonly checkNames?: ReadonlyArray<string> | undefined;
-    },
+    i: SapPrRef & { readonly checkNames?: ReadonlyArray<string> | undefined },
   ) => Promise<SapPrRecheckResult>;
   readonly updatePr: (
-    input: SapPrRef & {
+    i: SapPrRef & {
       readonly title?: string | undefined;
       readonly body?: string | undefined;
       readonly isDraft?: boolean | undefined;
@@ -351,9 +297,9 @@ export interface SapPullRequestBridge {
       readonly dependsOnPrId?: string | null | undefined;
     },
   ) => Promise<SapPrMutationResult | void>;
-  readonly comment: (input: SapPrRef & { readonly body: string }) => Promise<void>;
+  readonly comment: (i: SapPrRef & { readonly body: string }) => Promise<void>;
   readonly submitReview: (
-    input: SapPrRef & {
+    i: SapPrRef & {
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
@@ -361,21 +307,21 @@ export interface SapPullRequestBridge {
     },
   ) => Promise<void>;
   readonly replyThread: (
-    input: SapPrRef & { readonly threadId: string; readonly body: string },
+    i: SapPrRef & { readonly threadId: string; readonly body: string },
   ) => Promise<void>;
   readonly resolveThread: (
-    input: SapPrRef & { readonly threadId: string; readonly resolved: boolean },
+    i: SapPrRef & { readonly threadId: string; readonly resolved: boolean },
   ) => Promise<void>;
   readonly merge: (
-    input: SapPrRef & { readonly expectedHeadSha?: string | undefined },
+    i: SapPrRef & { readonly expectedHeadSha?: string | undefined },
   ) => Promise<SapPrMutationResult | void>;
-  readonly reconcile: (input: SapPrRef) => Promise<SapPrMutationResult | void>;
+  readonly reconcile: (i: SapPrRef) => Promise<SapPrMutationResult | void>;
   readonly resumeMerge: (
-    input: SapPrRef & { readonly expectedHeadSha?: string | undefined },
+    i: SapPrRef & { readonly expectedHeadSha?: string | undefined },
   ) => Promise<SapPrMutationResult | void>;
-  readonly acceptSapState: (input: SapPrRef) => Promise<SapPrMutationResult | void>;
-  readonly close: (input: SapPrRef) => Promise<SapPrMutationResult | void>;
-  readonly listJobs: (input: {
+  readonly acceptSapState: (i: SapPrRef) => Promise<SapPrMutationResult | void>;
+  readonly close: (i: SapPrRef) => Promise<SapPrMutationResult | void>;
+  readonly listJobs: (i: {
     readonly cwd?: string | undefined;
     readonly repository?: string | undefined;
     readonly profileId?: string | undefined;
@@ -383,7 +329,7 @@ export interface SapPullRequestBridge {
     readonly prNumber?: number | undefined;
     readonly includeFinished?: boolean | undefined;
   }) => Promise<ReadonlyArray<SapBackgroundJob>>;
-  readonly resolveProfilesForWorkspace?: (input: {
+  readonly resolveProfilesForWorkspace?: (i: {
     readonly projectId?: string | undefined;
     readonly workspaceRoot: string;
   }) => Promise<ReadonlyArray<SapWorkspaceProfileRef>>;
@@ -391,29 +337,25 @@ export interface SapPullRequestBridge {
 }
 
 let activeBridge: SapPullRequestBridge | null = null;
-const activeBridgeListeners = new Set<(bridge: SapPullRequestBridge | null) => void>();
+const listeners = new Set<(bridge: SapPullRequestBridge | null) => void>();
 
 export function registerActiveSapPullRequestBridge(bridge: SapPullRequestBridge | null): void {
   activeBridge = bridge;
-  for (const listener of Array.from(activeBridgeListeners)) {
+  for (const l of Array.from(listeners)) {
     try {
-      listener(bridge);
+      l(bridge);
     } catch {
-      // Isolate listener errors so sibling subscribers still observe bridge lifecycle changes.
+      /* isolate sibling subscribers */
     }
   }
 }
-
-export function getActiveSapPullRequestBridge(): SapPullRequestBridge | null {
-  return activeBridge;
-}
-
+export const getActiveSapPullRequestBridge = () => activeBridge;
 export function subscribeActiveSapPullRequestBridge(
-  listener: (bridge: SapPullRequestBridge | null) => void,
+  l: (bridge: SapPullRequestBridge | null) => void,
 ): () => void {
-  activeBridgeListeners.add(listener);
+  listeners.add(l);
   return () => {
-    activeBridgeListeners.delete(listener);
+    listeners.delete(l);
   };
 }
 
@@ -423,31 +365,22 @@ export function normalizeSapPrEnvTier(raw?: string | null): SapPrEnvTier {
     .toUpperCase()
     .split(/[\s/_:-]+/u)[0];
   if (token === "PRD" || token === "PROD" || token === "PRODUCTION") return "PRD";
-  if (token === "TEST" || token === "TST") return "TEST";
-  return "DEV";
+  return token === "TEST" || token === "TST" ? "TEST" : "DEV";
 }
-
 export function normalizeSapPrRepository(repository: string): string {
-  const trimmed = repository
+  const t = repository
     .trim()
     .replace(/^\/+|\/+$/gu, "")
     .toLowerCase();
-  if (trimmed.length === 0) return "";
-  return trimmed.startsWith(SAP_PR_REPOSITORY_PREFIX)
-    ? trimmed
-    : `${SAP_PR_REPOSITORY_PREFIX}${trimmed}`;
+  return !t ? "" : t.startsWith(SAP_PR_REPOSITORY_PREFIX) ? t : `${SAP_PR_REPOSITORY_PREFIX}${t}`;
 }
-
-export function sapPrRepositoryForProfile(profileId: string): string {
-  return normalizeSapPrRepository(profileId);
-}
-
+export const sapPrRepositoryForProfile = (profileId: string) => normalizeSapPrRepository(profileId);
 export function parseSapPrProfileId(repository: string): string | null {
-  const trimmed = repository
+  const t = repository
     .trim()
     .replace(/^\/+|\/+$/gu, "")
     .toLowerCase();
-  if (!trimmed.startsWith(SAP_PR_REPOSITORY_PREFIX)) return null;
-  const profileId = trimmed.slice(SAP_PR_REPOSITORY_PREFIX.length).trim();
-  return profileId.length > 0 && !profileId.includes("/") ? profileId : null;
+  if (!t.startsWith(SAP_PR_REPOSITORY_PREFIX)) return null;
+  const p = t.slice(SAP_PR_REPOSITORY_PREFIX.length).trim();
+  return p && !p.includes("/") ? p : null;
 }

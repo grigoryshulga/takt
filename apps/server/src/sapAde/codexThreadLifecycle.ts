@@ -14,18 +14,15 @@ export interface CodexThreadLoadMeta {
   readonly envKey?: string | undefined;
   readonly mcpFingerprint: string;
 }
-
 export interface CodexLoadedThreadConfig extends CodexThreadLoadMeta {
   readonly servers: ReadonlySet<string>;
   readonly backgroundCompaction: boolean;
   readonly hasT3Mcp: boolean;
 }
-
 export interface CodexLoadedThreadOptions<A> {
   readonly serverName?: string;
   readonly onMissingServer?: A;
 }
-
 export interface ReloadCodexThreadIfStaleInput<E, R> {
   readonly nativeThreadId: string;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -40,109 +37,92 @@ export const EMPTY_CODEX_THREAD_LOAD_META: CodexThreadLoadMeta = {
   envKey: undefined,
   mcpFingerprint: "",
 };
-
-// WeakMap associates load metadata with the config object without mutating JSON-RPC payloads.
-const runtimeConfigLoadMeta = new WeakMap<object, CodexThreadLoadMeta>();
+const loadMetaByConfig = new WeakMap<object, CodexThreadLoadMeta>();
 
 class MissingCodexMcpServerShortCircuit extends Schema.TaggedError<MissingCodexMcpServerShortCircuit>()(
   "MissingCodexMcpServerShortCircuit",
   {},
 ) {}
 
-export function buildLoadMeta(
+export const buildLoadMeta = (
   mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
   runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy,
-): CodexThreadLoadMeta {
-  return {
-    hasRuntimePolicy: runtimePolicy !== undefined,
-    cwd: runtimePolicy?.cwd,
-    envKey:
-      runtimePolicy === undefined
-        ? undefined
-        : ProviderAdapter.runtimePolicyEnvironmentKey(runtimePolicy),
-    mcpFingerprint: mcpSession?.tools?.fingerprint ?? "",
-  };
-}
+): CodexThreadLoadMeta => ({
+  hasRuntimePolicy: runtimePolicy !== undefined,
+  cwd: runtimePolicy?.cwd,
+  envKey: runtimePolicy ? ProviderAdapter.runtimePolicyEnvironmentKey(runtimePolicy) : undefined,
+  mcpFingerprint: mcpSession?.tools?.fingerprint ?? "",
+});
 
 export function attachLoadMeta<T extends { readonly config: object }>(
   params: T,
   mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
   runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ): T {
-  runtimeConfigLoadMeta.set(params.config, buildLoadMeta(mcpSession, runtimePolicy));
+  loadMetaByConfig.set(params.config, buildLoadMeta(mcpSession, runtimePolicy));
   return params;
 }
 
-export function readLoadMeta(config: object): CodexThreadLoadMeta {
-  return runtimeConfigLoadMeta.get(config) ?? EMPTY_CODEX_THREAD_LOAD_META;
-}
+export const readLoadMeta = (config: object) =>
+  loadMetaByConfig.get(config) ?? EMPTY_CODEX_THREAD_LOAD_META;
 
-export function mergeLoadMeta(
-  previous: CodexLoadedThreadConfig | undefined,
+export const mergeLoadMeta = (
+  prev: CodexLoadedThreadConfig | undefined,
   meta: CodexThreadLoadMeta = EMPTY_CODEX_THREAD_LOAD_META,
-): CodexThreadLoadMeta {
-  // An in-place resume cannot change config overrides or MCP session bindings.
-  return {
-    hasRuntimePolicy: previous?.hasRuntimePolicy ?? meta.hasRuntimePolicy,
-    cwd: previous === undefined ? meta.cwd : previous.cwd,
-    envKey: previous === undefined ? meta.envKey : previous.envKey,
-    mcpFingerprint: previous === undefined ? meta.mcpFingerprint : previous.mcpFingerprint,
-  };
-}
+): CodexThreadLoadMeta => ({
+  hasRuntimePolicy: prev?.hasRuntimePolicy ?? meta.hasRuntimePolicy,
+  cwd: prev === undefined ? meta.cwd : prev.cwd,
+  envKey: prev === undefined ? meta.envKey : prev.envKey,
+  mcpFingerprint: prev === undefined ? meta.mcpFingerprint : prev.mcpFingerprint,
+});
 
-export function shouldReloadOnResume(
+export const shouldReloadOnResume = (
   pinned: CodexLoadedThreadConfig | undefined,
-  loadMeta: CodexThreadLoadMeta,
-  hasMcpSession: boolean,
+  meta: CodexThreadLoadMeta,
+  hasMcp: boolean,
   asyncCompaction: boolean,
-): boolean {
-  if (pinned === undefined) return false;
-  // Codex ignores config/MCP additions on an in-place resume; reload degraded or stale loads.
-  // Removed-server reloads stay in prepareNativeTurn, which distinguishes config/read failure from [].
-  return (
-    (loadMeta.hasRuntimePolicy &&
-      (!pinned.hasRuntimePolicy ||
-        pinned.cwd !== loadMeta.cwd ||
-        pinned.envKey !== loadMeta.envKey)) ||
-    (hasMcpSession && (!pinned.hasT3Mcp || pinned.mcpFingerprint !== loadMeta.mcpFingerprint)) ||
-    pinned.backgroundCompaction !== asyncCompaction
+) =>
+  Boolean(
+    pinned &&
+    ((meta.hasRuntimePolicy &&
+      (!pinned.hasRuntimePolicy || pinned.cwd !== meta.cwd || pinned.envKey !== meta.envKey)) ||
+      (hasMcp && (!pinned.hasT3Mcp || pinned.mcpFingerprint !== meta.mcpFingerprint)) ||
+      pinned.backgroundCompaction !== asyncCompaction),
   );
-}
 
 export const reloadIfStale = Effect.fn("sap.codexThreadLifecycle.reloadIfStale")(function* <E, R>(
   loadedConfig: Map<string, CodexLoadedThreadConfig>,
-  input: ReloadCodexThreadIfStaleInput<E, R>,
+  i: ReloadCodexThreadIfStaleInput<E, R>,
 ) {
-  const loadMeta = buildLoadMeta(input.mcpSession, input.runtimePolicy);
-  const pinned = loadedConfig.get(input.nativeThreadId);
   if (
-    !shouldReloadOnResume(pinned, loadMeta, input.mcpSession !== undefined, input.asyncCompaction)
-  ) {
+    !shouldReloadOnResume(
+      loadedConfig.get(i.nativeThreadId),
+      buildLoadMeta(i.mcpSession, i.runtimePolicy),
+      i.mcpSession !== undefined,
+      i.asyncCompaction,
+    )
+  )
     return;
-  }
-  yield* input.unsubscribe(input.nativeThreadId);
-  loadedConfig.delete(input.nativeThreadId);
+  yield* i.unsubscribe(i.nativeThreadId);
+  loadedConfig.delete(i.nativeThreadId);
 });
 
-export function shouldSkipUnloadedMcpResume<A>(
+export const shouldSkipUnloadedMcpResume = <A>(
   mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
-  mcpServerNames: { readonly all: ReadonlyArray<string> },
-  options?: CodexLoadedThreadOptions<A>,
-): options is CodexLoadedThreadOptions<A> & {
+  servers: { readonly all: ReadonlyArray<string> },
+  opts?: CodexLoadedThreadOptions<A>,
+): opts is CodexLoadedThreadOptions<A> & {
   readonly serverName: string;
   readonly onMissingServer: A;
-} {
-  // Avoid loading an unloaded thread without MCP session when the server isn't in project config.
-  return (
-    mcpSession === undefined &&
-    options?.serverName !== undefined &&
-    !mcpServerNames.all.includes(options.serverName) &&
-    options.onMissingServer !== undefined
-  );
-}
+} =>
+  mcpSession === undefined &&
+  opts?.serverName !== undefined &&
+  !servers.all.includes(opts.serverName) &&
+  opts.onMissingServer !== undefined;
 
-export function skipMissingMcpServer<A>(options?: CodexLoadedThreadOptions<A>) {
-  return <
+export const skipMissingMcpServer =
+  <A>(opts?: CodexLoadedThreadOptions<A>) =>
+  <
     T extends readonly [
       McpProviderSession.McpProviderSessionConfig | undefined,
       { readonly all: ReadonlyArray<string> },
@@ -155,27 +135,25 @@ export function skipMissingMcpServer<A>(options?: CodexLoadedThreadOptions<A>) {
   ) =>
     Effect.filterOrFail(
       effect,
-      (loaded) => !shouldSkipUnloadedMcpResume(loaded[0], loaded[1], options),
+      (l) => !shouldSkipUnloadedMcpResume(l[0], l[1], opts),
       () => new MissingCodexMcpServerShortCircuit(),
     );
-}
 
-export function recoverMissingMcpServer<A>(options?: CodexLoadedThreadOptions<A>) {
-  return <E, R>(effect: Effect.Effect<A, E | MissingCodexMcpServerShortCircuit, R>) =>
+export const recoverMissingMcpServer =
+  <A>(opts?: CodexLoadedThreadOptions<A>) =>
+  <E, R>(effect: Effect.Effect<A, E | MissingCodexMcpServerShortCircuit, R>) =>
     Effect.catchTags(effect, {
       MissingCodexMcpServerShortCircuit: () =>
-        options?.onMissingServer !== undefined
-          ? Effect.succeed(options.onMissingServer)
+        opts?.onMissingServer !== undefined
+          ? Effect.succeed(opts.onMissingServer)
           : Effect.die("MissingCodexMcpServerShortCircuit raised without onMissingServer"),
     });
-}
 
-export function shouldSkipCodexMcpApp(item: {
+export const shouldSkipCodexMcpApp = (item: {
   readonly tool?: string | undefined;
   readonly arguments?: unknown;
   readonly result?: unknown;
-}): boolean {
-  if (isMcpAppWidgetSuppressed(item.arguments)) return true;
-  if (extractMcpAppResourceUriFromPayload(item.result) !== undefined) return false;
-  return shouldSkipMcpAppToolListFallback(item.tool, item.arguments);
-}
+}) =>
+  isMcpAppWidgetSuppressed(item.arguments) ||
+  (extractMcpAppResourceUriFromPayload(item.result) === undefined &&
+    shouldSkipMcpAppToolListFallback(item.tool, item.arguments));

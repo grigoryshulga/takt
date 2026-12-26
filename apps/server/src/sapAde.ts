@@ -1,7 +1,6 @@
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
-  ProjectId,
   ThreadId,
   ThreadIssueLink,
 } from "@t3tools/contracts";
@@ -11,6 +10,13 @@ import {
   isListedThreadLineage,
 } from "@t3tools/contracts";
 import * as SapAdeHttp from "@sap-ade/t3-adapter";
+import type {
+  SapAdeAuthenticatedClient,
+  SapAdeHostServicesShape,
+  SapAdeThreadIssueSummary,
+  SapAdeThreadRecord,
+  SapAdeWorkspaceDomainEvent,
+} from "@sap-ade/t3-adapter";
 import {
   SAP_TRANSPORT_TRACKER_HOST,
   SAP_TRANSPORT_TRACKER_KIND,
@@ -19,13 +25,7 @@ import {
   normalizeSapTransportScope,
   sapTransportIssueUrl,
 } from "@t3tools/issue-tracker-sap-transport/server/bridge";
-import type {
-  SapAdeAuthenticatedClient,
-  SapAdeHostServicesShape,
-  SapAdeThreadIssueSummary,
-  SapAdeThreadRecord,
-  SapAdeWorkspaceDomainEvent,
-} from "@sap-ade/t3-adapter";
+import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import {
   SAP_PR_HOST,
@@ -47,107 +47,88 @@ import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
-import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as ServerSettings from "./serverSettings.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import { createSapPullRequestBridgeAdapter } from "./pullRequest/sapPullRequestBridgeAdapter.ts";
-import { createSapPrAgentWakeReactor } from "./sapAde/SapPrAgentWakeReactor.ts";
 import {
   getActiveSapPullRequestThreadLinker,
   registerActiveSapPullRequestThreadLinker,
   type SapPullRequestThreadLinker,
 } from "./pullRequest/sapPullRequestCoexistence.ts";
+import { createSapPrAgentWakeReactor } from "./sapAde/SapPrAgentWakeReactor.ts";
+import * as ServerSettings from "./serverSettings.ts";
 
-const isoOrNull = (value: string | DateTime.Utc | null): string | null =>
-  value === null ? null : typeof value === "string" ? value : DateTime.formatIso(value);
-
-const toClient = (session: EnvironmentAuth.AuthenticatedSession): SapAdeAuthenticatedClient => ({
-  sessionId: session.sessionId,
-  scopes: new Set(session.scopes),
+const isoOrNull = (v: string | DateTime.Utc | null) =>
+  v === null ? null : typeof v === "string" ? v : DateTime.formatIso(v);
+const toClient = (s: EnvironmentAuth.AuthenticatedSession): SapAdeAuthenticatedClient => ({
+  sessionId: s.sessionId,
+  scopes: new Set(s.scopes),
 });
+const isThreadPayload = (p: OrchestrationV2DomainEvent["payload"]): p is OrchestrationV2AppThread =>
+  "worktreePath" in p && "projectId" in p && "title" in p;
+const decodeSecretRef = Schema.decodeUnknownOption(SecretReferenceSchema);
 
 class SapAdeWorktreeFailure extends Schema.TaggedError<SapAdeWorktreeFailure>()(
   "SapAdeWorktreeFailure",
-  { cause: Schema.Defect() },
+  {
+    cause: Schema.Defect(),
+  },
 ) {
-  override get message(): string {
+  override get message() {
     return `SAP ADE could not create the git worktree: ${String(this.cause)}`;
   }
 }
 
-const isThreadPayload = (
-  payload: OrchestrationV2DomainEvent["payload"],
-): payload is OrchestrationV2AppThread =>
-  "worktreePath" in payload && "projectId" in payload && "title" in payload;
-
-const decodeSecretReference = Schema.decodeUnknownOption(SecretReferenceSchema);
-
-const desktopResourcesPath = (): string | undefined =>
-  (globalThis as { readonly process?: { readonly resourcesPath?: string } }).process?.resourcesPath;
-
-const resourcesRootFor = (resourceMonitorPath: string | undefined): string | undefined => {
-  if (resourceMonitorPath === undefined) return undefined;
-  const separator = resourceMonitorPath.includes("\\") ? "\\" : "/";
-  const parts = resourceMonitorPath.split(separator);
-  const marker = parts.lastIndexOf("resource-monitor");
-  return marker <= 0 ? undefined : parts.slice(0, marker).join(separator);
+const resourcesRootFor = (p: string | undefined) => {
+  if (!p) return undefined;
+  const sep = p.includes("\\") ? "\\" : "/";
+  const parts = p.split(sep);
+  const idx = parts.lastIndexOf("resource-monitor");
+  return idx <= 0 ? undefined : parts.slice(0, idx).join(sep);
 };
 
-const mapThreadIssues = (
-  issues: ReadonlyArray<ThreadIssueLink> | undefined,
+const mapIssues = (
+  issues?: ReadonlyArray<ThreadIssueLink>,
 ): ReadonlyArray<SapAdeThreadIssueSummary> | undefined =>
-  issues === undefined
-    ? undefined
-    : issues.map((link) => ({
-        tracker: link.tracker,
-        key: link.key,
-        displayKey: link.displayKey,
-        title: link.title,
-        url: link.url,
-        scope: link.scope,
-        host: link.host,
-      }));
+  issues?.map(({ tracker, key, displayKey, title, url, scope, host }) => ({
+    tracker,
+    key,
+    displayKey,
+    title,
+    url,
+    scope,
+    host,
+  }));
 
-const GENERIC_JIRA_KEY_PATTERN = /\b[A-Z][A-Z0-9]+-\d+\b/gi;
-
-const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const extractCandidateJiraKeys = (
-  text: string,
-  scopes: ReadonlyArray<string>,
-): ReadonlyArray<string> => {
-  const ordered: Array<string> = [];
+const extractJiraKeys = (text: string, scopes: ReadonlyArray<string>): ReadonlyArray<string> => {
   const seen = new Set<string>();
-  const addMatch = (raw: string) => {
-    const normalized = raw.trim().toUpperCase();
-    if (normalized.length > 0 && !seen.has(normalized)) {
-      seen.add(normalized);
-      ordered.push(normalized);
+  const add = (m: Iterable<RegExpMatchArray>) => {
+    for (const r of m) {
+      const k = r[0]?.trim().toUpperCase();
+      if (k) seen.add(k);
     }
   };
-  const validScopes = scopes
-    .map((scope) => scope.trim())
-    .filter((scope) => /^[A-Za-z][A-Za-z0-9]*$/.test(scope));
-  if (validScopes.length > 0) {
-    const scopedPattern = new RegExp(
-      `\\b(?:${validScopes.map(escapeRegex).join("|")})-\\d+\\b`,
-      "gi",
-    );
-    for (const match of text.matchAll(scopedPattern)) {
-      if (match[0]) addMatch(match[0]);
-    }
-  }
-  for (const match of text.matchAll(GENERIC_JIRA_KEY_PATTERN)) {
-    if (match[0]) addMatch(match[0]);
-  }
-  return ordered;
+  const valid = scopes.map((s) => s.trim()).filter((s) => /^[A-Za-z][A-Za-z0-9]*$/.test(s));
+  if (valid.length) add(text.matchAll(new RegExp(`\\b(?:${valid.join("|")})-\\d+\\b`, "gi")));
+  add(text.matchAll(/\b[A-Z][A-Z0-9]+-\d+\b/gi));
+  return [...seen];
 };
 
-/** T3's Effect services, mapped onto the adapter's host port without exporting them. */
+const isActiveListedThread = (
+  t: Pick<
+    OrchestrationV2AppThread,
+    "lineage" | "delegatedFrom" | "workflowRun" | "archivedAt" | "deletedAt"
+  >,
+) =>
+  isListedThreadLineage(t.lineage) &&
+  t.delegatedFrom == null &&
+  t.workflowRun == null &&
+  t.archivedAt === null &&
+  t.deletedAt === null;
+
 export const hostServicesLayer = Layer.effect(
   SapAdeHttp.SapAdeHostServices,
   Effect.gen(function* () {
@@ -164,182 +145,38 @@ export const hostServicesLayer = Layer.effect(
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
     const issueService = yield* Effect.serviceOption(IssueService.IssueService);
     const threadIssueService = yield* Effect.serviceOption(ThreadIssueService.ThreadIssueService);
-    const issueTrackerBindings = yield* Effect.serviceOption(
+    const issueBindings = yield* Effect.serviceOption(
       IssueTrackerBindings.IssueTrackerBindingsRepository,
     );
 
     const resourcesPath =
-      desktopResourcesPath() ??
+      (globalThis as { readonly process?: { readonly resourcesPath?: string } }).process
+        ?.resourcesPath ??
       (config.mode === "desktop" ? resourcesRootFor(config.resourceMonitorPath) : undefined);
-
-    const findThread = (threadId: ThreadId) =>
-      projections.findThread(threadId).pipe(
-        Effect.map((thread): SapAdeThreadRecord | null => {
-          if (thread === null) return null;
-          const issues = mapThreadIssues(thread.issues);
-          return {
-            id: thread.id,
-            projectId: thread.projectId,
-            title: thread.title,
-            branch: thread.branch,
-            worktreePath: thread.worktreePath,
-            archivedAt: isoOrNull(thread.archivedAt),
-            deletedAt: isoOrNull(thread.deletedAt),
-            sapPrLinks: (thread.pullRequests ?? [])
-              .filter((link) => link.host === SAP_PR_HOST)
-              .map((link) => ({
-                profileId: parseSapPrProfileId(link.repository),
-                number: link.number,
-              })),
-            ...(issues === undefined ? {} : { issues }),
-          };
-        }),
-        Effect.orDie,
-      );
-
-    const survivingThreadUsesWorktree = (thread: OrchestrationV2AppThread, path: string) =>
-      projections.getShellSnapshot().pipe(
-        Effect.map((snapshot) =>
-          snapshot.threads.some(
-            (candidate) =>
-              candidate.id !== thread.id &&
-              candidate.deletedAt === null &&
-              candidate.archivedAt === null &&
-              candidate.worktreePath !== null &&
-              SapAdeHttp.canonicalWorkspacePath(candidate.worktreePath) === path,
-          ),
-        ),
-        Effect.orDie,
-      );
-
-    const toThreadEvent = (
-      event: OrchestrationV2DomainEvent,
-    ): Effect.Effect<SapAdeWorkspaceDomainEvent | null> => {
-      const payload = event.payload;
-      if (!isThreadPayload(payload)) return Effect.succeed(null);
-      const threadId = payload.id;
-      const projectId = payload.projectId;
-      if (event.type !== "thread.deleted") {
-        if (payload.worktreePath === null)
-          return Effect.succeed({ type: "workspace.changed", threadId, projectId });
-        return Effect.succeed({
-          type: "workspace.changed",
-          threadId,
-          projectId,
-          path: SapAdeHttp.canonicalWorkspacePath(payload.worktreePath),
-        });
-      }
-      if (payload.worktreePath === null) {
-        return Effect.succeed({ type: "workspace.removed", threadId, projectId });
-      }
-      const path = SapAdeHttp.canonicalWorkspacePath(payload.worktreePath);
-      return survivingThreadUsesWorktree(payload, path).pipe(
-        Effect.map((survives): SapAdeWorkspaceDomainEvent => ({
-          type: survives ? "workspace.changed" : "workspace.removed",
-          threadId,
-          projectId,
-          path,
-        })),
-      );
-    };
-
-    const resolveExternalSecret = (reference: string) =>
-      settings.getSettings.pipe(
-        Effect.flatMap((current) => {
-          const candidates = Object.keys(current.secretProviders).flatMap((provider) => {
-            const decoded = decodeSecretReference({ provider, reference });
-            return Option.isSome(decoded) ? [decoded.value] : [];
-          });
-          if (candidates.length === 0) return Effect.succeed(null);
-          return secretResolver
-            .read(candidates)
-            .pipe(
-              Effect.map(
-                (values) =>
-                  values.find((value): value is string => value !== undefined && value !== "") ??
-                  null,
-              ),
-            );
-        }),
-        Effect.orElseSucceed((): null => null),
-      );
-
-    const hasExternalSecretProviders = () =>
-      settings.getSettings.pipe(
-        Effect.map((current) => Object.keys(current.secretProviders).length > 0),
-        Effect.orElseSucceed(() => false),
-      );
-
-    const getSourceControlWritingStyle: NonNullable<
-      SapAdeHostServicesShape["getSourceControlWritingStyle"]
-    > = () =>
-      settings.getSettings.pipe(
-        Effect.map((current) => {
-          const style = current.sourceControlWritingStyle;
-          return {
-            mode: style.mode,
-            customInstructions: style.customInstructions,
-            followChangeRequestTemplates: style.followChangeRequestTemplates,
-          };
-        }),
-        Effect.orElseSucceed(() => null),
-      );
-
-    const checkServerSecretStoreAvailable = () => {
-      const directory = secretStore.directory;
-      const probeDirectory =
-        directory !== undefined && Option.isSome(fileSystem)
-          ? fileSystem.value.stat(directory).pipe(
-              Effect.flatMap((info) =>
-                info.type === "Directory"
-                  ? fileSystem.value
-                      .access(directory, { readable: true, writable: true })
-                      .pipe(Effect.as(true))
-                  : Effect.succeed(false),
-              ),
-              Effect.orElseSucceed(() => false),
-            )
-          : Effect.succeed(true);
-      return probeDirectory.pipe(
-        Effect.flatMap((directoryReady) =>
-          directoryReady
-            ? secretStore.get("sap-ade.health-probe").pipe(
-                Effect.as(true),
-                Effect.orElseSucceed(() => false),
-              )
-            : Effect.succeed(false),
-        ),
-      );
-    };
 
     const resolveTargetThread = Effect.fn("SapAdeHostServices.resolveTargetThread")(
       function* (input: {
         readonly threadId?: ThreadId | undefined;
         readonly worktreePath?: string | undefined;
-      }): Effect.fn.Return<{ readonly id: ThreadId; readonly projectId: ProjectId } | null> {
-        if (input.threadId !== undefined) {
-          const direct = yield* projections
+      }) {
+        if (input.threadId) {
+          const d = yield* projections
             .findThread(input.threadId)
             .pipe(Effect.orElseSucceed(() => null));
-          if (direct !== null && direct.deletedAt === null && direct.archivedAt === null) {
-            return { id: direct.id, projectId: direct.projectId };
-          }
+          if (d && d.deletedAt === null && d.archivedAt === null)
+            return { id: d.id, projectId: d.projectId };
         }
-        if (input.worktreePath !== undefined && input.worktreePath.length > 0) {
-          const expected = SapAdeHttp.canonicalWorkspacePath(input.worktreePath);
-          const snapshot = yield* projections
-            .getShellSnapshot()
-            .pipe(Effect.orElseSucceed(() => null));
-          const match = snapshot?.threads.find(
-            (candidate) =>
-              candidate.deletedAt === null &&
-              candidate.archivedAt === null &&
-              candidate.worktreePath !== null &&
-              SapAdeHttp.canonicalWorkspacePath(candidate.worktreePath) === expected,
+        if (input.worktreePath) {
+          const exp = SapAdeHttp.canonicalWorkspacePath(input.worktreePath);
+          const snap = yield* projections.getShellSnapshot().pipe(Effect.orElseSucceed(() => null));
+          const m = snap?.threads.find(
+            (c) =>
+              c.deletedAt === null &&
+              c.archivedAt === null &&
+              c.worktreePath !== null &&
+              SapAdeHttp.canonicalWorkspacePath(c.worktreePath) === exp,
           );
-          if (match !== undefined) {
-            return { id: match.id, projectId: match.projectId };
-          }
+          if (m) return { id: m.id, projectId: m.projectId };
         }
         return null;
       },
@@ -347,154 +184,113 @@ export const hostServicesLayer = Layer.effect(
 
     const autoGroupSerializer = SapAdeHttp.createSapThreadAutoGroupSerializer();
 
-    const syncSapThreadAutoGroupOnce = Effect.fn("SapAdeHostServices.syncSapThreadAutoGroupOnce")(
-      function* (
-        threadId: ThreadId,
-        hint: SapAdeHttp.SapThreadAutoGroupHint | undefined,
-      ): Effect.fn.Return<boolean> {
-        const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-        if (currentSettings?.threadGroupsEnabled !== true) return false;
-
-        const thread = yield* projections
-          .findThread(threadId)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (thread === null) return false;
-
-        const isListedTopLevel =
-          isListedThreadLineage(thread.lineage) &&
-          thread.delegatedFrom == null &&
-          thread.workflowRun == null;
-        if (!isListedTopLevel || thread.archivedAt !== null || thread.deletedAt !== null) {
-          return false;
-        }
-
-        const snapshot = yield* projections
-          .getShellSnapshot()
-          .pipe(Effect.orElseSucceed(() => null));
-
-        const plan = SapAdeHttp.computeSapThreadAutoGroupPlan({
-          thread: {
-            id: thread.id,
-            isListedTopLevel,
-            archivedAt: thread.archivedAt,
-            deletedAt: thread.deletedAt,
-            group: thread.group ?? null,
-            issues: mapThreadIssues(thread.issues),
-          },
-          activeThreads: snapshot?.threads,
-          hint,
-        });
-        if (plan === null) return false;
-
-        return yield* orchestrator
-          .dispatch({
-            type: "thread.group.set",
-            commandId: CommandId.make(plan.commandId),
-            threadId: thread.id,
-            group: plan.group,
-            expectedGroup: plan.expectedGroup,
-          })
-          .pipe(Effect.isSuccess);
-      },
-    );
+    const syncAutoGroupOnce = Effect.fn("SapAdeHostServices.syncAutoGroupOnce")(function* (
+      threadId: ThreadId,
+      hint?: SapAdeHttp.SapThreadAutoGroupHint,
+    ) {
+      const cur = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (cur?.threadGroupsEnabled !== true) return false;
+      const t = yield* projections.findThread(threadId).pipe(Effect.orElseSucceed(() => null));
+      if (!t || !isActiveListedThread(t)) return false;
+      const snap = yield* projections.getShellSnapshot().pipe(Effect.orElseSucceed(() => null));
+      const plan = SapAdeHttp.computeSapThreadAutoGroupPlan({
+        thread: {
+          id: t.id,
+          isListedTopLevel: true,
+          archivedAt: t.archivedAt,
+          deletedAt: t.deletedAt,
+          group: t.group ?? null,
+          issues: mapIssues(t.issues),
+        },
+        activeThreads: snap?.threads,
+        hint,
+      });
+      return plan
+        ? yield* orchestrator
+            .dispatch({
+              type: "thread.group.set",
+              commandId: CommandId.make(plan.commandId),
+              threadId: t.id,
+              group: plan.group,
+              expectedGroup: plan.expectedGroup,
+            })
+            .pipe(Effect.isSuccess)
+        : false;
+    });
 
     const syncSapThreadAutoGroupImpl = Effect.fn("SapAdeHostServices.syncSapThreadAutoGroup")(
-      function* (input: {
-        readonly threadId?: ThreadId | undefined;
-        readonly worktreePath?: string | undefined;
-        readonly jiraKey?: string | undefined;
-        readonly jiraTitle?: string | undefined;
-        readonly transportId?: string | undefined;
-        readonly transportTitle?: string | undefined;
-      }): Effect.fn.Return<boolean> {
-        const target = yield* resolveTargetThread({
-          threadId: input.threadId,
-          worktreePath: input.worktreePath,
-        });
-        if (target === null) return false;
-
+      function* (
+        input: Parameters<NonNullable<SapAdeHostServicesShape["syncSapThreadAutoGroup"]>>[0],
+      ) {
+        const target = yield* resolveTargetThread(input);
+        if (!target) return false;
         const hint: SapAdeHttp.SapThreadAutoGroupHint | undefined =
           input.jiraKey !== undefined ||
           input.jiraTitle !== undefined ||
           input.transportId !== undefined ||
           input.transportTitle !== undefined
             ? {
-                ...(input.jiraKey === undefined ? {} : { jiraKey: input.jiraKey }),
-                ...(input.jiraTitle === undefined ? {} : { jiraTitle: input.jiraTitle }),
-                ...(input.transportId === undefined ? {} : { transportId: input.transportId }),
-                ...(input.transportTitle === undefined
-                  ? {}
-                  : { transportTitle: input.transportTitle }),
+                ...(input.jiraKey !== undefined ? { jiraKey: input.jiraKey } : {}),
+                ...(input.jiraTitle !== undefined ? { jiraTitle: input.jiraTitle } : {}),
+                ...(input.transportId !== undefined ? { transportId: input.transportId } : {}),
+                ...(input.transportTitle !== undefined
+                  ? { transportTitle: input.transportTitle }
+                  : {}),
               }
             : undefined;
-
-        const effectContext = yield* Effect.context<never>();
+        const ctx = yield* Effect.context<never>();
         return yield* Effect.promise(() =>
-          autoGroupSerializer.run(target.id, hint, (effectiveHint) =>
-            Effect.runPromiseWith(effectContext)(
-              syncSapThreadAutoGroupOnce(target.id, effectiveHint),
-            ),
+          autoGroupSerializer.run(target.id, hint, (h) =>
+            Effect.runPromiseWith(ctx)(syncAutoGroupOnce(target.id, h)),
           ),
-        ).pipe(Effect.orElseSucceed(() => false));
+        );
       },
     );
-
     const syncSapThreadAutoGroup: NonNullable<SapAdeHostServicesShape["syncSapThreadAutoGroup"]> = (
       input,
     ) => syncSapThreadAutoGroupImpl(input).pipe(Effect.orElseSucceed(() => false));
 
     const linkTransportJiraIssueImpl = Effect.fn("SapAdeHostServices.linkTransportJiraIssue")(
-      function* (input: {
-        readonly threadId?: ThreadId | undefined;
-        readonly projectId?: ProjectId | undefined;
-        readonly worktreePath?: string | undefined;
-        readonly transportNumber: string;
-        readonly transportText: string;
-      }) {
-        if (Option.isNone(issueService) || Option.isNone(threadIssueService)) return null;
-        if (input.transportText.trim().length === 0) return null;
-        const target = yield* resolveTargetThread({
-          threadId: input.threadId,
-          worktreePath: input.worktreePath,
-        });
-        if (target === null) return null;
-
+      function* (
+        input: Parameters<NonNullable<SapAdeHostServicesShape["linkTransportJiraIssue"]>>[0],
+      ) {
+        if (
+          Option.isNone(issueService) ||
+          Option.isNone(threadIssueService) ||
+          !input.transportText.trim()
+        )
+          return null;
+        const target = yield* resolveTargetThread(input);
+        if (!target) return null;
         const scopes: Array<string> = [];
-        if (Option.isSome(issueTrackerBindings)) {
-          const bindings = yield* issueTrackerBindings.value
+        if (Option.isSome(issueBindings)) {
+          const b = (yield* issueBindings.value
             .list(target.projectId)
-            .pipe(Effect.orElseSucceed(() => new Map()));
-          const binding = bindings.get(target.projectId);
-          if (binding !== undefined && binding.tracker === "jira") {
-            scopes.push(binding.scope, ...(binding.additionalScopes ?? []));
-          }
+            .pipe(Effect.orElseSucceed(() => new Map()))).get(target.projectId);
+          if (b?.tracker === "jira") scopes.push(b.scope, ...(b.additionalScopes ?? []));
         }
-
-        const candidateKeys = extractCandidateJiraKeys(input.transportText, scopes);
-        for (const key of candidateKeys) {
-          const scopeRef = yield* issueService.value
+        for (const key of extractJiraKeys(input.transportText, scopes)) {
+          const ref = yield* issueService.value
             .projectScope(target.projectId, { key })
             .pipe(Effect.orElseSucceed(() => null));
-          if (scopeRef === null || scopeRef.tracker !== "jira") continue;
-
+          if (ref?.tracker !== "jira") continue;
           const meta = yield* issueService.value
             .linkMetadata({
               projectId: target.projectId,
-              tracker: scopeRef.tracker,
-              host: scopeRef.host,
-              scope: scopeRef.scope,
+              tracker: ref.tracker,
+              host: ref.host,
+              scope: ref.scope,
               key,
             })
             .pipe(Effect.orElseSucceed(() => null));
-          if (meta === null) continue;
-
+          if (!meta) continue;
           yield* threadIssueService.value.link({
             threadId: target.id,
             ref: {
               projectId: target.projectId,
-              tracker: scopeRef.tracker,
-              host: scopeRef.host,
-              scope: scopeRef.scope,
+              tracker: ref.tracker,
+              host: ref.host,
+              scope: ref.scope,
               key,
             },
             url: meta.url,
@@ -502,85 +298,63 @@ export const hostServicesLayer = Layer.effect(
             title: meta.title,
             source: "manual",
           });
-
           yield* syncSapThreadAutoGroup({
             threadId: target.id,
             jiraKey: meta.displayKey || key,
             jiraTitle: meta.title,
           });
-
           return {
-            tracker: scopeRef.tracker,
+            tracker: ref.tracker,
             key,
             displayKey: meta.displayKey,
             title: meta.title,
             url: meta.url,
-            scope: scopeRef.scope,
-            host: scopeRef.host,
+            scope: ref.scope,
+            host: ref.host,
           } satisfies SapAdeThreadIssueSummary;
         }
         return null;
       },
     );
-
     const linkTransportJiraIssue: NonNullable<SapAdeHostServicesShape["linkTransportJiraIssue"]> = (
       input,
-    ) => linkTransportJiraIssueImpl(input).pipe(Effect.orElseSucceed((): null => null));
+    ) => linkTransportJiraIssueImpl(input).pipe(Effect.orElseSucceed(() => null));
 
     const linkSapTransportIssueImpl = Effect.fn("SapAdeHostServices.linkSapTransportIssue")(
-      function* (input: {
-        readonly threadId?: ThreadId | undefined;
-        readonly projectId?: ProjectId | undefined;
-        readonly worktreePath?: string | undefined;
-        readonly scope?: string | undefined;
-        readonly transportNumber: string;
-        readonly transportText?: string | undefined;
-        readonly source?: "manual" | "agent" | undefined;
-      }) {
+      function* (
+        input: Parameters<NonNullable<SapAdeHostServicesShape["linkSapTransportIssue"]>>[0],
+      ) {
         if (Option.isNone(threadIssueService)) return null;
-        const upperTrkorr = normalizeSapTransportKey(input.transportNumber);
-        if (upperTrkorr.length === 0) return null;
-        const target = yield* resolveTargetThread({
-          threadId: input.threadId,
-          worktreePath: input.worktreePath,
-        });
-        if (target === null) return null;
-
-        let scope = input.scope === undefined ? "" : normalizeSapTransportScope(input.scope);
-        if (scope.length === 0) {
+        const key = normalizeSapTransportKey(input.transportNumber);
+        const target = key ? yield* resolveTargetThread(input) : null;
+        if (!target) return null;
+        let scope = input.scope ? normalizeSapTransportScope(input.scope) : "";
+        if (!scope) {
           const bridge = getActiveSapTransportTrackerBridge();
-          if (bridge !== null) {
-            if (bridge.getProjectScopes !== undefined) {
-              const project = yield* projects.list().pipe(
-                Effect.map(
-                  (rows) => rows.find((row) => row.projectId === target.projectId) ?? null,
-                ),
-                Effect.orElseSucceed(() => null),
+          if (bridge?.getProjectScopes) {
+            const proj = (yield* projects.list().pipe(Effect.orElseSucceed(() => []))).find(
+              (r) => r.projectId === target.projectId,
+            );
+            if (proj) {
+              const ps = yield* Effect.promise(() =>
+                bridge.getProjectScopes!({
+                  id: proj.projectId,
+                  workspaceRoot: proj.workspaceRoot,
+                }).catch(() => [] as ReadonlyArray<string>),
               );
-              if (project !== null) {
-                const projectScopes = yield* Effect.promise(() =>
-                  bridge.getProjectScopes!({
-                    id: project.projectId,
-                    workspaceRoot: project.workspaceRoot,
-                  }).catch(() => [] as ReadonlyArray<string>),
-                );
-                scope = projectScopes[0] ? normalizeSapTransportScope(projectScopes[0]) : "";
-              }
-            }
-            if (scope.length === 0) {
-              const allScopes = yield* Effect.promise(() =>
-                bridge.getScopes().catch(() => ({ configured: false, scopes: [] })),
-              );
-              scope = allScopes.scopes[0]
-                ? normalizeSapTransportScope(allScopes.scopes[0].scope)
-                : "";
+              if (ps[0]) scope = normalizeSapTransportScope(ps[0]);
             }
           }
+          if (!scope && bridge) {
+            const all = yield* Effect.promise(() =>
+              bridge.getScopes().catch(() => ({ configured: false, scopes: [] })),
+            );
+            if (all.scopes[0]) scope = normalizeSapTransportScope(all.scopes[0].scope);
+          }
         }
-        if (scope.length === 0) return null;
-
-        const title = input.transportText?.trim() || upperTrkorr;
-        const url = sapTransportIssueUrl(scope, upperTrkorr);
+        if (!scope) return null;
+        const title = input.transportText?.trim() || key;
+        const url = sapTransportIssueUrl(scope, key);
         yield* threadIssueService.value.link({
           threadId: target.id,
           ref: {
@@ -588,24 +362,22 @@ export const hostServicesLayer = Layer.effect(
             tracker: SAP_TRANSPORT_TRACKER_KIND,
             host: SAP_TRANSPORT_TRACKER_HOST,
             scope,
-            key: upperTrkorr,
+            key,
           },
           url,
-          displayKey: upperTrkorr,
+          displayKey: key,
           title,
           source: input.source ?? "manual",
         });
-
         yield* syncSapThreadAutoGroup({
           threadId: target.id,
-          transportId: upperTrkorr,
+          transportId: key,
           transportTitle: title,
         });
-
         return {
           tracker: SAP_TRANSPORT_TRACKER_KIND,
-          key: upperTrkorr,
-          displayKey: upperTrkorr,
+          key,
+          displayKey: key,
           title,
           url,
           scope,
@@ -613,208 +385,274 @@ export const hostServicesLayer = Layer.effect(
         } satisfies SapAdeThreadIssueSummary;
       },
     );
-
     const linkSapTransportIssue: NonNullable<SapAdeHostServicesShape["linkSapTransportIssue"]> = (
       input,
-    ) => linkSapTransportIssueImpl(input).pipe(Effect.orElseSucceed((): null => null));
+    ) => linkSapTransportIssueImpl(input).pipe(Effect.orElseSucceed(() => null));
 
-    const inFlightTransportIssueSyncs = new Set<string>();
-    const syncedTransportIssueWorktrees = new Set<string>();
+    const inFlightSync = new Set<string>();
+    const syncedWorktrees = new Set<string>();
 
-    const syncSapTransportIssuesFromEvent = (event: OrchestrationV2DomainEvent) =>
-      Effect.sync(() => {
-        const payload = event.payload;
-        if (!isThreadPayload(payload)) return;
-        if (event.type === "thread.deleted") {
-          const prefix = `${payload.id}:`;
-          for (const key of syncedTransportIssueWorktrees) {
-            if (key.startsWith(prefix)) syncedTransportIssueWorktrees.delete(key);
+    const handleDomainEvent = Effect.fn("SapAdeHostServices.handleDomainEvent")(function* (
+      event: OrchestrationV2DomainEvent,
+    ) {
+      const p = event.payload;
+      if (!isThreadPayload(p)) return null;
+      if (event.type === "thread.deleted") {
+        for (const k of syncedWorktrees) if (k.startsWith(`${p.id}:`)) syncedWorktrees.delete(k);
+        if (p.worktreePath === null)
+          return {
+            type: "workspace.removed",
+            threadId: p.id,
+            projectId: p.projectId,
+          } satisfies SapAdeWorkspaceDomainEvent;
+        const path = SapAdeHttp.canonicalWorkspacePath(p.worktreePath);
+        const survives = (yield* projections.getShellSnapshot().pipe(Effect.orDie)).threads.some(
+          (c) =>
+            c.id !== p.id &&
+            c.deletedAt === null &&
+            c.archivedAt === null &&
+            c.worktreePath !== null &&
+            SapAdeHttp.canonicalWorkspacePath(c.worktreePath) === path,
+        );
+        return {
+          type: survives ? "workspace.changed" : "workspace.removed",
+          threadId: p.id,
+          projectId: p.projectId,
+          path,
+        } satisfies SapAdeWorkspaceDomainEvent;
+      }
+      if (p.deletedAt === null && p.archivedAt === null && p.issues?.length) {
+        const syncFn = p.worktreePath
+          ? getActiveSapTransportTrackerBridge()?.syncIssueTransportToSapWorkspace
+          : undefined;
+        if (syncFn && p.worktreePath) {
+          const wt = SapAdeHttp.canonicalWorkspacePath(p.worktreePath);
+          const direct = event.type === "thread.created" || event.type === "thread.issue-synced";
+          for (const i of p.issues) {
+            if (i.tracker !== SAP_TRANSPORT_TRACKER_KIND) continue;
+            const scope = normalizeSapTransportScope(i.scope);
+            const tr = normalizeSapTransportKey(i.key);
+            const gk = `${p.id}:${scope}:${tr}`,
+              wk = `${gk}:${wt}`;
+            if (!scope || !tr || inFlightSync.has(gk) || (!direct && syncedWorktrees.has(wk)))
+              continue;
+            inFlightSync.add(gk);
+            void syncFn({
+              threadId: p.id,
+              projectId: p.projectId,
+              worktreePath: wt,
+              scope,
+              transportNumber: tr,
+            })
+              .then(() => {
+                syncedWorktrees.add(wk);
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                inFlightSync.delete(gk);
+              });
           }
-          return;
         }
         if (
-          payload.deletedAt !== null ||
-          payload.archivedAt !== null ||
-          payload.worktreePath === null ||
-          payload.worktreePath.length === 0 ||
-          payload.issues === undefined ||
-          payload.issues.length === 0
+          isActiveListedThread(p) &&
+          p.issues.some((i) => i.tracker === "jira" || i.tracker === SAP_TRANSPORT_TRACKER_KIND)
         ) {
-          return;
+          yield* syncSapThreadAutoGroup({ threadId: p.id });
         }
-        const bridge = getActiveSapTransportTrackerBridge();
-        const syncTransport = bridge?.syncIssueTransportToSapWorkspace;
-        if (syncTransport === undefined) return;
-
-        const canonicalWorktree = SapAdeHttp.canonicalWorkspacePath(payload.worktreePath);
-        const isDirectTrigger =
-          event.type === "thread.created" || event.type === "thread.issue-synced";
-
-        for (const issue of payload.issues) {
-          if (issue.tracker !== SAP_TRANSPORT_TRACKER_KIND) continue;
-          const scope = normalizeSapTransportScope(issue.scope);
-          const transportNumber = normalizeSapTransportKey(issue.key);
-          if (scope.length === 0 || transportNumber.length === 0) continue;
-          const guardKey = `${payload.id}:${scope}:${transportNumber}`;
-          const worktreeKey = `${guardKey}:${canonicalWorktree}`;
-          if (inFlightTransportIssueSyncs.has(guardKey)) continue;
-          if (!isDirectTrigger && syncedTransportIssueWorktrees.has(worktreeKey)) continue;
-
-          inFlightTransportIssueSyncs.add(guardKey);
-          void syncTransport({
-            threadId: payload.id,
-            projectId: payload.projectId,
-            worktreePath: canonicalWorktree,
-            scope,
-            transportNumber,
-          })
-            .then(() => {
-              syncedTransportIssueWorktrees.add(worktreeKey);
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              inFlightTransportIssueSyncs.delete(guardKey);
-            });
-        }
-      });
-
-    const syncSapThreadAutoGroupFromEvent = Effect.fn(
-      "SapAdeHostServices.syncSapThreadAutoGroupFromEvent",
-    )((event: OrchestrationV2DomainEvent) => {
-      const payload = event.payload;
-      if (!isThreadPayload(payload) || event.type === "thread.deleted") return Effect.void;
-      if (
-        payload.deletedAt !== null ||
-        payload.archivedAt !== null ||
-        !isListedThreadLineage(payload.lineage) ||
-        payload.delegatedFrom != null ||
-        payload.workflowRun != null ||
-        payload.issues === undefined ||
-        payload.issues.length === 0
-      ) {
-        return Effect.void;
       }
-      const hasGroupingIssue = payload.issues.some(
-        (issue) => issue.tracker === "jira" || issue.tracker === SAP_TRANSPORT_TRACKER_KIND,
-      );
-      if (!hasGroupingIssue) return Effect.void;
-      return syncSapThreadAutoGroup({ threadId: payload.id }).pipe(Effect.asVoid);
+      return p.worktreePath === null
+        ? ({
+            type: "workspace.changed",
+            threadId: p.id,
+            projectId: p.projectId,
+          } satisfies SapAdeWorkspaceDomainEvent)
+        : ({
+            type: "workspace.changed",
+            threadId: p.id,
+            projectId: p.projectId,
+            path: SapAdeHttp.canonicalWorkspacePath(p.worktreePath),
+          } satisfies SapAdeWorkspaceDomainEvent);
     });
+
+    const logSecretFail =
+      <A>(msg: string, fallback: A) =>
+      (cause: { readonly _tag: string }) =>
+        Effect.logWarning(msg, { errorTag: cause._tag }).pipe(Effect.as(fallback));
 
     const services: SapAdeHostServicesShape = {
       mode: config.mode,
       stateDir: config.stateDir,
       secretsDir: config.secretsDir,
-      ...(resourcesPath === undefined ? {} : { resourcesPath }),
-      authenticateHttp: (request) =>
-        auth.authenticateHttpRequest(request).pipe(
+      ...(resourcesPath !== undefined ? { resourcesPath } : {}),
+      authenticateHttp: (req) =>
+        auth.authenticateHttpRequest(req).pipe(
           Effect.map(toClient),
-          Effect.orElseSucceed((): null => null),
+          Effect.orElseSucceed(() => null),
         ),
-      authenticateWsUpgrade: (request) =>
-        auth.authenticateWebSocketUpgrade(request, "media").pipe(
+      authenticateWsUpgrade: (req) =>
+        auth.authenticateWebSocketUpgrade(req, "media").pipe(
           Effect.map(toClient),
-          Effect.orElseSucceed((): null => null),
+          Effect.orElseSucceed(() => null),
         ),
-      resolveMcpSessionToken: (bearerToken) =>
-        mcpSessions.resolve(bearerToken).pipe(
-          Effect.map((scope) =>
-            scope === undefined || scope.thread === undefined
-              ? null
-              : {
-                  threadId: scope.thread.threadId,
-                  providerSessionId: scope.thread.providerSessionId,
-                },
+      resolveMcpSessionToken: (token) =>
+        mcpSessions
+          .resolve(token)
+          .pipe(
+            Effect.map((s) =>
+              s?.thread
+                ? { threadId: s.thread.threadId, providerSessionId: s.thread.providerSessionId }
+                : null,
+            ),
           ),
-        ),
       serverSecretStore: {
-        get: (name) =>
-          secretStore.get(name).pipe(
-            Effect.map(Option.getOrNull),
-            Effect.catch((cause) =>
-              Effect.logWarning("SAP ADE could not read a server secret.", {
-                errorTag: cause._tag,
-              }).pipe(Effect.as(null)),
+        get: (n) =>
+          secretStore
+            .get(n)
+            .pipe(
+              Effect.map(Option.getOrNull),
+              Effect.catch(logSecretFail("SAP ADE could not read a server secret.", null)),
             ),
-          ),
-        set: (name, bytes) =>
-          secretStore.set(name, bytes).pipe(
-            Effect.as(true),
-            Effect.catch((cause) =>
-              Effect.logWarning("SAP ADE could not store a server secret.", {
-                errorTag: cause._tag,
-              }).pipe(Effect.as(false)),
+        set: (n, b) =>
+          secretStore
+            .set(n, b)
+            .pipe(
+              Effect.as(true),
+              Effect.catch(logSecretFail("SAP ADE could not store a server secret.", false)),
             ),
-          ),
-        remove: (name) =>
-          secretStore.remove(name).pipe(
-            Effect.as(true),
-            Effect.catch((cause) =>
-              Effect.logWarning("SAP ADE could not remove a server secret.", {
-                errorTag: cause._tag,
-              }).pipe(Effect.as(false)),
+        remove: (n) =>
+          secretStore
+            .remove(n)
+            .pipe(
+              Effect.as(true),
+              Effect.catch(logSecretFail("SAP ADE could not remove a server secret.", false)),
             ),
-          ),
-        isAvailable: checkServerSecretStoreAvailable,
+        isAvailable: () => {
+          const dir = secretStore.directory;
+          const dirOk =
+            dir && Option.isSome(fileSystem)
+              ? fileSystem.value.stat(dir).pipe(
+                  Effect.flatMap((i) =>
+                    i.type === "Directory"
+                      ? fileSystem.value
+                          .access(dir, { readable: true, writable: true })
+                          .pipe(Effect.as(true))
+                      : Effect.succeed(false),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                )
+              : Effect.succeed(true);
+          return dirOk.pipe(
+            Effect.flatMap((ok) =>
+              ok
+                ? secretStore.get("sap-ade.health-probe").pipe(
+                    Effect.as(true),
+                    Effect.orElseSucceed(() => false),
+                  )
+                : Effect.succeed(false),
+            ),
+          );
+        },
       },
-      resolveExternalSecret,
-      hasExternalSecretProviders,
+      resolveExternalSecret: (reference) =>
+        settings.getSettings.pipe(
+          Effect.flatMap((cur) => {
+            const cands = Object.keys(cur.secretProviders).flatMap((provider) =>
+              Option.match(decodeSecretRef({ provider, reference }), {
+                onNone: () => [],
+                onSome: (v) => [v],
+              }),
+            );
+            return cands.length
+              ? secretResolver
+                  .read(cands)
+                  .pipe(Effect.map((vs) => vs.find((v): v is string => Boolean(v)) ?? null))
+              : Effect.succeed(null);
+          }),
+          Effect.orElseSucceed(() => null),
+        ),
+      hasExternalSecretProviders: () =>
+        settings.getSettings.pipe(
+          Effect.map((c) => Object.keys(c.secretProviders).length > 0),
+          Effect.orElseSucceed(() => false),
+        ),
+      getSourceControlWritingStyle: () =>
+        settings.getSettings.pipe(
+          Effect.map(({ sourceControlWritingStyle: s }) => ({
+            mode: s.mode,
+            customInstructions: s.customInstructions,
+            followChangeRequestTemplates: s.followChangeRequestTemplates,
+          })),
+          Effect.orElseSucceed(() => null),
+        ),
       listProjects: () =>
         projects.list().pipe(
           Effect.map((rows) =>
-            rows.map((row) => ({
-              id: row.projectId,
-              title: row.title,
-              workspaceRoot: row.workspaceRoot,
-              deletedAt: isoOrNull(row.deletedAt),
+            rows.map((r) => ({
+              id: r.projectId,
+              title: r.title,
+              workspaceRoot: r.workspaceRoot,
+              deletedAt: isoOrNull(r.deletedAt),
             })),
           ),
           Effect.orDie,
         ),
       listActiveThreads: () =>
         projections.getShellSnapshot().pipe(
-          Effect.map((snapshot) =>
-            snapshot.threads.map((thread): SapAdeThreadRecord => {
-              const issues = mapThreadIssues(thread.issues);
+          Effect.map((s) =>
+            s.threads.map((t): SapAdeThreadRecord => {
+              const issues = mapIssues(t.issues);
               return {
-                id: thread.id,
-                projectId: thread.projectId,
-                title: thread.title,
-                branch: thread.branch,
-                worktreePath: thread.worktreePath,
-                archivedAt: isoOrNull(thread.archivedAt),
-                deletedAt: isoOrNull(thread.deletedAt),
-                ...(issues === undefined ? {} : { issues }),
+                id: t.id,
+                projectId: t.projectId,
+                title: t.title,
+                branch: t.branch,
+                worktreePath: t.worktreePath,
+                archivedAt: isoOrNull(t.archivedAt),
+                deletedAt: isoOrNull(t.deletedAt),
+                ...(issues ? { issues } : {}),
               };
             }),
           ),
           Effect.orDie,
         ),
-      findThread,
-      createGitWorktree: (input) =>
+      findThread: (id) =>
+        projections.findThread(id).pipe(
+          Effect.map((t): SapAdeThreadRecord | null => {
+            if (!t) return null;
+            const issues = mapIssues(t.issues);
+            return {
+              id: t.id,
+              projectId: t.projectId,
+              title: t.title,
+              branch: t.branch,
+              worktreePath: t.worktreePath,
+              archivedAt: isoOrNull(t.archivedAt),
+              deletedAt: isoOrNull(t.deletedAt),
+              sapPrLinks: (t.pullRequests ?? [])
+                .filter((l) => l.host === SAP_PR_HOST)
+                .map((l) => ({ profileId: parseSapPrProfileId(l.repository), number: l.number })),
+              ...(issues ? { issues } : {}),
+            };
+          }),
+          Effect.orDie,
+        ),
+      createGitWorktree: (i) =>
         git
           .createWorktree({
-            cwd: input.projectCwd,
-            refName: input.branch,
-            path: input.path ?? null,
-            ...(input.newBranch === undefined ? {} : { newRefName: input.newBranch }),
+            cwd: i.projectCwd,
+            refName: i.branch,
+            path: i.path ?? null,
+            ...(i.newBranch !== undefined ? { newRefName: i.newBranch } : {}),
           })
           .pipe(
-            Effect.map((result) => ({
-              worktreePath: result.worktree.path,
-              branch: result.worktree.refName,
-            })),
+            Effect.map((r) => ({ worktreePath: r.worktree.path, branch: r.worktree.refName })),
             Effect.mapError((cause) => new SapAdeWorktreeFailure({ cause })),
           ),
       subscribeWorkspaceEvents: (listener) =>
         orchestrator.streamDomainEvents.pipe(
-          Stream.runForEach((event) =>
-            syncSapTransportIssuesFromEvent(event).pipe(
-              Effect.andThen(syncSapThreadAutoGroupFromEvent(event)),
-              Effect.andThen(toThreadEvent(event)),
-              Effect.flatMap((workspaceEvent) =>
-                workspaceEvent === null ? Effect.void : Effect.sync(() => listener(workspaceEvent)),
-              ),
+          Stream.runForEach((ev) =>
+            handleDomainEvent(ev).pipe(
+              Effect.flatMap((we) => (we ? Effect.sync(() => listener(we)) : Effect.void)),
             ),
           ),
           Effect.orDie,
@@ -824,9 +662,7 @@ export const hostServicesLayer = Layer.effect(
       linkTransportJiraIssue,
       linkSapTransportIssue,
       syncSapThreadAutoGroup,
-      getSourceControlWritingStyle,
     };
-
     return services;
   }),
 );
@@ -835,116 +671,103 @@ export const sapPullRequestBridgeLifecycleLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    let commandSeq = 0;
+    let seq = 0;
 
     const linker: SapPullRequestThreadLinker = {
-      linkAndSync: Effect.fn("SapAde.sapPullRequestThreadLinker.linkAndSync")(function* (input) {
-        const snapshot = yield* projections
-          .getShellSnapshot()
-          .pipe(Effect.orElseSucceed(() => null));
-        if (snapshot === null) return false;
-
-        const activeThreads = snapshot.threads.filter(
-          (candidate) => candidate.deletedAt === null && candidate.archivedAt === null,
-        );
-
-        let target = undefined;
-        if (input.worktreePath !== undefined && input.worktreePath.trim().length > 0) {
-          const expectedPath = SapAdeHttp.canonicalWorkspacePath(input.worktreePath);
-          target = activeThreads.find(
-            (candidate) =>
-              candidate.worktreePath !== null &&
-              SapAdeHttp.canonicalWorkspacePath(candidate.worktreePath) === expectedPath,
+      linkAndSync: Effect.fn("SapAde.sapPullRequestThreadLinker.linkAndSync")(function* (i) {
+        const snap = yield* projections.getShellSnapshot().pipe(Effect.orElseSucceed(() => null));
+        const active =
+          snap?.threads.filter((c) => c.deletedAt === null && c.archivedAt === null) ?? [];
+        const expPath = i.worktreePath?.trim()
+          ? SapAdeHttp.canonicalWorkspacePath(i.worktreePath)
+          : null;
+        let target = expPath
+          ? active.find(
+              (c) =>
+                c.worktreePath !== null &&
+                SapAdeHttp.canonicalWorkspacePath(c.worktreePath) === expPath,
+            )
+          : undefined;
+        if (!target && i.branch?.trim()) {
+          const allowed = i.projectIds?.length
+            ? new Set(i.projectIds)
+            : i.projectId
+              ? new Set([i.projectId])
+              : null;
+          target = active.find(
+            (c) => c.branch === i.branch!.trim() && (!allowed || allowed.has(c.projectId)),
           );
         }
-        if (target === undefined && input.branch !== undefined && input.branch.trim().length > 0) {
-          const expectedBranch = input.branch.trim();
-          const allowedProjectIds =
-            input.projectIds !== undefined && input.projectIds.length > 0
-              ? new Set(input.projectIds)
-              : input.projectId !== undefined
-                ? new Set([input.projectId])
-                : null;
-          target = activeThreads.find(
-            (candidate) =>
-              candidate.branch === expectedBranch &&
-              (allowedProjectIds === null || allowedProjectIds.has(candidate.projectId)),
-          );
+        if (!target) return false;
+        const h = i.host.trim().toLowerCase(),
+          r = i.repository.trim().toLowerCase();
+        if (
+          target.pullRequests?.some(
+            (l) =>
+              l.source === "stack-dismissed" &&
+              l.host.trim().toLowerCase() === h &&
+              l.repository.trim().toLowerCase() === r &&
+              l.number === i.number,
+          )
+        ) {
+          return true;
         }
-        if (target === undefined) return false;
-
-        const normalizedHost = input.host.trim().toLowerCase();
-        const normalizedRepository = input.repository.trim().toLowerCase();
-        const dismissed = target.pullRequests?.some(
-          (link) =>
-            link.source === "stack-dismissed" &&
-            link.host.trim().toLowerCase() === normalizedHost &&
-            link.repository.trim().toLowerCase() === normalizedRepository &&
-            link.number === input.number,
-        );
-        if (dismissed === true) return true;
-
-        const seq = ++commandSeq;
-        const commandBase = `sap-pr:${input.repository}:${input.number}:${target.id}`;
+        const n = ++seq;
+        const base = `sap-pr:${i.repository}:${i.number}:${target.id}`;
         const linked = yield* orchestrator
           .dispatch({
             type: "thread.pull-request.link",
-            commandId: CommandId.make(`${commandBase}:link:${input.snapshot.syncedAt}:${seq}`),
+            commandId: CommandId.make(`${base}:link:${i.snapshot.syncedAt}:${n}`),
             threadId: target.id,
-            host: input.host,
-            repository: input.repository,
-            number: input.number,
-            url: input.url,
+            host: i.host,
+            repository: i.repository,
+            number: i.number,
+            url: i.url,
             source: "created",
           })
           .pipe(Effect.isSuccess);
-        if (!linked) return false;
-
-        return yield* orchestrator
-          .dispatch({
-            type: "thread.pull-request-link.sync",
-            commandId: CommandId.make(`${commandBase}:sync:${input.snapshot.syncedAt}:${seq}`),
-            threadId: target.id,
-            host: input.host,
-            repository: input.repository,
-            number: input.number,
-            url: input.url,
-            snapshot: input.snapshot,
-            stack: input.stack,
-          })
-          .pipe(Effect.isSuccess);
+        return (
+          linked &&
+          (yield* orchestrator
+            .dispatch({
+              type: "thread.pull-request-link.sync",
+              commandId: CommandId.make(`${base}:sync:${i.snapshot.syncedAt}:${n}`),
+              threadId: target.id,
+              host: i.host,
+              repository: i.repository,
+              number: i.number,
+              url: i.url,
+              snapshot: i.snapshot,
+              stack: i.stack,
+            })
+            .pipe(Effect.isSuccess))
+        );
       }),
     };
 
     yield* Effect.acquireRelease(
       Effect.gen(function* () {
         const prBridge = SapAdeHttp.getActiveSapPrBridge();
-        const adapter = prBridge === null ? null : createSapPullRequestBridgeAdapter({ prBridge });
-        const wakeReactor =
-          prBridge === null
-            ? null
-            : createSapPrAgentWakeReactor({
-                prBridge,
-                orchestrator,
-                projections,
-                canonicalizePath: SapAdeHttp.canonicalWorkspacePath,
-              });
+        const adapter = prBridge ? createSapPullRequestBridgeAdapter({ prBridge }) : null;
+        const wakeReactor = prBridge
+          ? createSapPrAgentWakeReactor({
+              prBridge,
+              orchestrator,
+              projections,
+              canonicalizePath: SapAdeHttp.canonicalWorkspacePath,
+            })
+          : null;
         registerActiveSapPullRequestBridge(adapter);
         registerActiveSapPullRequestThreadLinker(linker);
-        if (wakeReactor !== null) {
-          yield* wakeReactor.start();
-        }
+        if (wakeReactor) yield* wakeReactor.start();
         return { adapter, wakeReactor };
       }),
       ({ adapter, wakeReactor }) =>
         Effect.sync(() => {
           wakeReactor?.dispose();
-          if (getActiveSapPullRequestBridge() === adapter) {
-            registerActiveSapPullRequestBridge(null);
-          }
-          if (getActiveSapPullRequestThreadLinker() === linker) {
+          if (getActiveSapPullRequestBridge() === adapter) registerActiveSapPullRequestBridge(null);
+          if (getActiveSapPullRequestThreadLinker() === linker)
             registerActiveSapPullRequestThreadLinker(null);
-          }
         }),
     );
   }),
@@ -967,6 +790,5 @@ export const makeLayer = <E, R>(
   );
 
 export const layer = makeLayer(ProjectionStore.layer);
-
 export const getActiveSapPrBridge = SapAdeHttp.getActiveSapPrBridge;
 export const resolveSapPrWritingStyleForHost = SapAdeHttp.resolveEffectiveSapPrWritingStyle;

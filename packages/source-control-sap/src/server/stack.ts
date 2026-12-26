@@ -1,4 +1,9 @@
-import type { PullRequestStackMembership, PullRequestState } from "@t3tools/contracts";
+import type {
+  PullRequestChecksState,
+  PullRequestMergeability,
+  PullRequestStackMembership,
+  PullRequestState,
+} from "@t3tools/contracts";
 import type {
   ProviderChangeRequestStack,
   ProviderChangeRequestStackLayer,
@@ -8,6 +13,7 @@ import { SAP_PR_HOST, sapPullRequestUrl } from "../shared/definition.ts";
 import {
   normalizeSapPrEnvTier,
   normalizeSapPrRepository,
+  type SapPrCheck,
   type SapPrState,
   type SapPullRequestRecord,
 } from "./bridge.ts";
@@ -18,12 +24,10 @@ export interface SapPrStackResolution {
   readonly stack: ProviderChangeRequestStack;
   readonly membership: PullRequestStackMembership;
 }
-
 export interface SapPrBranches {
   readonly headBranch: string;
   readonly baseBranch: string;
 }
-
 export interface SapPrParentMergeBlock {
   readonly parentId: string;
   readonly parentNumber: number | null;
@@ -31,24 +35,63 @@ export interface SapPrParentMergeBlock {
   readonly detail: string;
 }
 
-export function mapSapPrStateToPullRequestState(state: SapPrState): PullRequestState {
-  if (state === "merged") return "merged";
-  if (state === "closed") return "closed";
-  return "open";
-}
+export const mapSapPrStateToPullRequestState = (state: SapPrState): PullRequestState =>
+  state === "merged" ? "merged" : state === "closed" ? "closed" : "open";
 
-export function sapPrHeadBranch(number: number): string {
-  return `sap-pr/${number}`;
-}
+export const sapPrHeadBranch = (number: number) => `sap-pr/${number}`;
 
-export function sapPrCanonicalUrl(
+export const sapPrCanonicalUrl = (
   pr: Pick<SapPullRequestRecord, "repository" | "number">,
   host: string = SAP_PR_HOST,
-): string {
-  return (
-    sapPullRequestUrl(pr.repository, pr.number) ??
-    `https://${host}/${normalizeSapPrRepository(pr.repository)}/pull/${pr.number}`
-  );
+) =>
+  sapPullRequestUrl(pr.repository, pr.number) ??
+  `https://${host}/${normalizeSapPrRepository(pr.repository)}/pull/${pr.number}`;
+
+export function computeSapPrChecksState(
+  checks: ReadonlyArray<SapPrCheck>,
+): PullRequestChecksState | null {
+  if (!checks.length) return null;
+  if (
+    checks.some(
+      (c) => c.status === "failure" || c.status === "cancelled" || c.status === "action-required",
+    )
+  ) {
+    return "failing";
+  }
+  return checks.some((c) => c.status === "pending") ? "pending" : "passing";
+}
+
+export function computeSapPrTotals(pr: SapPullRequestRecord) {
+  if (pr.additions !== undefined && pr.deletions !== undefined && pr.changedFiles !== undefined) {
+    return {
+      additions: Math.max(0, pr.additions),
+      deletions: Math.max(0, pr.deletions),
+      changedFiles: Math.max(0, pr.changedFiles),
+    };
+  }
+  let additions = 0;
+  let deletions = 0;
+  let changedFiles = 0;
+  for (const c of pr.commits) {
+    additions += Math.max(0, c.additions);
+    deletions += Math.max(0, c.deletions);
+    changedFiles += Math.max(0, c.changedFiles);
+  }
+  return {
+    additions: pr.additions ?? additions,
+    deletions: pr.deletions ?? deletions,
+    changedFiles: pr.changedFiles ?? changedFiles,
+  };
+}
+
+export function computeSapPrMergeability(
+  pr: SapPullRequestRecord,
+  allPrs: ReadonlyArray<SapPullRequestRecord>,
+  hasSafetyBlock = false,
+): PullRequestMergeability {
+  if (pr.state === "needs_attention" || hasSafetyBlock) return "conflicting";
+  if (pr.state !== "open" || getSapPrParentMergeBlock(pr, allPrs) !== null) return "unknown";
+  return computeSapPrChecksState(pr.checks) === "failing" ? "unknown" : "mergeable";
 }
 
 export function resolveSapPrBranches(
@@ -56,19 +99,14 @@ export function resolveSapPrBranches(
   allPrs: ReadonlyArray<SapPullRequestRecord>,
 ): SapPrBranches {
   const headBranch = sapPrHeadBranch(pr.number);
-  const parentId = pr.dependsOnPrId?.trim();
-  if (parentId && parentId !== pr.id) {
-    const parent = allPrs.find((item) => item.id === parentId);
-    if (parent !== undefined && parent.state !== "merged") {
-      return {
-        headBranch,
-        baseBranch: sapPrHeadBranch(parent.number),
-      };
-    }
-  }
+  const pid = pr.dependsOnPrId?.trim();
+  const parent = pid && pid !== pr.id ? allPrs.find((i) => i.id === pid) : undefined;
   return {
     headBranch,
-    baseBranch: normalizeSapPrEnvTier(pr.baseEnv),
+    baseBranch:
+      parent && parent.state !== "merged"
+        ? sapPrHeadBranch(parent.number)
+        : normalizeSapPrEnvTier(pr.baseEnv),
   };
 }
 
@@ -76,20 +114,18 @@ export function getSapPrParentMergeBlock(
   pr: SapPullRequestRecord,
   allPrs: ReadonlyArray<SapPullRequestRecord>,
 ): SapPrParentMergeBlock | null {
-  const parentId = pr.dependsOnPrId?.trim();
-  if (!parentId) return null;
-
-  const parent = allPrs.find((item) => item.id === parentId);
-  if (parent === undefined) {
+  const pid = pr.dependsOnPrId?.trim();
+  if (!pid) return null;
+  const parent = allPrs.find((i) => i.id === pid);
+  if (!parent) {
     return {
-      parentId,
+      parentId: pid,
       parentNumber: null,
       parentState: "missing",
-      detail: `Нельзя опубликовать SAP PR #${pr.number}: родительский PR (${parentId}) не найден в стеке.`,
+      detail: `Нельзя опубликовать SAP PR #${pr.number}: родительский PR (${pid}) не найден в стеке.`,
     };
   }
   if (parent.state === "merged") return null;
-
   return {
     parentId: parent.id,
     parentNumber: parent.number,
@@ -98,57 +134,45 @@ export function getSapPrParentMergeBlock(
   };
 }
 
-function toStackLayer(pr: SapPullRequestRecord): ProviderChangeRequestStackLayer {
+const toLayer = (pr: SapPullRequestRecord): ProviderChangeRequestStackLayer => {
   const headSha = pr.headCommitOid.trim();
   return {
     number: pr.number,
     title: pr.title,
     isDraft: pr.isDraft,
-    ...(headSha.length > 0 ? { headSha } : {}),
+    ...(headSha ? { headSha } : {}),
     headBranch: sapPrHeadBranch(pr.number),
     state: mapSapPrStateToPullRequestState(pr.state),
   };
-}
+};
 
 export function resolveSapPrStack(
   target: SapPullRequestRecord,
   allPrs: ReadonlyArray<SapPullRequestRecord>,
   host: string = SAP_PR_HOST,
 ): SapPrStackResolution | null {
-  const byId = new Map<string, SapPullRequestRecord>();
-  const childrenByParentId = new Map<string, Array<SapPullRequestRecord>>();
-
-  for (const item of allPrs) {
-    byId.set(item.id, item);
-  }
+  const byId = new Map<string, SapPullRequestRecord>(allPrs.map((i) => [i.id, i]));
   byId.set(target.id, target);
-
+  const childrenByParent = new Map<string, Array<SapPullRequestRecord>>();
   for (const item of byId.values()) {
-    const parentId = item.dependsOnPrId?.trim();
-    if (!parentId || parentId === item.id) continue;
-    const list = childrenByParentId.get(parentId);
-    if (list === undefined) {
-      childrenByParentId.set(parentId, [item]);
-    } else {
-      list.push(item);
-    }
+    const pid = item.dependsOnPrId?.trim();
+    if (!pid || pid === item.id) continue;
+    const list = childrenByParent.get(pid) ?? [];
+    list.push(item);
+    childrenByParent.set(pid, list);
   }
-  for (const children of childrenByParentId.values()) {
-    children.sort((left, right) => left.number - right.number);
-  }
+  for (const list of childrenByParent.values()) list.sort((a, b) => a.number - b.number);
 
-  const visited = new Set<string>([target.id]);
+  const visited = new Set([target.id]);
   const ancestors: Array<SapPullRequestRecord> = [];
-  let cursor: SapPullRequestRecord = target;
-
+  let cur: SapPullRequestRecord = target;
   while (ancestors.length < MAX_STACK_DEPTH - 1) {
-    const parentId = cursor.dependsOnPrId?.trim();
-    if (!parentId) break;
-    const parent = byId.get(parentId);
-    if (parent === undefined || visited.has(parent.id)) break;
-    visited.add(parent.id);
-    ancestors.push(parent);
-    cursor = parent;
+    const pid = cur.dependsOnPrId?.trim();
+    const p = pid ? byId.get(pid) : undefined;
+    if (!p || visited.has(p.id)) break;
+    visited.add(p.id);
+    ancestors.push(p);
+    cur = p;
   }
   ancestors.reverse();
 
@@ -156,43 +180,30 @@ export function resolveSapPrStack(
   const queue: Array<{ readonly pr: SapPullRequestRecord; readonly depth: number }> = [
     { pr: target, depth: ancestors.length },
   ];
-
   while (queue.length > 0) {
-    const current = queue.shift()!;
-    if (current.depth >= MAX_STACK_DEPTH - 1) continue;
-    const children = childrenByParentId.get(current.pr.id);
-    if (children === undefined) continue;
-    for (const child of children) {
+    const { pr, depth } = queue.shift()!;
+    if (depth >= MAX_STACK_DEPTH - 1) continue;
+    for (const child of childrenByParent.get(pr.id) ?? []) {
       if (visited.has(child.id)) continue;
       visited.add(child.id);
       descendants.push(child);
-      queue.push({ pr: child, depth: current.depth + 1 });
+      queue.push({ pr: child, depth: depth + 1 });
     }
   }
-
-  if (ancestors.length === 0 && descendants.length === 0) {
-    return null;
-  }
+  if (!ancestors.length && !descendants.length) return null;
 
   const ordered = [...ancestors, target, ...descendants];
   const root = ordered[0]!;
   const base = normalizeSapPrEnvTier(root.baseEnv);
-  const layers = ordered.map(toStackLayer);
-  const url = sapPrCanonicalUrl(root, host);
-
+  const layers = ordered.map(toLayer);
   return {
     stack: {
       id: `sap-stack:${root.id}`,
       number: root.number,
-      url,
+      url: sapPrCanonicalUrl(root, host),
       base,
       layers,
     },
-    membership: {
-      number: root.number,
-      position: ancestors.length + 1,
-      size: layers.length,
-      base,
-    },
+    membership: { number: root.number, position: ancestors.length + 1, size: layers.length, base },
   };
 }

@@ -14,115 +14,90 @@ export const SAP_PR_PROVIDER_KIND = SourceControlProviderKind.make("sap-ade");
 export const SAP_PR_HOST = "sap-pr.local";
 export const SAP_PR_REPOSITORY_PREFIX = "sap-pr/";
 
-const SAP_PR_PULL_PATH = /^\/([^?#]+?)\/pull\/(\d+)(?:\/.*)?$/u;
-const SAP_PR_COMMIT_PATH = /^\/([^?#]+?)\/commit\/([0-9a-f]{40}|[0-9a-f]{64})\/?$/iu;
-const FULL_COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu;
-const SAP_PR_URI_CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
-const SAP_PR_POSITIVE_INT = /^[1-9]\d*$/u;
+const PULL_PATH_RE = /^\/([^?#]+?)\/pull\/(\d+)(?:\/.*)?$/u;
+const COMMIT_PATH_RE = /^\/([^?#]+?)\/commit\/([0-9a-f]{40}|[0-9a-f]{64})\/?$/iu;
+const FULL_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu;
+const CTRL_RE = /[\u0000-\u001f\u007f]/u;
+const POS_INT_RE = /^[1-9]\d*$/u;
 
 export interface ParsedSapPrUri {
   readonly profileId: string | null;
   readonly number: number;
 }
 
-function safeDecodeSapUriPart(raw: string): string | null {
-  if (!raw || SAP_PR_URI_CONTROL_CHARS.test(raw)) return null;
+function safeDecode(raw: string): string | null {
+  if (!raw || CTRL_RE.test(raw)) return null;
   try {
-    const decoded = decodeURIComponent(raw).trim();
-    if (!decoded || SAP_PR_URI_CONTROL_CHARS.test(decoded)) return null;
-    return decoded;
+    const d = decodeURIComponent(raw).trim();
+    return !d || CTRL_RE.test(d) ? null : d;
   } catch {
     return null;
   }
 }
 
-function normalizeSapUriProfileId(raw: string): string | null {
-  const decoded = safeDecodeSapUriPart(raw);
-  if (!decoded) return null;
-  if (decoded.includes("..") || decoded.includes("\\") || /\s/u.test(decoded)) return null;
-  const stripped = decoded.toLowerCase().startsWith(SAP_PR_REPOSITORY_PREFIX)
-    ? decoded.slice(SAP_PR_REPOSITORY_PREFIX.length)
-    : decoded;
-  if (!stripped || stripped.includes("/") || stripped === "." || stripped === "..") {
-    return null;
-  }
-  return stripped;
+function normProfile(raw: string): string | null {
+  const d = safeDecode(raw);
+  if (!d || d.includes("..") || d.includes("\\") || /\s/u.test(d)) return null;
+  const s = d.toLowerCase().startsWith(SAP_PR_REPOSITORY_PREFIX)
+    ? d.slice(SAP_PR_REPOSITORY_PREFIX.length)
+    : d;
+  return !s || s.includes("/") || s === "." || s === ".." ? null : s;
 }
 
 export function parseSapPrUri(value: string): ParsedSapPrUri | null {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed || SAP_PR_URI_CONTROL_CHARS.test(trimmed)) return null;
-  if (!trimmed.toLowerCase().startsWith("sap://")) return null;
-
-  const withoutHash = trimmed.split("#", 1)[0] ?? "";
-  const body = withoutHash.slice("sap://".length);
-  const queryIndex = body.indexOf("?");
-  const pathPart = queryIndex === -1 ? body : body.slice(0, queryIndex);
-  const queryString = queryIndex === -1 ? "" : body.slice(queryIndex + 1);
-
-  const firstSlash = pathPart.indexOf("/");
-  if (firstSlash <= 0) return null;
-  const host = pathPart.slice(0, firstSlash).toLowerCase();
-  if (host !== "pr") return null;
-
-  const rest = pathPart.slice(firstSlash + 1);
+  const t = value.trim();
+  if (!t || CTRL_RE.test(t) || !t.toLowerCase().startsWith("sap://")) return null;
+  const body = (t.split("#", 1)[0] ?? "").slice("sap://".length);
+  const qi = body.indexOf("?");
+  const pathPart = qi === -1 ? body : body.slice(0, qi);
+  const slash = pathPart.indexOf("/");
+  if (slash <= 0 || pathPart.slice(0, slash).toLowerCase() !== "pr") return null;
+  const rest = pathPart.slice(slash + 1);
   if (!rest || rest.includes("\\") || rest.includes("..")) return null;
+  const segs = rest.split("/");
+  if (segs.some((s) => !s)) return null;
 
-  const rawSegments = rest.split("/");
-  if (rawSegments.some((segment) => segment.length === 0)) return null;
+  const qRaw = qi === -1 ? null : new URLSearchParams(body.slice(qi + 1)).get("profile");
+  const queryProfile = qRaw?.trim() ? normProfile(qRaw) : null;
+  if (qRaw?.trim() && !queryProfile) return null;
 
-  const params = new URLSearchParams(queryString);
-  const rawProfileQuery = params.get("profile");
-  let queryProfileId: string | null = null;
-  if (rawProfileQuery !== null && rawProfileQuery.trim().length > 0) {
-    queryProfileId = normalizeSapUriProfileId(rawProfileQuery);
-    if (queryProfileId === null) return null;
-  }
-
-  let rawNumber: string | undefined;
-  let pathProfileId: string | null = null;
-
-  if (rawSegments.length === 1) {
-    rawNumber = rawSegments[0];
-  } else if (rawSegments.length === 2) {
-    pathProfileId = normalizeSapUriProfileId(rawSegments[0]!);
-    if (pathProfileId === null) return null;
-    rawNumber = rawSegments[1];
-  } else if (rawSegments.length === 3 && rawSegments[0]!.toLowerCase() === "sap-pr") {
-    pathProfileId = normalizeSapUriProfileId(rawSegments[1]!);
-    if (pathProfileId === null) return null;
-    rawNumber = rawSegments[2];
+  let rawNum: string | undefined;
+  let pathProfile: string | null = null;
+  if (segs.length === 1) {
+    rawNum = segs[0];
+  } else if (segs.length === 2) {
+    pathProfile = normProfile(segs[0]!);
+    if (!pathProfile) return null;
+    rawNum = segs[1];
+  } else if (segs.length === 3 && segs[0]!.toLowerCase() === "sap-pr") {
+    pathProfile = normProfile(segs[1]!);
+    if (!pathProfile) return null;
+    rawNum = segs[2];
   } else {
     return null;
   }
 
-  const decodedNumber = rawNumber ? safeDecodeSapUriPart(rawNumber) : null;
-  if (!decodedNumber || !SAP_PR_POSITIVE_INT.test(decodedNumber)) return null;
-  const number = Number.parseInt(decodedNumber, 10);
-  if (!Number.isSafeInteger(number) || number < 1) return null;
-
-  return {
-    profileId: pathProfileId ?? queryProfileId,
-    number,
-  };
+  const dec = rawNum ? safeDecode(rawNum) : null;
+  if (!dec || !POS_INT_RE.test(dec)) return null;
+  const num = Number.parseInt(dec, 10);
+  return Number.isSafeInteger(num) && num >= 1
+    ? { profileId: pathProfile ?? queryProfile, number: num }
+    : null;
 }
 
-function normalizeSapRepository(raw: string): string | null {
-  const trimmed = raw.trim().replace(/^\/+|\/+$/gu, "");
-  if (trimmed.length === 0 || /[\s?#\\]/u.test(trimmed)) return null;
-  const segments = trimmed.split("/");
-  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+function normRepo(raw: string): string | null {
+  const t = raw.trim().replace(/^\/+|\/+$/gu, "");
+  if (!t || /[\s?#\\]/u.test(t) || t.split("/").some((s) => !s || s === "." || s === ".."))
     return null;
-  }
-  const canonical = canonicalRepositoryPath(trimmed);
-  return canonical.length > 0 ? canonical : null;
+  const c = canonicalRepositoryPath(t);
+  return c.length > 0 ? c : null;
 }
 
-function toHttpUrl(value: URL | string): URL | null {
+function toHttpUrl(v: URL | string): URL | null {
   try {
-    const url = typeof value === "string" ? new URL(value) : value;
-    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
+    const u = typeof v === "string" ? new URL(v) : v;
+    return u.protocol === "https:" || u.protocol === "http:" ? u : null;
   } catch {
     return null;
   }
@@ -130,49 +105,35 @@ function toHttpUrl(value: URL | string): URL | null {
 
 export function sapPullRequestUrl(repository: string, number: number): string | null {
   if (!Number.isSafeInteger(number) || number < 1) return null;
-  const normalizedRepository = normalizeSapRepository(repository);
-  if (normalizedRepository === null) return null;
-  return `https://${SAP_PR_HOST}/${normalizedRepository}/pull/${number}`;
+  const r = normRepo(repository);
+  return r ? `https://${SAP_PR_HOST}/${r}/pull/${number}` : null;
 }
 
 export function parseSapPullRequestUrl(value: URL | string): ParsedChangeRequestUrl | null {
-  const url = toHttpUrl(value);
-  if (url === null || url.hostname.toLowerCase() !== SAP_PR_HOST) return null;
-  const match = SAP_PR_PULL_PATH.exec(url.pathname);
-  const rawRepository = match?.[1];
-  const number = Number(match?.[2]);
-  if (rawRepository === undefined || !Number.isSafeInteger(number) || number < 1) return null;
-  const repository = normalizeSapRepository(rawRepository);
-  if (repository === null) return null;
-  return {
-    host: SAP_PR_HOST,
-    repository,
-    number,
-    repositoryUrl: `${url.origin}/${repository}`,
-  };
+  const u = toHttpUrl(value);
+  if (!u || u.hostname.toLowerCase() !== SAP_PR_HOST) return null;
+  const m = PULL_PATH_RE.exec(u.pathname);
+  const num = Number(m?.[2]);
+  const repo = m?.[1] ? normRepo(m[1]) : null;
+  return repo && Number.isSafeInteger(num) && num >= 1
+    ? { host: SAP_PR_HOST, repository: repo, number: num, repositoryUrl: `${u.origin}/${repo}` }
+    : null;
 }
 
 export function sapPullRequestCommitUrl(repository: string, sha: string): string | null {
-  const normalizedRepository = normalizeSapRepository(repository);
-  const trimmedSha = sha.trim();
-  if (normalizedRepository === null || !FULL_COMMIT_SHA.test(trimmedSha)) return null;
-  return `https://${SAP_PR_HOST}/${normalizedRepository}/commit/${trimmedSha.toLowerCase()}`;
+  const r = normRepo(repository);
+  const s = sha.trim();
+  return r && FULL_SHA_RE.test(s) ? `https://${SAP_PR_HOST}/${r}/commit/${s.toLowerCase()}` : null;
 }
 
 export function parseSapPullRequestCommitUrl(value: URL | string): CommitLink | null {
-  const url = toHttpUrl(value);
-  if (url === null || url.hostname.toLowerCase() !== SAP_PR_HOST) return null;
-  const match = SAP_PR_COMMIT_PATH.exec(url.pathname);
-  const rawRepository = match?.[1];
-  const sha = match?.[2];
-  if (rawRepository === undefined || sha === undefined || !FULL_COMMIT_SHA.test(sha)) return null;
-  const repository = normalizeSapRepository(rawRepository);
-  if (repository === null) return null;
-  return {
-    host: SAP_PR_HOST,
-    repository,
-    sha: sha.toLowerCase(),
-  };
+  const u = toHttpUrl(value);
+  if (!u || u.hostname.toLowerCase() !== SAP_PR_HOST) return null;
+  const m = COMMIT_PATH_RE.exec(u.pathname);
+  const repo = m?.[1] ? normRepo(m[1]) : null;
+  return repo && m?.[2] && FULL_SHA_RE.test(m[2])
+    ? { host: SAP_PR_HOST, repository: repo, sha: m[2].toLowerCase() }
+    : null;
 }
 
 export const definition = defineSourceControl({
@@ -207,8 +168,7 @@ export const definition = defineSourceControl({
   checkoutChangeRequestHost: () => null,
   recognizeRemote: () => null,
   changeRequestHost: () => SAP_PR_HOST,
-  isChangeRequestInRepository: (identity, link) =>
-    isChangeRequestInProjectRepository(SAP_PR_HOST, identity, link),
-  canReadChangeRequestOnHost: (identity, link) =>
-    isChangeRequestOnProjectHost(SAP_PR_HOST, identity, link),
+  isChangeRequestInRepository: (id, link) =>
+    isChangeRequestInProjectRepository(SAP_PR_HOST, id, link),
+  canReadChangeRequestOnHost: (id, link) => isChangeRequestOnProjectHost(SAP_PR_HOST, id, link),
 });
