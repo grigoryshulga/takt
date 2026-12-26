@@ -17,78 +17,61 @@ export interface CopyAntigravitySessionArtifactsInput {
   readonly sourceSessionId: string;
   readonly targetSessionId: string;
 }
-
 export interface AntigravityForkArtifactsOptions {
   readonly profileDirectory?: string | undefined;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
 }
 
-function isCopyableArtifactEntry(entry: string, path: Path.Path): boolean {
-  if (
-    entry.length === 0 ||
-    entry === ".system_generated" ||
-    entry === "." ||
-    entry === ".." ||
-    entry.includes("/") ||
-    entry.includes("\\") ||
-    entry.includes("\0")
-  ) {
-    return false;
-  }
-  return path.basename(entry) === entry;
-}
+const isCopyable = (e: string, p: Path.Path) =>
+  Boolean(
+    e &&
+    e !== ".system_generated" &&
+    e !== "." &&
+    e !== ".." &&
+    !/[\\/\0]/.test(e) &&
+    p.basename(e) === e,
+  );
 
-const entryExistsWithoutFollowing = (fs: FileSystem.FileSystem, targetPath: string) =>
-  fs.lstat(targetPath).pipe(
+const existsNoFollow = (fs: FileSystem.FileSystem, target: string) =>
+  fs.lstat(target).pipe(
     Effect.as(true),
     Effect.catchTags({
-      PlatformError: (error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(error),
+      PlatformError: (e) => (e.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(e)),
     }),
   );
 
-// Walk with lstat + copyFile instead of fs.copy so symlinks are skipped at every depth (never copied verbatim).
-const copyArtifactTree = Effect.fnUntraced(function* (
+// Walk with lstat + copyFile instead of fs.copy so symlinks are skipped at every depth.
+const copyTree = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
-  path: Path.Path,
-  sourcePath: string,
-  destinationPath: string,
-  entryLabel: string,
+  p: Path.Path,
+  src: string,
+  dst: string,
+  label: string,
 ): Effect.fn.Return<void, PlatformError.PlatformError> {
-  const info = yield* fs.lstat(sourcePath);
-  if (info.type === "SymbolicLink") {
-    yield* Effect.logWarning("Skipping Antigravity symlink artifact.", { entry: entryLabel });
-    return;
-  }
+  const info = yield* fs.lstat(src);
   if (info.type === "File") {
-    yield* fs.copyFile(sourcePath, destinationPath);
+    yield* fs.copyFile(src, dst);
     return;
   }
   if (info.type !== "Directory") {
-    yield* Effect.logWarning("Skipping unsupported Antigravity artifact entry.", {
-      entry: entryLabel,
-      type: info.type,
-    });
+    yield* Effect.logWarning(
+      info.type === "SymbolicLink"
+        ? "Skipping Antigravity symlink artifact."
+        : "Skipping unsupported Antigravity artifact entry.",
+      { entry: label, type: info.type },
+    );
     return;
   }
-  const childEntries = yield* fs.readDirectory(sourcePath);
-  yield* fs.makeDirectory(destinationPath, { recursive: false });
-  for (const child of childEntries) {
-    if (!isCopyableArtifactEntry(child, path)) {
-      continue;
-    }
-    const childLabel = path.join(entryLabel, child);
-    yield* copyArtifactTree(
-      fs,
-      path,
-      path.join(sourcePath, child),
-      path.join(destinationPath, child),
-      childLabel,
-    ).pipe(
+  const children = yield* fs.readDirectory(src);
+  yield* fs.makeDirectory(dst, { recursive: false });
+  for (const child of children) {
+    if (!isCopyable(child, p)) continue;
+    const cl = p.join(label, child);
+    yield* copyTree(fs, p, p.join(src, child), p.join(dst, child), cl).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Could not copy Antigravity artifact into forked session.", {
-          entry: childLabel,
+          entry: cl,
           cause,
         }),
       ),
@@ -96,63 +79,42 @@ const copyArtifactTree = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * Copies user-facing artifacts from a forked parent session's brain directory into the child
- * session's brain directory so editing inherited artifacts does not fail directory checks.
- */
 export const copyAntigravitySessionArtifacts = Effect.fn("copyAntigravitySessionArtifacts")(
-  function* (input: CopyAntigravitySessionArtifactsInput) {
+  function* (i: CopyAntigravitySessionArtifactsInput) {
     if (
-      input.sourceSessionId === input.targetSessionId ||
-      !isNativeSessionId(input.sourceSessionId) ||
-      !isNativeSessionId(input.targetSessionId)
-    ) {
+      i.sourceSessionId === i.targetSessionId ||
+      !isNativeSessionId(i.sourceSessionId) ||
+      !isNativeSessionId(i.targetSessionId)
+    )
       return;
-    }
-    const profileRoot = yield* Effect.promise(() => antigravityProfileRoot(input.profileDirectory));
-    if (profileRoot === undefined) {
-      return;
-    }
-    const sourceManaged = yield* Effect.promise(() =>
-      antigravityManagedPath(
-        profileRoot,
-        ["antigravity-acp", "brain", input.sourceSessionId],
-        "directory",
-      ),
+    const root = yield* Effect.promise(() => antigravityProfileRoot(i.profileDirectory));
+    if (!root) return;
+    const src = yield* Effect.promise(() =>
+      antigravityManagedPath(root, ["antigravity-acp", "brain", i.sourceSessionId], "directory"),
     );
-    if (sourceManaged === undefined) {
-      return;
-    }
+    if (!src) return;
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const entries = yield* fs.readDirectory(sourceManaged.path);
-    const artifactEntries = entries.filter((entry) => isCopyableArtifactEntry(entry, path));
-    if (artifactEntries.length === 0) {
-      return;
-    }
-    const targetDir = path.join(profileRoot, "antigravity-acp", "brain", input.targetSessionId);
-    yield* fs.makeDirectory(targetDir, { recursive: true });
-    // Re-check target after mkdir so an existing symlink directory cannot redirect writes outside the profile.
-    const targetManaged = yield* Effect.promise(() =>
-      antigravityManagedPath(
-        profileRoot,
-        ["antigravity-acp", "brain", input.targetSessionId],
-        "directory",
-      ),
+    const p = yield* Path.Path;
+    const entries = (yield* fs.readDirectory(src.path)).filter((e) => isCopyable(e, p));
+    if (!entries.length) return;
+    yield* fs.makeDirectory(p.join(root, "antigravity-acp", "brain", i.targetSessionId), {
+      recursive: true,
+    });
+    const dst = yield* Effect.promise(() =>
+      antigravityManagedPath(root, ["antigravity-acp", "brain", i.targetSessionId], "directory"),
     );
-    if (targetManaged === undefined) {
+    if (!dst) {
       yield* Effect.logWarning(
         "Skipping Antigravity artifact copy into unmanaged target session directory.",
-        { targetSessionId: input.targetSessionId },
+        { targetSessionId: i.targetSessionId },
       );
       return;
     }
-    for (const entry of artifactEntries) {
-      const sourceEntry = path.join(sourceManaged.path, entry);
-      const destination = path.join(targetManaged.path, entry);
-      yield* entryExistsWithoutFollowing(fs, destination).pipe(
-        Effect.flatMap((exists) =>
-          exists ? Effect.void : copyArtifactTree(fs, path, sourceEntry, destination, entry),
+    for (const entry of entries) {
+      const target = p.join(dst.path, entry);
+      yield* existsNoFollow(fs, target).pipe(
+        Effect.flatMap((ex) =>
+          ex ? Effect.void : copyTree(fs, p, p.join(src.path, entry), target, entry),
         ),
         Effect.catch((cause) =>
           Effect.logWarning("Could not copy Antigravity artifact into forked session.", {
@@ -168,24 +130,23 @@ export const copyAntigravitySessionArtifacts = Effect.fn("copyAntigravitySession
   ),
 );
 
-/** Decorates `runtime.forkSession` so user artifacts follow forks without failing on copy errors. */
 export const withAntigravityForkArtifacts =
   (
     runtime: Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "forkSession">,
-    options: AntigravityForkArtifactsOptions,
+    opts: AntigravityForkArtifactsOptions,
   ): AcpSessionRuntime.AcpSessionRuntime["Service"]["forkSession"] =>
   (sessionId, forkOptions, meta) =>
     runtime.forkSession(sessionId, forkOptions, meta).pipe(
       Effect.tap((forked) =>
-        options.profileDirectory === undefined
+        opts.profileDirectory === undefined
           ? Effect.void
           : copyAntigravitySessionArtifacts({
-              profileDirectory: options.profileDirectory,
+              profileDirectory: opts.profileDirectory,
               sourceSessionId: sessionId,
               targetSessionId: forked.sessionId,
             }).pipe(
-              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-              Effect.provideService(Path.Path, options.path),
+              Effect.provideService(FileSystem.FileSystem, opts.fileSystem),
+              Effect.provideService(Path.Path, opts.path),
             ),
       ),
     );

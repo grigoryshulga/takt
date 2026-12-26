@@ -16,20 +16,14 @@ export interface ProviderMcpThreadContext {
   readonly toolOverrides?: ThreadToolOverrides | undefined;
 }
 
-/**
- * Captures host MCP discovery and home directory once per capabilities request
- * and returns a synchronous per-provider resolver for `orchestrator_capabilities`.
- */
 export const loadProviderMcpServerResolver = Effect.fn("sap.loadProviderMcpServerResolver")(
   function* (
     settings: ServerSettings,
     thread: ProviderMcpThreadContext | undefined,
     cwd: string | undefined,
   ) {
-    const agentMcpService = yield* Effect.serviceOption(AgentMcpServers.AgentMcpServers);
-    const agentMcpServers = Option.isSome(agentMcpService)
-      ? (yield* agentMcpService.value.list).servers
-      : [];
+    const svc = yield* Effect.serviceOption(AgentMcpServers.AgentMcpServers);
+    const agentMcpServers = Option.isSome(svc) ? (yield* svc.value.list).servers : [];
     const homeDir = Option.getOrUndefined(yield* Effect.serviceOption(HostProcess.HomeDirectory));
     const projectId = thread?.projectId ?? null;
     const threadOverrides = thread?.toolOverrides;

@@ -39,305 +39,222 @@ import {
 } from "./stack.ts";
 
 const INSTALL_HINT = "Подключите профиль SAP в настройках SAP ADE.";
+const isScError = Schema.is(SourceControlProviderError);
 
 export interface SapSourceControlProviderOptions {
   readonly getBridge?: () => SapPullRequestBridge | null;
 }
 
-function toChangeRequest(
+const toChangeRequest = (
   pr: SapPullRequestRecord,
   allPrs: ReadonlyArray<SapPullRequestRecord>,
-): ChangeRequest {
-  const branches = resolveSapPrBranches(pr, allPrs);
+): ChangeRequest => {
+  const b = resolveSapPrBranches(pr, allPrs);
   const headSha = pr.headCommitOid.trim();
-
   return {
     provider: SAP_PR_PROVIDER_KIND,
     number: pr.number,
     title: pr.title,
     url: sapPrCanonicalUrl(pr, SAP_PR_HOST),
-    baseRefName: branches.baseBranch,
-    headRefName: branches.headBranch,
-    ...(headSha.length > 0 ? { headSha } : {}),
+    baseRefName: b.baseBranch,
+    headRefName: b.headBranch,
+    ...(headSha ? { headSha } : {}),
     state: mapSapPrStateToPullRequestState(pr.state),
     isDraft: pr.isDraft,
     closedAt: pr.closedAt ?? null,
     mergedAt: pr.mergedAt ?? null,
     updatedAt: DateTime.make(pr.updatedAt),
   };
-}
+};
 
-const isSourceControlProviderError = Schema.is(SourceControlProviderError);
+const mapErr = (
+  op: string,
+  cwd: string,
+  cause: unknown,
+  repo?: string,
+  ref?: string,
+): SourceControlProviderError =>
+  isScError(cause)
+    ? cause
+    : new SourceControlProviderError({
+        provider: SAP_PR_PROVIDER_KIND,
+        operation: op,
+        cwd,
+        ...(repo !== undefined ? { repository: transportSafeSourceControlErrorValue(repo) } : {}),
+        ...(ref !== undefined ? { reference: transportSafeSourceControlErrorValue(ref) } : {}),
+        detail: userFacingSourceControlDetail(cause) ?? `Ошибка SAP PR в операции ${op}.`,
+        cause,
+      });
 
-function mapSourceControlError(input: {
-  readonly operation: string;
-  readonly cwd: string;
-  readonly repository?: string | undefined;
-  readonly reference?: string | undefined;
-  readonly cause: unknown;
-}): SourceControlProviderError {
-  if (isSourceControlProviderError(input.cause)) return input.cause;
-  const detail =
-    userFacingSourceControlDetail(input.cause) ?? `Ошибка SAP PR в операции ${input.operation}.`;
-
-  return new SourceControlProviderError({
-    provider: SAP_PR_PROVIDER_KIND,
-    operation: input.operation,
-    cwd: input.cwd,
-    ...(input.repository !== undefined
-      ? { repository: transportSafeSourceControlErrorValue(input.repository) }
-      : {}),
-    ...(input.reference !== undefined
-      ? { reference: transportSafeSourceControlErrorValue(input.reference) }
-      : {}),
-    detail,
-    cause: input.cause,
-  });
-}
-
-function fallbackRepositoryFromRemote(remoteUrl?: string): string | undefined {
-  const path = repositoryPathFromRemoteUrl(remoteUrl ?? null);
-  if (path === null) return undefined;
-  const normalized = path
-    .trim()
+function parseRef(reference: string, remoteUrl?: string) {
+  const t = reference.trim();
+  const parsed = parseSapPullRequestUrl(t);
+  if (parsed) return { repository: parsed.repository, number: parsed.number };
+  const m = /^#?(\d+)$/u.exec(t);
+  if (!m) return null;
+  const num = Number(m[1]);
+  const rawPath = repositoryPathFromRemoteUrl(remoteUrl ?? null)
+    ?.trim()
     .replace(/^\/+|\/+$/gu, "")
     .toLowerCase();
-  return normalized.startsWith(SAP_PR_REPOSITORY_PREFIX) ? normalized : undefined;
-}
-
-function parseReference(
-  reference: string,
-  fallbackRepository?: string,
-): { readonly repository: string; readonly number: number } | null {
-  const trimmed = reference.trim();
-  const parsedUrl = parseSapPullRequestUrl(trimmed);
-  if (parsedUrl !== null) {
-    return { repository: parsedUrl.repository, number: parsedUrl.number };
-  }
-  const numberMatch = /^#?(\d+)$/u.exec(trimmed);
-  if (numberMatch !== null) {
-    const number = Number(numberMatch[1]);
-    const repository = fallbackRepository ? normalizeSapPrRepository(fallbackRepository) : "";
-    if (Number.isSafeInteger(number) && number > 0 && repository.length > 0) {
-      return { repository, number };
-    }
-  }
-  return null;
+  const repo = rawPath?.startsWith(SAP_PR_REPOSITORY_PREFIX)
+    ? normalizeSapPrRepository(rawPath)
+    : "";
+  return Number.isSafeInteger(num) && num > 0 && repo ? { repository: repo, number: num } : null;
 }
 
 export function makeSapSourceControlProvider(
   options?: SapSourceControlProviderOptions,
 ): SourceControlProvider["Service"] {
   const getBridge = options?.getBridge ?? getActiveSapPullRequestBridge;
-
-  const requireBridge = (
-    operation: string,
+  const reqBridge = (
+    op: string,
     cwd: string,
   ): Effect.Effect<SapPullRequestBridge, SourceControlProviderError> => {
-    const bridge = getBridge();
-    if (bridge === null) {
-      return Effect.fail(
-        new SourceControlProviderError({
-          provider: SAP_PR_PROVIDER_KIND,
-          operation,
-          cwd,
-          reason: "unauthenticated",
-          detail: INSTALL_HINT,
-        }),
-      );
-    }
-    return Effect.succeed(bridge);
+    const b = getBridge();
+    return b
+      ? Effect.succeed(b)
+      : Effect.fail(
+          new SourceControlProviderError({
+            provider: SAP_PR_PROVIDER_KIND,
+            operation: op,
+            cwd,
+            reason: "unauthenticated",
+            detail: INSTALL_HINT,
+          }),
+        );
   };
-
-  const unsupportedGitOperation = (
-    operation: string,
-    cwd: string,
-    detail: string,
-  ): Effect.Effect<never, SourceControlProviderError> =>
+  const unsupported = (op: string, cwd: string, detail: string) =>
     Effect.fail(
       new SourceControlProviderError({
         provider: SAP_PR_PROVIDER_KIND,
-        operation,
+        operation: op,
         cwd,
         reason: "invalid",
         detail,
       }),
     );
 
-  const listChangeRequests: SourceControlProvider["Service"]["listChangeRequests"] = Effect.fn(
-    "SapSourceControlProvider.listChangeRequests",
-  )(function* (input) {
-    const bridge = yield* requireBridge("listChangeRequests", input.cwd);
-    const repository = normalizeSapPrRepository(input.repository ?? "");
-    const list = yield* Effect.tryPromise({
-      try: () =>
-        bridge.listPrs({
-          cwd: input.cwd,
-          repository,
-          state: "all",
-        }),
-      catch: (cause) =>
-        mapSourceControlError({
-          operation: "listChangeRequests",
-          cwd: input.cwd,
-          repository,
-          cause,
-        }),
-    });
-
-    const wantedBranch = sourceBranch({
-      headSelector: input.headSelector,
-      ...(input.source !== undefined ? { source: input.source } : {}),
-    });
-
-    const matches = list.items
-      .filter((pr) => {
-        const mappedState = mapSapPrStateToPullRequestState(pr.state);
-        if (input.state !== "all" && mappedState !== input.state) return false;
-        if (wantedBranch.length === 0) return true;
-        const headBranch = sapPrHeadBranch(pr.number);
-        return headBranch === wantedBranch || pr.branch === wantedBranch;
-      })
-      .map((pr) => toChangeRequest(pr, list.items));
-
-    return input.limit !== undefined ? matches.slice(0, Math.max(0, input.limit)) : matches;
-  });
-
-  const getChangeRequest: SourceControlProvider["Service"]["getChangeRequest"] = Effect.fn(
-    "SapSourceControlProvider.getChangeRequest",
-  )(function* (input) {
-    const bridge = yield* requireBridge("getChangeRequest", input.cwd);
-    const parsed = parseReference(
-      input.reference,
-      fallbackRepositoryFromRemote(input.context?.remoteUrl),
-    );
-    if (parsed === null) {
-      return yield* new SourceControlProviderError({
-        provider: SAP_PR_PROVIDER_KIND,
-        operation: "getChangeRequest",
-        cwd: input.cwd,
-        reference: transportSafeSourceControlErrorValue(input.reference),
-        reason: "invalid",
-        detail: "Некорректная ссылка на SAP PR.",
-      });
-    }
-
-    const { pr, allPrs } = yield* Effect.tryPromise({
-      try: async () => {
-        const [found, list] = await Promise.all([
-          bridge.getPr({
-            cwd: input.cwd,
-            repository: parsed.repository,
-            number: parsed.number,
-          }),
-          bridge.listPrs({
-            cwd: input.cwd,
-            repository: parsed.repository,
-            state: "all",
-          }),
-        ]);
-        return { pr: found, allPrs: list.items };
-      },
-      catch: (cause) =>
-        mapSourceControlError({
-          operation: "getChangeRequest",
-          cwd: input.cwd,
-          repository: parsed.repository,
-          reference: input.reference,
-          cause,
-        }),
-    });
-
-    if (pr === null) {
-      return yield* new SourceControlProviderError({
-        provider: SAP_PR_PROVIDER_KIND,
-        operation: "getChangeRequest",
-        cwd: input.cwd,
-        repository: transportSafeSourceControlErrorValue(parsed.repository),
-        reference: transportSafeSourceControlErrorValue(input.reference),
-        reason: "not-found",
-        detail: `SAP PR #${parsed.number} не найден.`,
-      });
-    }
-
-    return toChangeRequest(pr, allPrs);
-  });
-
-  const resolveLink: NonNullable<SourceControlProvider["Service"]["resolveLink"]> = (input) => {
-    const parsed = parseSapPullRequestUrl(input.url);
-    if (parsed === null) return undefined;
-
-    return requireBridge("resolveLink", input.cwd).pipe(
-      Effect.flatMap((bridge) =>
-        Effect.tryPromise({
-          try: () =>
-            bridge.getPr({
-              cwd: input.cwd,
-              repository: parsed.repository,
-              number: parsed.number,
-            }),
-          catch: (cause) =>
-            mapSourceControlError({
-              operation: "resolveLink",
-              cwd: input.cwd,
-              repository: parsed.repository,
-              reference: input.url.toString(),
-              cause,
-            }),
-        }),
-      ),
-      Effect.flatMap((pr) =>
-        pr === null
-          ? Effect.fail(
-              new SourceControlProviderError({
-                provider: SAP_PR_PROVIDER_KIND,
-                operation: "resolveLink",
-                cwd: input.cwd,
-                repository: transportSafeSourceControlErrorValue(parsed.repository),
-                reference: transportSafeSourceControlErrorValue(input.url.toString()),
-                reason: "not-found",
-                detail: `SAP PR #${parsed.number} не найден.`,
-              }),
-            )
-          : Effect.succeed({
-              title: pr.title,
-              body: pr.body.trim().length > 0 ? pr.body : null,
-            }),
-      ),
-      Effect.withSpan("SapSourceControlProvider.resolveLink"),
-    );
-  };
-
   return {
     kind: SAP_PR_PROVIDER_KIND,
-    resolveLink,
-    listChangeRequests,
-    getChangeRequest,
-    createChangeRequest: (input) =>
-      unsupportedGitOperation(
+    getDefaultBranch: () => Effect.succeed("DEV"),
+    createChangeRequest: (i) =>
+      unsupported(
         "createChangeRequest",
-        input.cwd,
+        i.cwd,
         "Создание SAP PR через Git CLI не поддерживается. Используйте рабочий процесс SAP ADE.",
       ),
-    getRepositoryCloneUrls: (input) =>
-      unsupportedGitOperation(
+    getRepositoryCloneUrls: (i) =>
+      unsupported(
         "getRepositoryCloneUrls",
-        input.cwd,
+        i.cwd,
         "SAP PR не использует удалённые Git-репозитории для клонирования.",
       ),
-    createRepository: (input) =>
-      unsupportedGitOperation(
+    createRepository: (i) =>
+      unsupported(
         "createRepository",
-        input.cwd,
+        i.cwd,
         "Создание удалённого Git-репозитория не поддерживается для SAP PR.",
       ),
-    getDefaultBranch: () => Effect.succeed("DEV"),
-    checkoutChangeRequest: (input) =>
-      unsupportedGitOperation(
+    checkoutChangeRequest: (i) =>
+      unsupported(
         "checkoutChangeRequest",
-        input.cwd,
+        i.cwd,
         "Checkout ветки через Git не поддерживается для SAP PR.",
       ),
+
+    listChangeRequests: Effect.fn("SapSourceControlProvider.listChangeRequests")(function* (input) {
+      const bridge = yield* reqBridge("listChangeRequests", input.cwd);
+      const repo = normalizeSapPrRepository(input.repository ?? "");
+      const list = yield* Effect.tryPromise({
+        try: () => bridge.listPrs({ cwd: input.cwd, repository: repo, state: "all" }),
+        catch: (c) => mapErr("listChangeRequests", input.cwd, c, repo),
+      });
+      const wanted = sourceBranch({
+        headSelector: input.headSelector,
+        ...(input.source !== undefined ? { source: input.source } : {}),
+      });
+      const matches = list.items
+        .filter(
+          (pr) =>
+            (input.state === "all" || mapSapPrStateToPullRequestState(pr.state) === input.state) &&
+            (!wanted || sapPrHeadBranch(pr.number) === wanted || pr.branch === wanted),
+        )
+        .map((pr) => toChangeRequest(pr, list.items));
+      return input.limit !== undefined ? matches.slice(0, Math.max(0, input.limit)) : matches;
+    }),
+
+    getChangeRequest: Effect.fn("SapSourceControlProvider.getChangeRequest")(function* (input) {
+      const bridge = yield* reqBridge("getChangeRequest", input.cwd);
+      const parsed = parseRef(input.reference, input.context?.remoteUrl);
+      if (!parsed) {
+        return yield* new SourceControlProviderError({
+          provider: SAP_PR_PROVIDER_KIND,
+          operation: "getChangeRequest",
+          cwd: input.cwd,
+          reference: transportSafeSourceControlErrorValue(input.reference),
+          reason: "invalid",
+          detail: "Некорректная ссылка на SAP PR.",
+        });
+      }
+      const { pr, allPrs } = yield* Effect.tryPromise({
+        try: async () => {
+          const [found, list] = await Promise.all([
+            bridge.getPr({ cwd: input.cwd, repository: parsed.repository, number: parsed.number }),
+            bridge.listPrs({ cwd: input.cwd, repository: parsed.repository, state: "all" }),
+          ]);
+          return { pr: found, allPrs: list.items };
+        },
+        catch: (c) => mapErr("getChangeRequest", input.cwd, c, parsed.repository, input.reference),
+      });
+      if (!pr) {
+        return yield* new SourceControlProviderError({
+          provider: SAP_PR_PROVIDER_KIND,
+          operation: "getChangeRequest",
+          cwd: input.cwd,
+          repository: transportSafeSourceControlErrorValue(parsed.repository),
+          reference: transportSafeSourceControlErrorValue(input.reference),
+          reason: "not-found",
+          detail: `SAP PR #${parsed.number} не найден.`,
+        });
+      }
+      return toChangeRequest(pr, allPrs);
+    }),
+
+    resolveLink: (input) => {
+      const parsed = parseSapPullRequestUrl(input.url);
+      if (!parsed) return undefined;
+      return reqBridge("resolveLink", input.cwd).pipe(
+        Effect.flatMap((bridge) =>
+          Effect.tryPromise({
+            try: () =>
+              bridge.getPr({
+                cwd: input.cwd,
+                repository: parsed.repository,
+                number: parsed.number,
+              }),
+            catch: (c) =>
+              mapErr("resolveLink", input.cwd, c, parsed.repository, input.url.toString()),
+          }),
+        ),
+        Effect.flatMap((pr) =>
+          pr
+            ? Effect.succeed({ title: pr.title, body: pr.body.trim() || null })
+            : Effect.fail(
+                new SourceControlProviderError({
+                  provider: SAP_PR_PROVIDER_KIND,
+                  operation: "resolveLink",
+                  cwd: input.cwd,
+                  repository: transportSafeSourceControlErrorValue(parsed.repository),
+                  reference: transportSafeSourceControlErrorValue(input.url.toString()),
+                  reason: "not-found",
+                  detail: `SAP PR #${parsed.number} не найден.`,
+                }),
+              ),
+        ),
+        Effect.withSpan("SapSourceControlProvider.resolveLink"),
+      );
+    },
   };
 }
 
@@ -345,10 +262,9 @@ export function makeSapDiscovery(
   options?: SapSourceControlProviderOptions,
 ): SourceControlApiDiscoverySpec {
   const getBridge = options?.getBridge ?? getActiveSapPullRequestBridge;
-
   const probeAuth: Effect.Effect<SourceControlProviderAuth, never> = Effect.suspend(() => {
     const bridge = getBridge();
-    if (bridge === null) {
+    if (!bridge) {
       return Effect.succeed(
         providerAuth({
           status: "unauthenticated",
@@ -357,45 +273,35 @@ export function makeSapDiscovery(
         }),
       );
     }
-
-    if (bridge.getAuthStatus !== undefined) {
-      const getAuthStatus = bridge.getAuthStatus;
-      return Effect.tryPromise({
-        try: () => getAuthStatus(),
-        catch: (cause) => mapSourceControlError({ operation: "discovery.auth", cwd: "", cause }),
-      }).pipe(
-        Effect.map((status) =>
-          providerAuth({
-            status: status.authenticated ? "authenticated" : "unauthenticated",
-            host: SAP_PR_HOST,
-            ...(status.account ? { account: status.account } : {}),
-            ...(status.detail ? { detail: status.detail } : {}),
-          }),
-        ),
-        Effect.orElseSucceed(() =>
-          providerAuth({
-            status: "unknown",
-            host: SAP_PR_HOST,
-            detail: "Не удалось проверить статус подключения SAP.",
-          }),
-        ),
-      );
-    }
-
-    return Effect.tryPromise({
-      try: () => bridge.getViewer({ cwd: "" }),
-      catch: (cause) => mapSourceControlError({ operation: "discovery.viewer", cwd: "", cause }),
-    }).pipe(
-      Effect.map((viewer) => {
-        const account = viewer?.trim();
-        return account && account.length > 0
-          ? providerAuth({ status: "authenticated", host: SAP_PR_HOST, account })
-          : providerAuth({
-              status: "unauthenticated",
+    const call = bridge.getAuthStatus
+      ? Effect.tryPromise({
+          try: () => bridge.getAuthStatus!(),
+          catch: (c) => mapErr("discovery.auth", "", c),
+        }).pipe(
+          Effect.map((s) =>
+            providerAuth({
+              status: s.authenticated ? "authenticated" : "unauthenticated",
               host: SAP_PR_HOST,
-              detail: "Профиль SAP не подключён.",
-            });
-      }),
+              ...(s.account ? { account: s.account } : {}),
+              ...(s.detail ? { detail: s.detail } : {}),
+            }),
+          ),
+        )
+      : Effect.tryPromise({
+          try: () => bridge.getViewer({ cwd: "" }),
+          catch: (c) => mapErr("discovery.viewer", "", c),
+        }).pipe(
+          Effect.map((v) =>
+            v?.trim()
+              ? providerAuth({ status: "authenticated", host: SAP_PR_HOST, account: v.trim() })
+              : providerAuth({
+                  status: "unauthenticated",
+                  host: SAP_PR_HOST,
+                  detail: "Профиль SAP не подключён.",
+                }),
+          ),
+        );
+    return call.pipe(
       Effect.orElseSucceed(() =>
         providerAuth({
           status: "unknown",

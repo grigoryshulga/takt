@@ -28,58 +28,31 @@ export interface LocatedSapPullRequest {
   readonly ref: PullRequestRef;
 }
 
-type BranchPullRequestLike = {
-  readonly repository: string;
-  readonly number: number;
-  readonly url: string;
-};
-
-function isSapPrRepository(repository: string | undefined): boolean {
-  return (
-    repository !== undefined && repository.trim().toLowerCase().startsWith(SAP_PR_REPOSITORY_PREFIX)
-  );
-}
-
-function isSapPrLink(link: Pick<ThreadPullRequestLink, "host" | "repository">): boolean {
-  return link.host.trim().toLowerCase() === SAP_PR_HOST || isSapPrRepository(link.repository);
-}
-
-function isSapBranchPullRequest(branchPr: BranchPullRequestLike): boolean {
-  return parseSapPullRequestUrl(branchPr.url) !== null || isSapPrRepository(branchPr.repository);
-}
-
-function isOpenLink(link: ThreadPullRequestLink): boolean {
-  return link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed";
-}
-
-function pickUniqueSapLink(
-  candidates: ReadonlyArray<ThreadPullRequestLink>,
-): ThreadPullRequestLink | null {
-  if (candidates.length === 0) return null;
-  if (candidates.length === 1) return candidates[0]!;
-  const open = candidates.filter(isOpenLink);
+type BranchPr = { readonly repository: string; readonly number: number; readonly url: string };
+const isSapRepo = (r?: string) =>
+  Boolean(r?.trim().toLowerCase().startsWith(SAP_PR_REPOSITORY_PREFIX));
+const isSapLink = (l: Pick<ThreadPullRequestLink, "host" | "repository">) =>
+  l.host.trim().toLowerCase() === SAP_PR_HOST || isSapRepo(l.repository);
+const isSapBranch = (b: BranchPr) =>
+  parseSapPullRequestUrl(b.url) !== null || isSapRepo(b.repository);
+const pickUnique = (xs: ReadonlyArray<ThreadPullRequestLink>) => {
+  if (xs.length <= 1) return xs[0] ?? null;
+  const open = xs.filter((l) => l.snapshot?.state !== "merged" && l.snapshot?.state !== "closed");
   return open.length === 1 ? open[0]! : null;
-}
+};
 
 function buildLocated(
   thread: OrchestrationV2ThreadShell,
   project: OrchestrationProjectShell,
-  repository: string,
+  repo: string,
   number: number,
 ): LocatedSapPullRequest | null {
-  if (!Number.isSafeInteger(number) || number < 1) return null;
-  const profileId = parseSapPrProfileId(repository);
-  if (profileId === null) return null;
-  const normalizedRepository = sapPrRepositoryForProfile(profileId);
-  const url = sapPullRequestUrl(normalizedRepository, number);
-  if (url === null) return null;
+  const pid = Number.isSafeInteger(number) && number >= 1 ? parseSapPrProfileId(repo) : null;
+  const repository = pid ? sapPrRepositoryForProfile(pid) : null;
+  const url = repository ? sapPullRequestUrl(repository, number) : null;
+  if (!repository || !url) return null;
   const target: ResolvedTarget = {
-    ...normalizeThreadPullRequestKey({
-      host: SAP_PR_HOST,
-      repository: normalizedRepository,
-      number,
-      url,
-    }),
+    ...normalizeThreadPullRequestKey({ host: SAP_PR_HOST, repository, number, url }),
     url,
   };
   return {
@@ -95,55 +68,36 @@ function buildLocated(
   };
 }
 
-/**
- * Routes `sap-pr/<profileId>` inputs and linked `sap-pr.local` pull requests in hybrid Git+SAP
- * projects to the SAP PR backend before `projectHost` filtering falls back to GitLab/GitHub CLI.
- */
 export function locateSapPr(
   input: ThreadPullRequestInput,
   thread: OrchestrationV2ThreadShell,
   project: OrchestrationProjectShell,
   links: ReadonlyArray<ThreadPullRequestLink>,
-  branchPullRequest: BranchPullRequestLike | null,
+  branchPr: BranchPr | null,
   matchedLinks: ReadonlyArray<ThreadPullRequestLink>,
 ): LocatedSapPullRequest | null {
-  const sapLinks = visibleThreadPullRequests(links).filter(isSapPrLink);
-
+  const sapLinks = visibleThreadPullRequests(links).filter(isSapLink);
   if (input.repository !== undefined) {
-    if (!isSapPrRepository(input.repository)) return null;
-    const profileId = parseSapPrProfileId(input.repository);
-    if (profileId === null) return null;
-    const normalizedRepository = sapPrRepositoryForProfile(profileId);
-    if (input.number !== undefined) {
-      return buildLocated(thread, project, normalizedRepository, input.number);
-    }
-    const repoMatches = sapLinks.filter(
-      (link) => normalizeSapPrRepository(link.repository) === normalizedRepository,
-    );
-    const chosen = pickUniqueSapLink(repoMatches);
-    return chosen === null
-      ? null
-      : buildLocated(thread, project, normalizedRepository, chosen.number);
+    const pid = isSapRepo(input.repository) ? parseSapPrProfileId(input.repository) : null;
+    if (!pid) return null;
+    const repo = sapPrRepositoryForProfile(pid);
+    if (input.number !== undefined) return buildLocated(thread, project, repo, input.number);
+    const c = pickUnique(sapLinks.filter((l) => normalizeSapPrRepository(l.repository) === repo));
+    return c ? buildLocated(thread, project, repo, c.number) : null;
   }
-
   if (input.number !== undefined) {
-    if (matchedLinks.length > 0) return null;
     if (
-      branchPullRequest !== null &&
-      !isSapBranchPullRequest(branchPullRequest) &&
-      branchPullRequest.number === input.number
-    ) {
+      matchedLinks.length > 0 ||
+      (branchPr && !isSapBranch(branchPr) && branchPr.number === input.number)
+    )
       return null;
-    }
-    const chosen = pickUniqueSapLink(sapLinks.filter((link) => link.number === input.number));
-    return chosen === null ? null : buildLocated(thread, project, chosen.repository, chosen.number);
+    const c = pickUnique(sapLinks.filter((l) => l.number === input.number));
+    return c ? buildLocated(thread, project, c.repository, c.number) : null;
   }
-
-  if (branchPullRequest !== null) {
-    if (!isSapBranchPullRequest(branchPullRequest)) return null;
-    return buildLocated(thread, project, branchPullRequest.repository, branchPullRequest.number);
-  }
-
-  const chosen = pickUniqueSapLink(sapLinks);
-  return chosen === null ? null : buildLocated(thread, project, chosen.repository, chosen.number);
+  if (branchPr)
+    return isSapBranch(branchPr)
+      ? buildLocated(thread, project, branchPr.repository, branchPr.number)
+      : null;
+  const c = pickUnique(sapLinks);
+  return c ? buildLocated(thread, project, c.repository, c.number) : null;
 }

@@ -20,15 +20,8 @@ import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkill
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
 export const DEFAULT_STALE_LOCK_MAX_AGE_MS = 20 * 60 * 1000;
-const MAX_UPDATER_FILE_BYTES = 16 * 1024;
-
-const OPENCODE_DRIVER = ProviderDriverKind.make("opencode");
-const ANTIGRAVITY_DRIVER = ProviderDriverKind.make("antigravity");
-
-const OPENCODE_METHOD_DETECTION_RE = /could not detect the installation method/i;
-const ANTIGRAVITY_DOWNLOAD_TIMEOUT_RE =
-  /download interrupted|context deadline exceeded|client\.timeout/i;
-const ANTIGRAVITY_ALREADY_IN_PROGRESS_RE = /update already in progress/i;
+const OPENCODE = ProviderDriverKind.make("opencode");
+const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 
 export interface AntigravityUpdaterLockStatus {
   readonly state: "none" | "active" | "stale";
@@ -36,279 +29,203 @@ export interface AntigravityUpdaterLockStatus {
   readonly pid: number | null;
   readonly ageMs: number | null;
 }
-
 export interface AntigravityUpdaterLastStatus {
   readonly success: boolean | null;
   readonly message: string | null;
   readonly updatedAt: string | null;
 }
-
 export interface AntigravityUpdaterStatus {
   readonly updaterDir: string;
   readonly lock: AntigravityUpdaterLockStatus;
   readonly lastStatus: AntigravityUpdaterLastStatus | null;
 }
 
-const UpdateStatusJson = Schema.fromJsonString(
-  Schema.Struct({
-    success: Schema.optional(Schema.NullOr(Schema.Boolean)),
-    message: Schema.optional(Schema.NullOr(Schema.String)),
-  }),
+const decodeStatus = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      success: Schema.optional(Schema.NullOr(Schema.Boolean)),
+      message: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
 );
-const decodeUpdateStatusJson = Schema.decodeUnknownOption(UpdateStatusJson);
-
-const LockPidJson = Schema.fromJsonString(
-  Schema.Struct({
-    pid: Schema.optional(Schema.NullOr(Schema.Number)),
-  }),
+const decodePid = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ pid: Schema.optional(Schema.NullOr(Schema.Number)) })),
 );
-const decodeLockPidJson = Schema.decodeUnknownOption(LockPidJson);
 
-export function resolveAntigravityUpdaterDir(input: {
+export const resolveAntigravityUpdaterDir = (i: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;
   readonly home: string;
-}): string {
-  const path = input.platform === "win32" ? NodePath.win32 : NodePath.posix;
-  const userHome = resolveAntigravityUserHome(input.platform, input.env, input.home);
-  return path.join(userHome, ".gemini", "antigravity-cli", "updater");
-}
+}) =>
+  (i.platform === "win32" ? NodePath.win32 : NodePath.posix).join(
+    resolveAntigravityUserHome(i.platform, i.env, i.home),
+    ".gemini",
+    "antigravity-cli",
+    "updater",
+  );
 
-function isPositiveIntegerPid(value: number): boolean {
-  return Number.isInteger(value) && value > 0;
-}
+const isPosInt = (v: number) => Number.isInteger(v) && v > 0;
 
 export function parseAntigravityLockPid(contents: string): number | null {
-  const trimmed = contents.trim();
-  if (trimmed.length === 0) return null;
-
-  if (/^\d+$/.test(trimmed)) {
-    const pid = Number(trimmed);
-    return isPositiveIntegerPid(pid) ? pid : null;
-  }
-
-  const parsedJson = decodeLockPidJson(trimmed);
-  if (Option.isSome(parsedJson) && typeof parsedJson.value.pid === "number") {
-    return isPositiveIntegerPid(parsedJson.value.pid) ? parsedJson.value.pid : null;
-  }
-
-  const match = /\bpid\s*[:=]\s*(\d+)\b/i.exec(trimmed);
-  if (match) {
-    const pid = Number(match[1]);
-    return isPositiveIntegerPid(pid) ? pid : null;
-  }
-
-  return null;
+  const t = contents.trim();
+  if (!t) return null;
+  if (/^\d+$/.test(t)) return isPosInt(Number(t)) ? Number(t) : null;
+  const json = decodePid(t);
+  if (Option.isSome(json) && typeof json.value.pid === "number")
+    return isPosInt(json.value.pid) ? json.value.pid : null;
+  const m = /\bpid\s*[:=]\s*(\d+)\b/i.exec(t);
+  return m && isPosInt(Number(m[1])) ? Number(m[1]) : null;
 }
 
-function defaultIsProcessAlive(pid: number): boolean {
-  if (!isPositiveIntegerPid(pid)) return false;
+function defaultAlive(pid: number): boolean {
+  if (!isPosInt(pid)) return false;
   try {
     NodeProcess.kill(pid, 0);
     return true;
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-    // EPERM means the process exists under another user or elevated token.
-    return code === "EPERM";
+  } catch (e) {
+    return typeof e === "object" && e !== null && "code" in e && e.code === "EPERM";
   }
 }
 
-const readSmallFile = Effect.fn("antigravityMaintenance.readSmallFile")(function* (
-  fileSystem: FileSystem.FileSystem,
-  filePath: string,
+const readSmall = Effect.fn("antigravityMaintenance.readSmall")(function* (
+  fs: FileSystem.FileSystem,
+  p: string,
 ) {
-  const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
-  if (Option.isNone(info) || info.value.type !== "File") {
-    return null;
-  }
+  const info = yield* fs.stat(p).pipe(Effect.option);
+  if (Option.isNone(info) || info.value.type !== "File") return null;
   const mtime = Option.getOrUndefined(info.value.mtime);
-  const mtimeMs = mtime ? mtime.getTime() : null;
   const content =
-    Number(info.value.size) <= MAX_UPDATER_FILE_BYTES
-      ? yield* fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""))
+    Number(info.value.size) <= 16_384
+      ? yield* fs.readFileString(p).pipe(Effect.orElseSucceed(() => ""))
       : "";
-  return { content, mtime, mtimeMs };
+  return { content, mtime, mtimeMs: mtime ? mtime.getTime() : null };
 });
 
 export const inspectAntigravityUpdaterStatus = Effect.fn(
   "antigravityMaintenance.inspectAntigravityUpdaterStatus",
-)(function* (input: {
+)(function* (i: {
   readonly updaterDir: string;
   readonly platform?: NodeJS.Platform;
   readonly staleLockMaxAgeMs?: number;
   readonly nowMs?: number;
   readonly isProcessAlive?: (pid: number) => boolean;
 }): Effect.fn.Return<AntigravityUpdaterStatus, never, FileSystem.FileSystem> {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = input.platform === "win32" ? NodePath.win32 : NodePath.posix;
-  // Filesystem mtime is wall-clock time, so avoid comparing it with TestClock.
-  // oxlint-disable-next-line effecttsgo/global-date-in-effect
-  const nowMs = input.nowMs ?? Date.now();
-  const staleLockMaxAgeMs = input.staleLockMaxAgeMs ?? DEFAULT_STALE_LOCK_MAX_AGE_MS;
-  const isProcessAlive = input.isProcessAlive ?? defaultIsProcessAlive;
-
-  const lockPath = path.join(input.updaterDir, "update.lock");
-  const statusPath = path.join(input.updaterDir, "update_status.json");
-
+  const fs = yield* FileSystem.FileSystem;
+  const p = i.platform === "win32" ? NodePath.win32 : NodePath.posix;
+  // oxlint-disable-next-line effecttsgo/global-date-in-effect -- Filesystem mtime is wall-clock time.
+  const nowMs = i.nowMs ?? Date.now();
+  const lockPath = p.join(i.updaterDir, "update.lock");
   const [lockFile, statusFile] = yield* Effect.all(
-    [readSmallFile(fileSystem, lockPath), readSmallFile(fileSystem, statusPath)],
+    [readSmall(fs, lockPath), readSmall(fs, p.join(i.updaterDir, "update_status.json"))],
     { concurrency: "unbounded" },
   );
-
-  let lock: AntigravityUpdaterLockStatus;
-  if (lockFile === null) {
-    lock = { state: "none", path: lockPath, pid: null, ageMs: null };
-  } else {
+  let lock: AntigravityUpdaterLockStatus = {
+    state: "none",
+    path: lockPath,
+    pid: null,
+    ageMs: null,
+  };
+  if (lockFile) {
     const pid = parseAntigravityLockPid(lockFile.content);
     const ageMs = lockFile.mtimeMs !== null ? Math.max(0, nowMs - lockFile.mtimeMs) : null;
-    const state: AntigravityUpdaterLockStatus["state"] =
+    const alive = i.isProcessAlive ?? defaultAlive;
+    const state =
       pid !== null
-        ? isProcessAlive(pid)
+        ? alive(pid)
           ? "active"
           : "stale"
-        : ageMs !== null && ageMs >= staleLockMaxAgeMs
+        : ageMs !== null && ageMs >= (i.staleLockMaxAgeMs ?? DEFAULT_STALE_LOCK_MAX_AGE_MS)
           ? "stale"
           : "active";
     lock = { state, path: lockPath, pid, ageMs };
   }
-
-  let lastStatus: AntigravityUpdaterLastStatus | null = null;
-  if (statusFile !== null && statusFile.content.trim().length > 0) {
-    const decoded = decodeUpdateStatusJson(statusFile.content);
-    if (Option.isSome(decoded)) {
-      const message = decoded.value.message?.trim() || null;
-      lastStatus = {
+  const decoded = statusFile?.content.trim() ? decodeStatus(statusFile.content) : Option.none();
+  const lastStatus = Option.isSome(decoded)
+    ? {
         success: typeof decoded.value.success === "boolean" ? decoded.value.success : null,
-        message,
-        updatedAt: statusFile.mtime ? statusFile.mtime.toISOString() : null,
-      };
-    }
-  }
-
-  return { updaterDir: input.updaterDir, lock, lastStatus };
+        message: decoded.value.message?.trim() || null,
+        updatedAt: statusFile?.mtime?.toISOString() ?? null,
+      }
+    : null;
+  return { updaterDir: i.updaterDir, lock, lastStatus };
 });
 
-const inspectAntigravityUpdaterForEnv = Effect.fn(
-  "antigravityMaintenance.inspectAntigravityUpdaterForEnv",
-)(function* (input: {
-  readonly platform: NodeJS.Platform;
-  readonly env: NodeJS.ProcessEnv;
-  readonly home: string;
-  readonly fileSystem: FileSystem.FileSystem;
-}): Effect.fn.Return<AntigravityUpdaterStatus> {
-  const updaterDir = resolveAntigravityUpdaterDir(input);
-  return yield* inspectAntigravityUpdaterStatus({ updaterDir, platform: input.platform }).pipe(
-    Effect.provideService(FileSystem.FileSystem, input.fileSystem),
-  );
-});
+const appendLastFail = (msg: string, st?: AntigravityUpdaterStatus | null) => {
+  const sm = st?.lastStatus?.success === false ? st.lastStatus.message : null;
+  return !sm || msg.toLowerCase().includes(sm.toLowerCase())
+    ? msg
+    : `${msg} Antigravity updater status: ${sm}.`;
+};
 
-function formatAgeMinutes(ageMs: number | null): string | null {
-  if (ageMs === null || !Number.isFinite(ageMs)) return null;
-  const minutes = Math.max(1, Math.round(ageMs / 60_000));
-  return `${minutes} min`;
-}
-
-function appendLastFailureStatus(
-  message: string,
-  updaterStatus: AntigravityUpdaterStatus | null | undefined,
-): string {
-  const statusMessage =
-    updaterStatus?.lastStatus?.success === false ? updaterStatus.lastStatus.message : null;
-  if (!statusMessage || message.toLowerCase().includes(statusMessage.toLowerCase())) {
-    return message;
-  }
-  return `${message} Antigravity updater status: ${statusMessage}.`;
-}
-
-export function formatAntigravityLockMessage(
-  updaterStatus: AntigravityUpdaterStatus,
-): string | null {
-  const { lock } = updaterStatus;
+export function formatAntigravityLockMessage(st: AntigravityUpdaterStatus): string | null {
+  const { lock } = st;
   if (lock.state === "none") return null;
-
-  const pidDetail = lock.pid !== null ? ` (PID ${lock.pid})` : "";
-  const ageDetail = formatAgeMinutes(lock.ageMs);
+  const pid = lock.pid !== null ? ` (PID ${lock.pid})` : "";
   if (lock.state === "active") {
-    return appendLastFailureStatus(
-      `Antigravity update is already running in the background${pidDetail} (lock: ${lock.path}). Takt did not start another update. Wait for it to finish, then refresh provider settings to load the new version and models.`,
-      updaterStatus,
+    return appendLastFail(
+      `Antigravity update is already running in the background${pid} (lock: ${lock.path}). Takt did not start another update. Wait for it to finish, then refresh provider settings to load the new version and models.`,
+      st,
     );
   }
-
-  const staleAge = ageDetail ? ` (${ageDetail} old)` : "";
-  return appendLastFailureStatus(
-    `Found a stale Antigravity update lock${pidDetail}${staleAge} at ${lock.path}. Takt did not start another update to avoid hanging. Remove the stale lock file and retry, or install the latest Antigravity release from the website.`,
-    updaterStatus,
+  const age =
+    lock.ageMs !== null && Number.isFinite(lock.ageMs)
+      ? ` (${Math.max(1, Math.round(lock.ageMs / 60_000))} min old)`
+      : "";
+  return appendLastFail(
+    `Found a stale Antigravity update lock${pid}${age} at ${lock.path}. Takt did not start another update to avoid hanging. Remove the stale lock file and retry, or install the latest Antigravity release from the website.`,
+    st,
   );
 }
 
-export function formatProviderUpdateFailureMessage(input: {
+export function formatProviderUpdateFailureMessage(i: {
   readonly provider: ProviderDriverKind;
   readonly stdout: string;
   readonly stderr: string;
   readonly fallbackMessage: string;
   readonly updaterStatus?: AntigravityUpdaterStatus | null;
 }): string {
-  const combined = `${input.stderr}\n${input.stdout}`;
-
-  if (input.provider === OPENCODE_DRIVER && OPENCODE_METHOD_DETECTION_RE.test(combined)) {
+  const combined = `${i.stderr}\n${i.stdout}`;
+  if (i.provider === OPENCODE && /could not detect the installation method/i.test(combined)) {
     return "OpenCode could not detect how this binary was installed (pass --method to upgrade manually, e.g. `opencode upgrade --method curl`). Update it with the tool that installed it, or switch Binary path in Settings to the OpenCode Desktop CLI (opencode-cli.exe) if installed.";
   }
-
-  if (input.provider === ANTIGRAVITY_DRIVER) {
-    if (ANTIGRAVITY_DOWNLOAD_TIMEOUT_RE.test(combined)) {
-      return appendLastFailureStatus(
-        "Antigravity update download timed out or was interrupted before completing. Check your network, VPN, or proxy connection and retry later, or install the latest release from the Antigravity website.",
-        input.updaterStatus,
-      );
-    }
-
-    if (ANTIGRAVITY_ALREADY_IN_PROGRESS_RE.test(combined)) {
-      const lock = input.updaterStatus?.lock;
-      if (lock && lock.state === "stale") {
-        return formatAntigravityLockMessage(input.updaterStatus!)!;
-      }
-      const pidDetail = lock?.pid !== null && lock?.pid !== undefined ? ` (PID ${lock.pid})` : "";
-      const lockDetail = lock && lock.state === "active" ? ` (lock: ${lock.path})` : "";
-      return appendLastFailureStatus(
-        `Antigravity reported an update is already in progress${pidDetail}${lockDetail}. Wait for the background updater to finish instead of retrying, then refresh provider settings to load the new version and models.`,
-        input.updaterStatus,
-      );
-    }
-
-    return appendLastFailureStatus(input.fallbackMessage, input.updaterStatus);
+  if (i.provider !== ANTIGRAVITY) return i.fallbackMessage;
+  if (/download interrupted|context deadline exceeded|client\.timeout/i.test(combined)) {
+    return appendLastFail(
+      "Antigravity update download timed out or was interrupted before completing. Check your network, VPN, or proxy connection and retry later, or install the latest release from the Antigravity website.",
+      i.updaterStatus,
+    );
   }
-
-  return input.fallbackMessage;
+  if (/update already in progress/i.test(combined)) {
+    const lock = i.updaterStatus?.lock;
+    if (lock?.state === "stale") return formatAntigravityLockMessage(i.updaterStatus!)!;
+    const pid = lock?.pid != null ? ` (PID ${lock.pid})` : "";
+    const lp = lock?.state === "active" ? ` (lock: ${lock.path})` : "";
+    return appendLastFail(
+      `Antigravity reported an update is already in progress${pid}${lp}. Wait for the background updater to finish instead of retrying, then refresh provider settings to load the new version and models.`,
+      i.updaterStatus,
+    );
+  }
+  return appendLastFail(i.fallbackMessage, i.updaterStatus);
 }
 
-/**
- * Tracks observed Antigravity binary versions in `AntigravityDriver` so background upgrades refresh
- * the authenticated model catalog and `afterUpdate` refreshes models after an explicit update.
- */
 export function makeAntigravityVersionRefresh(driverScope: Scope.Scope) {
-  let lastObservedVersion: string | undefined;
-  let refreshOnVersionChange: Effect.Effect<void> | undefined;
-
+  let lastVersion: string | undefined;
+  let onChange: Effect.Effect<void> | undefined;
   return {
     observe: (version: string | undefined): Effect.Effect<void> => {
       if (version === undefined) return Effect.void;
-      const previousVersion = lastObservedVersion;
-      lastObservedVersion = version;
-      if (previousVersion === undefined || previousVersion === version || !refreshOnVersionChange) {
-        return Effect.void;
-      }
-      return Effect.forkIn(refreshOnVersionChange, driverScope).pipe(Effect.asVoid);
+      const prev = lastVersion;
+      lastVersion = version;
+      return prev && prev !== version && onChange
+        ? Effect.forkIn(onChange, driverScope).pipe(Effect.asVoid)
+        : Effect.void;
     },
     bind: <E>(
       getSnapshot: Effect.Effect<{ readonly auth: { readonly status: string } }>,
       refreshModels: () => Effect.Effect<void, E>,
-    ): { readonly afterUpdate: Effect.Effect<void> } => {
-      refreshOnVersionChange = getSnapshot.pipe(
-        Effect.flatMap((snapshot) =>
-          snapshot.auth.status === "authenticated" ? refreshModels() : Effect.void,
-        ),
+    ) => {
+      onChange = getSnapshot.pipe(
+        Effect.flatMap((s) => (s.auth.status === "authenticated" ? refreshModels() : Effect.void)),
         Effect.ignore({ log: true }),
       );
       return { afterUpdate: refreshModels().pipe(Effect.ignore({ log: true })) };
@@ -316,77 +233,61 @@ export function makeAntigravityVersionRefresh(driverScope: Scope.Scope) {
   };
 }
 
-/**
- * Encapsulates Takt-specific provider maintenance hooks (Antigravity updater lock preflight,
- * background-update model refresh on `alreadyCurrent`, and enhanced update failure diagnostics)
- * so upstream `providerMaintenanceRunner.ts` keeps minimal call sites.
- */
 export const makeAntigravityMaintenanceHooks = Effect.fn(
   "antigravityMaintenance.makeAntigravityMaintenanceHooks",
 )(function* () {
-  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const hostPlatform = yield* HostProcess.Platform;
-  const hostEnvironment = yield* HostProcess.Environment;
-  const hostHome = yield* HostProcess.HomeDirectory;
-
-  const inspectLock = (
-    provider: ProviderDriverKind,
-    command: ProviderMaintenanceCommandAction | null,
-  ) =>
-    provider === ANTIGRAVITY_DRIVER && command !== null
-      ? inspectAntigravityUpdaterForEnv({
-          platform: hostPlatform,
-          env: { ...hostEnvironment, ...command.env },
-          home: hostHome,
-          fileSystem,
-        })
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const fs = yield* FileSystem.FileSystem;
+  const platform = yield* HostProcess.Platform;
+  const env = yield* HostProcess.Environment;
+  const home = yield* HostProcess.HomeDirectory;
+  const inspectLock = (p: ProviderDriverKind, cmd: ProviderMaintenanceCommandAction | null) =>
+    p === ANTIGRAVITY && cmd
+      ? inspectAntigravityUpdaterStatus({
+          updaterDir: resolveAntigravityUpdaterDir({ platform, env: { ...env, ...cmd.env }, home }),
+          platform,
+        }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
       : Effect.succeed(null);
 
   return {
     onAlreadyCurrent: (
-      provider: ProviderDriverKind,
-      instanceId: ProviderInstanceId,
+      p: ProviderDriverKind,
+      id: ProviderInstanceId,
       prior: ServerProvider | undefined,
-      precheck: { readonly verifiedProviders: ReadonlyArray<ServerProvider> },
-    ): Effect.Effect<void> => {
-      const versionChanged = precheck.verifiedProviders.some(
-        (verified) =>
-          prior !== undefined && verified.version !== null && verified.version !== prior.version,
-      );
-      return versionChanged
-        ? providerRegistry.refreshAfterUpdate(provider, instanceId).pipe(Effect.asVoid)
-        : Effect.void;
-    },
+      pre: { readonly verifiedProviders: ReadonlyArray<ServerProvider> },
+    ) =>
+      pre.verifiedProviders.some((v) => prior && v.version !== null && v.version !== prior.version)
+        ? registry.refreshAfterUpdate(p, id).pipe(Effect.asVoid)
+        : Effect.void,
     preflight: Effect.fn("antigravityMaintenance.preflight")(function* (
-      provider: ProviderDriverKind,
-      command: ProviderMaintenanceCommandAction | null,
+      p: ProviderDriverKind,
+      cmd: ProviderMaintenanceCommandAction | null,
       startedAt: string,
     ): Effect.fn.Return<ServerProviderUpdateState | null> {
-      const status = yield* inspectLock(provider, command);
-      const message = status ? formatAntigravityLockMessage(status) : null;
-      if (message === null) return null;
-      return {
-        status: "unchanged",
-        startedAt,
-        finishedAt: DateTime.formatIso(yield* DateTime.now),
-        message,
-        output: null,
-      };
+      const st = yield* inspectLock(p, cmd);
+      const message = st ? formatAntigravityLockMessage(st) : null;
+      return message
+        ? {
+            status: "unchanged",
+            startedAt,
+            finishedAt: DateTime.formatIso(yield* DateTime.now),
+            message,
+            output: null,
+          }
+        : null;
     }),
     formatFailure: Effect.fn("antigravityMaintenance.formatFailure")(function* (
-      provider: ProviderDriverKind,
-      command: ProviderMaintenanceCommandAction | null,
-      result: { readonly stdout: string; readonly stderr: string },
+      p: ProviderDriverKind,
+      cmd: ProviderMaintenanceCommandAction | null,
+      res: { readonly stdout: string; readonly stderr: string },
       fallbackMessage: string,
-    ): Effect.fn.Return<string> {
-      const updaterStatus = yield* inspectLock(provider, command);
+    ) {
       return formatProviderUpdateFailureMessage({
-        provider,
-        stdout: result.stdout,
-        stderr: result.stderr,
+        provider: p,
+        stdout: res.stdout,
+        stderr: res.stderr,
         fallbackMessage,
-        updaterStatus,
+        updaterStatus: yield* inspectLock(p, cmd),
       });
     }),
   };
