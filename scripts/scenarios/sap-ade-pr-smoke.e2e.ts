@@ -37,7 +37,6 @@ import {
   type SapJobsListOutput,
   type SapPrCommitOutput,
   type SapPrListOutput,
-  type SapPublicationsHistoryOutput,
 } from "./sap-ade-pr-e2e-helpers.ts";
 import { test, WEB } from "./t3.ts";
 
@@ -390,18 +389,19 @@ test(
         collectedOpenedUrls.filter((u) => /^https?:\/\/sap-(?:pr|transport)\.local\//i.test(u)),
       ).toEqual([]);
 
-      const histEntry = (
-        await sapRpc<SapPublicationsHistoryOutput>(
-          "sap.publications.history",
-          { workspaceId },
-          panelCaller,
-        )
-      ).entries.find((e) => e.id === c1.prId);
-      expect(histEntry?.kind).toBe("sap_pr");
-      expect(histEntry?.transport).toBe(sapMock.primaryTransport);
-      expect(histEntry?.title ?? "").not.toMatch(ABAP_OBJECT_LEAK_PATTERN);
-      expect(histEntry?.objectType ?? null).toBeNull();
-      expect(histEntry?.objectName ?? null).toBeNull();
+      const mergedPr = (
+        await sapRpc<{
+          readonly pr?: {
+            readonly state?: string;
+            readonly title?: string;
+            readonly resolvedTransport?: string | null;
+            readonly transport?: string | null;
+          };
+        }>("sap.pr.get", { workspaceId, prId: c1.prId }, panelCaller)
+      ).pr;
+      expect(mergedPr?.state).toBe("merged");
+      expect(mergedPr?.resolvedTransport ?? mergedPr?.transport).toBe(sapMock.primaryTransport);
+      expect(mergedPr?.title ?? "").not.toMatch(ABAP_OBJECT_LEAK_PATTERN);
 
       await nav(thread, "thread-after-merge");
       await openSapPanel();

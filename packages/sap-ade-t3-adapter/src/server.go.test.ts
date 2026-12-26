@@ -656,49 +656,47 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     ]).toEqual([true, true, false, false, false, false, true, true, false]);
   });
 
-  it.live(
-    "resolves real sap-ade-sidecar sap.context & sap.attachmentOptions from web payloads",
-    () =>
-      Effect.gen(function* () {
-        const realSidecar = resolveSapAdeSidecar({
-          platform: yield* HostProcess.Platform,
-          arch: yield* HostProcess.Architecture,
-          env: yield* HostProcess.Environment,
-        });
-        if (skipWhenSidecarUnavailable(realSidecar.available)) return;
-        const projectRoot = makeRoot();
-        const wtDir = NodePath.join(projectRoot, "wt-real");
-        NodeFS.mkdirSync(wtDir, { recursive: true });
-        const wtWsId = workspaceIdForPath(canonicalWorkspacePath(wtDir));
-        const built = buildSapTestHandler({
-          host: makeTestHost({
-            projectRoot,
-            threads: [mkThread("thread-real-wt", wtDir, { title: "Real WT" })],
+  it.live("resolves real sap-ade-sidecar sap.context & sap.pr.list from web payloads", () =>
+    Effect.gen(function* () {
+      const realSidecar = resolveSapAdeSidecar({
+        platform: yield* HostProcess.Platform,
+        arch: yield* HostProcess.Architecture,
+        env: yield* HostProcess.Environment,
+      });
+      if (skipWhenSidecarUnavailable(realSidecar.available)) return;
+      const projectRoot = makeRoot();
+      const wtDir = NodePath.join(projectRoot, "wt-real");
+      NodeFS.mkdirSync(wtDir, { recursive: true });
+      const wtWsId = workspaceIdForPath(canonicalWorkspacePath(wtDir));
+      const built = buildSapTestHandler({
+        host: makeTestHost({
+          projectRoot,
+          threads: [mkThread("thread-real-wt", wtDir, { title: "Real WT" })],
+        }),
+        options: { goHost: { executable: realSidecar.executable } },
+        disposers,
+      });
+      yield* Effect.promise(() => built.ready());
+      const caller = {
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId: wtDir,
+        threadId: "thread-real-wt",
+      };
+      expect(
+        yield* Effect.promise(() =>
+          rpcJson(built, "sap.context", {
+            params: { workspaceRoot: wtDir, threadId: "thread-real-wt" },
+            caller,
           }),
-          options: { goHost: { executable: realSidecar.executable } },
-          disposers,
-        });
-        yield* Effect.promise(() => built.ready());
-        const caller = {
-          surface: "panel",
-          contributionId: "sap",
-          workspaceId: wtDir,
-          threadId: "thread-real-wt",
-        };
-        expect(
-          yield* Effect.promise(() =>
-            rpcJson(built, "sap.context", {
-              params: { workspaceRoot: wtDir, threadId: "thread-real-wt" },
-              caller,
-            }),
-          ),
-        ).toMatchObject({ ok: true, data: { workspaceId: wtWsId, name: "Real WT" } });
-        expect(
-          yield* Effect.promise(() =>
-            rpcJson(built, "sap.attachmentOptions", { params: { workspaceId: wtWsId }, caller }),
-          ),
-        ).toEqual({ ok: true, data: [] });
-      }),
+        ),
+      ).toMatchObject({ ok: true, data: { workspaceId: wtWsId, name: "Real WT" } });
+      expect(
+        yield* Effect.promise(() =>
+          rpcJson(built, "sap.pr.list", { params: { workspaceId: wtWsId }, caller }),
+        ),
+      ).toMatchObject({ ok: true, data: { prs: [] } });
+    }),
   );
 });
 
