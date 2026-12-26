@@ -12,25 +12,18 @@ export interface SapPrStaleBannerProps {
   readonly className?: string | undefined;
 }
 
-function formatForeignLockEntryLabel(detail: SapPrForeignLockDetail): string {
-  if (detail.objectName && detail.method) return `${detail.objectName} ${detail.method}`;
-  return detail.label.replace(/\s*[·•]\s*/g, " ").trim();
-}
+const entryLabel = (d: SapPrForeignLockDetail) =>
+  d.objectName && d.method
+    ? `${d.objectName} ${d.method}`
+    : d.label.replace(/\s*[·•]\s*/g, " ").trim();
 
-function foreignLockHeading(details: readonly SapPrForeignLockDetail[]): string {
-  if (details.length > 0 && details.every((detail) => Boolean(detail.method))) {
-    return details.length === 1
+const lockHeading = (details: readonly SapPrForeignLockDetail[]) =>
+  details.length > 0 && details.every((d) => Boolean(d.method))
+    ? details.length === 1
       ? "Метод заблокирован другим запросом"
-      : "Методы заблокированы другим запросом";
-  }
-  return "Объект заблокирован другим запросом";
-}
+      : "Методы заблокированы другим запросом"
+    : "Объект заблокирован другим запросом";
 
-/**
- * Shared stale/lock banner (`ADR-D2-05`) used by both `SapPrWorkspace` and legacy PR slots.
- * Enforces a hard-block without bypass for `foreign-lock` and a 2-click inline confirmation
- * without modals for `sync-conflict`.
- */
 export function SapPrStaleBanner({
   state = "sync-conflict",
   foreignLockDetails = [],
@@ -39,8 +32,7 @@ export function SapPrStaleBanner({
   className,
 }: SapPrStaleBannerProps) {
   const [confirming, setConfirming] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [resolving, setResolving] = useState(false);
+  const [busy, setBusy] = useState<"sync" | "resolve" | null>(null);
   const inFlightRef = useRef(false);
 
   if (state === "foreign-lock") {
@@ -57,70 +49,54 @@ export function SapPrStaleBanner({
         <div className="flex w-full min-w-0 flex-col gap-1">
           <div className="flex items-center gap-1.5 font-medium text-foreground text-xs">
             <LockIcon aria-hidden className="size-3.5 shrink-0 text-error" />
-            <span>{foreignLockHeading(foreignLockDetails)}</span>
+            <span>{lockHeading(foreignLockDetails)}</span>
           </div>
           <p className="text-muted-foreground text-xs leading-relaxed">
             Изменения в SAP удерживаются другим запросом. Публикация PR заблокирована до
             освобождения блокировки.
           </p>
-          {foreignLockDetails.length > 0 ? (
+          {foreignLockDetails.length > 0 && (
             <div
               className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs leading-relaxed"
               data-slot="sap-pr-foreign-lock-details"
             >
-              {foreignLockDetails.map((detail, index) => (
+              {foreignLockDetails.map((d, i) => (
                 <span
                   className="inline-flex max-w-full min-w-0 flex-wrap items-baseline"
-                  key={`${detail.objectName ?? ""}:${detail.method ?? ""}:${detail.transport ?? ""}:${detail.label}`}
+                  key={`${d.objectName ?? ""}:${d.method ?? ""}:${d.transport ?? ""}:${d.label}`}
                 >
                   <span className="min-w-0 break-words font-medium font-mono text-foreground">
-                    {formatForeignLockEntryLabel(detail)}
+                    {entryLabel(d)}
                   </span>
-                  {detail.transport ? (
-                    <span className="ml-1 shrink-0 font-mono text-muted-foreground tabular-nums">
-                      {`(запрос ${detail.transport})`}
-                    </span>
-                  ) : null}
-                  {index < foreignLockDetails.length - 1 ? (
+                  {d.transport && (
+                    <span className="ml-1 shrink-0 font-mono text-muted-foreground tabular-nums">{`(запрос ${d.transport})`}</span>
+                  )}
+                  {i < foreignLockDetails.length - 1 && (
                     <span aria-hidden className="text-muted-foreground">
                       ,
                     </span>
-                  ) : null}
+                  )}
                 </span>
               ))}
             </div>
-          ) : null}
+          )}
         </div>
       </div>
     );
   }
 
-  const handleConfirm = async () => {
+  const runGuarded = async (kind: "sync" | "resolve", fn: () => Promise<void> | void) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    setSyncing(true);
+    setBusy(kind);
     try {
-      await onSync();
-    } catch {
-      // Error toast is handled by syncSapPrBaselineCore; keep banner visible for retry.
-    } finally {
-      inFlightRef.current = false;
-      setSyncing(false);
-      setConfirming(false);
-    }
-  };
-
-  const handleResolveInThread = async () => {
-    if (!onResolveInThread || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setResolving(true);
-    try {
-      await onResolveInThread();
+      await fn();
     } catch {
       // Error toast is handled by the caller; keep banner visible for retry.
     } finally {
       inFlightRef.current = false;
-      setResolving(false);
+      setBusy(null);
+      if (kind === "sync") setConfirming(false);
     }
   };
 
@@ -146,13 +122,17 @@ export function SapPrStaleBanner({
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        {syncing ? (
+        {busy === "sync" ? (
           <SapButton pending pendingLabel="Синхронизация…" size="xs" variant="outline">
             Синхронизировать с SAP
           </SapButton>
         ) : confirming ? (
           <>
-            <SapButton onClick={() => void handleConfirm()} size="xs" variant="destructive">
+            <SapButton
+              onClick={() => void runGuarded("sync", onSync)}
+              size="xs"
+              variant="destructive"
+            >
               Подтвердить синхронизацию?
             </SapButton>
             <SapButton onClick={() => setConfirming(false)} size="xs" variant="ghost">
@@ -161,19 +141,19 @@ export function SapPrStaleBanner({
           </>
         ) : (
           <>
-            {onResolveInThread ? (
+            {onResolveInThread && (
               <SapButton
-                onClick={() => void handleResolveInThread()}
-                pending={resolving}
+                onClick={() => void runGuarded("resolve", onResolveInThread)}
+                pending={busy === "resolve"}
                 pendingLabel="Открываем тред…"
                 size="xs"
                 variant="outline"
               >
                 Разобрать в треде
               </SapButton>
-            ) : null}
+            )}
             <SapButton
-              disabled={resolving}
+              disabled={busy === "resolve"}
               onClick={() => setConfirming(true)}
               size="xs"
               variant="outline"

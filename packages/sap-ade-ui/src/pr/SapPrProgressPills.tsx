@@ -6,10 +6,10 @@ import {
   selectSapPrByNumber,
   useSapStore,
 } from "../core/sapStore";
-import { useOptionalSapHost } from "../host/SapHostContext";
 import { cn } from "../core/ui/cn";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
+import { useOptionalSapHost } from "../host/SapHostContext";
 import { deriveRecoveryPresentation } from "./deriveRecoveryPresentation";
 import { formatStackLayerBadge, summarizePrChecks } from "./sapPrFormatting";
 
@@ -48,55 +48,30 @@ export interface SapPrProgressLookupProps {
   readonly labels?: SapPrProgressLabels | undefined;
 }
 
-function useResolvedPrAndJob(props: SapPrProgressLookupProps): {
-  readonly pr: SapPullRequest | null;
-  readonly job: SapBackgroundJob | null;
-} {
-  const host = useOptionalSapHost();
-  const environmentId = props.environmentId ?? host?.environment.environmentId ?? undefined;
-  const storePr = useSapStore((state) => {
-    if (props.pr) return null;
-    if (props.prId) {
-      return selectSapPrById(state, props.prId, environmentId ? { environmentId } : undefined);
-    }
-    if (props.prNumber !== undefined) {
-      return selectSapPrByNumber(state, props.prNumber, {
-        ...(environmentId ? { environmentId } : {}),
-        repository: props.repository,
-        profileId: props.profileId,
-      });
-    }
-    return null;
-  });
-  const pr = props.pr ?? storePr;
+const DEFAULT_LABELS = {
+  publishing: (c: string) => `Публикация ${c}`,
+  publishingFallback: "Публикация…",
+  reconciling: "Сверка с SAP",
+  reconcilingCompact: "Сверка…",
+  checkpointPending: "Ожидание чекпоинта",
+  checkpointPendingCompact: "Чекпоинт…",
+  merged: "Опубликовано",
+  attention: (c: string) => `Внимание ${c}`,
+  attentionFallback: "Внимание",
+  closed: "Закрыт",
+  checksRunning: (c: string) => `Проверки ${c}`,
+  checksRunningFallback: "Проверки…",
+  checksFailed: (_p: number, _t: number, failed: number) => `Ошибки проверок (${failed})`,
+  checksFailedCompact: (passed: number, total: number, _failed: number) =>
+    `Проверки ${passed}/${total}`,
+  open: "Открыт",
+  resume: (remaining: number) => `Долить (${remaining})`,
+  resuming: "Доливаем…",
+  openAction: "Открыть",
+};
 
-  const storeJob = useSapStore((state) => {
-    if (props.job !== undefined) return null;
-    return selectActiveJobForPr(state, {
-      ...(environmentId ? { environmentId } : {}),
-      prId: pr?.id ?? props.prId,
-      repository: pr?.repository ?? props.repository,
-      profileId: pr?.profileId ?? props.profileId,
-      prNumber: pr?.number ?? props.prNumber,
-    });
-  });
-
-  return {
-    pr,
-    job: props.job !== undefined ? props.job : storeJob,
-  };
-}
-
+type PillIconKind = "spinner" | "check" | "warning" | null;
 interface PillDescriptor {
-  readonly kind:
-    | "merging"
-    | "reconciling"
-    | "checkpoint_pending"
-    | "merged"
-    | "needs_attention"
-    | "checks"
-    | "open"
-    | "closed";
   readonly text: string;
   readonly compactText: string;
   readonly headerText: string;
@@ -104,32 +79,59 @@ interface PillDescriptor {
   readonly counter?: string | undefined;
   readonly toneClass: string;
   readonly badgeClass: string;
-  readonly spinner?: boolean | undefined;
-  readonly check?: boolean | undefined;
-  readonly warning?: boolean | undefined;
+  readonly icon: PillIconKind;
 }
 
-const DEFAULT_PROGRESS_LABELS = {
-  publishing: (counter: string) => `Публикация ${counter}`,
-  publishingFallback: "Публикация…",
-  reconciling: "Сверка с SAP",
-  reconcilingCompact: "Сверка…",
-  checkpointPending: "Ожидание чекпоинта",
-  checkpointPendingCompact: "Чекпоинт…",
-  merged: "Опубликовано",
-  attention: (counter: string) => `Внимание ${counter}`,
-  attentionFallback: "Внимание",
-  closed: "Закрыт",
-  checksRunning: (counter: string) => `Проверки ${counter}`,
-  checksRunningFallback: "Проверки…",
-  checksFailed: (_passed: number, _total: number, failed: number) => `Ошибки проверок (${failed})`,
-  checksFailedCompact: (passed: number, total: number, _failed: number) =>
-    `Проверки ${passed}/${total}`,
-  open: "Открыт",
-  resume: (remaining: number) => `Долить (${remaining})`,
-  resuming: "Доливаем…",
-  openAction: "Открыть",
-} satisfies { [K in keyof SapPrProgressLabels]-?: NonNullable<SapPrProgressLabels[K]> };
+function useResolvedPrAndJob(props: SapPrProgressLookupProps) {
+  const host = useOptionalSapHost();
+  const envId = props.environmentId ?? host?.environment.environmentId ?? undefined;
+  const storePr = useSapStore((s) => {
+    if (props.pr) return null;
+    if (props.prId)
+      return selectSapPrById(s, props.prId, envId ? { environmentId: envId } : undefined);
+    if (props.prNumber !== undefined) {
+      return selectSapPrByNumber(s, props.prNumber, {
+        ...(envId ? { environmentId: envId } : {}),
+        repository: props.repository,
+        profileId: props.profileId,
+      });
+    }
+    return null;
+  });
+  const pr = props.pr ?? storePr;
+  const storeJob = useSapStore((s) =>
+    props.job !== undefined
+      ? null
+      : selectActiveJobForPr(s, {
+          ...(envId ? { environmentId: envId } : {}),
+          prId: pr?.id ?? props.prId,
+          repository: pr?.repository ?? props.repository,
+          profileId: pr?.profileId ?? props.profileId,
+          prNumber: pr?.number ?? props.prNumber,
+        }),
+  );
+  return { pr, job: props.job !== undefined ? props.job : storeJob };
+}
+
+function PillIcon({ kind }: { readonly kind: PillIconKind }) {
+  if (kind === "spinner")
+    return <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 sap-spinner" />;
+  if (kind === "check") return <CheckIcon aria-hidden className="size-3.5 shrink-0" />;
+  if (kind === "warning") return <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0" />;
+  return null;
+}
+
+const INFO_BADGE = "border-border/60 bg-muted/50 text-info-foreground";
+const MUTED_BADGE = "border-border/60 bg-muted/50 text-muted-foreground";
+
+function mergeLabels(labels?: SapPrProgressLabels): typeof DEFAULT_LABELS {
+  if (!labels) return DEFAULT_LABELS;
+  const out = { ...DEFAULT_LABELS };
+  for (const [k, v] of Object.entries(labels)) {
+    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
+}
 
 function describePrProgress(
   pr: SapPullRequest,
@@ -137,26 +139,7 @@ function describePrProgress(
   labels?: SapPrProgressLabels,
   precomputedRecovery?: ReturnType<typeof deriveRecoveryPresentation>,
 ): PillDescriptor {
-  const l = {
-    publishing: labels?.publishing ?? DEFAULT_PROGRESS_LABELS.publishing,
-    publishingFallback: labels?.publishingFallback ?? DEFAULT_PROGRESS_LABELS.publishingFallback,
-    reconciling: labels?.reconciling ?? DEFAULT_PROGRESS_LABELS.reconciling,
-    reconcilingCompact: labels?.reconcilingCompact ?? DEFAULT_PROGRESS_LABELS.reconcilingCompact,
-    checkpointPending: labels?.checkpointPending ?? DEFAULT_PROGRESS_LABELS.checkpointPending,
-    checkpointPendingCompact:
-      labels?.checkpointPendingCompact ?? DEFAULT_PROGRESS_LABELS.checkpointPendingCompact,
-    merged: labels?.merged ?? DEFAULT_PROGRESS_LABELS.merged,
-    attention: labels?.attention ?? DEFAULT_PROGRESS_LABELS.attention,
-    attentionFallback: labels?.attentionFallback ?? DEFAULT_PROGRESS_LABELS.attentionFallback,
-    closed: labels?.closed ?? DEFAULT_PROGRESS_LABELS.closed,
-    checksRunning: labels?.checksRunning ?? DEFAULT_PROGRESS_LABELS.checksRunning,
-    checksRunningFallback:
-      labels?.checksRunningFallback ?? DEFAULT_PROGRESS_LABELS.checksRunningFallback,
-    checksFailed: labels?.checksFailed ?? DEFAULT_PROGRESS_LABELS.checksFailed,
-    checksFailedCompact: labels?.checksFailedCompact ?? DEFAULT_PROGRESS_LABELS.checksFailedCompact,
-    open: labels?.open ?? DEFAULT_PROGRESS_LABELS.open,
-  };
-
+  const l = mergeLabels(labels);
   const completed = job?.completedSteps ?? pr.mergeJob?.completedSteps ?? 0;
   const total = job?.totalSteps ?? pr.mergeJob?.totalSteps ?? 0;
   const stepCounter = total > 0 ? `${completed}/${total}` : "";
@@ -164,51 +147,47 @@ function describePrProgress(
   if (pr.state === "merging") {
     const text = stepCounter ? l.publishing(stepCounter) : l.publishingFallback;
     return {
-      kind: "merging",
       text,
       compactText: stepCounter || text,
       headerText: text,
       tooltipText: text,
       counter: stepCounter || undefined,
       toneClass: "text-info-foreground",
-      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
-      spinner: true,
+      badgeClass: INFO_BADGE,
+      icon: "spinner",
     };
   }
   if (pr.state === "reconciling") {
     return {
-      kind: "reconciling",
       text: l.reconciling,
       compactText: l.reconcilingCompact,
       headerText: l.reconcilingCompact,
       tooltipText: l.reconciling,
       toneClass: "text-info-foreground",
-      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
-      spinner: true,
+      badgeClass: INFO_BADGE,
+      icon: "spinner",
     };
   }
   if (pr.state === "checkpoint_pending") {
     return {
-      kind: "checkpoint_pending",
       text: l.checkpointPending,
       compactText: l.checkpointPendingCompact,
       headerText: l.checkpointPendingCompact,
       tooltipText: l.checkpointPending,
       toneClass: "text-info-foreground",
-      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
-      spinner: true,
+      badgeClass: INFO_BADGE,
+      icon: "spinner",
     };
   }
   if (pr.state === "merged") {
     return {
-      kind: "merged",
       text: l.merged,
       compactText: l.merged,
       headerText: l.merged,
       tooltipText: l.merged,
       toneClass: "text-success-foreground",
       badgeClass: "border-success/30 bg-success/8 text-success-foreground",
-      check: true,
+      icon: "check",
     };
   }
   const recovery =
@@ -217,21 +196,17 @@ function describePrProgress(
       ? deriveRecoveryPresentation(pr, job)
       : null);
   if (pr.state === "needs_attention" || (pr.state === "open" && recovery?.hasSafetyBlock)) {
-    const activeRecovery = recovery ?? deriveRecoveryPresentation(pr, job);
-    const recorded = activeRecovery.recordedCount;
-    const remaining = activeRecovery.remainingCount;
-    const unknown = activeRecovery.unknownCount;
-    const totalCount = recorded + remaining + unknown > 0 ? recorded + remaining + unknown : total;
-    const counter = totalCount > 0 ? `${recorded}/${totalCount}` : "";
+    const rec = recovery ?? deriveRecoveryPresentation(pr, job);
+    const totalCount = rec.recordedCount + rec.remainingCount + rec.unknownCount || total;
+    const counter = totalCount > 0 ? `${rec.recordedCount}/${totalCount}` : "";
     const text = counter ? l.attention(counter) : l.attentionFallback;
     const tooltipText =
-      unknown > 0
-        ? `${text} (неизвестно: ${unknown})`
-        : activeRecovery.isTransportUnresolved
+      rec.unknownCount > 0
+        ? `${text} (неизвестно: ${rec.unknownCount})`
+        : rec.isTransportUnresolved
           ? `${text} (транспорт не подтверждён)`
           : text;
     return {
-      kind: "needs_attention",
       text,
       compactText: text,
       headerText: text,
@@ -239,78 +214,82 @@ function describePrProgress(
       counter: counter || undefined,
       toneClass: "text-warning-foreground",
       badgeClass: "border-warning/30 bg-warning-surface/50 text-warning-foreground",
-      warning: true,
+      icon: "warning",
     };
   }
   if (pr.state === "closed") {
     return {
-      kind: "closed",
       text: l.closed,
       compactText: l.closed,
       headerText: l.closed,
       tooltipText: l.closed,
       toneClass: "text-muted-foreground",
-      badgeClass: "border-border/60 bg-muted/50 text-muted-foreground",
+      badgeClass: MUTED_BADGE,
+      icon: null,
     };
   }
-
   const checks = summarizePrChecks(pr.checks);
-  const checksJobActive =
-    job?.kind === "pr_checks" && (job.state === "queued" || job.state === "running");
-  if (checks.hasActive || checksJobActive) {
+  if (
+    checks.hasActive ||
+    (job?.kind === "pr_checks" && (job.state === "queued" || job.state === "running"))
+  ) {
     const counter = checks.total > 0 ? `${checks.completed}/${checks.total}` : "";
     const text = counter ? l.checksRunning(counter) : l.checksRunningFallback;
     return {
-      kind: "checks",
       text,
       compactText: counter || text,
       headerText: text,
       tooltipText: text,
       counter: counter || undefined,
       toneClass: "text-info-foreground",
-      badgeClass: "border-border/60 bg-muted/50 text-info-foreground",
-      spinner: true,
+      badgeClass: INFO_BADGE,
+      icon: "spinner",
     };
   }
   if (checks.failed.length > 0) {
     const passed = Math.max(0, checks.completed - checks.failed.length);
-    const counter = checks.total > 0 ? `${passed}/${checks.total}` : "";
     const headerText = l.checksFailedCompact(passed, checks.total, checks.failed.length);
     const tooltipText = l.checksFailed(passed, checks.total, checks.failed.length);
     return {
-      kind: "checks",
       text: tooltipText,
       compactText: headerText,
       headerText,
       tooltipText,
-      counter: counter || undefined,
+      counter: checks.total > 0 ? `${passed}/${checks.total}` : undefined,
       toneClass: "text-error-foreground",
       badgeClass: "border-error/30 bg-error-surface/50 text-error-foreground",
-      warning: true,
+      icon: "warning",
     };
   }
   return {
-    kind: "open",
     text: l.open,
     compactText: l.open,
     headerText: l.open,
     tooltipText: l.open,
     toneClass: "text-muted-foreground",
-    badgeClass: "border-border/60 bg-muted/50 text-muted-foreground",
+    badgeClass: MUTED_BADGE,
+    icon: null,
   };
 }
 
-/**
- * Open borderless progress indicator (Scale A) for `PullRequestRow` in the PR list.
- * Never renders ABAP object names or client numbers.
- */
+function StackLayerTag({ pr }: { readonly pr: SapPullRequest }) {
+  const badge = formatStackLayerBadge(pr);
+  if (!badge) return null;
+  return (
+    <span
+      className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground"
+      data-slot="sap-pr-stack-layer"
+    >
+      <LayersIcon aria-hidden className="size-3 shrink-0" />
+      <span>{badge}</span>
+    </span>
+  );
+}
+
 export function SapPrRowProgressPill(props: SapPrProgressLookupProps) {
   const { pr, job } = useResolvedPrAndJob(props);
   if (!pr) return null;
-
-  const descriptor = describePrProgress(pr, job, props.labels);
-  const stackBadge = formatStackLayerBadge(pr);
-
+  const d = describePrProgress(pr, job, props.labels);
   return (
     <span
       className={cn(
@@ -320,24 +299,10 @@ export function SapPrRowProgressPill(props: SapPrProgressLookupProps) {
       data-pr-state={pr.state}
       data-slot="sap-pr-row-progress-pill"
     >
-      {stackBadge ? (
-        <span
-          className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground"
-          data-slot="sap-pr-stack-layer"
-        >
-          <LayersIcon aria-hidden className="size-3 shrink-0" />
-          <span>{stackBadge}</span>
-        </span>
-      ) : null}
-      <span className={cn("inline-flex items-center gap-1", descriptor.toneClass)}>
-        {descriptor.spinner ? (
-          <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 sap-spinner" />
-        ) : descriptor.check ? (
-          <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-        ) : descriptor.warning ? (
-          <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0" />
-        ) : null}
-        <span>{descriptor.text}</span>
+      <StackLayerTag pr={pr} />
+      <span className={cn("inline-flex items-center gap-1", d.toneClass)}>
+        <PillIcon kind={d.icon} />
+        <span>{d.text}</span>
       </span>
     </span>
   );
@@ -350,12 +315,6 @@ export interface SapPrHeaderProgressBadgeProps extends SapPrProgressLookupProps 
     | undefined;
 }
 
-/**
- * Live progress indicator for `ThreadDetailsPrRow` (`variant="inline"`) and the PR detail
- * header actions row (`variant="header"`, flat 1px control badge matching `Button size="xs"`).
- * Supports optional inline action trigger with double-click lock.
- * Never renders ABAP object names or client numbers.
- */
 export function SapPrHeaderProgressBadge({
   onActionClick,
   variant = "inline",
@@ -363,26 +322,14 @@ export function SapPrHeaderProgressBadge({
   ...lookup
 }: SapPrHeaderProgressBadgeProps) {
   const { pr, job } = useResolvedPrAndJob(lookup);
-  const resumeAction = useAsyncAction(async (target: SapPullRequest) => {
-    await onActionClick?.(target, "resume");
-  });
+  const resumeAction = useAsyncAction(
+    async (target: SapPullRequest) => void (await onActionClick?.(target, "resume")),
+  );
   if (!pr) return null;
 
   const recovery = deriveRecoveryPresentation(pr, job);
-  const descriptor = describePrProgress(pr, job, labels, recovery);
-  const stackBadge = formatStackLayerBadge(pr);
-  const remainingSteps = recovery.remainingCount;
-  const resumeLabel = labels?.resume ?? DEFAULT_PROGRESS_LABELS.resume;
-  const resumingLabel = labels?.resuming ?? DEFAULT_PROGRESS_LABELS.resuming;
-  const openActionLabel = labels?.openAction ?? DEFAULT_PROGRESS_LABELS.openAction;
-
-  const icon = descriptor.spinner ? (
-    <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 sap-spinner" />
-  ) : descriptor.check ? (
-    <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-  ) : descriptor.warning ? (
-    <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0" />
-  ) : null;
+  const d = describePrProgress(pr, job, labels, recovery);
+  const l = mergeLabels(labels);
 
   const inlineAction = onActionClick ? (
     pr.state === "needs_attention" && recovery.canResume ? (
@@ -397,10 +344,10 @@ export function SapPrHeaderProgressBadge({
         {resumeAction.pending ? (
           <>
             <LoaderCircleIcon aria-hidden className="size-3 shrink-0 sap-spinner" />
-            <span>{resumingLabel}</span>
+            <span>{l.resuming}</span>
           </>
         ) : (
-          <span>{resumeLabel(remainingSteps)}</span>
+          <span>{l.resume(recovery.remainingCount)}</span>
         )}
       </button>
     ) : pr.state === "open" && !recovery.hasSafetyBlock ? (
@@ -410,7 +357,7 @@ export function SapPrHeaderProgressBadge({
         onClick={() => void onActionClick(pr, "open")}
         type="button"
       >
-        {openActionLabel}
+        {l.openAction}
       </button>
     ) : null
   ) : null;
@@ -420,35 +367,35 @@ export function SapPrHeaderProgressBadge({
       <span
         className={cn(
           "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--control-radius)] border px-2 font-medium text-xs leading-none tabular-nums sm:h-6",
-          descriptor.badgeClass,
+          d.badgeClass,
           lookup.className,
         )}
         data-pr-state={pr.state}
         data-slot="sap-pr-header-progress-badge"
         data-variant="header"
       >
-        <SapTooltip label={descriptor.tooltipText}>
-          <span aria-label={descriptor.tooltipText} className="inline-flex items-center gap-1.5">
-            {icon}
-            {descriptor.counter ? (
+        <SapTooltip label={d.tooltipText}>
+          <span aria-label={d.tooltipText} className="inline-flex items-center gap-1.5">
+            <PillIcon kind={d.icon} />
+            {d.counter ? (
               <>
-                <span className="@max-[30rem]/pr-header:hidden">{descriptor.headerText}</span>
+                <span className="@max-[30rem]/pr-header:hidden">{d.headerText}</span>
                 <span className="hidden tabular-nums @max-[30rem]/pr-header:inline">
-                  {descriptor.counter}
+                  {d.counter}
                 </span>
               </>
             ) : (
-              <span className={icon ? "@max-[30rem]/pr-header:hidden" : undefined}>
-                {descriptor.headerText}
+              <span className={d.icon ? "@max-[30rem]/pr-header:hidden" : undefined}>
+                {d.headerText}
               </span>
             )}
           </span>
         </SapTooltip>
-        {inlineAction ? (
+        {inlineAction && (
           <span className="inline-flex items-center @max-[30rem]/pr-header:hidden">
             {inlineAction}
           </span>
-        ) : null}
+        )}
       </span>
     );
   }
@@ -463,21 +410,11 @@ export function SapPrHeaderProgressBadge({
       data-slot="sap-pr-header-progress-badge"
       data-variant="inline"
     >
-      {stackBadge ? (
-        <span
-          className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground"
-          data-slot="sap-pr-stack-layer"
-        >
-          <LayersIcon aria-hidden className="size-3 shrink-0" />
-          <span>{stackBadge}</span>
-        </span>
-      ) : null}
-
-      <span className={cn("inline-flex items-center gap-1", descriptor.toneClass)}>
-        {icon}
-        <span>{descriptor.compactText}</span>
+      <StackLayerTag pr={pr} />
+      <span className={cn("inline-flex items-center gap-1", d.toneClass)}>
+        <PillIcon kind={d.icon} />
+        <span>{d.compactText}</span>
       </span>
-
       {inlineAction}
     </span>
   );

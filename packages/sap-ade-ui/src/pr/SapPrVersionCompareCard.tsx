@@ -18,14 +18,12 @@ export interface SapPrVersionCompareCardProps {
   readonly className?: string | undefined;
 }
 
-const ARCHIVE_UNAVAILABLE_MESSAGE =
-  "Сохранённый снимок запрошенной версии недоступен. Подмена текущим исходником запрещена.";
+const LINE_STYLE: Record<SapPrVersionDiffLine["kind"], { cls: string; prefix: string }> = {
+  del: { cls: "bg-error/10 text-error-foreground dark:bg-error/18", prefix: "- " },
+  add: { cls: "bg-success/10 text-success-foreground dark:bg-success/18", prefix: "+ " },
+  context: { cls: "text-foreground", prefix: "  " },
+};
 
-/**
- * Archived object version comparison card matching Figma frame `73` (right).
- * Strictly forbids substituting live SAP source when the historical snapshot is unavailable
- * (`PR_ARCHIVE_VERSION_UNAVAILABLE`).
- */
 export function SapPrVersionCompareCard({
   fromLabel,
   toLabel,
@@ -37,6 +35,7 @@ export function SapPrVersionCompareCard({
   className,
 }: SapPrVersionCompareCardProps) {
   const isUnavailable = unavailable || errorCode === "PR_ARCHIVE_VERSION_UNAVAILABLE";
+  const seen = new Map<string, number>();
 
   return (
     <SapCard className={cn("flex min-w-0 flex-col gap-2.5", className)} padding="sm">
@@ -49,9 +48,7 @@ export function SapPrVersionCompareCard({
           <h3 className="min-w-0 truncate font-semibold text-sm text-foreground">
             Сравнение версий
           </h3>
-          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-            {`${fromLabel} → ${toLabel} (${systemLabel})`}
-          </span>
+          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">{`${fromLabel} → ${toLabel} (${systemLabel})`}</span>
         </div>
 
         {isUnavailable ? (
@@ -59,7 +56,7 @@ export function SapPrVersionCompareCard({
             className="rounded-sm border border-border/60 bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground leading-relaxed"
             data-slot="sap-pr-version-unavailable"
           >
-            {ARCHIVE_UNAVAILABLE_MESSAGE}
+            Сохранённый снимок запрошенной версии недоступен. Подмена текущим исходником запрещена.
           </div>
         ) : (
           <>
@@ -70,38 +67,28 @@ export function SapPrVersionCompareCard({
               {lines.length === 0 ? (
                 <div className="px-3 py-2 text-muted-foreground">Нет различий между версиями.</div>
               ) : (
-                (() => {
-                  const counts = new Map<string, number>();
-                  return lines.map((line) => {
-                    const baseKey = line.id ?? `${line.kind}:${line.text}`;
-                    const seen = counts.get(baseKey) ?? 0;
-                    counts.set(baseKey, seen + 1);
-                    const rowKey = seen === 0 ? baseKey : `${baseKey}#${seen}`;
-                    return (
-                      <div
-                        className={cn(
-                          "whitespace-pre px-2.5 py-1",
-                          line.kind === "del"
-                            ? "bg-error/10 text-error-foreground dark:bg-error/18"
-                            : line.kind === "add"
-                              ? "bg-success/10 text-success-foreground dark:bg-success/18"
-                              : "text-foreground",
-                        )}
-                        data-diff-kind={line.kind}
-                        key={rowKey}
-                      >
-                        {`${line.kind === "del" ? "- " : line.kind === "add" ? "+ " : "  "}${line.text}`}
-                      </div>
-                    );
-                  });
-                })()
+                lines.map((line) => {
+                  const base = line.id ?? `${line.kind}:${line.text}`;
+                  const n = seen.get(base) ?? 0;
+                  seen.set(base, n + 1);
+                  const st = LINE_STYLE[line.kind];
+                  return (
+                    <div
+                      className={cn("whitespace-pre px-2.5 py-1", st.cls)}
+                      data-diff-kind={line.kind}
+                      key={n === 0 ? base : `${base}#${n}`}
+                    >
+                      {`${st.prefix}${line.text}`}
+                    </div>
+                  );
+                })
               )}
             </div>
-            {provenance ? (
+            {provenance && (
               <p className="text-2xs text-muted-foreground" data-slot="sap-pr-version-provenance">
                 {provenance}
               </p>
-            ) : null}
+            )}
           </>
         )}
       </div>
