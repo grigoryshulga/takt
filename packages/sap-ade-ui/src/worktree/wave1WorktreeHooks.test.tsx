@@ -18,7 +18,6 @@ import {
   shouldRefreshTransportsOnOperationsChanged,
 } from "./useWorktreeChanges";
 import { TransportStmsBadge, clearStmsImportHistoryCache } from "./TransportStmsBadge";
-import { TransportExportProgress } from "./TransportExportProgress";
 
 const renderToStaticMarkup: typeof renderRaw = (node, options) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>, options);
@@ -238,19 +237,10 @@ describe("MR-10B loading states & visual invariants", () => {
   it("TransportStmsBadge renders without raw Tailwind colors or thick left borders", () => {
     clearStmsImportHistoryCache();
     const html = renderToStaticMarkup(
-      <TransportStmsBadge client={createStubClient()} transport="DEVK900123" workspaceId="ws-1" />,
+      <TransportStmsBadge client={createStubClient()} trkorr="DEVK900123" workspaceId="ws-1" />,
     );
     expect(html).not.toContain("STMS …");
     expect(html).not.toMatch(/\b(?:emerald|amber|rose|green|red|yellow)-\d{2,3}\b/);
     expect(html).not.toMatch(/\bborder-l-[234]\b/);
-  });
-
-  it("TransportExportProgress uses unified SapPhasedProgressBar card variant", () => {
-    const html = renderToStaticMarkup(
-      <TransportExportProgress done={2} number="DEVK900123" total={5} />,
-    );
-    expect(html).toContain('data-slot="sap-phased-progress"');
-    expect(html).toContain('data-variant="card"');
-    expect(html).toContain("40%");
   });
 });

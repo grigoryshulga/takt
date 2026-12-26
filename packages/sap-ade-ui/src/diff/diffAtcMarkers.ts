@@ -22,56 +22,40 @@ export interface DiffAtcFileMap {
   readonly summary: SapAtcSummary;
 }
 
-const PRIORITY_ORDER: Readonly<Record<SapAtcPriority, number>> = {
-  P1: 1,
-  P2: 2,
-  P3: 3,
+const PRI_ORD: Record<SapAtcPriority, number> = { P1: 1, P2: 2, P3: 3 };
+const PART_HINT: Record<string, [string, string]> = {
+  TESTCLASSES: ["TEST", "CCAU"],
+  LOCALS_DEF: ["LOCALS_DEF", "CCDEF"],
+  LOCALS_IMP: ["LOCALS_IMP", "CCIMP"],
+  MACROS: ["MACRO", "CCMAC"],
 };
 
-function findingMatchesFilePart(finding: SapAtcFinding, filePath: string): boolean {
-  const label = parseSapDiffObjectLabel(filePath);
-  if (label.kind !== "sap-object") return false;
-  if (label.name.toUpperCase() !== finding.objectName.trim().toUpperCase()) return false;
-  const include = (finding.include ?? "").trim().toUpperCase();
-  if (label.part === "TESTCLASSES") {
-    return include.includes("TEST") || include.endsWith("CCAU");
-  }
-  if (label.part === "LOCALS_DEF") {
-    return include.includes("LOCALS_DEF") || include.endsWith("CCDEF");
-  }
-  if (label.part === "LOCALS_IMP") {
-    return include.includes("LOCALS_IMP") || include.endsWith("CCIMP");
-  }
-  if (label.part === "MACROS") {
-    return include.includes("MACRO") || include.endsWith("CCMAC");
-  }
-  return true;
-}
-
-function resolveFileIndexForFinding(
+function findFileByObject(
   files: readonly { readonly path: string }[],
-  finding: SapAtcFinding,
+  objectName: string | undefined,
+  include?: string | null,
 ): number {
-  const objectName = finding.objectName.trim().toUpperCase();
-  if (objectName) {
-    const exactPartIdx = files.findIndex((file) => findingMatchesFilePart(finding, file.path));
-    if (exactPartIdx >= 0) return exactPartIdx;
-
-    const sameNameIdx = files.findIndex((file) => {
-      const parsed = parseSapDiffObjectLabel(file.path);
-      return (
-        parsed.kind === "sap-object" && parsed.name.toUpperCase() === objectName && !parsed.part
-      );
-    });
-    if (sameNameIdx >= 0) return sameNameIdx;
-  }
-
-  return files.length > 0 ? 0 : -1;
+  if (!files.length) return -1;
+  const name = (objectName ?? "").trim().toUpperCase();
+  if (!name) return 0;
+  const inc = (include ?? "").trim().toUpperCase();
+  const parsed = files.map((f) => parseSapDiffObjectLabel(f.path));
+  const matchPart = parsed.findIndex((p) => {
+    if (p.kind !== "sap-object" || p.name.toUpperCase() !== name) return false;
+    const hint = p.part ? PART_HINT[p.part] : undefined;
+    return !hint || inc.includes(hint[0]) || inc.endsWith(hint[1]);
+  });
+  if (matchPart >= 0) return matchPart;
+  const main = parsed.findIndex(
+    (p) => p.kind === "sap-object" && p.name.toUpperCase() === name && !p.part,
+  );
+  if (main >= 0) return main;
+  const any = parsed.findIndex((p) => p.kind === "sap-object" && p.name.toUpperCase() === name);
+  return any >= 0 ? any : 0;
 }
 
-export function buildAtcFindingKey(finding: SapAtcFinding, index: number): string {
-  return `${finding.priority}:${finding.objectName}:${finding.line}:${finding.checkId ?? finding.checkTitle}:${index}`;
-}
+export const buildAtcFindingKey = (f: SapAtcFinding, index: number): string =>
+  `${f.priority}:${f.objectName}:${f.line}:${f.checkId ?? f.checkTitle}:${index}`;
 
 export function mapAtcFindingsToDiffFiles(input: {
   readonly files: readonly { readonly path: string }[];
@@ -79,14 +63,11 @@ export function mapAtcFindingsToDiffFiles(input: {
   readonly declaredSummary?: Partial<SapAtcSummary> | null | undefined;
 }): DiffAtcFileMap {
   const sorted = sortAtcFindings(input.findings);
-  const summary = summarizeAtcFindings(sorted, input.declaredSummary);
   const orderedFindings: MappedDiffAtcFinding[] = [];
   const markersByFileIndex = new Map<number, Map<number, LineAtcMarker>>();
-
   sorted.forEach((finding, index) => {
-    const fileIndex = resolveFileIndexForFinding(input.files, finding);
-    if (fileIndex < 0) return;
-    const file = input.files[fileIndex];
+    const fileIndex = findFileByObject(input.files, finding.objectName, finding.include);
+    const file = fileIndex >= 0 ? input.files[fileIndex] : undefined;
     if (!file) return;
     const line = finding.line > 0 ? Math.trunc(finding.line) : 1;
     const mapped: MappedDiffAtcFinding = {
@@ -97,68 +78,38 @@ export function mapAtcFindingsToDiffFiles(input: {
       line,
     };
     orderedFindings.push(mapped);
-
-    let fileMarkers = markersByFileIndex.get(fileIndex);
-    if (!fileMarkers) {
-      fileMarkers = new Map();
-      markersByFileIndex.set(fileIndex, fileMarkers);
-    }
-    const existing = fileMarkers.get(line);
-    if (existing) {
-      const highestPriority =
-        PRIORITY_ORDER[finding.priority] < PRIORITY_ORDER[existing.highestPriority]
-          ? finding.priority
-          : existing.highestPriority;
-      fileMarkers.set(line, {
-        line,
-        highestPriority,
-        findings: [...existing.findings, mapped],
-      });
-    } else {
-      fileMarkers.set(line, {
-        line,
-        highestPriority: finding.priority,
-        findings: [mapped],
-      });
-    }
+    const fm = markersByFileIndex.get(fileIndex) ?? new Map<number, LineAtcMarker>();
+    markersByFileIndex.set(fileIndex, fm);
+    const prev = fm.get(line);
+    fm.set(
+      line,
+      prev
+        ? {
+            line,
+            highestPriority:
+              PRI_ORD[finding.priority] < PRI_ORD[prev.highestPriority]
+                ? finding.priority
+                : prev.highestPriority,
+            findings: [...prev.findings, mapped],
+          }
+        : { line, highestPriority: finding.priority, findings: [mapped] },
+    );
   });
-
   return {
     orderedFindings,
     markersByFileIndex,
-    summary,
+    summary: summarizeAtcFindings(sorted, input.declaredSummary),
   };
 }
 
-export function resolveNextAtcIndex(currentIndex: number, total: number, delta: 1 | -1): number {
-  if (total <= 0) return 0;
-  const normalized = currentIndex < 0 ? 0 : currentIndex % total;
-  return (normalized + delta + total) % total;
-}
+export const resolveNextAtcIndex = (cur: number, total: number, delta: 1 | -1): number =>
+  total <= 0 ? 0 : ((cur < 0 ? 0 : cur % total) + delta + total) % total;
 
-export function findDiffFileIndexForUnitTarget(
+export const findDiffFileIndexForUnitTarget = (
   files: readonly { readonly path: string }[],
   objectName: string | undefined,
-): number {
-  if (files.length === 0) return -1;
-  const normalized = (objectName ?? "").trim().toUpperCase();
-  if (!normalized) return 0;
-  const exactMain = files.findIndex((file) => {
-    const parsed = parseSapDiffObjectLabel(file.path);
-    return parsed.kind === "sap-object" && parsed.name.toUpperCase() === normalized && !parsed.part;
-  });
-  if (exactMain >= 0) return exactMain;
-  const anyMatch = files.findIndex((file) => {
-    const parsed = parseSapDiffObjectLabel(file.path);
-    return parsed.kind === "sap-object" && parsed.name.toUpperCase() === normalized;
-  });
-  return anyMatch >= 0 ? anyMatch : 0;
-}
+): number => findFileByObject(files, objectName);
 
-export function formatAtcSummaryChipDesktop(summary: SapAtcSummary): string {
-  return `ATC P1 ${summary.p1} P2 ${summary.p2} P3 ${summary.p3}`;
-}
-
-export function formatAtcSummaryChipNarrow(summary: SapAtcSummary): string {
-  return `ATC ${summary.total}`;
-}
+export const formatAtcSummaryChipDesktop = (s: SapAtcSummary): string =>
+  `ATC P1 ${s.p1} P2 ${s.p2} P3 ${s.p3}`;
+export const formatAtcSummaryChipNarrow = (s: SapAtcSummary): string => `ATC ${s.total}`;

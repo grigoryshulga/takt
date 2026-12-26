@@ -14,11 +14,10 @@ import { useWorktreeAction } from "./useWorktreeAction";
 export function formatJiraTransportDescription(
   issue: Pick<SapAdeThreadIssueSummary, "displayKey" | "title"> | null | undefined,
 ): string {
-  const displayKey = issue?.displayKey?.trim() ?? "";
-  if (!displayKey) return "";
+  const key = issue?.displayKey?.trim() ?? "";
+  if (!key) return "";
   const title = issue?.title?.trim() ?? "";
-  const combined = title ? `${displayKey}: ${title}` : displayKey;
-  return combined.replace(/\s+/g, " ").trim().slice(0, 60).trimEnd();
+  return (title ? `${key}: ${title}` : key).replace(/\s+/g, " ").trim().slice(0, 60).trimEnd();
 }
 
 export interface TransportAddViewProps {
@@ -33,7 +32,7 @@ export interface TransportAddViewProps {
   onRefresh(): void;
 }
 
-const modeItems = [
+const MODES = [
   { id: "list", label: "Из списка" },
   { id: "manual", label: "По номеру" },
   { id: "create", label: "Создать" },
@@ -50,132 +49,126 @@ export function TransportAddView({
   onCancel,
   onRefresh,
 }: TransportAddViewProps) {
-  const effectiveIssue =
+  const issue =
     linkedIssue ??
-    (workspace as Workspace & { readonly issues?: readonly SapAdeThreadIssueSummary[] | undefined })
+    (workspace as Workspace & { readonly issues?: readonly SapAdeThreadIssueSummary[] })
       .issues?.[0] ??
     null;
-  const prefilledText = formatJiraTransportDescription(effectiveIssue);
+  const prefill = formatJiraTransportDescription(issue);
   const [mode, setMode] = useState<TransportAddMode>(initialMode);
   const [status, setStatus] = useState<TransportStatus>("D");
-  const [options, setOptions] = useState<SapTransportOptionsResult | null>(null);
-  const [optionsPending, setOptionsPending] = useState(false);
-  const [optionsError, setOptionsError] = useState("");
+  const [opts, setOpts] = useState<{
+    data: SapTransportOptionsResult | null;
+    pending: boolean;
+    error: string;
+  }>({ data: null, pending: false, error: "" });
   const [choice, setChoice] = useState("");
   const [query, setQuery] = useState("");
   const [number, setNumber] = useState("");
-  const [draft, setDraft] = useState<TransportDraft>(() => ({
-    text: prefilledText,
-    packageName: "",
-  }));
-  const userEditedTextRef = useRef(false);
+  const [draft, setDraft] = useState<TransportDraft>(() => ({ text: prefill, packageName: "" }));
+  const editedRef = useRef(false);
   const action = useWorktreeAction(workspaceId);
   const abortRef = useRef<AbortController | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pre-fills transport description once when a linked Jira issue arrives asynchronously
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pre-fills transport description once when a linked issue arrives
   useEffect(() => {
-    if (!prefilledText || userEditedTextRef.current) return;
-    setDraft((current) => (current.text === "" ? { ...current, text: prefilledText } : current));
-  }, [prefilledText]);
+    if (prefill && !editedRef.current)
+      setDraft((c) => (c.text === "" ? { ...c, text: prefill } : c));
+  }, [prefill]);
 
   const loadOptions = useCallback(
     async (nextStatus: TransportStatus) => {
       setStatus(nextStatus);
       setChoice("");
-      setOptionsPending(true);
-      setOptionsError("");
-      setOptions(null);
-      const controller = new AbortController();
+      setOpts({ data: null, pending: true, error: "" });
       abortRef.current?.abort();
-      abortRef.current = controller;
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
       try {
-        const result = await client.request(
+        const data = await client.request(
           "sap.transportOptions",
           { workspaceId, status: nextStatus },
-          { signal: controller.signal },
+          { signal: ctrl.signal },
         );
-        if (controller.signal.aborted) return;
-        setOptions(result);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setOptionsError(
-          error instanceof Error && error.message
-            ? error.message
-            : "Не удалось прочитать список SAP.",
-        );
-      } finally {
-        if (!controller.signal.aborted) setOptionsPending(false);
+        if (!ctrl.signal.aborted) setOpts({ data, pending: false, error: "" });
+      } catch (e) {
+        if (!ctrl.signal.aborted)
+          setOpts({
+            data: null,
+            pending: false,
+            error: e instanceof Error && e.message ? e.message : "Не удалось прочитать список SAP.",
+          });
       }
     },
     [client, workspaceId],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP transport catalog for the Add Transport picker
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads SAP transport catalog on mount
   useEffect(() => {
-    if (initialMode !== "list") return;
-    // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
-    void loadOptions("D");
-    return () => abortRef.current?.abort();
+    let active = true;
+    if (initialMode === "list")
+      void Promise.resolve().then(() => {
+        if (active) void loadOptions("D");
+      });
+    return () => {
+      active = false;
+      abortRef.current?.abort();
+    };
   }, [initialMode, loadOptions]);
 
-  const pickMode = (next: string) => {
-    if (next !== "list" && next !== "manual" && next !== "create") return;
-    setMode(next);
-    action.clear();
-    if (next === "list" && options === null && !optionsPending) void loadOptions(status);
-  };
-
-  const bind = (requestNumber: string) =>
+  const submit = () =>
     action.run(async ({ isCurrent, signal }) => {
-      const trimmed = requestNumber.trim();
-      if (!trimmed) return "Укажите номер запроса.";
-      const result = await client.request(
+      if (mode === "create") {
+        const text = draft.text.trim();
+        const packageName = draft.packageName.trim();
+        if (!text) return "Укажите описание запроса.";
+        if (text.length > 60) return "Описание запроса длиннее 60 символов.";
+        if (packageName.length > 30) return "Имя пакета длиннее 30 символов.";
+        try {
+          const res = await client.request(
+            "sap.createTransport",
+            { workspaceId, text, packageName },
+            { signal },
+          );
+          if (!isCurrent()) return;
+          onCreated(res.workspace, res.number);
+          return res.number
+            ? `Запрос ${res.number} создан и привязан.`
+            : "Запрос создан и привязан.";
+        } finally {
+          onRefresh();
+        }
+      }
+      const tr = (mode === "manual" ? number : choice).trim();
+      if (!tr) return "Укажите номер запроса.";
+      const res = await client.request(
         "sap.bindTransport",
-        { workspaceId, number: trimmed },
+        { workspaceId, number: tr },
         { signal },
       );
       if (!isCurrent()) return;
-      onBound(result.number || trimmed);
-      return `Запрос ${result.number || trimmed} привязан.`;
+      onBound(res.number || tr);
+      return `Запрос ${res.number || tr} привязан.`;
     });
 
-  const create = () =>
-    action.run(async ({ isCurrent, signal }) => {
-      const text = draft.text.trim();
-      const packageName = draft.packageName.trim();
-      if (!text) return "Укажите описание запроса.";
-      if (text.length > 60) return "Описание запроса длиннее 60 символов.";
-      if (packageName.length > 30) return "Имя пакета длиннее 30 символов.";
-      try {
-        const result = await client.request(
-          "sap.createTransport",
-          { workspaceId, text, packageName },
-          { signal },
-        );
-        if (!isCurrent()) return;
-        onCreated(result.workspace, result.number);
-        return result.number
-          ? `Запрос ${result.number} создан и привязан.`
-          : "Запрос создан и привязан.";
-      } finally {
-        onRefresh();
-      }
-    });
-
-  const available = (options?.transports ?? [])
-    .filter((transport) => !workspace.transports.includes(transport.number))
-    .filter((transport) => {
-      const term = query.trim().toLocaleLowerCase();
-      return !term || `${transport.number} ${transport.text}`.toLocaleLowerCase().includes(term);
-    })
+  const term = query.trim().toLocaleLowerCase();
+  const available = (opts.data?.transports ?? [])
+    .filter(
+      (t) =>
+        !workspace.transports.includes(t.number) &&
+        (!term || `${t.number} ${t.text}`.toLocaleLowerCase().includes(term)),
+    )
     .slice(0, 500);
-
-  const canBind =
-    mode === "manual" ? Boolean(number.trim()) : mode === "list" ? Boolean(choice) : false;
   const unresolved = Boolean(workspace.transportCreation);
+  const canSubmit =
+    mode === "create"
+      ? Boolean(draft.text.trim()) && !unresolved
+      : mode === "manual"
+        ? Boolean(number.trim())
+        : Boolean(choice);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-2.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold text-xs">Добавить запрос</span>
         <SapButton onClick={onCancel} size="xs" variant="ghost">
@@ -184,11 +177,16 @@ export function TransportAddView({
       </div>
       <SapTabs
         ariaLabel="Способ добавления запроса"
-        items={modeItems.map((item) => ({
-          ...item,
-          ...(item.id === "create" && unresolved ? { disabled: true } : {}),
+        items={MODES.map((m) => ({
+          ...m,
+          ...(m.id === "create" && unresolved ? { disabled: true } : {}),
         }))}
-        onValueChange={pickMode}
+        onValueChange={(next) => {
+          if (next !== "list" && next !== "manual" && next !== "create") return;
+          setMode(next);
+          action.clear();
+          if (next === "list" && !opts.data && !opts.pending) void loadOptions(status);
+        }}
         size="sm"
         value={mode}
       />
@@ -219,9 +217,9 @@ export function TransportAddView({
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={60}
-              onChange={(event) => {
-                userEditedTextRef.current = true;
-                setDraft({ ...draft, text: event.currentTarget.value });
+              onChange={(e) => {
+                editedRef.current = true;
+                setDraft({ ...draft, text: e.currentTarget.value });
               }}
               value={draft.text}
             />
@@ -230,7 +228,7 @@ export function TransportAddView({
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={30}
-              onChange={(event) => setDraft({ ...draft, packageName: event.currentTarget.value })}
+              onChange={(e) => setDraft({ ...draft, packageName: e.currentTarget.value })}
               value={draft.packageName}
             />
           </SapField>
@@ -243,7 +241,7 @@ export function TransportAddView({
           <SapInput
             className="h-7 rounded-md font-mono text-xs sm:h-7"
             disabled={action.busy}
-            onChange={(event) => setNumber(event.currentTarget.value)}
+            onChange={(e) => setNumber(e.currentTarget.value)}
             placeholder="DEVK900123"
             value={number}
           />
@@ -254,8 +252,8 @@ export function TransportAddView({
             <SapSelect
               ariaLabel="Статус запросов SAP"
               className="flex-1"
-              disabled={action.busy || optionsPending}
-              onValueChange={(value) => void loadOptions(value === "R" ? "R" : "D")}
+              disabled={action.busy || opts.pending}
+              onValueChange={(v) => void loadOptions(v === "R" ? "R" : "D")}
               options={[
                 { value: "D", label: "Изменяемые" },
                 { value: "R", label: "Выпущенные" },
@@ -263,7 +261,7 @@ export function TransportAddView({
               value={status}
             />
             <SapIconButton
-              disabled={action.busy || optionsPending}
+              disabled={action.busy || opts.pending}
               icon={RefreshCwIcon}
               label="Обновить список запросов SAP"
               onClick={() => void loadOptions(status)}
@@ -274,8 +272,8 @@ export function TransportAddView({
             aria-label="Поиск запроса"
             className="h-7 rounded-md text-xs sm:h-7"
             disabled={action.busy}
-            onChange={(event) => {
-              setQuery(event.currentTarget.value);
+            onChange={(e) => {
+              setQuery(e.currentTarget.value);
               setChoice("");
             }}
             placeholder="Номер или описание"
@@ -283,16 +281,16 @@ export function TransportAddView({
           />
           <SapSelect
             ariaLabel="Запрос SAP"
-            disabled={action.busy || optionsPending || available.length === 0}
+            disabled={action.busy || opts.pending || available.length === 0}
             onValueChange={setChoice}
-            options={available.map((transport) => ({
-              value: transport.number,
-              label: transport.text ? `${transport.number} ${transport.text}` : transport.number,
+            options={available.map((t) => ({
+              value: t.number,
+              label: t.text ? `${t.number} ${t.text}` : t.number,
             }))}
             placeholder={
-              optionsPending
+              opts.pending
                 ? "Читаем запросы SAP…"
-                : optionsError
+                : opts.error
                   ? "Список SAP недоступен"
                   : available.length
                     ? "Выбрать запрос"
@@ -300,26 +298,22 @@ export function TransportAddView({
             }
             value={choice}
           />
-          {options?.limitReached ? (
+          {opts.data?.limitReached ? (
             <p className="text-2xs text-muted-foreground">Показаны первые 500 запросов SAP.</p>
           ) : null}
-          {optionsError ? (
+          {opts.error ? (
             <SapAlert title="Список запросов SAP недоступен" tone="warning">
-              {optionsError}
+              {opts.error}
             </SapAlert>
           ) : null}
         </div>
       )}
 
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex justify-end">
         <SapButton
-          disabled={
-            action.busy || (mode === "create" ? !draft.text.trim() || unresolved : !canBind)
-          }
+          disabled={action.busy || !canSubmit}
           loading={action.busy}
-          onClick={() =>
-            mode === "create" ? void create() : void bind(mode === "manual" ? number : choice)
-          }
+          onClick={() => void submit()}
           size="sm"
         >
           {mode === "create" ? "Создать" : "Привязать"}

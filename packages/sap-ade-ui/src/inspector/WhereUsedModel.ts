@@ -63,113 +63,64 @@ export interface WhereUsedVirtualWindow {
   readonly totalOccurrences: number;
 }
 
-interface LegacyFlatHitFields {
-  readonly snippet?: string | null | undefined;
-  readonly snippetStartLine?: number | null | undefined;
-  readonly lineNumber?: number | null | undefined;
-}
-
 export function pluralizeRu(count: number, one: string, few: string, many: string): string {
-  const abs = Math.abs(count);
-  const mod100 = abs % 100;
-  const mod10 = abs % 10;
-  if (mod100 >= 11 && mod100 <= 14) return many;
-  if (mod10 === 1) return one;
-  if (mod10 >= 2 && mod10 <= 4) return few;
-  return many;
+  const n = Math.abs(count);
+  return n % 100 >= 11 && n % 100 <= 14
+    ? many
+    : n % 10 === 1
+      ? one
+      : n % 10 >= 2 && n % 10 <= 4
+        ? few
+        : many;
 }
 
-export function formatWhereUsedCalls(count: number): string {
-  return `${count} ${pluralizeRu(count, "вызов", "вызова", "вызовов")}`;
-}
+export const formatWhereUsedCalls = (c: number): string =>
+  `${c} ${pluralizeRu(c, "вызов", "вызова", "вызовов")}`;
 
-export function formatWhereUsedSummaryFull(occurrences: number, objects: number): string {
-  const occWord = pluralizeRu(occurrences, "вхождение", "вхождения", "вхождений");
-  const absObj = Math.abs(objects);
-  const objWord = absObj % 100 !== 11 && absObj % 10 === 1 ? "объекте" : "объектах";
-  return `${occurrences} ${occWord} в ${objects} ${objWord}`;
-}
+export const formatWhereUsedSummaryFull = (occ: number, obj: number): string =>
+  `${occ} ${pluralizeRu(occ, "вхождение", "вхождения", "вхождений")} в ${obj} ${Math.abs(obj) % 100 !== 11 && Math.abs(obj) % 10 === 1 ? "объекте" : "объектах"}`;
 
-export function formatWhereUsedSummaryCompact(
-  matchedOccurrences: number,
-  matchedObjects: number,
-  totalOccurrences: number,
+export const formatWhereUsedSummaryCompact = (
+  mOcc: number,
+  mObj: number,
+  total: number,
   hasFilter: boolean,
-): string {
-  if (hasFilter && matchedOccurrences === 0) {
-    return `0 из ${totalOccurrences}`;
-  }
-  if (matchedOccurrences === 0 && matchedObjects === 0) {
-    return "0";
-  }
-  return `${matchedOccurrences} в ${matchedObjects}`;
-}
+): string =>
+  hasFilter && mOcc === 0 ? `0 из ${total}` : mOcc === 0 && mObj === 0 ? "0" : `${mOcc} в ${mObj}`;
 
-export function formatAllGroupsCollapsed(groupCount: number): string {
-  return `Все ${groupCount} ${pluralizeRu(groupCount, "группа свёрнута", "группы свёрнуты", "групп свёрнуто")}`;
-}
+export const formatAllGroupsCollapsed = (n: number): string =>
+  `Все ${n} ${pluralizeRu(n, "группа свёрнута", "группы свёрнуты", "групп свёрнуто")}`;
 
-function normalizeSnippetsForHit(
-  snippets: readonly WhereUsedSnippet[],
-  legacy: LegacyFlatHitFields,
-): readonly WhereUsedSnippet[] {
-  if (snippets.length > 0) return snippets;
-  if (
-    legacy.snippet !== undefined ||
-    legacy.lineNumber !== undefined ||
-    legacy.snippetStartLine !== undefined
-  ) {
-    return [
-      {
-        snippet: legacy.snippet ?? null,
-        snippetStartLine: legacy.snippetStartLine ?? null,
-        lineNumber: legacy.lineNumber ?? null,
-      },
-    ];
-  }
-  return [];
-}
-
-function validLineNumber(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
-}
+const validLine = (v: number | null | undefined): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
 
 export function buildWhereUsedFeedGroups(
   result: WhereUsedResult | null | undefined,
 ): readonly WhereUsedObjectGroup[] {
   const rawHits = Array.isArray(result?.hits) ? result.hits : [];
-  const normalizedGroups = whereUsedGroups(result);
-
-  interface MutableGroup {
-    readonly id: string;
-    readonly objectType: string;
-    readonly typeCode: string;
-    readonly objectName: string;
+  type Mut = Omit<WhereUsedObjectGroup, "includes" | "snippets" | "occurrenceCount"> & {
     include: string;
-    readonly includeSet: Set<string>;
+    includeSet: Set<string>;
     evidenceStatus: string | null;
     sourceReadError: string | null;
     sourceLineCount: number | null;
-    readonly snippets: WhereUsedSnippetItem[];
-    readonly snippetKeys: Set<string>;
+    snippets: WhereUsedSnippetItem[];
+    keys: Set<string>;
     fallbackLineNumber: number | null;
-  }
+  };
+  const byId = new Map<string, Mut>();
+  const ordered: Mut[] = [];
 
-  const byId = new Map<string, MutableGroup>();
-  const ordered: MutableGroup[] = [];
-
-  for (let index = 0; index < normalizedGroups.length; index += 1) {
-    const raw = normalizedGroups[index]!;
-    const rawHit = (rawHits[index] ?? {}) as LegacyFlatHitFields;
+  whereUsedGroups(result).forEach((raw, index) => {
+    const legacy = (rawHits[index] ?? {}) as Partial<WhereUsedSnippet>;
     const typeCode = raw.objectType ? objectTypeCode(raw.objectType) : "";
     const objectName = raw.objectName.trim();
     const id = objectName
       ? `${typeCode}:${objectName.toUpperCase()}`
-      : `${typeCode}:__hit_${String(index)}`;
-
-    let target = byId.get(id);
-    if (!target) {
-      target = {
+      : `${typeCode}:__hit_${index}`;
+    let g = byId.get(id);
+    if (!g) {
+      g = {
         id,
         objectType: raw.objectType,
         typeCode,
@@ -180,81 +131,69 @@ export function buildWhereUsedFeedGroups(
         sourceReadError: raw.sourceReadError,
         sourceLineCount: raw.sourceLineCount,
         snippets: [],
-        snippetKeys: new Set<string>(),
+        keys: new Set(),
         fallbackLineNumber: null,
       };
-      byId.set(id, target);
-      ordered.push(target);
+      byId.set(id, g);
+      ordered.push(g);
     } else {
       if (raw.include) {
-        if (!target.include) target.include = raw.include;
-        target.includeSet.add(raw.include);
+        g.include ||= raw.include;
+        g.includeSet.add(raw.include);
       }
-      if (!target.evidenceStatus && raw.evidenceStatus) {
-        target.evidenceStatus = raw.evidenceStatus;
-      }
-      if (!target.sourceReadError && raw.sourceReadError) {
-        target.sourceReadError = raw.sourceReadError;
-      }
-      if (target.sourceLineCount === null && raw.sourceLineCount !== null) {
-        target.sourceLineCount = raw.sourceLineCount;
-      }
+      g.evidenceStatus ??= raw.evidenceStatus;
+      g.sourceReadError ??= raw.sourceReadError;
+      g.sourceLineCount ??= raw.sourceLineCount;
     }
 
-    const hitSnippets = normalizeSnippetsForHit(raw.snippets, rawHit);
-    for (let sIndex = 0; sIndex < hitSnippets.length; sIndex += 1) {
-      const snippet = hitSnippets[sIndex]!;
-      const text =
-        typeof snippet.snippet === "string" && snippet.snippet.length > 0 ? snippet.snippet : null;
-      const lineNumber = validLineNumber(snippet.lineNumber);
-      const snippetStartLine = validLineNumber(snippet.snippetStartLine);
-      if (text === null) {
-        if (target.fallbackLineNumber === null && lineNumber !== null) {
-          target.fallbackLineNumber = lineNumber;
-        }
-        continue;
-      }
-      const dedupeKey = `${String(lineNumber ?? "")}\0${String(snippetStartLine ?? "")}\0${text}`;
-      if (target.snippetKeys.has(dedupeKey)) continue;
-      target.snippetKeys.add(dedupeKey);
+    const hitSnippets: readonly WhereUsedSnippet[] = raw.snippets.length
+      ? raw.snippets
+      : legacy.snippet !== undefined ||
+          legacy.lineNumber !== undefined ||
+          legacy.snippetStartLine !== undefined
+        ? [
+            {
+              snippet: legacy.snippet ?? null,
+              snippetStartLine: legacy.snippetStartLine ?? null,
+              lineNumber: legacy.lineNumber ?? null,
+            },
+          ]
+        : [];
 
+    hitSnippets.forEach((s, sIdx) => {
+      const text = typeof s.snippet === "string" && s.snippet.length > 0 ? s.snippet : null;
+      const lineNumber = validLine(s.lineNumber);
+      const start = validLine(s.snippetStartLine);
+      if (text === null) {
+        g!.fallbackLineNumber ??= lineNumber;
+        return;
+      }
+      const dk = `${lineNumber ?? ""}\0${start ?? ""}\0${text}`;
+      if (g!.keys.has(dk)) return;
+      g!.keys.add(dk);
       const resolvedStart =
-        snippetStartLine ??
+        start ??
         (lineNumber !== null
           ? Math.max(1, lineNumber - Math.floor(text.split(/\r\n?|\n/).length / 2))
           : 1);
-      const lines = snippetLines(
-        {
-          snippet: text,
-          snippetStartLine: resolvedStart,
-          lineNumber,
-        },
-        lineNumber,
-      );
-      target.snippets.push({
-        id: `${id}:${raw.include}:${String(lineNumber ?? sIndex)}:${String(target.snippets.length)}`,
+      g!.snippets.push({
+        id: `${id}:${raw.include}:${lineNumber ?? sIdx}:${g!.snippets.length}`,
         include: raw.include,
         lineNumber,
         snippetStartLine: resolvedStart,
         snippet: text,
-        lines,
+        lines: snippetLines(
+          { snippet: text, snippetStartLine: resolvedStart, lineNumber },
+          lineNumber,
+        ),
       });
-    }
-  }
+    });
+  });
 
-  return ordered.map((group) => ({
-    id: group.id,
-    objectType: group.objectType,
-    typeCode: group.typeCode,
-    objectName: group.objectName,
-    include: group.include,
-    includes: [...group.includeSet],
-    evidenceStatus: group.evidenceStatus,
-    sourceReadError: group.sourceReadError,
-    sourceLineCount: group.sourceLineCount,
-    snippets: group.snippets,
-    occurrenceCount: group.snippets.length > 0 ? group.snippets.length : 1,
-    fallbackLineNumber: group.fallbackLineNumber,
+  return ordered.map(({ includeSet, keys: _k, ...g }) => ({
+    ...g,
+    includes: [...includeSet],
+    occurrenceCount: g.snippets.length || 1,
   }));
 }
 
@@ -262,91 +201,65 @@ export function filterWhereUsedGroups(
   groups: readonly WhereUsedObjectGroup[],
   query: string,
 ): WhereUsedFilterResult {
-  const totalGroups = groups.length;
-  const totalOccurrences = groups.reduce((acc, group) => acc + group.occurrenceCount, 0);
+  const totalOccurrences = groups.reduce((a, g) => a + g.occurrenceCount, 0);
   const needle = query.trim().toLocaleLowerCase();
-
-  if (!needle) {
+  if (!needle)
     return {
       groups,
       totalOccurrences,
-      totalGroups,
+      totalGroups: groups.length,
       matchedOccurrences: totalOccurrences,
-      matchedGroups: totalGroups,
+      matchedGroups: groups.length,
     };
-  }
-
   const filtered: WhereUsedObjectGroup[] = [];
-  for (const group of groups) {
-    const headerHaystack = [
-      group.objectName,
-      group.objectType,
-      group.typeCode,
-      ...group.includes,
-      group.evidenceStatus ?? "",
-      group.sourceReadError ?? "",
-      group.fallbackLineNumber !== null ? String(group.fallbackLineNumber) : "",
-    ]
-      .join(" ")
-      .toLocaleLowerCase();
-
-    if (headerHaystack.includes(needle)) {
-      filtered.push(group);
+  for (const g of groups) {
+    if (
+      [
+        g.objectName,
+        g.objectType,
+        g.typeCode,
+        ...g.includes,
+        g.evidenceStatus ?? "",
+        g.sourceReadError ?? "",
+        g.fallbackLineNumber ?? "",
+      ]
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(needle)
+    ) {
+      filtered.push(g);
       continue;
     }
-
-    const matchingSnippets = group.snippets.filter((snippet) => {
-      const codeHaystack = [
-        snippet.snippet ?? "",
-        snippet.include,
-        snippet.lineNumber !== null ? String(snippet.lineNumber) : "",
-      ]
-        .join("\n")
-        .toLocaleLowerCase();
-      return codeHaystack.includes(needle);
-    });
-
-    if (matchingSnippets.length > 0) {
-      filtered.push({
-        ...group,
-        snippets: matchingSnippets,
-        occurrenceCount: matchingSnippets.length,
-      });
-    }
+    const matched = g.snippets.filter((s) =>
+      `${s.snippet ?? ""}\n${s.include}\n${s.lineNumber ?? ""}`
+        .toLocaleLowerCase()
+        .includes(needle),
+    );
+    if (matched.length) filtered.push({ ...g, snippets: matched, occurrenceCount: matched.length });
   }
-
   return {
     groups: filtered,
     totalOccurrences,
-    totalGroups,
-    matchedOccurrences: filtered.reduce((acc, group) => acc + group.occurrenceCount, 0),
+    totalGroups: groups.length,
+    matchedOccurrences: filtered.reduce((a, g) => a + g.occurrenceCount, 0),
     matchedGroups: filtered.length,
   };
 }
 
 export function splitHighlightedText(text: string, query: string): readonly TextHighlightSegment[] {
   const needle = query.trim();
-  if (!needle || !text) {
-    return [{ offset: 0, text, match: false }];
+  if (!needle || !text) return [{ offset: 0, text, match: false }];
+  const lower = text.toLocaleLowerCase();
+  const q = needle.toLocaleLowerCase();
+  const out: TextHighlightSegment[] = [];
+  for (let cur = 0, idx = lower.indexOf(q); idx !== -1; idx = lower.indexOf(q, cur)) {
+    if (idx > cur) out.push({ offset: cur, text: text.slice(cur, idx), match: false });
+    out.push({ offset: idx, text: text.slice(idx, idx + needle.length), match: true });
+    cur = idx + needle.length;
+    if (lower.indexOf(q, cur) === -1 && cur < text.length)
+      out.push({ offset: cur, text: text.slice(cur), match: false });
   }
-  const lowerText = text.toLocaleLowerCase();
-  const lowerNeedle = needle.toLocaleLowerCase();
-  const segments: TextHighlightSegment[] = [];
-  let cursor = 0;
-  let matchIndex = lowerText.indexOf(lowerNeedle, cursor);
-  while (matchIndex !== -1) {
-    if (matchIndex > cursor) {
-      segments.push({ offset: cursor, text: text.slice(cursor, matchIndex), match: false });
-    }
-    const matchEnd = matchIndex + needle.length;
-    segments.push({ offset: matchIndex, text: text.slice(matchIndex, matchEnd), match: true });
-    cursor = matchEnd;
-    matchIndex = lowerText.indexOf(lowerNeedle, cursor);
-  }
-  if (cursor < text.length) {
-    segments.push({ offset: cursor, text: text.slice(cursor), match: false });
-  }
-  return segments.length > 0 ? segments : [{ offset: 0, text, match: false }];
+  return out.length ? out : [{ offset: 0, text, match: false }];
 }
 
 export function estimateGroupHeight(
@@ -354,29 +267,28 @@ export function estimateGroupHeight(
   collapsed: boolean,
   snippetLimit = WHERE_USED_MAX_INLINE_SNIPPETS_PER_GROUP,
 ): number {
-  const headerHeight = 36;
-  const cardGap = 8;
-  if (collapsed) {
-    return headerHeight + cardGap;
-  }
-  let bodyHeight = 0;
-  if (group.snippets.length > 0) {
-    const visibleCount = Math.min(group.snippets.length, snippetLimit);
-    for (let i = 0; i < visibleCount; i += 1) {
-      const snippet = group.snippets[i]!;
-      bodyHeight += Math.max(1, snippet.lines.length) * 20 + 8;
-    }
-    if (group.snippets.length > visibleCount) {
-      bodyHeight += 32;
-    }
-  }
-  if (group.sourceReadError || group.snippets.length === 0) {
-    bodyHeight += 36;
-  }
-  return headerHeight + bodyHeight + cardGap;
+  if (collapsed) return 44;
+  const visible = Math.min(group.snippets.length, snippetLimit);
+  let body = 0;
+  for (let i = 0; i < visible; i += 1)
+    body += Math.max(1, group.snippets[i]!.lines.length) * 20 + 8;
+  return (
+    44 +
+    body +
+    (group.snippets.length > visible ? 32 : 0) +
+    (group.sourceReadError || !group.snippets.length ? 36 : 0)
+  );
 }
 
-export function computeVirtualWindow(args: {
+export function computeVirtualWindow({
+  groups,
+  collapsedIds,
+  measuredHeights,
+  expandedSnippetGroups,
+  scrollTop,
+  viewportHeight,
+  overscanPx = 420,
+}: {
   readonly groups: readonly WhereUsedObjectGroup[];
   readonly collapsedIds: ReadonlySet<string>;
   readonly measuredHeights: ReadonlyMap<string, number>;
@@ -385,18 +297,8 @@ export function computeVirtualWindow(args: {
   readonly viewportHeight: number;
   readonly overscanPx?: number | undefined;
 }): WhereUsedVirtualWindow {
-  const {
-    groups,
-    collapsedIds,
-    measuredHeights,
-    expandedSnippetGroups,
-    scrollTop,
-    viewportHeight,
-    overscanPx = 420,
-  } = args;
-
-  const totalOccurrences = groups.reduce((acc, group) => acc + group.occurrenceCount, 0);
-  if (totalOccurrences <= WHERE_USED_VIRTUALIZE_THRESHOLD || groups.length === 0) {
+  const totalOccurrences = groups.reduce((a, g) => a + g.occurrenceCount, 0);
+  if (totalOccurrences <= WHERE_USED_VIRTUALIZE_THRESHOLD || !groups.length) {
     return {
       virtualized: false,
       startIndex: 0,
@@ -404,79 +306,58 @@ export function computeVirtualWindow(args: {
       topSpacerHeight: 0,
       bottomSpacerHeight: 0,
       totalHeight: 0,
-      firstOccurrence: totalOccurrences > 0 ? 1 : 0,
+      firstOccurrence: totalOccurrences ? 1 : 0,
       lastOccurrence: totalOccurrences,
       totalOccurrences,
     };
   }
-
-  const heights = groups.map((group) => {
-    const measured = measuredHeights.get(group.id);
-    if (measured !== undefined && measured > 0) return measured;
-    const limit = expandedSnippetGroups.has(group.id)
-      ? group.snippets.length
-      : WHERE_USED_MAX_INLINE_SNIPPETS_PER_GROUP;
-    return estimateGroupHeight(group, collapsedIds.has(group.id), limit);
+  const heights = groups.map((g) => {
+    const m = measuredHeights.get(g.id);
+    return m !== undefined && m > 0
+      ? m
+      : estimateGroupHeight(
+          g,
+          collapsedIds.has(g.id),
+          expandedSnippetGroups.has(g.id)
+            ? g.snippets.length
+            : WHERE_USED_MAX_INLINE_SNIPPETS_PER_GROUP,
+        );
   });
-
   const offsets: number[] = [];
   const occPrefix: number[] = [];
-  let runningY = 0;
-  let runningOcc = 0;
+  let y = 0;
+  let occ = 0;
   for (let i = 0; i < groups.length; i += 1) {
-    offsets.push(runningY);
-    occPrefix.push(runningOcc);
-    runningY += heights[i]!;
-    runningOcc += groups[i]!.occurrenceCount;
+    offsets.push(y);
+    occPrefix.push(occ);
+    y += heights[i]!;
+    occ += groups[i]!.occurrenceCount;
   }
-  const totalHeight = runningY;
-
-  const effectiveViewport = viewportHeight > 0 ? viewportHeight : 640;
-  const windowTop = Math.max(0, scrollTop - overscanPx);
-  const windowBottom = scrollTop + effectiveViewport + overscanPx;
-
-  let startIndex = 0;
+  const vp = viewportHeight > 0 ? viewportHeight : 640;
+  let start = 0;
   while (
-    startIndex < groups.length - 1 &&
-    offsets[startIndex]! + heights[startIndex]! < windowTop
-  ) {
-    startIndex += 1;
-  }
-
-  let endIndex = startIndex;
-  while (endIndex < groups.length - 1 && offsets[endIndex]! < windowBottom) {
-    endIndex += 1;
-  }
-
-  // Visible range without overscan for accurate footer counter ("Показано 1–25 из 142 вхождений").
-  let visibleStart = startIndex;
-  while (visibleStart < endIndex && offsets[visibleStart]! + heights[visibleStart]! <= scrollTop) {
-    visibleStart += 1;
-  }
-  let visibleEnd = visibleStart;
-  while (visibleEnd < endIndex && offsets[visibleEnd]! < scrollTop + effectiveViewport) {
-    visibleEnd += 1;
-  }
-
-  const topSpacerHeight = offsets[startIndex] ?? 0;
-  const renderedBottom = (offsets[endIndex] ?? 0) + (heights[endIndex] ?? 0);
-  const bottomSpacerHeight = Math.max(0, totalHeight - renderedBottom);
-
-  const firstOccurrence = Math.min(totalOccurrences, (occPrefix[visibleStart] ?? 0) + 1);
-  const lastOccurrence = Math.min(
-    totalOccurrences,
-    (occPrefix[visibleEnd] ?? 0) + (groups[visibleEnd]?.occurrenceCount ?? 0),
-  );
-
+    start < groups.length - 1 &&
+    offsets[start]! + heights[start]! < Math.max(0, scrollTop - overscanPx)
+  )
+    start += 1;
+  let end = start;
+  while (end < groups.length - 1 && offsets[end]! < scrollTop + vp + overscanPx) end += 1;
+  let visStart = start;
+  while (visStart < end && offsets[visStart]! + heights[visStart]! <= scrollTop) visStart += 1;
+  let visEnd = visStart;
+  while (visEnd < end && offsets[visEnd]! < scrollTop + vp) visEnd += 1;
   return {
     virtualized: true,
-    startIndex,
-    endIndex,
-    topSpacerHeight,
-    bottomSpacerHeight,
-    totalHeight,
-    firstOccurrence,
-    lastOccurrence,
+    startIndex: start,
+    endIndex: end,
+    topSpacerHeight: offsets[start] ?? 0,
+    bottomSpacerHeight: Math.max(0, y - ((offsets[end] ?? 0) + (heights[end] ?? 0))),
+    totalHeight: y,
+    firstOccurrence: Math.min(totalOccurrences, (occPrefix[visStart] ?? 0) + 1),
+    lastOccurrence: Math.min(
+      totalOccurrences,
+      (occPrefix[visEnd] ?? 0) + (groups[visEnd]?.occurrenceCount ?? 0),
+    ),
     totalOccurrences,
   };
 }
@@ -486,27 +367,15 @@ export function formatGroupForAgent(
   group: WhereUsedObjectGroup,
   targetEnv?: string | undefined,
 ): string {
-  const envPrefix = targetEnv ? `[${targetEnv}] ` : "";
-  const typePrefix = group.typeCode ? `${group.typeCode} ` : "";
-  const header = `${envPrefix}Использование ${targetObjectName} в ${typePrefix}${group.objectName} (${formatWhereUsedCalls(group.occurrenceCount)})`;
-  const parts: string[] = [header];
-  if (group.include && group.include !== group.objectName) {
-    parts.push(`Инклюд: ${group.include}`);
-  }
-  if (group.evidenceStatus) {
-    parts.push(`Доказательство: ${group.evidenceStatus}`);
-  }
-  if (group.sourceReadError) {
-    parts.push(`Ошибка чтения: ${group.sourceReadError}`);
-  }
-  for (const snippet of group.snippets) {
-    if (snippet.lineNumber !== null) {
-      parts.push(`--- строка ${snippet.lineNumber} ---`);
-    }
-    for (const line of snippet.lines) {
-      const marker = line.highlight ? ">" : " ";
-      parts.push(`${marker}${line.number}: ${line.text}`);
-    }
+  const parts = [
+    `${targetEnv ? `[${targetEnv}] ` : ""}Использование ${targetObjectName} в ${group.typeCode ? `${group.typeCode} ` : ""}${group.objectName} (${formatWhereUsedCalls(group.occurrenceCount)})`,
+    ...(group.include && group.include !== group.objectName ? [`Инклюд: ${group.include}`] : []),
+    ...(group.evidenceStatus ? [`Доказательство: ${group.evidenceStatus}`] : []),
+    ...(group.sourceReadError ? [`Ошибка чтения: ${group.sourceReadError}`] : []),
+  ];
+  for (const s of group.snippets) {
+    if (s.lineNumber !== null) parts.push(`--- строка ${s.lineNumber} ---`);
+    for (const l of s.lines) parts.push(`${l.highlight ? ">" : " "}${l.number}: ${l.text}`);
   }
   return parts.join("\n");
 }

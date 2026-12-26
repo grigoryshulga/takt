@@ -20,7 +20,6 @@ import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapSelect } from "../core/ui/SapSelect";
 import { cn } from "../core/ui/cn";
-import { rememberPlanDiffToken } from "../diff/renderedProofRegistry";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
 export interface BridgeStatusViewProps {
@@ -249,9 +248,6 @@ export function BridgeStatusCard({
           { signal: controller.signal, timeoutMs: 120_000 },
         );
         if (!mountedRef.current || controller.signal.aborted) return;
-        if (prepared.review?.token) {
-          rememberPlanDiffToken(workspaceId, prepared.plan.id, prepared.review.token);
-        }
         if (onOpenDiff && prepared.review) {
           const payload = await loadDiffSnapshotPayload(client, workspaceId, prepared.review, {
             signal: controller.signal,
