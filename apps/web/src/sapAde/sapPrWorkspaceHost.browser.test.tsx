@@ -480,4 +480,48 @@ describe("SapPrWorkspaceHost transport navigation (#310)", () => {
     expect(screen.container.querySelector('[data-slot="sap-pr-transport-detail"]')).toBeNull();
     expect(useSapStore.getState().byWorkspaceId["ws-other"]?.openViews ?? {}).toEqual({});
   });
+
+  it("opens review popover and overflow menu when clicking header triggers through real Base UI host controls", async () => {
+    using _scope = useTransportHostTestScope();
+    const client = createFakeClient();
+    useSapStore
+      .getState()
+      .hydratePrs([makePr({ workspaceId: "ws-pr", profileId: "prof-pr", state: "open" })], {
+        environmentId: ENV_ID,
+      });
+
+    await using screen = await render(
+      <TooltipProvider>
+        <T3SapHostProvider
+          availability="enabled"
+          environment={{
+            readConnection: () => makeConnection(),
+            createClient: () => client,
+            hasOperateScope: () => true,
+            readActiveWorkspaceId: () => "ws-pr",
+          }}
+          environmentId={ENV_ID}
+          isConnected
+        >
+          <div className="flex h-[700px] w-[600px] flex-col">
+            <SapPrWorkspaceHost {...makeHostProps({ context: "page", threadRef: null })} />
+          </div>
+        </T3SapHostProvider>
+      </TooltipProvider>,
+    );
+
+    const reviewTrigger = screen.container.querySelector('[data-slot="sap-pr-review-trigger"]');
+    expect(reviewTrigger).not.toBeNull();
+    await userEvent.click(reviewTrigger!);
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-slot="sap-pr-review-form"]')).not.toBeNull();
+    });
+
+    const overflowTrigger = screen.container.querySelector('[data-slot="sap-pr-overflow-trigger"]');
+    expect(overflowTrigger).not.toBeNull();
+    await userEvent.click(overflowTrigger!);
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-slot="sap-pr-overflow-menu"]')).not.toBeNull();
+    });
+  });
 });

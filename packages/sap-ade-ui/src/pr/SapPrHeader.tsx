@@ -187,29 +187,28 @@ export function SapPrHeader(p: SapPrHeaderProps) {
   });
 
   const reviewTrigger = (
-    <SapTooltip label={p.pendingDraftCount ? `Ревью (${p.pendingDraftCount})` : "Оставить ревью"}>
-      <SapButton
-        aria-label={p.pendingDraftCount ? `Ревью (${p.pendingDraftCount})` : "Ревью"}
-        className="shrink-0"
-        data-slot="sap-pr-review-trigger"
-        disabled={!p.canOperate}
-        size="xs"
-        variant={p.pendingDraftCount ? "secondary" : "outline"}
-      >
-        <MessageSquareTextIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="hidden tabular-nums @[520px]/pr-workspace:inline">
-          {p.pendingDraftCount ? `Ревью (${p.pendingDraftCount})` : "Ревью"}
+    <SapButton
+      aria-label={p.pendingDraftCount ? `Ревью (${p.pendingDraftCount})` : "Ревью"}
+      className="shrink-0"
+      data-slot="sap-pr-review-trigger"
+      disabled={!p.canOperate}
+      size="xs"
+      title={p.pendingDraftCount ? `Ревью (${p.pendingDraftCount})` : "Оставить ревью"}
+      variant={p.pendingDraftCount ? "secondary" : "outline"}
+    >
+      <MessageSquareTextIcon aria-hidden className="size-3.5 shrink-0" />
+      <span className="hidden tabular-nums @[520px]/pr-workspace:inline">
+        {p.pendingDraftCount ? `Ревью (${p.pendingDraftCount})` : "Ревью"}
+      </span>
+      {p.pendingDraftCount > 0 && (
+        <span
+          className="font-mono text-2xs tabular-nums @[520px]/pr-workspace:hidden"
+          data-slot="sap-pr-review-draft-count"
+        >
+          {p.pendingDraftCount}
         </span>
-        {p.pendingDraftCount > 0 && (
-          <span
-            className="font-mono text-2xs tabular-nums @[520px]/pr-workspace:hidden"
-            data-slot="sap-pr-review-draft-count"
-          >
-            {p.pendingDraftCount}
-          </span>
-        )}
-      </SapButton>
-    </SapTooltip>
+      )}
+    </SapButton>
   );
 
   return (

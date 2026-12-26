@@ -1,3 +1,4 @@
+import { cloneElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type {
@@ -490,5 +491,119 @@ describe("SAP PR Workspace v2.0.1 Redesign (#310)", () => {
     expect(failedUnitHtml).toContain("Ожидалось:");
     expect(failedUnitHtml).toContain("CLOSED");
     expect(failedUnitHtml).toContain("ACTIVE");
+  });
+
+  it("wires Base UI render-prop onClick and ref through Popover and DropdownMenu triggers without swallowing props", () => {
+    const capturedByWire = new Map<string, Record<string, unknown>>();
+    const injectedByWire = new Map<
+      string,
+      { readonly slot: string; readonly onClick: () => void; readonly ref: () => void }
+    >();
+    let wireSeq = 0;
+    const makeTriggerWire = (kind: string, dataSlot: string) => {
+      const wireId = `${kind}:${dataSlot}#${++wireSeq}`;
+      const onClick = vi.fn();
+      const ref = vi.fn();
+      injectedByWire.set(wireId, { slot: `${kind}:${dataSlot}`, onClick, ref });
+      return { wireId, onClick, ref };
+    };
+    const baseControls = createTestSapHost().controls;
+    const host = createTestSapHost({
+      controls: {
+        Button: (props) => {
+          const rec = props as unknown as Record<string, unknown>;
+          if (typeof rec["data-trigger-wire"] === "string") {
+            capturedByWire.set(rec["data-trigger-wire"], rec);
+          }
+          const BaseButton = baseControls.Button;
+          return <BaseButton {...props} />;
+        },
+        Popover: ({ trigger, "data-slot": dataSlot = "popover", children }) => {
+          const { wireId, onClick, ref } = makeTriggerWire("popover", dataSlot);
+          return (
+            <div data-slot={`${dataSlot}-root`}>
+              {cloneElement(trigger, {
+                "aria-haspopup": "dialog",
+                "data-trigger-wire": wireId,
+                onClick,
+                ref,
+              } as Record<string, unknown>)}
+              {children}
+            </div>
+          );
+        },
+        DropdownMenu: ({ trigger, "data-slot": dataSlot = "menu" }) => {
+          const { wireId, onClick, ref } = makeTriggerWire("menu", dataSlot);
+          return (
+            <div data-slot={`${dataSlot}-root`}>
+              {cloneElement(trigger, {
+                "aria-haspopup": "menu",
+                "data-trigger-wire": wireId,
+                onClick,
+                ref,
+              } as Record<string, unknown>)}
+            </div>
+          );
+        },
+      },
+      environment: {
+        environmentId: "env-99",
+        readConnection: () => ({ environmentId: "env-99", httpBaseUrl: "" }),
+        createClient: () => ({
+          environmentId: "env-99",
+          request: vi.fn(async () => ({})) as never,
+          getHealth: vi.fn() as never,
+          subscribeEvents: () => () => {},
+        }),
+        hasOperateScope: () => true,
+      },
+      navigation: { openLink: vi.fn(), openThread: vi.fn() },
+      agent: {
+        sendTurn: vi.fn(async () => ({ _tag: "Success" as const })),
+        dispatchAction: vi.fn(async () => ({ status: "sent" as const, text: "ok" })),
+      },
+    });
+
+    useSapStore.getState().hydratePrs([PR99], { environmentId: "env-99" });
+
+    for (const tab of ["summary", "code", "steps", "commits", "atc", "tests"] as const) {
+      renderWithLiveStore(() =>
+        renderToStaticMarkup(
+          <SapHostProvider value={host}>
+            <SapPrWorkspace
+              environmentId="env-99"
+              initialAtcResult={ZERO_MANUAL_ATC}
+              initialDiff={SAMPLE_DIFF}
+              initialSteps={PR99_STEPS}
+              initialTab={tab}
+              initialUnitResult={PASSING_UNIT_WITH_DETAILS}
+              prNumber={99}
+              repository={PR99.repository!}
+              workspaceId={PR99.workspaceId}
+            />
+          </SapHostProvider>,
+        ),
+      );
+    }
+
+    const seenSlots = new Set<string>();
+    for (const [wireId, wire] of injectedByWire) {
+      seenSlots.add(wire.slot);
+      const btnProps = capturedByWire.get(wireId);
+      expect(btnProps, `${wireId} must reach underlying host Button`).toBeDefined();
+      expect(btnProps?.onClick, `${wireId} must receive trigger onClick`).toBe(wire.onClick);
+      expect(btnProps?.ref, `${wireId} must receive trigger ref`).toBe(wire.ref);
+    }
+
+    for (const expected of [
+      "popover:sap-pr-review-popover",
+      "menu:sap-pr-overflow-menu",
+      "popover:sap-pr-object-list-popover",
+      "menu:sap-pr-code-overflow",
+      "popover:sap-pr-steps-filter-popover",
+      "popover:sap-pr-atc-filter-popover",
+    ]) {
+      expect(seenSlots.has(expected), `expected ${expected} to be covered`).toBe(true);
+    }
   });
 });
