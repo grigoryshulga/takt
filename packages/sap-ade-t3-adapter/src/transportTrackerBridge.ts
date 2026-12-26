@@ -10,11 +10,15 @@ import {
   type SapTransportCreateResult,
   type SapTransportDetail,
   type SapTransportEnvTier,
+  type SapTransportImportHistory,
   type SapTransportListInput,
   type SapTransportListItem,
   type SapTransportListResult,
+  type SapTransportObjectRecord,
+  type SapTransportStmsRouteStage,
   type SapTransportSyncIssueInput,
   type SapTransportSyncIssueResult,
+  type SapTransportTaskRecord,
   type SapTransportTrackerBridge,
   type SapTransportTrackerScope,
   type SapTransportTrackerScopesResult,
@@ -83,6 +87,126 @@ const normalizeScope = (raw: unknown): SapTransportTrackerScope | null => {
     user: str(raw.user) || str(raw.username),
     env,
     writable,
+  };
+};
+
+const normalizeTransportObject = (raw: unknown): SapTransportObjectRecord | null => {
+  if (!isRec(raw)) return null;
+  const taskTrkorr = str(raw.taskTrkorr);
+  const description = str(raw.description);
+  const sapUri = str(raw.sapUri);
+  return {
+    pgmid: str(raw.pgmid) || "R3TR",
+    object: str(raw.object) || str(raw.objectType),
+    objName: str(raw.objName) || str(raw.objectName),
+    ...(description ? { description } : {}),
+    lockFlag: Boolean(raw.lockFlag),
+    ...(sapUri ? { sapUri } : {}),
+    ...(taskTrkorr ? { taskTrkorr: normalizeSapTransportKey(taskTrkorr) } : {}),
+    navigable: Boolean(raw.navigable),
+  };
+};
+
+const normalizeTransportTask = (raw: unknown): SapTransportTaskRecord | null => {
+  if (!isRec(raw)) return null;
+  const objects = Array.isArray(raw.objects)
+    ? raw.objects
+        .map(normalizeTransportObject)
+        .filter((o): o is SapTransportObjectRecord => o !== null)
+    : undefined;
+  return {
+    number: normalizeSapTransportKey(str(raw.number) || str(raw.trkorr)),
+    owner: str(raw.owner),
+    status: str(raw.statusCode) || str(raw.status) || "D",
+    description: str(raw.description) || str(raw.text),
+    ...(typeof raw.isOwn === "boolean" ? { isOwn: raw.isOwn } : {}),
+    ...(typeof raw.objectCount === "number" ? { objectCount: raw.objectCount } : {}),
+    ...(objects !== undefined ? { objects } : {}),
+  };
+};
+
+const normalizeTransportListItem = (raw: unknown): SapTransportListItem | null => {
+  if (!isRec(raw)) return null;
+  const key = normalizeSapTransportKey(str(raw.key) || str(raw.trkorr) || str(raw.number));
+  if (!key) return null;
+  const createdAt = str(raw.createdAt);
+  const updatedAt = str(raw.updatedAt) || str(raw.changedAt) || createdAt;
+  const importHistory = isRec(raw.importHistory)
+    ? (raw.importHistory as unknown as SapTransportImportHistory)
+    : raw.importHistory === null
+      ? null
+      : undefined;
+  const stmsSummary =
+    typeof raw.stmsSummary === "string"
+      ? raw.stmsSummary
+      : raw.stmsSummary === null
+        ? null
+        : undefined;
+  return {
+    key,
+    title: str(raw.title) || str(raw.description) || str(raw.text),
+    status: str(raw.statusCode) || str(raw.status),
+    requestType: str(raw.requestType) || str(raw.type),
+    requestTypeLabel: str(raw.requestTypeLabel),
+    owner: str(raw.owner),
+    targetSystem: str(raw.targetSystem),
+    createdAt,
+    updatedAt,
+    taskCount: typeof raw.taskCount === "number" ? raw.taskCount : 0,
+    objectCount: typeof raw.objectCount === "number" ? raw.objectCount : 0,
+    ...(typeof raw.isOwn === "boolean" ? { isOwn: raw.isOwn } : {}),
+    ...(typeof raw.hasOwnTask === "boolean" ? { hasOwnTask: raw.hasOwnTask } : {}),
+    ...(Array.isArray(raw.route)
+      ? { route: raw.route as ReadonlyArray<SapTransportStmsRouteStage> }
+      : {}),
+    ...(importHistory !== undefined ? { importHistory } : {}),
+    ...(stmsSummary !== undefined ? { stmsSummary } : {}),
+  };
+};
+
+const normalizeTransportDetail = (
+  raw: Record<string, unknown>,
+  fallbackKey: string,
+  scopeInfo: SapTransportTrackerScope | null,
+  isReadOnly: boolean,
+): SapTransportDetail => {
+  const createdAt = str(raw.createdAt);
+  const updatedAt = str(raw.updatedAt) || str(raw.changedAt) || createdAt;
+  return {
+    key: normalizeSapTransportKey(
+      str(raw.key) || str(raw.trkorr) || str(raw.number) || fallbackKey,
+    ),
+    title: str(raw.title) || str(raw.description) || str(raw.text),
+    status: str(raw.statusCode) || str(raw.status),
+    requestType: str(raw.requestType) || str(raw.type),
+    requestTypeLabel: str(raw.requestTypeLabel),
+    owner: str(raw.owner),
+    targetSystem: str(raw.targetSystem),
+    createdAt,
+    updatedAt,
+    ...(typeof raw.isOwn === "boolean" ? { isOwn: raw.isOwn } : {}),
+    viewer: str(raw.viewer) || (scopeInfo?.user ?? ""),
+    writable:
+      typeof raw.writable === "boolean"
+        ? raw.writable
+        : (scopeInfo?.writable ?? true) && !isReadOnly,
+    ...(typeof raw.objectsTruncated === "boolean"
+      ? { objectsTruncated: raw.objectsTruncated }
+      : {}),
+    tasks: Array.isArray(raw.tasks)
+      ? raw.tasks.map(normalizeTransportTask).filter((t): t is SapTransportTaskRecord => t !== null)
+      : [],
+    objects: Array.isArray(raw.objects)
+      ? raw.objects
+          .map(normalizeTransportObject)
+          .filter((o): o is SapTransportObjectRecord => o !== null)
+      : [],
+    ...(Array.isArray(raw.route)
+      ? { route: raw.route as ReadonlyArray<SapTransportStmsRouteStage> }
+      : {}),
+    importHistory: isRec(raw.importHistory)
+      ? (raw.importHistory as unknown as SapTransportImportHistory)
+      : null,
   };
 };
 
@@ -204,9 +328,9 @@ export function createSapTransportTrackerBridge(
     if (!isRec(res.data)) throw new Error("Invalid SAP transport list response.");
     return {
       viewer: str(res.data.viewer) || (input.viewer ?? ""),
-      items: (Array.isArray(res.data.items)
-        ? res.data.items
-        : []) as ReadonlyArray<SapTransportListItem>,
+      items: (Array.isArray(res.data.items) ? res.data.items : [])
+        .map(normalizeTransportListItem)
+        .filter((item): item is SapTransportListItem => item !== null),
       nextCursor: str(res.data.nextCursor) || null,
     };
   };
@@ -230,21 +354,12 @@ export function createSapTransportTrackerBridge(
     }
     if (!isRec(res.data)) return null;
     const scopeInfo = await findScopeInfo(scope);
-    const raw = res.data as unknown as Partial<SapTransportDetail>;
-    return {
-      ...(raw as SapTransportDetail),
-      key: normalizeSapTransportKey(
-        str(res.data.key) || str(res.data.trkorr) || str(res.data.number) || key,
-      ),
-      viewer: str(res.data.viewer) || (scopeInfo?.user ?? ""),
-      writable:
-        typeof res.data.writable === "boolean"
-          ? res.data.writable
-          : (scopeInfo?.writable ?? true) && deps.getRoleProfile() !== "read-only",
-      tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
-      objects: Array.isArray(raw.objects) ? raw.objects : [],
-      importHistory: raw.importHistory ?? null,
-    };
+    return normalizeTransportDetail(
+      res.data,
+      key,
+      scopeInfo,
+      deps.getRoleProfile() === "read-only",
+    );
   };
 
   const createTransport = async (
