@@ -84,7 +84,7 @@ export interface SapMixedFieldState {
 }
 export type SapMixedFieldsMap = Readonly<Partial<Record<SapSettingFieldKey, SapMixedFieldState>>>;
 
-const ENVS: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
+const ENVS: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "SAND", "TEST", "PRD"];
 const LBL = {
   unit: { off: "Выкл", warn: "Предупр.", block: "Блок" },
   group: { jira_cts: "Jira + CTS", jira: "Jira", cts: "CTS", off: "Выкл" },

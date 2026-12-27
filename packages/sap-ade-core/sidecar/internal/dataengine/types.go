@@ -511,7 +511,7 @@ func parseSAPInt(v any, fallback int) int {
 	return fallback
 }
 func NormalizeEnv(raw string) string {
-	if v, ok := map[string]string{"DEV": "DEV", "DEV_DATA": "DEV_DATA", "TEST": "TEST", "QAS": "TEST", "PRD": "PRD", "PROD": "PRD"}[upperTrim(raw)]; ok {
+	if v, ok := map[string]string{"DEV": "DEV", "DEV_DATA": "DEV_DATA", "SAND": "SAND", "SANDBOX": "SAND", "SBX": "SAND", "TEST": "TEST", "QAS": "TEST", "PRD": "PRD", "PROD": "PRD"}[upperTrim(raw)]; ok {
 		return v
 	}
 	return "UNKNOWN"

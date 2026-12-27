@@ -280,10 +280,14 @@ export interface TargetProfile {
 const PRD_RE = /(^|[-_\s])(prd|prod|production)([-_\s]|$)/i;
 const TEST_RE = /(^|[-_\s])(qas|qa|test|preprod|stg)([-_\s]|$)/i;
 const DEV_DATA_RE = /(^|[-_\s/])(dev[-_\s]?data|dev[-_\s]d)([-_\s/]|$)/i;
-const DEV_RE = /(^|[-_\s])(dev|sandbox|sbx)([-_\s]|$)/i;
+const SAND_RE = /(^|[-_\s/])(sand|sandbox|sbx)([-_\s/]|$)/i;
+const DEV_RE = /(^|[-_\s])(dev)([-_\s]|$)/i;
 export const DEV_DATA_TOOLTIP = "DEV Данные (только чтение)";
+export const SAND_TOOLTIP = "SAND Песочница (codeexec)";
 export const isDevDataTarget = (p: TargetProfile): boolean =>
   p.env === "DEV_DATA" || DEV_DATA_RE.test(`${p.system} ${p.label ?? ""}`);
+export const isSandTarget = (p: TargetProfile): boolean =>
+  p.env === "SAND" || SAND_RE.test(`${p.system} ${p.label ?? ""}`);
 const stripClient = (raw: string): string =>
   raw
     .trim()
@@ -297,6 +301,7 @@ function normSystem(system: string): string {
   const c = stripClient(system);
   if (!c) return "";
   if (DEV_DATA_RE.test(c)) return "DEV-D";
+  if (SAND_RE.test(c)) return "SAND";
   if (PRD_RE.test(c)) return "PRD";
   if (TEST_RE.test(c)) return "TEST";
   return DEV_RE.test(c) ? "DEV" : c;
@@ -306,12 +311,13 @@ function normDisplay(raw: string): string {
   if (!c) return "";
   const u = c.toUpperCase();
   if (/^DEV[-_ ]?(?:DATA|D)$/.test(u)) return "DEV-D";
+  if (u === "SAND" || u === "SANDBOX" || u === "SBX") return "SAND";
   if (u === "QAS") return "TEST";
   if (u === "PROD" || u === "PRD") return "PRD";
   return c.replace(/\bQAS\b/gi, "TEST").replace(/\bPROD\b/gi, "PRD");
 }
 export const targetTone = (s: string): TargetTone =>
-  DEV_DATA_RE.test(s) || DEV_RE.test(s)
+  DEV_DATA_RE.test(s) || DEV_RE.test(s) || SAND_RE.test(s)
     ? "success"
     : PRD_RE.test(s)
       ? "danger"
@@ -319,9 +325,14 @@ export const targetTone = (s: string): TargetTone =>
         ? "warning"
         : "neutral";
 export const targetLabel = (p: TargetProfile): string =>
-  isDevDataTarget(p) ? "DEV-D" : (p.label ? normDisplay(p.label) : "") || normSystem(p.system);
+  isDevDataTarget(p)
+    ? "DEV-D"
+    : isSandTarget(p)
+      ? "SAND"
+      : (p.label ? normDisplay(p.label) : "") || normSystem(p.system);
 export function targetTitle(p: TargetProfile): string {
   if (isDevDataTarget(p)) return DEV_DATA_TOOLTIP;
+  if (isSandTarget(p)) return SAND_TOOLTIP;
   const [label, sys] = [targetLabel(p), normSystem(p.system)];
   return !sys || label.toLocaleLowerCase() === sys.toLocaleLowerCase()
     ? label
@@ -2111,12 +2122,12 @@ export function normalizeSapObjectDetails(raw: SapObjectDetails): SapObjectDetai
   } as SapObjectDetails;
 }
 
-export type SapEnvDisplayLabel = "DEV" | "DEV-D" | "TEST" | "PRD";
+export type SapEnvDisplayLabel = "DEV" | "DEV-D" | "SAND" | "TEST" | "PRD";
 export const formatEnvLabel = (env: SapEnvironment): SapEnvDisplayLabel =>
   env === "DEV_DATA" ? "DEV-D" : env;
 export const defaultEnvCapabilities = (env: SapEnvironment): SapEnvCapabilities => ({
   st22Dumps: true,
-  stmsStatus: env !== "DEV_DATA",
+  stmsStatus: env !== "DEV_DATA" && env !== "SAND",
   se16Read: env !== "PRD",
   readSource: env !== "PRD",
 });
@@ -2164,6 +2175,7 @@ export function formatSapLandscapeError(
 export function normalizeSapEnvironment(v: unknown): SapEnvironment {
   const u = trimS(v).toUpperCase();
   if (/^DEV[-_ ]?(?:DATA|D)$/.test(u) || u === "DEVDATA") return "DEV_DATA";
+  if (u === "SAND" || u === "SANDBOX" || u === "SBX") return "SAND";
   if (u === "PRD" || u === "PROD") return "PRD";
   return u === "TEST" || u === "QAS" ? "TEST" : "DEV";
 }

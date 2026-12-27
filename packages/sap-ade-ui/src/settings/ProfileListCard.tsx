@@ -21,7 +21,7 @@ import { SapContourBadge } from "../core/ui/SapContourBadge";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSettingsGroup, useOutsideDismiss } from "./SettingsLayout";
 
-const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
+const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "SAND", "TEST", "PRD"];
 const ITEM =
   "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const ROW =

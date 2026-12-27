@@ -2,7 +2,7 @@
   "format_version": 1,
   "version": "2.0.2",
   "uri_scheme": "skill://takt",
-  "bundle_sha256": "7e60798121d4dded1efd537ceb91295f4a97536c9765b0d0cff800b3a281cb5a",
+  "bundle_sha256": "56f930cf702f26f74d292bf1f5ab8486d61899f1076e25ecab4215bd388931f3",
   "skills": [
     {
       "slug": "takt-abap-coding",
@@ -106,15 +106,15 @@
           "path": "skills/takt-data-explorer/SKILL.md",
           "uri": "skill://takt/takt-data-explorer",
           "mimeType": "text/markdown",
-          "sha256": "c0fd8046866de80dbc25dfe8ebd6fe3cded8ed1a183c21c9b23b61db81cad1a1",
-          "bytes": 9239
+          "sha256": "43b4f9cbe64453e2e4a27d4604488aa86de5e89bb6eaf45b94bec685d9997eb1",
+          "bytes": 9318
         },
         {
           "path": "skills/takt-data-explorer/references/query-constraints.md",
           "uri": "skill://takt/takt-data-explorer/references/query-constraints.md",
           "mimeType": "text/markdown",
-          "sha256": "5d71f802b61fcb7913817d0ad2d86909e9c8565742e8aee63614d75fc8aa5664",
-          "bytes": 15885
+          "sha256": "9a79ca7290ee8d51ffe8620c2f8f5c89bed6671183b60195b8bf3e57563d06cb",
+          "bytes": 15947
         }
       ]
     },
@@ -130,8 +130,8 @@
           "path": "skills/takt-investigation/SKILL.md",
           "uri": "skill://takt/takt-investigation",
           "mimeType": "text/markdown",
-          "sha256": "df38315078f30ce48f58c89932aa6ddd164a8179e8b020b0c90778b95e66fb40",
-          "bytes": 13630
+          "sha256": "459ba7f5a2f5645680fb3d082b537f22c6a0a8a21c5b2c482d1c194bef860334",
+          "bytes": 13902
         },
         {
           "path": "skills/takt-investigation/references/diagnosis.md",
@@ -166,8 +166,8 @@
           "path": "skills/takt-workflow/SKILL.md",
           "uri": "skill://takt/takt-workflow",
           "mimeType": "text/markdown",
-          "sha256": "2b26acab5ee0281b3cc158c20857041ce0b7c28cc6dd714d895348c8dac4df7d",
-          "bytes": 40543
+          "sha256": "b727ea1cd958f895825bc176c0bd4ffd80c8332af6dfaf63a565f03900c40126",
+          "bytes": 41101
         }
       ]
     }

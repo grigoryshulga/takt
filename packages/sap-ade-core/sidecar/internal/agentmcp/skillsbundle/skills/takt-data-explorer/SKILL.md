@@ -12,8 +12,8 @@ For ABAP source code, where-used, enhancements, transports, or `ST22` dump diagn
 ## 1. Session & Environment Setup
 
 1. Confirm `sap_task_context` (`bound == true`) before running data queries. Follow `takt-workflow` if the thread needs binding or switching via `sap_bind_system`.
-2. Always pass `targetEnv: "DEV" | "TEST" | "PRD"` consistently across metadata, fetch, and benchmark calls. Use clean `DEV`, `TEST`, and `PRD` labels only — **never** attach client numbers.
-3. **Mandatory `?env=` in table deep links:** Every `sap://table/...` link in replies MUST include `env=TEST|DEV|PRD` without client numbers, for example:
+2. Always pass `targetEnv: "DEV" | "DEV_DATA" | "SAND" | "TEST" | "PRD"` consistently across metadata, fetch, and benchmark calls. Use clean `DEV`, `DEV-D`, `SAND`, `TEST`, and `PRD` labels only — **never** attach client numbers.
+3. **Mandatory `?env=` in table deep links:** Every `sap://table/...` link in replies MUST include `env=TEST|DEV|SAND|PRD` without client numbers, for example:
    - `[MARA](sap://table/MARA?env=TEST&mode=data)`
    - `[ZTAB_ITEMS](sap://table/ZTAB_ITEMS?env=DEV&mode=struct)`
 
@@ -33,11 +33,11 @@ For ABAP source code, where-used, enhancements, transports, or `ST22` dump diagn
 
 ## 4. Environment Guardrails (`DEV / TEST / PRD`) & Index Discipline
 
-| Environment | Access Mode                                                                       | Unindexed Scan Policy                                                                                           | Row Budget                                                         | `sap_query_benchmark`        |
-| ----------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------- |
-| **`PRD`**   | Read-only, capability-gated (`LANDSCAPE_CAPABILITY_DENIED` respected immediately) | **Hard block** on unindexed scans                                                                               | Strict **`<= 500` rows** (if table read capability is enabled)     | **Forbidden**                |
-| **`TEST`**  | Strictly read-only (`targetEnv: "TEST"`)                                          | **Limit `maxRows <= 100`** on unindexed scans (blocked when `maxRows > 100`; require selective indexed `WHERE`) | Default **`<= 5,000` rows** (max **`50,000`** on explicit request) | **Allowed** (primary target) |
-| **`DEV`**   | Read + write/verification tier (`targetEnv: "DEV"`)                               | **Warning + automatic cap `maxRows <= 500`** on unindexed scans                                                 | Default **`<= 5,000` rows** (max **`50,000`** on explicit request) | **Allowed**                  |
+| Environment        | Access Mode                                                                       | Unindexed Scan Policy                                                                                           | Row Budget                                                         | `sap_query_benchmark`        |
+| ------------------ | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------- |
+| **`PRD`**          | Read-only, capability-gated (`LANDSCAPE_CAPABILITY_DENIED` respected immediately) | **Hard block** on unindexed scans                                                                               | Strict **`<= 500` rows** (if table read capability is enabled)     | **Forbidden**                |
+| **`TEST`**         | Strictly read-only (`targetEnv: "TEST"`)                                          | **Limit `maxRows <= 100`** on unindexed scans (blocked when `maxRows > 100`; require selective indexed `WHERE`) | Default **`<= 5,000` rows** (max **`50,000`** on explicit request) | **Allowed** (primary target) |
+| **`DEV` / `SAND`** | Read + write/sandbox tier (`targetEnv: "DEV"` / `"SAND"`)                         | **Warning + automatic cap `maxRows <= 500`** on unindexed scans                                                 | Default **`<= 5,000` rows** (max **`50,000`** on explicit request) | **Allowed**                  |
 
 - **Respect `LANDSCAPE_CAPABILITY_DENIED` immediately:** Never try to bypass or work around a disabled capability on `PRD` or `TEST`.
 - **Pre-flight index coverage (`IndexAnalyzer`):** Verify keys and real DB indexes (`DD03L`, `DD12L` with `DBINDEX != ''`, `DD17S` ordered by `POSITION`, `DD09L` `TABKAT`) via `sap_table_definition` or `sap_dataset_fetch` before heavy reads.

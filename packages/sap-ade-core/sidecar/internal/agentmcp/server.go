@@ -351,7 +351,7 @@ func (d *Dispatcher) CallAgent(ctx context.Context, scope *Scope, tool string, i
 	if rawTargetEnv != "" {
 		var ok bool
 		if normTargetEnv, ok = policy.NormalizeEnvironment(rawTargetEnv); !ok {
-			return fail(&policy.PolicyDeniedError{Message: fmt.Sprintf("Неизвестный целевой контур %q. Допустимы: DEV, DEV_DATA, TEST, PRD. [%s]", rawTargetEnv, policy.CodeLandscapeEnvMissing), SAPCode: policy.CodeLandscapeEnvMissing, PolicyDecision: policy.DecisionDeny}, false)
+			return fail(&policy.PolicyDeniedError{Message: fmt.Sprintf("Неизвестный целевой контур %q. Допустимы: DEV, DEV_DATA, SAND, TEST, PRD. [%s]", rawTargetEnv, policy.CodeLandscapeEnvMissing), SAPCode: policy.CodeLandscapeEnvMissing, PolicyDecision: policy.DecisionDeny}, false)
 		}
 		env, isWriteOrMut = normTargetEnv, isWriteOrMut || (normTargetEnv == policy.EnvDevData && isMutating)
 		if isWriteOrMut {

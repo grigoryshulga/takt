@@ -7,6 +7,10 @@
   --sap-env-dev-fg: var(--success-foreground);
   --sap-env-dev-surface: color-mix(in srgb, var(--success) 10%, transparent);
 
+  --sap-env-sand: light-dark(#5e4278, #b794dc);
+  --sap-env-sand-fg: light-dark(#5e4278, #b794dc);
+  --sap-env-sand-surface: color-mix(in srgb, var(--sap-env-sand) 12%, transparent);
+
   --sap-env-test: var(--warning);
   --sap-env-test-fg: var(--warning-foreground);
   --sap-env-test-surface: var(--warning-surface);
@@ -30,6 +34,10 @@ html[data-theme-id="takt-classic"] {
   --sap-env-dev: light-dark(#2b536e, #55bdb1);
   --sap-env-dev-fg: light-dark(#2b536e, #55bdb1);
   --sap-env-dev-surface: light-dark(#dde6ec, #122624);
+
+  --sap-env-sand: light-dark(#5e4278, #b794dc);
+  --sap-env-sand-fg: light-dark(#5e4278, #b794dc);
+  --sap-env-sand-surface: light-dark(#eae3f0, #231b2b);
 
   --sap-env-test: light-dark(#805500, #d2a348);
   --sap-env-test-fg: light-dark(#805500, #d2a348);

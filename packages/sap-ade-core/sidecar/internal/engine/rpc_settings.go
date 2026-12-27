@@ -222,7 +222,7 @@ func (e *Engine) rpcSettingsTest(ctx context.Context, raw json.RawMessage, _ *pr
 	if rawEnv := firstNonEmptyStr(in.Env, in.TargetEnv, envHint); in.Environment != nil || (rawEnv != "" && in.Profile == nil) {
 		normEnv, ok := policy.NormalizeEnvironment(rawEnv)
 		if !ok {
-			return nil, errors.New("Укажите корректный контур SAP: DEV, DEV_DATA, TEST или PRD.")
+			return nil, errors.New("Укажите корректный контур SAP: DEV, DEV_DATA, SAND, TEST или PRD.")
 		}
 		profID := strings.TrimSpace(in.ProfileID)
 		if profID == "" && in.Profile != nil {
@@ -352,7 +352,7 @@ func (e *Engine) rpcSettingsSaveProfile(ctx context.Context, raw json.RawMessage
 			for rawEnvKey, rawEnvVal := range draftIn.Environments {
 				normEnv, ok := policy.NormalizeEnvironment(rawEnvKey)
 				if !ok {
-					return nil, fmt.Errorf("Неизвестный контур %q. Допустимы: DEV, DEV_DATA, TEST, PRD.", rawEnvKey)
+					return nil, fmt.Errorf("Неизвестный контур %q. Допустимы: DEV, DEV_DATA, SAND, TEST, PRD.", rawEnvKey)
 				}
 				if trimmed := strings.TrimSpace(string(rawEnvVal)); trimmed == "" || trimmed == "null" {
 					if normEnv == primaryEnv {
@@ -510,7 +510,7 @@ func (e *Engine) rpcSettingsSaveEnvironment(ctx context.Context, raw json.RawMes
 	}
 	normEnv, ok := policy.NormalizeEnvironment(firstNonEmptyStr(in.Env, in.TargetEnv, in.Environment.Env))
 	if !ok {
-		return nil, errors.New("Укажите корректный контур SAP: DEV, DEV_DATA, TEST или PRD.")
+		return nil, errors.New("Укажите корректный контур SAP: DEV, DEV_DATA, SAND, TEST или PRD.")
 	}
 	return e.withSettingsLock(ctx, in.Revision, true, func(cfg *LoadedSettings, catalog ProjectsCatalog) (any, error) {
 		prior, exists := cfg.Profiles[strings.TrimSpace(in.ProfileID)]
@@ -600,7 +600,7 @@ func (e *Engine) rpcSettingsDeleteEnvironment(ctx context.Context, raw json.RawM
 	}
 	normEnv, ok := policy.NormalizeEnvironment(firstNonEmptyStr(in.Env, in.TargetEnv))
 	if !ok {
-		return nil, errors.New("Укажите корректный контур SAP: DEV, DEV_DATA, TEST или PRD.")
+		return nil, errors.New("Укажите корректный контур SAP: DEV, DEV_DATA, SAND, TEST или PRD.")
 	}
 	return e.withSettingsLock(ctx, in.Revision, true, func(cfg *LoadedSettings, catalog ProjectsCatalog) (any, error) {
 		prior, exists := cfg.Profiles[strings.TrimSpace(in.ProfileID)]

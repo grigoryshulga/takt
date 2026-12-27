@@ -80,7 +80,7 @@ var schemaShorthands = map[string]schemaObj{
 	"[o]": {"type": "array", "items": schemaObj{"type": "object", "additionalProperties": true}}, "[o]?": {"type": []string{"array", "null"}, "items": schemaObj{"type": "object", "additionalProperties": true}}, "[O]": {"type": "array", "items": schemaObj{"type": "object"}}, "[a]": {"type": "array", "items": schemaObj{}},
 	"{s?}": {"type": "object", "additionalProperties": schemaObj{"type": []string{"string", "null"}}}, "{o}": {"type": "object", "additionalProperties": schemaObj{"type": "object", "additionalProperties": true}},
 	"{[s]}": {"type": "object", "additionalProperties": schemaObj{"type": "array", "items": schemaObj{"type": "string"}}},
-	"env":   {"type": "string", "enum": []string{"DEV", "DEV_DATA", "TEST", "PRD"}}, "env3": {"type": "string", "enum": []string{"DEV", "TEST", "PRD"}}, "envU": {"type": "string", "enum": []string{"DEV", "DEV_DATA", "TEST", "PRD", "UNKNOWN"}},
+	"env":   {"type": "string", "enum": []string{"DEV", "DEV_DATA", "SAND", "TEST", "PRD"}}, "env3": {"type": "string", "enum": []string{"DEV", "TEST", "PRD"}}, "envU": {"type": "string", "enum": []string{"DEV", "DEV_DATA", "SAND", "TEST", "PRD", "UNKNOWN"}},
 }
 
 func schemaShorthand(code string) schemaObj {
@@ -132,7 +132,7 @@ const bugErrorCodesEnum = "e(not_configured|glab_not_installed|glab_not_authenti
 
 func buildToolOutputSchemas() map[string]schemaObj {
 	outlineComp, overviewMember, overviewIface := sDef("name! exposure! kind! declaration! target!:s?"), sDef("name! exposure:s? kind! static!:b redefinition!:b interfaceName:s? description:s? declaration:s?"), sDef("name! description:s?")
-	envArr, baseline := sArray(sEnum("DEV", "DEV_DATA", "TEST", "PRD")), sDef("sha! paths!:[s] etag hash transport system client repository:b packageName")
+	envArr, baseline := sArray(sEnum("DEV", "DEV_DATA", "SAND", "TEST", "PRD")), sDef("sha! paths!:[s] etag hash transport system client repository:b packageName")
 	binding, sliceItem, trObj := sStrictDef("threadId! version!:i1 profileId! source!:e(auto|manual) mode!:e(bound|mixed|unbound) mixed!:b diagnostic:e(missing|unverified|ambiguous)"), sDef("role! kind! name! owner visibility startLine!:i1 endLine!:i1 source"), sDef("pgmid! objectType! objectName! lockFlag!:b sapUri! taskTrkorr description navigable!:b")
 	prCommitRes := sDef("created!:b prId! prNumber!:i1 profileId baseEnv:env3 sapUri linkedToThread:b state isDraft:b title transport additions:i0 deletions:i0 changedFiles:i0 commitCount:i0 checkCount:i0 commentCount:i0 reviewThreadCount:i0 pullRequest!:O commit!:O checkJobId")
 	prCommitRes["not"] = schemaObj{"required": []string{"dryRun"}}
@@ -186,7 +186,7 @@ func buildToolOutputSchemas() map[string]schemaObj {
 		"sap_transports":         wrapToolOutputSchema(sCombine("anyOf", trSearch, trInspect, schemaObj{"type": "object", "additionalProperties": true})),
 		"sap_atc":                wrapToolOutputSchema(sCombine("anyOf", atcCheck, atcVariants)),
 		"sap_report_bug": sWrap("ok!:b status!:e(disabled|pending_consent|submitted|rejected|deduplicated|rate_limited|failed) mode!:e(off|consent|auto) reportId fingerprint redactionsApplied:[s] redactionCount:i0 issueId:i0 issueIid:i0 issueUrl deduplicated:b retryAfterSeconds:i0 error errorCode:"+bugErrorCodesEnum+" message hint transportKind:e(glab|proxy|) transportConfigured:b transportHint transportErrorCode:"+bugErrorCodesEnum+" effectiveGitlabHost effectiveGitlabProject", schemaObj{
-			"draft": sDef("title! summary! stepsToReproduce! expected! actual! severity!:e(low|medium|high|critical) component!:e(ui|sidecar|mcp|publish|ddic|other) errorDetails"), "metadata": sDef("taktVersion! sidecarVersion! os! environment:e(DEV|DEV_DATA|TEST|PRD|)"),
+			"draft": sDef("title! summary! stepsToReproduce! expected! actual! severity!:e(low|medium|high|critical) component!:e(ui|sidecar|mcp|publish|ddic|other) errorDetails"), "metadata": sDef("taktVersion! sidecarVersion! os! environment:e(DEV|DEV_DATA|SAND|TEST|PRD|)"),
 		}),
 		"sap_pr_commit": wrapToolOutputSchema(sCombine("oneOf", sStrictDef("dryRun!:true created!:false fileCount!:i0 stepCount!:i0", schemaObj{"touchedObjects!": sArr("objectType! objectName! objectKey methods:[s] paths:[s] package")}), prCommitRes)),
 		"sap_pr_update": sWrap("prId! prNumber!:i1 state! isDraft!:b closed!:b sapUri pullRequest!:O"),

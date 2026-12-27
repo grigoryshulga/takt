@@ -57,7 +57,7 @@ const render = (node: React.ReactElement) =>
   renderRaw(<TestSapHostProvider>{node}</TestSapHostProvider>);
 const noop = () => {};
 const mkEnv = (
-  env: "DEV" | "DEV_DATA" | "TEST" | "PRD",
+  env: "DEV" | "DEV_DATA" | "SAND" | "TEST" | "PRD",
   system: string,
   client: string,
   accessMode: "read-write" | "read-only" | "restricted",
@@ -202,6 +202,7 @@ describe("SAP settings: protection, project state, landscape, sections & RPC", (
     );
     for (const s of [
       "DEV → TEST → PRD",
+      'data-sap-landscape-env="SAND"',
       "ST22 дампы",
       "STMS статусы",
       "SE16 таблицы",
@@ -285,6 +286,7 @@ describe("SAP settings: protection, project state, landscape, sections & RPC", (
             environments: {
               DEV: mkEnv("DEV", "ERP-DEV", "110", "read-write"),
               DEV_DATA: mkEnv("DEV_DATA", "ERP-DEV", "210", "read-only"),
+              SAND: mkEnv("SAND", "ERP-SAND", "120", "read-write"),
               TEST: mkEnv("TEST", "ERP-TEST", "220", "read-only"),
             },
           }),
@@ -292,9 +294,16 @@ describe("SAP settings: protection, project state, landscape, sections & RPC", (
         ]}
       />,
     );
-    for (const s of ['data-sap-env="dev_data"', 'data-readonly="true"', "DEV-D", "lucide-database"])
+    for (const s of [
+      'data-sap-env="dev_data"',
+      'data-sap-env="sand"',
+      'data-readonly="true"',
+      "DEV-D",
+      "SAND",
+      "lucide-database",
+    ])
       expect(devDList).toContain(s);
-    expect(devDList.replace(/<[^>]+>/g, " ")).not.toMatch(/110|210|220/);
+    expect(devDList.replace(/<[^>]+>/g, " ")).not.toMatch(/110|120|210|220/);
 
     const envStates = [makeEnvState("env-1", "Local")];
     const conn = { environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" };
@@ -341,7 +350,8 @@ describe("SAP settings: protection, project state, landscape, sections & RPC", (
     );
     expect(
       detailHtml.includes("Добавить DEV Данные") &&
-        !detailHtml.includes('data-sap-landscape-env="DEV_DATA"'),
+        !detailHtml.includes('data-sap-landscape-env="DEV_DATA"') &&
+        detailHtml.includes('data-sap-landscape-env="SAND"'),
     ).toBe(true);
     expect(createContourDraft(profile, "DEV_DATA", null, true)).toMatchObject({
       baseUrl: "https://sap-dev.example.invalid",

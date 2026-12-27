@@ -32,6 +32,9 @@ func TestResolveNormalizeAndUnknownFailClosed(t *testing.T) {
 		{&ProfileInfo{System: "X01", Label: "Контур разработка"}, EnvDEV},
 		{&ProfileInfo{System: "X01", Env: "DEV_DATA"}, EnvDevData}, {&ProfileInfo{System: "X01", Environment: "dev_data"}, EnvDevData},
 		{&ProfileInfo{System: "X01", Tier: "DEV_DATA"}, EnvDevData}, {&ProfileInfo{System: "X01", Label: "ERP DEV-D"}, EnvDevData},
+		{&ProfileInfo{System: "X01", Env: "SAND"}, EnvSAND}, {&ProfileInfo{System: "X01", Environment: "sandbox"}, EnvSAND},
+		{&ProfileInfo{System: "X01", Tier: "SBX"}, EnvSAND}, {&ProfileInfo{System: "X01", Label: "ERP Sandbox"}, EnvSAND},
+		{&ProfileInfo{System: "X01", Label: "Песочница SAP"}, EnvSAND},
 	} {
 		if got := ResolveSapEnvironment(tc.p); got != tc.want {
 			t.Errorf("Resolve(%+v)=%q want %q", tc.p, got, tc.want)
@@ -44,6 +47,7 @@ func TestResolveNormalizeAndUnknownFailClosed(t *testing.T) {
 	}{
 		{"DEV", EnvDEV, true}, {" dev ", EnvDEV, true}, {"TEST", EnvTEST, true}, {"qas", EnvTEST, true},
 		{"PRD", EnvPRD, true}, {"prod", EnvPRD, true}, {" dev_data ", EnvDevData, true},
+		{"SAND", EnvSAND, true}, {" sandbox ", EnvSAND, true}, {"sbx", EnvSAND, true},
 		{"STAGE", "", false}, {"UNKNOWN", "", false}, {"", "", false},
 	} {
 		if got, ok := NormalizeEnvironment(tc.in); got != tc.want || ok != tc.ok {
@@ -114,6 +118,7 @@ func TestCategoriesEvaluateAndSandboxInvariant(t *testing.T) {
 	for _, op := range []string{"sap_execute_function_module", "sap_call_abap"} {
 		if !IsSandboxExecuteOperation(op) ||
 			EvaluateEnvPolicy(def, EvalInput{Env: EnvDEV, Operation: op}).Decision != DecisionAllow ||
+			EvaluateEnvPolicy(def, EvalInput{Env: EnvSAND, Operation: op}).Decision != DecisionAllow ||
 			EvaluateEnvPolicy(def, EvalInput{Env: EnvTEST, Operation: op}).Decision != DecisionDeny ||
 			EvaluateEnvPolicy(def, EvalInput{Env: EnvPRD, Operation: op}).Decision != DecisionDeny ||
 			EvaluateEnvPolicy(def, EvalInput{Env: EnvPRD, Operation: op, DryRun: true}).Decision != DecisionDeny {
@@ -201,5 +206,23 @@ func TestLandscapeAndDevDataHardInvariants(t *testing.T) {
 	}
 	if EvaluateEnvPolicy(def, EvalInput{Env: EnvDevData, Operation: "sap_format", Write: true}).Decision != DecisionDeny {
 		t.Fatal("DEV_DATA sap_format(write=true) must be denied")
+	}
+
+	if !IsValidEnvironment(string(EnvSAND)) || !IsWriteAllowedOnEnv(EnvSAND) || AccessModeForEnv(EnvSAND) != "read-write" || IsSTMSEnvironment(EnvSAND) {
+		t.Fatal("SAND basic invariants failed")
+	}
+	if err := AssertLandscapeWriteAllowed(EnvSAND, "sap_write_source"); err != nil {
+		t.Fatalf("SAND write denied: %v", err)
+	}
+	for _, tool := range []string{"sap_list_dumps", "sap_table_data", "sap_read_source", "sap_system_info"} {
+		if err := AssertLandscapeReadAllowed(EnvSAND, EnvCapabilities{}, tool); err != nil {
+			t.Fatalf("SAND read %s failed: %v", tool, err)
+		}
+	}
+	if ev := EvaluateEnvPolicy(def, EvalInput{Env: EnvSAND, Operation: "sap_read_source"}); ev.Env != EnvSAND || ev.Decision != DecisionAllow {
+		t.Fatalf("SAND read eval=%+v", ev)
+	}
+	if ev := EvaluateEnvPolicy(def, EvalInput{Env: EnvSAND, Operation: "sap_write_source"}); ev.Env != EnvSAND || ev.Decision != DecisionConfirm {
+		t.Fatalf("SAND write eval=%+v", ev)
 	}
 }

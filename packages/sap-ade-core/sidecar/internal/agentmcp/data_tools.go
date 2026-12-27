@@ -10,7 +10,7 @@ func buildDataEngineToolDefinitions(dictName, csvFields jObj) []*toolDefinition 
 	fPat, uiCol := `^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$`, jStr(80, `^(?:/[A-Za-z0-9_]+/)?[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	aggCol, fieldsAny := jStr(80, `^(?:\*|(?:/[A-Za-z0-9_]+/)?[A-Za-z_][A-Za-z0-9_]{0,63})$`), jAny(jStrArr(30, fPat, 100), csvFields)
 	dsID, alias, outAlias := jStr(24, `^ds_[a-f0-9]{16}$`), jStr(64, `^[A-Za-z_][A-Za-z0-9_]{0,63}$`), jStr(64, `^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	dataEnv, colLabels := jStr(10, `^(?i)(DEV|DEV_DATA|TEST|PRD)$`), jObj{"type": "object", "additionalProperties": true}
+	dataEnv, colLabels := jStr(10, `^(?i)(DEV|DEV_DATA|SAND|SANDBOX|SBX|TEST|PRD)$`), jObj{"type": "object", "additionalProperties": true}
 	scalar := jAny(jStr0(512, ""), jObj{"type": "number"}, jBool())
 	return []*toolDefinition{
 		makeTool(ToolDatasetFetch, "Fetch SAP table rows into an ephemeral local SQLite dataset with DDIC/index analysis, vertical split, IN-list chunking, and PK pagination.", jObj{
@@ -49,7 +49,7 @@ func buildDataEngineOutputSchemas() map[string]schemaObj {
 	return map[string]schemaObj{
 		ToolDatasetFetch:     sWrap("datasetId! table! env!:env rowCount!:i0 truncated!:b rfcCalls!:i0 elapsedMs!:i0 verticalChunks!:i1 inChunks!:i1 sampleRows!:[o] warnings!:[s]", schemaObj{"columns!": sArray(colSchema), "indexCoverage!": indexCov}),
 		ToolDatasetTransform: wrapToolOutputSchema(sCombine("anyOf", qOut, cOut)),
-		ToolQueryBenchmark: sWrap("benchmarkId! table! env!:e(DEV|DEV_DATA|TEST) runs!:i1 maxRows!:i1 winner!", schemaObj{
+		ToolQueryBenchmark: sWrap("benchmarkId! table! env!:e(DEV|DEV_DATA|SAND|TEST) runs!:i1 maxRows!:i1 winner!", schemaObj{
 			"variants!": sArr("name! where! fields!:[s] p50Ms!:n p95Ms!:n minMs!:n maxMs!:n avgMs!:n rowCount!:i0 rfcCalls!:i0 speedup!:n", schemaObj{"indexCoverage!": indexCov}), "indexes!": sArray(indexInfo),
 		}),
 	}

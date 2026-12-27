@@ -1203,7 +1203,7 @@ func resolveDatasetTitle(customTitle string, sources []DatasetSource, fallback s
 	return cmp.Or(strings.TrimSpace(fallback), "QUERY_RESULT")
 }
 func deriveDatasetEnv(inputs []inputDatasetInfo) string {
-	ranks, best, bestRank := map[string]int{"PRD": 5, "UNKNOWN": 4, "TEST": 3, "DEV_DATA": 2, "DEV": 1}, "UNKNOWN", 0
+	ranks, best, bestRank := map[string]int{"PRD": 5, "UNKNOWN": 4, "TEST": 3, "DEV_DATA": 2, "SAND": 1, "DEV": 1}, "UNKNOWN", 0
 	for _, inp := range inputs {
 		if inp.Meta != nil {
 			e := NormalizeEnv(inp.Meta.Env)

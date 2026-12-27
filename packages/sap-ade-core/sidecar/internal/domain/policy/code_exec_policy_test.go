@@ -21,6 +21,12 @@ func TestEvaluateCodeExecPolicyAndCommitAck(t *testing.T) {
 	}{
 		{"DEV default ask", CodeExecEvalInput{Env: EnvDEV, Mode: CodeExecModeCall}, DecisionAsk, EnvDEV, CodeExecConfirmRequired, true},
 		{"DEV profile ask", CodeExecEvalInput{Profile: &ProfileInfo{ID: "dev-1", Env: "DEV", System: "D01"}, Mode: CodeExecModeCall}, DecisionAsk, EnvDEV, CodeExecConfirmRequired, true},
+		{"SAND default ask", CodeExecEvalInput{Env: EnvSAND, Mode: CodeExecModeCall}, DecisionAsk, EnvSAND, CodeExecConfirmRequired, true},
+		{"SAND profile ask", CodeExecEvalInput{Profile: &ProfileInfo{ID: "sand-1", Env: "sandbox", System: "S01"}, Mode: CodeExecModeCall}, DecisionAsk, EnvSAND, CodeExecConfirmRequired, true},
+		{"SAND allowance allow", CodeExecEvalInput{Env: EnvSAND, Mode: CodeExecModeCall, HasValidAllowance: true}, DecisionAllow, EnvSAND, "", true},
+		{"SAND dryRun allow", CodeExecEvalInput{Env: EnvSAND, Mode: CodeExecModeCall, DryRun: true}, DecisionAllow, EnvSAND, "", true},
+		{"SAND readOnly deny", CodeExecEvalInput{Env: EnvSAND, Mode: CodeExecModeCall, ProfilePolicy: CodeExecProfilePolicy{ReadOnly: true}}, DecisionDeny, EnvSAND, CodeExecDisabled, true},
+		{"SAND commit opt-in ask", CodeExecEvalInput{Env: EnvSAND, Mode: CodeExecModeCall, Commit: true, ProfilePolicy: CodeExecProfilePolicy{AllowCodeExecutionCommit: true}}, DecisionAsk, EnvSAND, CodeExecConfirmRequired, false},
 		{"TEST deny", CodeExecEvalInput{Env: EnvTEST, Mode: CodeExecModeCall, HasValidAllowance: true, ProfilePolicy: CodeExecProfilePolicy{AllowCodeExecution: boolPtrVal(true), AllowCodeExecutionCommit: true}}, DecisionDeny, EnvTEST, CodeExecEnvForbidden, true},
 		{"PRD deny", CodeExecEvalInput{Env: EnvPRD, Mode: CodeExecModeCall, HasValidAllowance: true, ProfilePolicy: CodeExecProfilePolicy{AllowCodeExecution: boolPtrVal(true), AllowCodeExecutionCommit: true}}, DecisionDeny, EnvPRD, CodeExecEnvForbidden, true},
 		{"DEV_DATA deny", CodeExecEvalInput{Env: EnvDevData, Mode: CodeExecModeCall, HasValidAllowance: true, ProfilePolicy: CodeExecProfilePolicy{AllowCodeExecution: boolPtrVal(true)}}, DecisionDeny, EnvDevData, CodeExecEnvForbidden, true},
@@ -60,6 +66,7 @@ func TestEvaluateUnitTestPolicyMatrix(t *testing.T) {
 		code string
 	}{
 		{UnitTestPolicyInput{Env: EnvDEV}, DecisionAllow, EnvDEV, ""},
+		{UnitTestPolicyInput{Env: EnvSAND}, DecisionAllow, EnvSAND, ""},
 		{UnitTestPolicyInput{Env: EnvTEST}, DecisionDeny, EnvTEST, CodeUnitTestEnvForbidden},
 		{UnitTestPolicyInput{Env: EnvTEST, AllowUnitTestsOnTest: true}, DecisionAllow, EnvTEST, ""},
 		{UnitTestPolicyInput{Env: EnvPRD, AllowUnitTestsOnTest: true}, DecisionDeny, EnvPRD, CodeUnitTestEnvForbidden},

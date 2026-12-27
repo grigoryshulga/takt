@@ -118,12 +118,12 @@ func (p *ClientPool) WithWrite(ctx context.Context, s ClientSpec, fn func(*Workf
 }
 func (p *ClientPool) acquireWrite(spec ClientSpec, lease bool) (*Workflow, func(), error) {
 	switch env := upperTrim(spec.Env); env {
-	case "DEV":
+	case "DEV", "SAND":
 		return p.acquire(spec, true, lease)
 	case "DEV_DATA", "TEST", "QAS", "PRD", "PROD":
 		return nil, nil, fmt.Errorf("write sessions are physically forbidden on %s [LANDSCAPE_WRITE_FORBIDDEN]", env)
 	default:
-		return nil, nil, fmt.Errorf("write sessions require confirmed DEV environment, got %q [LANDSCAPE_ENV_UNKNOWN]", env)
+		return nil, nil, fmt.Errorf("write sessions require confirmed DEV or SAND environment, got %q [LANDSCAPE_ENV_UNKNOWN]", env)
 	}
 }
 func (p *ClientPool) withLeased(ctx context.Context, acquire func() (*Workflow, func(), error), fn func(*Workflow) error) error {

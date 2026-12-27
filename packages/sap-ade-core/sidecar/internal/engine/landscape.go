@@ -85,7 +85,7 @@ func parseTargetEnv(raw string) (policy.Environment, bool, error) {
 	env, ok := policy.NormalizeEnvironment(trimmed)
 	if !ok {
 		return "", true, &policy.PolicyDeniedError{
-			Message: fmt.Sprintf("Неизвестный целевой контур %q. Допустимы: DEV, DEV_DATA, TEST, PRD. [%s]", trimmed, policy.CodeLandscapeEnvMissing),
+			Message: fmt.Sprintf("Неизвестный целевой контур %q. Допустимы: DEV, DEV_DATA, SAND, TEST, PRD. [%s]", trimmed, policy.CodeLandscapeEnvMissing),
 			SAPCode: policy.CodeLandscapeEnvMissing, PolicyDecision: policy.DecisionDeny,
 		}
 	}
@@ -200,7 +200,7 @@ func (p ProfileRecord) EffectiveCapabilities(env policy.Environment) policy.EnvC
 		return policy.EnvCapabilities{}
 	}
 	switch normEnv {
-	case policy.EnvDEV, policy.EnvTEST:
+	case policy.EnvDEV, policy.EnvSAND, policy.EnvTEST:
 		return policy.FullReadCapabilities()
 	case policy.EnvDevData:
 		return policy.DefaultDevDataCapabilities()
@@ -249,7 +249,7 @@ func (p ProfileRecord) ToPublicEnvironments() map[string]PublicLandscapeEnvironm
 		if entry, ok := norm.Environments[string(env)]; ok {
 			out[string(env)] = PublicLandscapeEnvironment{
 				Env: string(env), System: entry.System, Client: entry.Client, BaseURL: entry.BaseURL, Enabled: entry.Enabled,
-				AccessMode: policy.AccessModeForEnv(env), Writable: env == policy.EnvDEV && entry.Enabled && !norm.ReadOnly && (norm.AllowWrites == nil || *norm.AllowWrites),
+				AccessMode: policy.AccessModeForEnv(env), Writable: policy.IsWriteAllowedOnEnv(env) && entry.Enabled && !norm.ReadOnly && (norm.AllowWrites == nil || *norm.AllowWrites),
 				UserFile: entry.UserFile, PasswordFile: entry.PasswordFile, Verification: entry.Verification,
 				CredentialMode: credentialModeForKey(entry.CredentialKey), Capabilities: norm.EffectiveCapabilities(env),
 			}
@@ -380,13 +380,13 @@ func (e *Engine) resolveLandscapeEnv(ctx context.Context, prof *ProfileRecord, r
 		}
 	}
 	allowWrites := normProf.AllowWrites
-	if targetEnv != policy.EnvDEV {
+	if !policy.IsWriteAllowedOnEnv(targetEnv) {
 		f := false
 		allowWrites = &f
 	}
 	vp := views.Profile{
 		ID: normProf.ID, Label: normProf.Label, System: envRec.System, Client: envRec.Client, BaseURL: envRec.BaseURL,
-		Env: string(targetEnv), Tier: string(targetEnv), ReadOnly: normProf.ReadOnly || targetEnv != policy.EnvDEV,
+		Env: string(targetEnv), Tier: string(targetEnv), ReadOnly: normProf.ReadOnly || !policy.IsWriteAllowedOnEnv(targetEnv),
 		AllowWrites: allowWrites, User: user, Password: pass, AllowedNamespaces: normalizeNamespaceSet(normProf.AllowedNamespaces),
 		Timeout: e.settingsTimeoutDuration(ctx),
 	}

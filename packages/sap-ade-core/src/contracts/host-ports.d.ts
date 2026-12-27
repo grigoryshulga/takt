@@ -75,9 +75,9 @@ export interface ProjectRef {
   readonly defaultBranch?: string;
 }
 
-export type SapEnvironment = "DEV" | "DEV_DATA" | "TEST" | "PRD";
+export type SapEnvironment = "DEV" | "DEV_DATA" | "SAND" | "TEST" | "PRD";
 
-/** Canonical 3-stage STMS transport route environments (DEV -> TEST -> PRD; DEV_DATA is never an STMS stage). */
+/** Canonical 3-stage STMS transport route environments (DEV -> TEST -> PRD; DEV_DATA and SAND are never STMS stages). */
 export type SapStmsEnvironment = "DEV" | "TEST" | "PRD";
 
 export type SapResolvedEnvironment = SapEnvironment | "UNKNOWN";

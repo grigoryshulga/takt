@@ -30,7 +30,7 @@ var (
 )
 
 func ptProps(specStr string, readOnly bool) jObj {
-	m := jObj{"targetEnv": jStr(10, `^(?i)(DEV|DEV_DATA|TEST|PRD|PROD|QAS)$`)}
+	m := jObj{"targetEnv": jStr(10, `^(?i)(DEV|DEV_DATA|SAND|SANDBOX|SBX|TEST|PRD|PROD|QAS)$`)}
 	if readOnly {
 		m["profileId"] = jStr(128, `^[^\s\x00-\x1f\x7f]+$`)
 	}
