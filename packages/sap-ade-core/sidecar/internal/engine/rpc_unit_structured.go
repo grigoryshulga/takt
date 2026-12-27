@@ -52,14 +52,15 @@ const (
 )
 
 var (
-	reUnitSummaryLine = regexp.MustCompile(`(?i)^\s*(\d+)\s+(?:метод\p{L}*|methods?(?:\(s\))?)\s*,\s*(\d+)\s+(?:падени\p{L}*|ошиб\p{L}*|failures?(?:\(s\))?|errors?(?:\(s\))?)\s*$`)
-	reUnitMethodLine  = regexp.MustCompile(`^\s*([A-Za-z0-9_/$]+)=>([A-Za-z0-9_~/$]+)\s*:\s*(OK|PASS|PASSED|SUCCESS|FAIL|FAILED|ERROR|ASSERTION_FAILED|SKIP|SKIPPED|IGNORED)\b(.*)$`)
-	reUnitDuration    = regexp.MustCompile(`(?i)\(\s*(\d+)\s*ms\s*\)`)
-	reUnitExpected    = regexp.MustCompile(`(?i)(?:Expected|Ожидалось)\s*:\s*([^;)\r\n]+)`)
-	reUnitActual      = regexp.MustCompile(`(?i)(?:Actual|Фактически)\s*:\s*([^;)\r\n]+)`)
-	reUnitIncludeLine = regexp.MustCompile(`(?i)\bInclude\s+([A-Za-z0-9_/$=]+)\s+(?:line|строка)\s*[:#]?\s*(\d+)\b`)
-	reUnitObjectLine  = regexp.MustCompile(`(?i)\b((?:/[A-Z0-9_]+/)?[A-Z0-9_$=]+)\s*(?:·|\s)\s*L(\d+)\b`)
-	reUnitBareLine    = regexp.MustCompile(`(?i)(?:(?:^|[^\p{L}0-9_])(?:line|строка)\s*[:#]?\s*(\d+)\b|\bL(\d+)\b)`)
+	reUnitSummaryLine    = regexp.MustCompile(`(?i)^\s*(\d+)\s+(?:метод\p{L}*|methods?(?:\(s\))?)\s*,\s*(\d+)\s+(?:падени\p{L}*|ошиб\p{L}*|failures?(?:\(s\))?|errors?(?:\(s\))?)\s*$`)
+	reUnitMethodLine     = regexp.MustCompile(`(?i)^\s*([A-Za-z0-9_/$]+)=>([A-Za-z0-9_~/$]+)\s*:\s*(OK|PASS|PASSED|SUCCESS|FAIL|FAILED|ERROR|ABORT|FATAL|ASSERTION_FAILED|SKIP|SKIPPED|IGNORED)\b(.*)$`)
+	reUnitClassLevelLine = regexp.MustCompile(`(?i)^\s*([A-Za-z0-9_/$]+)=>\s*:\s*(ABORT|FATAL|ERROR|FAIL|FAILED|WARNING)\b(.*)$`)
+	reUnitDuration       = regexp.MustCompile(`(?i)\(\s*(\d+)\s*ms\s*\)`)
+	reUnitExpected       = regexp.MustCompile(`(?i)(?:Expected|Ожидалось)\s*:\s*([^;)\r\n]+)`)
+	reUnitActual         = regexp.MustCompile(`(?i)(?:Actual|Фактически)\s*:\s*([^;)\r\n]+)`)
+	reUnitIncludeLine    = regexp.MustCompile(`(?i)\bInclude\s+([A-Za-z0-9_/$=]+)\s+(?:line|строка)\s*[:#]?\s*(\d+)\b`)
+	reUnitObjectLine     = regexp.MustCompile(`(?i)\b((?:/[A-Z0-9_]+/)?[A-Z0-9_$=]+)\s*(?:·|\s)\s*L(\d+)\b`)
+	reUnitBareLine       = regexp.MustCompile(`(?i)(?:(?:^|[^\p{L}0-9_])(?:line|строка)\s*[:#]?\s*(\d+)\b|\bL(\d+)\b)`)
 )
 
 func enrichUnitRunResult(raw map[string]any, env, system, client, defaultObjType, defaultObjName string, durationMs int64) map[string]any {
@@ -74,7 +75,7 @@ func enrichUnitRunResult(raw map[string]any, env, system, client, defaultObjType
 		strings.ToUpper(strings.TrimSpace(firstNonEmptyStr(strFromMap(raw, "name"), defaultObjName))),
 		hasPassed, passedVerdict, intFromAny(raw["failureCount"]), max(durationMs, 0),
 	)
-	if boolFromMap(raw, "testsFound") && len(testClasses) == 0 && ((hasSummaryLine && summary.Total == 0) || hasExplicitZeroExecutedMethods(raw)) {
+	if boolFromMap(raw, "testsFound") && len(testClasses) == 0 && intFromAny(raw["failureCount"]) == 0 && ((hasSummaryLine && summary.Total == 0) || hasExplicitZeroExecutedMethods(raw)) {
 		out["passed"] = false
 		if strings.TrimSpace(strFromMap(out, "warning")) == "" {
 			out["warning"] = unitZeroMethodsWarning
@@ -141,6 +142,11 @@ func parseUnitDetails(details []string, defaultObjType, defaultObjName string, h
 			addMethod(strings.ToUpper(strings.TrimSpace(mm[1])), parseUnitMethodPayload(
 				strings.ToUpper(strings.TrimSpace(mm[2])), status, strings.TrimSpace(mm[4]), defaultObjType, defaultObjName,
 			))
+		} else if cm := reUnitClassLevelLine.FindStringSubmatch(line); len(cm) == 4 {
+			statusWord := strings.ToUpper(strings.TrimSpace(cm[2]))
+			addMethod(strings.ToUpper(strings.TrimSpace(cm[1])), parseUnitMethodPayload(
+				firstNonEmptyStr(statusWord, "CLASS_ABORT"), "failed", strings.TrimSpace(cm[3]), defaultObjType, defaultObjName,
+			))
 		} else {
 			unstructured = append(unstructured, line)
 		}
@@ -191,9 +197,15 @@ func parseUnitMethodPayload(name, status, rest, defaultObjType, defaultObjName s
 		}
 		rest = strings.TrimSpace(rest[:dm[0]] + " " + rest[dm[1]:])
 	}
-	for _, p := range []string{"—", "–", "-", "·", ":"} {
-		if strings.HasPrefix(rest, p) {
-			rest = strings.TrimSpace(strings.TrimPrefix(rest, p))
+	for {
+		trimmed := rest
+		for _, p := range []string{"—", "–", "-", "·", ":"} {
+			if strings.HasPrefix(rest, p) {
+				rest = strings.TrimSpace(strings.TrimPrefix(rest, p))
+				break
+			}
+		}
+		if rest == trimmed {
 			break
 		}
 	}

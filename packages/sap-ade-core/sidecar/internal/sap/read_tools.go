@@ -32,7 +32,8 @@ const (
 var (
 	unitZeroMethodsRetryDelay = 250 * time.Millisecond
 	reUnitSummaryLine         = regexp.MustCompile(`(?i)^\s*(\d+)\s+(?:метод\p{L}*|methods?(?:\(s\))?)\s*,\s*(\d+)\s+(?:падени\p{L}*|ошиб\p{L}*|failures?(?:\(s\))?|errors?(?:\(s\))?)\s*$`)
-	reUnitMethodLine          = regexp.MustCompile(`(?i)^\s*([A-Za-z0-9_/$]+)=>([A-Za-z0-9_~/$]+)\s*:\s*(OK|PASS|PASSED|SUCCESS|FAIL|FAILED|ERROR|ASSERTION_FAILED|SKIP|SKIPPED|IGNORED)\b(.*)$`)
+	reUnitMethodLine          = regexp.MustCompile(`(?i)^\s*([A-Za-z0-9_/$]+)=>([A-Za-z0-9_~/$]+)\s*:\s*(OK|PASS|PASSED|SUCCESS|FAIL|FAILED|ERROR|ABORT|FATAL|ASSERTION_FAILED|SKIP|SKIPPED|IGNORED)\b(.*)$`)
+	reUnitClassLevelLine      = regexp.MustCompile(`(?i)^\s*([A-Za-z0-9_/$]+)=>\s*:\s*(ABORT|FATAL|ERROR|FAIL|FAILED|WARNING)\b(.*)$`)
 	tableErrorCode            = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 	whereUsedMethodDeclRe     = regexp.MustCompile(`(?i)^\s*METHOD\s+((?:/[A-Za-z0-9_]+/)?[A-Za-z_][A-Za-z0-9_~]*)\s*\.`)
 	whereUsedSuffixPart       = map[string]string{"CCAU": "testclasses", "CCDEF": "locals_def", "CCIMP": "locals_imp", "CCMAC": "macros", "CU": "public", "CO": "protected", "CI": "private", "CP": "main", "IP": "interface", "IU": "interface"}
@@ -416,19 +417,39 @@ func (a *API) runUnitTests(ctx context.Context, in Input) (any, error) {
 			res[key] = cur + " " + diag
 		}
 	}
+	hasAbortOrFailure := func(res Object, failureCount int) bool {
+		if failureCount > 0 {
+			return true
+		}
+		for _, s := range extractStringSlice(res["details"]) {
+			line := strings.TrimSpace(s)
+			if line == "" {
+				continue
+			}
+			if reUnitClassLevelLine.MatchString(line) {
+				return true
+			}
+			if sm := reUnitSummaryLine.FindStringSubmatch(line); len(sm) == 3 {
+				if failed, err := strconv.Atoi(sm[2]); err == nil && failed > 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	res, passed, fc, err := fetch()
 	if err != nil {
 		return nil, err
 	}
-	if boolean(res, "testsFound") && passed != nil && *passed && fc == 0 && zeroExec(res) {
+	if boolean(res, "testsFound") && passed != nil && *passed && fc == 0 && !hasAbortOrFailure(res, fc) && zeroExec(res) {
 		if err := waitRetry(ctx, unitZeroMethodsRetryDelay); err != nil {
 			return nil, err
 		}
-		if res, _, _, err = fetch(); err != nil {
+		if res, _, fc, err = fetch(); err != nil {
 			return nil, err
 		}
 	}
-	if boolean(res, "testsFound") && zeroExec(res) {
+	if boolean(res, "testsFound") && !hasAbortOrFailure(res, fc) && zeroExec(res) {
 		res["passed"] = false
 		appendDiag(res, "warning", unitZeroMethodsWarning)
 		appendDiag(res, "message", unitZeroMethodsMessage)

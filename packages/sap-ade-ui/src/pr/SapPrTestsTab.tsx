@@ -83,6 +83,45 @@ function matchesFocus(
 const positiveDurationRu = (ms: number | undefined): string =>
   ms !== undefined && Number.isFinite(ms) && ms > 0 ? formatUnitDurationRu(ms) : "";
 
+const UNIT_SUMMARY_DETAIL_RE =
+  /^\s*\d+\s+(?:метод\S*|methods?(?:\(s\))?)\s*,\s*\d+\s+(?:падени\S*|ошиб\S*|failures?(?:\(s\))?|errors?(?:\(s\))?)\s*$/i;
+
+function formatUnitDiagnosticCopy(
+  unitResult: SapUnitRunResult | null,
+  warning: string | null,
+  message: string | null,
+): readonly string[] {
+  const rawStatus =
+    unitResult && "testClassesStatus" in unitResult
+      ? String((unitResult as { readonly testClassesStatus?: unknown }).testClassesStatus ?? "")
+          .trim()
+          .toUpperCase()
+      : "";
+  const combined = `${warning ?? ""} ${message ?? ""}`;
+  if (
+    rawStatus === "INACTIVE" ||
+    /ccau\s*\(testclasses\)\s*include\s+is\s+inactive|testclasses\s+include\s*\(ccau\)\s+appears\s+inactive/i.test(
+      combined,
+    )
+  ) {
+    return [
+      "Инклюд тест-классов (CCAU) не активен. Активируйте класс вместе с CCAU и повторите запуск.",
+    ];
+  }
+  if (
+    rawStatus === "INACTIVE_OR_UNEXECUTABLE" ||
+    /0\s+test\s+methods\s+(?:were\s+)?executed/i.test(combined)
+  ) {
+    return [
+      "Тестовые классы найдены, но ни один метод не выполнился. Проверьте, что класс и его CCAU активны и содержат методы FOR TESTING.",
+    ];
+  }
+  const lines: string[] = [];
+  if (warning) lines.push(warning);
+  if (message && message !== warning) lines.push(message);
+  return lines;
+}
+
 export function SapPrTestsTab(p: SapPrTestsTabProps) {
   const { objectType, objectName, unitResult, loading, unitSupported = true, onRunAll } = p;
   const [filter, setFilter] = useState<AbapUnitFilterMode>("all");
@@ -96,16 +135,19 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
   const effectiveFilter: AbapUnitFilterMode = failedCount > 0 ? filter : "all";
   const visibleClasses = filterUnitClasses(norm.testClasses, effectiveFilter);
   const explicitFailure = unitResult?.passed === false || (unitResult?.failureCount ?? 0) > 0;
-  const diagMsg = norm.message && norm.message !== norm.warning ? norm.message : null;
-  // Passing-run details lines never trigger an amber warning banner.
+  const hasParsedFailures = norm.failedMethods.length > 0;
+  const diagLines = formatUnitDiagnosticCopy(unitResult, norm.warning, norm.message);
+  const diagDetails = norm.details.filter((line) => !UNIT_SUMMARY_DETAIL_RE.test(line));
+  // Passing-run details lines never trigger an amber warning banner; parsed failures render in the list below.
   const showDiag =
     unitSupported &&
     !loading &&
     !p.error &&
     unitResult !== null &&
+    !hasParsedFailures &&
     (Boolean(norm.warning) ||
-      (explicitFailure && (!norm.testClasses.length || !norm.failedMethods.length)) ||
-      (Boolean(diagMsg) && explicitFailure));
+      (explicitFailure && !norm.testClasses.length) ||
+      (diagLines.length > 0 && explicitFailure));
   const showQuietLog =
     unitSupported &&
     !loading &&
@@ -309,8 +351,48 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
         {showDiag && (
           <div className="px-3 pt-2.5" data-slot="sap-pr-tests-diagnostic">
             <SapAlert
-              action={
-                <div className="flex flex-wrap items-center gap-1.5">
+              size="compact"
+              title={
+                explicitFailure
+                  ? "Прогон ABAP Unit завершился с ошибкой"
+                  : "Предупреждение ABAP Unit"
+              }
+              tone={explicitFailure ? "danger" : "warning"}
+            >
+              <div className="flex min-w-0 flex-col gap-1.5">
+                {diagLines.length > 0 ? (
+                  diagLines.map((line) => (
+                    <p className="min-w-0 break-words leading-snug" key={line}>
+                      {line}
+                    </p>
+                  ))
+                ) : !diagDetails.length ? (
+                  <p className="min-w-0 break-words leading-snug">
+                    SAP вернул неуспешный статус прогона без списка выполненных тест-методов.
+                  </p>
+                ) : null}
+                {diagDetails.length > 0 && (
+                  <details className="min-w-0" data-slot="sap-pr-tests-diagnostic-details">
+                    <summary className="cursor-pointer select-none text-2xs opacity-80 hover:opacity-100">
+                      Подробности ({diagDetails.length})
+                    </summary>
+                    <ul className="mt-1 flex min-w-0 flex-col gap-0.5 font-mono text-2xs">
+                      {diagDetails.map((line) => {
+                        const n = (diagCounts.get(line) ?? 0) + 1;
+                        diagCounts.set(line, n);
+                        return (
+                          <li className="min-w-0 break-words" key={`${line}::${n}`}>
+                            {line}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
+                )}
+                <div
+                  className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5"
+                  data-slot="sap-pr-tests-diagnostic-actions"
+                >
                   <SapButton
                     data-slot="sap-pr-tests-diagnostic-retry"
                     onClick={() => void onRunAll()}
@@ -333,39 +415,6 @@ export function SapPrTestsTab(p: SapPrTestsTabProps) {
                     />
                   )}
                 </div>
-              }
-              size="compact"
-              title={
-                explicitFailure
-                  ? "Прогон ABAP Unit завершился с ошибкой"
-                  : "Предупреждение ABAP Unit"
-              }
-              tone={explicitFailure ? "danger" : "warning"}
-            >
-              <div className="flex min-w-0 flex-col gap-1">
-                {norm.warning && <p className="min-w-0 break-words">{norm.warning}</p>}
-                {diagMsg && <p className="min-w-0 break-words">{diagMsg}</p>}
-                {!norm.warning && !diagMsg && !norm.details.length && (
-                  <p className="min-w-0 break-words">
-                    SAP вернул неуспешный статус прогона без списка выполненных тест-методов.
-                  </p>
-                )}
-                {norm.details.length > 0 && (
-                  <ul
-                    className="mt-1 flex min-w-0 flex-col gap-0.5 font-mono text-2xs"
-                    data-slot="sap-pr-tests-diagnostic-details"
-                  >
-                    {norm.details.map((line) => {
-                      const n = (diagCounts.get(line) ?? 0) + 1;
-                      diagCounts.set(line, n);
-                      return (
-                        <li className="min-w-0 break-words" key={`${line}::${n}`}>
-                          {line}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
               </div>
             </SapAlert>
           </div>

@@ -262,3 +262,41 @@ func TestRepositoryChildrenEnrichmentFallbackAndCancellation(t *testing.T) {
 		t.Fatalf("expected nil, CANCELLED on cancelled parent ctx, got %#v %v", got, err)
 	}
 }
+
+func TestRunUnitTestsClassLevelAbortSkipsZeroMethodsDiagnostic(t *testing.T) {
+	t.Parallel()
+	f := newFakeSAP()
+	var calls atomic.Int32
+	f.onReq = func(w http.ResponseWriter, r *http.Request, _ Object) bool {
+		if r.Method == "POST" && r.URL.Path == "/api/ide/unit/CLASS/ZCL_ABORT" {
+			calls.Add(1)
+			writeJSON(w, 200, Object{
+				"type":            "CLASS",
+				"name":            "ZCL_ABORT",
+				"runMode":         "A",
+				"testsFound":      true,
+				"passed":          false,
+				"status":          float64(4),
+				"failureCount":    float64(1),
+				"executedMethods": float64(0),
+				"details": []any{
+					"0 методов, 1 падений",
+					"LTC_ORDER_SERVICE=>: ABORT — Runtime Error <ITAB_ILLEGAL_REG>",
+				},
+			})
+			return true
+		}
+		return false
+	}
+	wf, _ := newTestWF(t, f, false)
+	res := mustCallOK(t, wf, "sap_run_unit_tests", map[string]any{"type": "CLASS", "name": "ZCL_ABORT"})
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 unit call without zero-methods retry, got %d", calls.Load())
+	}
+	if str(res, "warning") != "" || str(res, "message") != "" {
+		t.Fatalf("expected no zero-methods warning/message on class-level abort, got warning=%q message=%q", str(res, "warning"), str(res, "message"))
+	}
+	if res["testClassesStatus"] != nil {
+		t.Fatalf("expected nil testClassesStatus on class-level abort, got %#v", res["testClassesStatus"])
+	}
+}
