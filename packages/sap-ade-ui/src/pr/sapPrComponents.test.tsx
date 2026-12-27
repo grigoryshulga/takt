@@ -178,8 +178,48 @@ describe("SAP PR flat UI components", () => {
         },
       }),
     });
-    expect(attention).toContain("Долить оставшиеся (2)");
-    expect(attention).toContain("Сверить с SAP");
+    expect(attention).toContain("Записано 3 из 5 шагов, остановка на шаге 4");
+    expect(attention).toContain("Повторить с шага 4");
+    expect(attention).toContain("Оставить записанное и править");
+    expect(attention).not.toContain("Принять состояние SAP");
+
+    const zeroRecordedAtt = banner({
+      onAcceptSapState: noop,
+      onReconcile: noop,
+      onResumeMerge: noop,
+      pr: stackPr({
+        state: "needs_attention",
+        reconcileReport: {
+          checkedAt: "2026-12-16T08:28:00Z",
+          recordedSteps: 0,
+          remainingSteps: 3,
+          unknownSteps: 0,
+          conflictReason: "HTTP_409",
+        },
+      }),
+    });
+    expect(zeroRecordedAtt).toContain("В SAP ничего не записано");
+    expect(zeroRecordedAtt).toContain("Повторить публикацию");
+    expect(zeroRecordedAtt).toContain("Вернуть в правку");
+    expect(zeroRecordedAtt).not.toContain("Принять состояние SAP");
+
+    const allRecordedAtt = banner({
+      onAcceptSapState: noop,
+      onReconcile: noop,
+      onResumeMerge: noop,
+      pr: stackPr({
+        state: "needs_attention",
+        reconcileReport: {
+          checkedAt: "2026-12-16T08:28:00Z",
+          recordedSteps: 3,
+          remainingSteps: 0,
+          unknownSteps: 0,
+        },
+      }),
+    });
+    expect(allRecordedAtt).toContain("Все 3 из 3 шагов записаны в SAP");
+    expect(allRecordedAtt).toContain("Отметить опубликованным");
+    expect(allRecordedAtt).not.toContain("Принять состояние SAP");
 
     const parentClosed = banner({
       onDetachDependency: noop,
@@ -228,9 +268,17 @@ describe("SAP PR flat UI components", () => {
       },
     });
     expect(hasFatalUnsupportedPrError(fatalPr)).toBe(true);
-    expect(banner({ onFixWithAgent: noop, onResumeMerge: noop, pr: fatalPr })).not.toContain(
-      "Долить оставшиеся",
-    );
+    const fatalBanner = banner({
+      onAcceptSapState: noop,
+      onFixWithAgent: noop,
+      onResumeMerge: noop,
+      pr: fatalPr,
+    });
+    expect(fatalBanner).not.toContain("Повторить с шага");
+    expect(fatalBanner).not.toContain("Повторить публикацию");
+    expect(fatalBanner).toContain("Исправить с агентом");
+    expect(fatalBanner).toContain("Вернуть в правку");
+    expect(fatalBanner).not.toContain("Принять состояние SAP");
 
     const domainErr = banner({
       pr: stackPr({
@@ -265,8 +313,10 @@ describe("SAP PR flat UI components", () => {
       }),
     });
     expect(unknown).toContain('data-recovery-kind="unknown_mutation"');
-    expect(unknown).toContain("Неизвестно: 1");
-    expect(unknown).not.toContain("Долить оставшиеся");
+    expect(unknown).toContain("Записано 2, неизвестно: 1");
+    expect(unknown).toContain("Сверить с SAP");
+    expect(unknown).not.toContain("Повторить с шага");
+    expect(unknown).not.toContain("Принять состояние SAP");
 
     const lock = banner({
       pr: stackPr({

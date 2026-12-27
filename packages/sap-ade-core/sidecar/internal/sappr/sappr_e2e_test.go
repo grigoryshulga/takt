@@ -680,8 +680,8 @@ func TestIssue302And304a_RealSAPServerStrictObjectE2E(t *testing.T) {
 	}
 	_, _ = jr.Wait(ctx, j1.ID)
 	afterFail, _ := mgr.Get(ctx, pr1.PR.ID)
-	if afterFail.State != sappr.StateNeedsAttention || afterFail.RecoveryBlock != nil || sappr.ActiveRecoveryBlock(afterFail) != nil || backend.inspectCalls.Load() != 1 {
-		t.Fatalf("expected auto-reconcile reversible needs_attention, got state=%q block=%+v inspect=%d", afterFail.State, afterFail.RecoveryBlock, backend.inspectCalls.Load())
+	if afterFail.State != sappr.StateOpen || afterFail.RecoveryBlock != nil || sappr.ActiveRecoveryBlock(afterFail) != nil || backend.inspectCalls.Load() != 1 {
+		t.Fatalf("expected auto-reconcile revert to open without RecoveryBlock, got state=%q block=%+v inspect=%d", afterFail.State, afterFail.RecoveryBlock, backend.inspectCalls.Load())
 	}
 	stepFixed, _ := json.Marshal(map[string]any{"tool": "sap_write_source", "args": map[string]any{"type": "REPORT", "name": "ZREP_302_E2E", "expectedEtag": reportETag, "source": "REPORT zrep_302_e2e.\nWRITE 'v1'.\n"}})
 	if _, err := mgr.Commit(ctx, sappr.CommitRequest{WorkspaceID: "ws-302", ProfileID: "dev", BaseEnv: sappr.BaseEnvDEV, PrID: pr1.PR.ID, ReplaceSteps: true, Steps: []json.RawMessage{stepFixed}}); err != nil {

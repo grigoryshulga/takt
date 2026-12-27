@@ -4,6 +4,7 @@ import {
   deriveRecoveryPresentation,
   getActiveRecoveryBlock,
   isTransportUnresolvedReason,
+  resolveLinearRecoveryCopy,
   resolveStepCount,
   resolveStepItems,
 } from "./deriveRecoveryPresentation";
@@ -80,7 +81,7 @@ describe("deriveRecoveryPresentation", () => {
       hasSafetyBlock: true,
       canResume: false,
       primaryAction: "reconcile",
-      allowedActions: ["reconcile", "accept_sap_state"],
+      allowedActions: ["reconcile"],
     });
     expect(unk.description).toContain("Ответ SAP потерян.");
     expect(unk.badges.map((b) => b.label)).toEqual(["Записано: 2", "Осталось: 3", "Неизвестно: 1"]);
@@ -216,5 +217,103 @@ describe("deriveRecoveryPresentation", () => {
         recJob({ completedSteps: 2, totalSteps: 5 }),
       ).remainingCount,
     ).toBe(3);
+  });
+
+  it("derives linear recovery copy and actions across 0-recorded, partial-write, all-recorded, and safety-block states (#317)", () => {
+    // 0 recorded in needs_attention -> linear zero-recorded copy
+    const zeroAtt = deriveRecoveryPresentation(
+      recPr({
+        reconcileReport: rep({
+          outcome: "needs_attention",
+          recordedSteps: 0,
+          remainingSteps: 3,
+          unknownSteps: 0,
+          conflictReason: "HTTP_409",
+        }),
+      }),
+    );
+    expect(zeroAtt).toMatchObject({
+      kind: "partial_write",
+      hasSafetyBlock: false,
+      canResume: true,
+      linear: {
+        factLine: "В SAP ничего не записано",
+        acceptLabel: "Вернуть в правку",
+        resumeLabel: "Повторить публикацию",
+        zeroStepsRecorded: true,
+        allStepsRecorded: false,
+      },
+    });
+
+    // Partial write with Go RecoveryBlock{reason: "partial_write", unknownSteps: 0} -> linear partial copy
+    const partialBlk = deriveRecoveryPresentation(
+      recPr({
+        recoveryBlock: {
+          active: true,
+          reason: "partial_write",
+          recordedSteps: 2,
+          remainingSteps: 3,
+          unknownSteps: 0,
+        },
+        reconcileReport: rep({
+          outcome: "needs_attention",
+          recordedSteps: 2,
+          remainingSteps: 3,
+          unknownSteps: 0,
+          conflictReason: "ABAP_SYNTAX_ERROR",
+        }),
+      }),
+    );
+    expect(partialBlk).toMatchObject({
+      kind: "partial_write",
+      hasSafetyBlock: false,
+      canResume: true,
+      linear: {
+        factLine: "Записано 2 из 5 шагов, остановка на шаге 3",
+        acceptLabel: "Оставить записанное и править",
+        resumeLabel: "Повторить с шага 3",
+        zeroStepsRecorded: false,
+        allStepsRecorded: false,
+      },
+    });
+
+    // All steps recorded (N of N, 0 remaining, 0 unknown) -> single finalize action
+    const allRec = deriveRecoveryPresentation(
+      recPr({
+        reconcileReport: rep({
+          outcome: "needs_attention",
+          recordedSteps: 4,
+          remainingSteps: 0,
+          unknownSteps: 0,
+        }),
+      }),
+    );
+    expect(allRec).toMatchObject({
+      kind: "partial_write",
+      hasSafetyBlock: false,
+      canResume: false,
+      primaryAction: "accept_sap_state",
+      allowedActions: ["accept_sap_state", "reconcile"],
+      linear: {
+        factLine: "Все 4 из 4 шагов записаны в SAP",
+        acceptLabel: "Отметить опубликованным",
+        allStepsRecorded: true,
+        zeroStepsRecorded: false,
+      },
+    });
+
+    // Safety block hides accept & resume labels
+    expect(
+      resolveLinearRecoveryCopy({
+        recordedCount: 1,
+        remainingCount: 2,
+        unknownCount: 1,
+        hasSafetyBlock: true,
+      }),
+    ).toMatchObject({
+      factLine: "Записано 1, неизвестно: 1",
+      acceptLabel: "",
+      resumeLabel: "",
+    });
   });
 });
