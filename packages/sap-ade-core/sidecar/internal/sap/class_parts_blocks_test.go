@@ -247,3 +247,277 @@ func TestWriteSourceClassPartsUnchangedMainBridgeAndRollback(t *testing.T) {
 		}
 	})
 }
+
+func TestWriteSourceCCAUBridgeAfter409InactiveRollbackETagShift(t *testing.T) {
+	t.Parallel()
+	oldMain := []string{
+		"CLASS zcl_order_service DEFINITION PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS m1.",
+		"ENDCLASS.",
+		"CLASS zcl_order_service IMPLEMENTATION.",
+		"  METHOD m1.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	newMain := []string{
+		"CLASS zcl_order_service DEFINITION PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS m2.",
+		"ENDCLASS.",
+		"CLASS zcl_order_service IMPLEMENTATION.",
+		"  METHOD m2.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	oldCCAU := []string{
+		"CLASS ltc_order_service DEFINITION FOR TESTING.",
+		"  PRIVATE SECTION.",
+		"    METHODS t FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltc_order_service IMPLEMENTATION.",
+		"  METHOD t.",
+		"    zcl_order_service=>m1( ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	newCCAU := []string{
+		"CLASS ltc_order_service DEFINITION FOR TESTING.",
+		"  PRIVATE SECTION.",
+		"    METHODS t FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltc_order_service IMPLEMENTATION.",
+		"  METHOD t.",
+		"    zcl_order_service=>m2( ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+
+	const inactiveRollbackETag = `"etag-inactive-rollback-409"`
+	f := newFakeSAP()
+	f.sources["CLASS/ZCL_ORDER_SERVICE"] = oldMain
+	f.sources["CLASS/ZCL_ORDER_SERVICE/part/testclasses"] = oldCCAU
+
+	var rolledBackInactive, stubWritten, finalCCAUWritten atomic.Bool
+	var bridgeMainIfMatch string
+	f.onReq = func(w http.ResponseWriter, r *http.Request, body Object) bool {
+		if r.Method == "OPTIONS" && strings.HasSuffix(r.URL.Path, "/blocks") {
+			w.Header().Set("Allow", "GET")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return true
+		}
+		if r.Method == "GET" && r.URL.Path == "/api/ide/source/CLASS/ZCL_ORDER_SERVICE" && rolledBackInactive.Load() {
+			f.mu.Lock()
+			ls := f.sources["CLASS/ZCL_ORDER_SERVICE"]
+			f.mu.Unlock()
+			et := inactiveRollbackETag
+			if strings.Contains(strings.Join(ls, "\n"), "METHODS m2.") {
+				et = testETag(ls)
+			}
+			writeJSON(w, 200, Object{"type": "CLASS", "name": "ZCL_ORDER_SERVICE", "lines": ls, "etag": et})
+			return true
+		}
+		if r.Method == "PUT" && r.URL.Path == "/api/ide/source/CLASS/ZCL_ORDER_SERVICE" {
+			if !stubWritten.Load() {
+				// Simulate SAP REST rolling back MAIN as an inactive version with a NEW ETag.
+				rolledBackInactive.Store(true)
+				writeJSON(w, http.StatusConflict, Object{
+					"title":  "SAP rejected the write",
+					"detail": "Activation failed in ZCL_ORDER_SERVICE==========CCAU line 117; прежний исходник возвращён неактивной версией и не активирован",
+				})
+				return true
+			}
+			bridgeMainIfMatch = r.Header.Get("If-Match")
+			if bridgeMainIfMatch != inactiveRollbackETag {
+				writeJSON(w, http.StatusPreconditionFailed, Object{"title": "Version conflict", "detail": "stale etag " + bridgeMainIfMatch})
+				return true
+			}
+			f.mu.Lock()
+			f.sources["CLASS/ZCL_ORDER_SERVICE"] = newMain
+			f.ctsEntries = append(f.ctsEntries, Object{"trkorr": testTransport, "task": testTask, "owner": testUser, "modifiable": true, "part": nil})
+			f.mu.Unlock()
+			writeJSON(w, 200, Object{"status": "WRITTEN_ACTIVE", "etag": testETag(newMain), "activation": Object{"status": "ACTIVATED", "errors": []any{}}})
+			return true
+		}
+		if r.Method == "PUT" && r.URL.Path == "/api/ide/source/CLASS/ZCL_ORDER_SERVICE/part/testclasses" {
+			ls := extractStringSlice(body["lines"])
+			if len(ls) == 1 && strings.HasPrefix(ls[0], "* temporary bridge") {
+				stubWritten.Store(true)
+			} else if !stubWritten.Load() && strings.Contains(strings.Join(ls, "\n"), "m2( )") {
+				writeJSON(w, http.StatusConflict, Object{"title": "Activation failed", "detail": "m2 does not exist"})
+				return true
+			} else if strings.Contains(strings.Join(ls, "\n"), "m2( )") {
+				finalCCAUWritten.Store(true)
+			}
+			f.mu.Lock()
+			f.sources["CLASS/ZCL_ORDER_SERVICE/part/testclasses"] = ls
+			f.ctsEntries = append(f.ctsEntries, Object{"trkorr": testTransport, "task": testTask, "owner": testUser, "modifiable": true, "part": "CINC CCAU"})
+			f.mu.Unlock()
+			writeJSON(w, 200, Object{"name": "ZCL_ORDER_SERVICE", "part": "testclasses", "status": "TEST_CLASSES_WRITTEN", "etag": testETag(ls), "activation": Object{"status": "ACTIVATED", "errors": []any{}}})
+			return true
+		}
+		return false
+	}
+
+	wf, _ := newTestWF(t, f, true)
+	res := mustCallOK(t, wf, "sap_write_source", map[string]any{
+		"type": "CLASS", "name": "ZCL_ORDER_SERVICE", "source": strings.Join(newMain, "\n"),
+		"expectedEtag": testETag(oldMain), "transport": testTransport,
+		"classParts": Object{"testclasses": newCCAU},
+	})
+	if !boolean(res, "classPartBridgeUsed") || !stubWritten.Load() || !finalCCAUWritten.Load() {
+		t.Fatalf("expected CCAU bridge recovery after 409 inactive rollback ETag shift: stub=%v finalCCAU=%v res=%#v", stubWritten.Load(), finalCCAUWritten.Load(), res)
+	}
+	if bridgeMainIfMatch != inactiveRollbackETag {
+		t.Fatalf("expected bridge MAIN PUT to use fresh rollback ETag %s, got %s", inactiveRollbackETag, bridgeMainIfMatch)
+	}
+}
+
+func TestWriteSourceCCAUBridgeAllowedForAdditionalSkipReasons(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		reason string
+		want   bool
+	}{
+		{"", false},
+		{"no_part_changes", false},
+		{"outside_changed", true},
+		{"section_alignment_mismatch", true},
+		{"method_alignment_mismatch", true},
+		{"section_removed", true},
+		{"parse_failed", true},
+		{"section_read_failed", true},
+		{"method_read_failed", true},
+		{"section_block_invalid", true},
+		{"method_block_invalid", true},
+		{"part_block_invalid", true},
+		{"method_set_changed", true},
+		{"blocks_endpoint_unsupported", true},
+		{"local_package", true},
+	} {
+		if got := isAutoBridgeAllowedSkipReason(tc.reason); got != tc.want {
+			t.Fatalf("isAutoBridgeAllowedSkipReason(%q) = %v, want %v", tc.reason, got, tc.want)
+		}
+	}
+
+	oldCCAU := []string{"CLASS ltc_sk DEFINITION FOR TESTING.", "  PRIVATE SECTION.", "    METHODS t FOR TESTING.", "ENDCLASS.", "CLASS ltc_sk IMPLEMENTATION.", "  METHOD t.", "    zcl_sk=>run( ).", "  ENDMETHOD.", "ENDCLASS."}
+	newCCAU := []string{"CLASS ltc_sk DEFINITION FOR TESTING.", "  PRIVATE SECTION.", "    METHODS t FOR TESTING.", "ENDCLASS.", "CLASS ltc_sk IMPLEMENTATION.", "  METHOD t.", "    zcl_sk=>run( iv_x = 1 ).", "  ENDMETHOD.", "ENDCLASS."}
+
+	cases := []struct {
+		name            string
+		oldMain         []string
+		newMain         []string
+		mismatchSection bool
+	}{
+		{
+			name: "outside_changed",
+			oldMain: []string{
+				"* header v1",
+				"CLASS zcl_sk DEFINITION PUBLIC.",
+				"  PUBLIC SECTION.",
+				"    CLASS-METHODS run.",
+				"ENDCLASS.",
+				"CLASS zcl_sk IMPLEMENTATION.",
+				"  METHOD run.",
+				"  ENDMETHOD.",
+				"ENDCLASS.",
+			},
+			newMain: []string{
+				"* header v2",
+				"CLASS zcl_sk DEFINITION PUBLIC.",
+				"  PUBLIC SECTION.",
+				"    CLASS-METHODS run IMPORTING iv_x TYPE i.",
+				"ENDCLASS.",
+				"CLASS zcl_sk IMPLEMENTATION.",
+				"  METHOD run.",
+				"  ENDMETHOD.",
+				"ENDCLASS.",
+			},
+		},
+		{
+			name: "section_alignment_mismatch",
+			oldMain: []string{
+				"CLASS zcl_sk DEFINITION PUBLIC.",
+				"  PUBLIC SECTION.",
+				"    CLASS-METHODS run.",
+				"ENDCLASS.",
+				"CLASS zcl_sk IMPLEMENTATION.",
+				"  METHOD run.",
+				"  ENDMETHOD.",
+				"ENDCLASS.",
+			},
+			newMain: []string{
+				"CLASS zcl_sk DEFINITION PUBLIC.",
+				"  PUBLIC SECTION.",
+				"    CLASS-METHODS run IMPORTING iv_x TYPE i.",
+				"ENDCLASS.",
+				"CLASS zcl_sk IMPLEMENTATION.",
+				"  METHOD run.",
+				"  ENDMETHOD.",
+				"ENDCLASS.",
+			},
+			mismatchSection: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeSAP()
+			f.sources["CLASS/ZCL_SK"] = tc.oldMain
+			f.sources["CLASS/ZCL_SK/part/testclasses"] = oldCCAU
+			if tc.mismatchSection {
+				f.sources["CLASS/ZCL_SK/section/public"] = []string{"  PUBLIC SECTION.", "    CLASS-METHODS different_sig."}
+			}
+			var stubWritten atomic.Bool
+			f.onReq = func(w http.ResponseWriter, r *http.Request, body Object) bool {
+				if r.Method == "OPTIONS" && strings.HasSuffix(r.URL.Path, "/blocks") {
+					w.Header().Set("Allow", "PUT, OPTIONS")
+					w.WriteHeader(200)
+					return true
+				}
+				if r.Method == "GET" && r.URL.Path == "/api/ide/source/CLASS/ZCL_SK/section/public" && tc.mismatchSection {
+					ls := f.sources["CLASS/ZCL_SK/section/public"]
+					writeJSON(w, 200, Object{"type": "CLASS", "name": "ZCL_SK", "section": "PUBLIC", "lines": ls, "etag": testETag(ls)})
+					return true
+				}
+				if r.Method == "PUT" && r.URL.Path == "/api/ide/source/CLASS/ZCL_SK" {
+					if !stubWritten.Load() {
+						writeJSON(w, http.StatusConflict, Object{"title": "SAP rejected the write", "detail": "ZCL_SK==========CCAU line 117: signature mismatch"})
+						return true
+					}
+					f.mu.Lock()
+					f.sources["CLASS/ZCL_SK"] = tc.newMain
+					f.ctsEntries = append(f.ctsEntries, Object{"trkorr": testTransport, "task": testTask, "owner": testUser, "modifiable": true, "part": nil})
+					f.mu.Unlock()
+					writeJSON(w, 200, Object{"status": "WRITTEN_ACTIVE", "etag": testETag(tc.newMain), "activation": Object{"status": "ACTIVATED", "errors": []any{}}})
+					return true
+				}
+				if r.Method == "PUT" && r.URL.Path == "/api/ide/source/CLASS/ZCL_SK/part/testclasses" {
+					ls := extractStringSlice(body["lines"])
+					if len(ls) == 1 && strings.HasPrefix(ls[0], "* temporary bridge") {
+						stubWritten.Store(true)
+					} else if !stubWritten.Load() && strings.Contains(strings.Join(ls, "\n"), "iv_x = 1") {
+						writeJSON(w, http.StatusConflict, Object{"title": "Activation failed", "detail": "iv_x does not exist"})
+						return true
+					}
+					f.mu.Lock()
+					f.sources["CLASS/ZCL_SK/part/testclasses"] = ls
+					f.ctsEntries = append(f.ctsEntries, Object{"trkorr": testTransport, "task": testTask, "owner": testUser, "modifiable": true, "part": "CINC CCAU"})
+					f.mu.Unlock()
+					writeJSON(w, 200, Object{"name": "ZCL_SK", "part": "testclasses", "status": "TEST_CLASSES_WRITTEN", "etag": testETag(ls), "activation": Object{"status": "ACTIVATED", "errors": []any{}}})
+					return true
+				}
+				return false
+			}
+			wf, _ := newTestWF(t, f, true)
+			res := mustCallOK(t, wf, "sap_write_source", map[string]any{
+				"type": "CLASS", "name": "ZCL_SK", "source": strings.Join(tc.newMain, "\n"),
+				"expectedEtag": testETag(tc.oldMain), "transport": testTransport,
+				"classParts": Object{"testclasses": newCCAU},
+			})
+			if !boolean(res, "classPartBridgeUsed") || !stubWritten.Load() {
+				t.Fatalf("expected CCAU bridge for skipReason=%s: res=%#v", tc.name, res)
+			}
+		})
+	}
+}

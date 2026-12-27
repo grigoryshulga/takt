@@ -807,6 +807,72 @@ func TestScenario_ClassWithCCAU_AtomicBlocksNoDeadlock(t *testing.T) {
 	}
 }
 
+func TestAttachClassPartsForWriteSource_FoldsSiblingTestclassesWhenBlocksUnsupported(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	const clsUpper, clsLower, tr, task = "ZCL_ORDER_SVC", "zcl_order_svc", "DEVK900111", "DEVK900112"
+	env := setupScenarioEnv(t, tr, task)
+
+	initialMain := []string{"CLASS " + clsLower + " DEFINITION PUBLIC FINAL CREATE PUBLIC.", "  PUBLIC SECTION.", "    METHODS calc_total RETURNING VALUE(rv_total) TYPE i.", "ENDCLASS.", "CLASS " + clsLower + " IMPLEMENTATION.", "  METHOD calc_total.", "    rv_total = 10.", "  ENDMETHOD.", "ENDCLASS."}
+	newMain := []string{"CLASS " + clsLower + " DEFINITION PUBLIC FINAL CREATE PUBLIC.", "  PUBLIC SECTION.", "    METHODS calc_total EXPORTING ev_total TYPE i.", "ENDCLASS.", "CLASS " + clsLower + " IMPLEMENTATION.", "  METHOD calc_total.", "    ev_total = 25.", "  ENDMETHOD.", "ENDCLASS."}
+	initialCCAU := []string{"CLASS ltcl_order_svc DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.", "  PRIVATE SECTION.", "    METHODS test_calc_total FOR TESTING.", "ENDCLASS.", "CLASS ltcl_order_svc IMPLEMENTATION.", "  METHOD test_calc_total.", "    DATA(lv_val) = NEW " + clsLower + "( )->calc_total( ).", "  ENDMETHOD.", "ENDCLASS."}
+	newCCAU := []string{"CLASS ltcl_order_svc DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.", "  PRIVATE SECTION.", "    METHODS test_calc_total FOR TESTING.", "ENDCLASS.", "CLASS ltcl_order_svc IMPLEMENTATION.", "  METHOD test_calc_total.", "    NEW " + clsLower + "( )->calc_total( IMPORTING ev_total = DATA(lv_val) ).", "  ENDMETHOD.", "ENDCLASS."}
+
+	etag0, partETags := env.sim.SeedClass(clsUpper, env.pkg, initialMain, map[string][]string{"testclasses": initialCCAU})
+	prevHandler := env.sim.handleHTTP
+	env.h.fake.SetCustomRouter(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodOptions && strings.HasSuffix(r.URL.Path, "/blocks") {
+			w.Header().Set("Allow", "GET")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return true
+		}
+		return prevHandler(w, r)
+	})
+
+	mainRel, ccauRel := "src/"+clsLower+".clas.abap", "src/"+clsLower+".clas.testclasses.abap"
+	mainText := env.writeLines(t, mainRel, newMain)
+	_ = env.writeLines(t, ccauRel, newCCAU)
+	prID := env.client.callOK(ctx, "sap_pr_commit", map[string]any{
+		"title": "Fold CCAU when /blocks unsupported", "message": "RETURNING -> EXPORTING", "transport": tr,
+		"steps": []any{
+			scenarioSourceStep(t, "CLASS", clsUpper, etag0, tr, mainText, mainRel, false),
+			scenarioMCPClassPartStep(t, clsUpper, "testclasses", partETags["testclasses"], tr, newCCAU, ccauRel),
+		},
+	})["prId"].(string)
+	waitAllActiveJobs(t, ctx, env.h.eng)
+
+	pr, err := env.h.eng.prMgr.Get(ctx, prID)
+	if err != nil {
+		t.Fatalf("Get PR: %v", err)
+	}
+	backend := &engineMergeBackend{engine: env.h.eng}
+	opCtx, err := backend.loadOpContext(ctx, pr)
+	if err != nil {
+		t.Fatalf("loadOpContext: %v", err)
+	}
+	steps := sappr.ExtractMergeSteps(pr)
+	var mainStep sappr.MergeStep
+	for _, st := range steps {
+		if parseTypedStep(st).opName == "sap_write_source" {
+			mainStep = st
+			break
+		}
+	}
+	if mainStep.ObjectKey == "" {
+		t.Fatalf("missing sap_write_source step in %+v", steps)
+	}
+	args := map[string]any{"type": "CLASS", "name": clsUpper, "source": mainText, "expectedEtag": etag0, "transport": tr}
+	if err := backend.attachClassPartsForWriteSource(ctx, opCtx, pr, mainStep, parseTypedStep(mainStep), args, etag0); err != nil {
+		t.Fatalf("attachClassPartsForWriteSource failed: %v", err)
+	}
+	gotParts, ok := args["classParts"].(map[string][]string)
+	if !ok || !slices.Equal(gotParts["testclasses"], newCCAU) {
+		t.Fatalf("expected sibling testclasses folded into classParts even when /blocks unsupported, got classParts=%#v syntaxClassParts=%#v", args["classParts"], args["syntaxClassParts"])
+	}
+}
+
 // Scenario 2 (#291): dependsOn stack PR1 -> PR2 -> PR3 ETag deferral & real conflict.
 func TestScenario_DependsOnStack_ETagDeferAndRealConflict(t *testing.T) {
 	t.Parallel()
