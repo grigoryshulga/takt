@@ -908,6 +908,41 @@ func (r *MergeRunner) startMergeLocked(ctx context.Context, req MergeStartReques
 		Transport: mergeJobTR, CreatedTransport: createdTR, PendingTransportCreate: mergeJobPend, TransportCreateAttemptedAt: mergeJobAtt, StartedAt: startedAt,
 	}
 
+	if mode == MergeStartInitial && len(skipSteps) == 0 && !overrideDec.Changed {
+		if rec := pr.LastReconcile; rec != nil && strings.EqualFold(strings.TrimSpace(rec.Outcome), "reverted_to_open") &&
+			rec.CommitOID != "" && rec.CommitOID == head.OID && rec.UnknownSteps == 0 && !rec.HasUnknownOutcomes() &&
+			!hasCTSBlockEvidence(rec) && !isTransportUnresolvedReport(rec) && len(rec.StepStatuses) > 0 {
+			expectedTR := r.resolveExistingTransportCandidate(ctx, pr)
+			for _, st := range rec.StepStatuses {
+				if st.EffectiveOutcome() != ReconcileConfirmedApplied {
+					continue
+				}
+				idx, matched := matchStepStatusIndex(st, steps)
+				if !matched {
+					continue
+				}
+				stOp := ""
+				if st.Identity != nil {
+					stOp = strings.TrimSpace(st.Identity.Operation)
+				}
+				if stOp == "" {
+					if cur, ok := findStepByIndex(steps, idx); ok {
+						stOp = IdentityOf(cur).Operation
+					}
+				}
+				if cts := st.EffectiveCTS(); cts.IsSatisfiedForStep(stOp, expectedTR) {
+					if skipSteps == nil {
+						skipSteps = make(map[int]bool)
+					}
+					if skipCTS == nil {
+						skipCTS = make(map[int]CTSEvidence)
+					}
+					skipSteps[idx], skipCTS[idx] = true, cts
+				}
+			}
+		}
+	}
+
 	skipCopy, skipCTSCopy := make(map[int]bool, len(skipSteps)), make(map[int]CTSEvidence, len(skipCTS))
 	for k, v := range skipSteps {
 		if v {
@@ -2347,6 +2382,7 @@ var (
 	isClassMethodMergeStep   = plan.IsClassMethodStep
 	isClassPartMergeStep     = plan.IsClassPartStep
 	stepClassPartETagKey     = plan.StepClassPartETagKey
+	stepClassMethodETagKey   = plan.StepClassMethodETagKey
 	lookupStepETagFromMap    = plan.LookupStepETag
 	applyStepBaseETags       = plan.ApplyStepBaseETags
 	mergeStepDedupKey        = plan.StepDedupKey
@@ -2417,7 +2453,13 @@ func extractCommitStepsDetailed(c *SapPrCommit) ([]MergeStep, error) {
 
 func recordStepETagEntries(dst map[string]string, st MergeStep, actualETag string) {
 	etag := strings.TrimSpace(actualETag)
-	if dst == nil || etag == "" || isPlaceholderETag(etag) || isClassMethodMergeStep(st) {
+	if dst == nil || etag == "" || isPlaceholderETag(etag) {
+		return
+	}
+	if isClassMethodMergeStep(st) {
+		if mk := stepClassMethodETagKey(st); mk != "" {
+			dst[mk] = etag
+		}
 		return
 	}
 	if normPath := normalizePRPath(st.Path); normPath != "" {
