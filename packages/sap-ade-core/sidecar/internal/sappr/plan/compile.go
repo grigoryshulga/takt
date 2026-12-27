@@ -1322,6 +1322,15 @@ func VerifyPRCompleteness(pr PRInput, steps []RawStep) []CompletenessIssue {
 				}
 			} else {
 				cov["O:"+st.ObjectKey] = true
+				if isFullSourceStep(op, st.Raw, am) {
+					if rawParts, ok := am["classParts"].(map[string]any); ok {
+						for pt := range rawParts {
+							if normPt := strings.ToLower(strings.TrimSpace(pt)); normPt != "" {
+								cov["PT:"+st.ObjectKey+"|"+normPt] = true
+							}
+						}
+					}
+				}
 			}
 		}
 	}

@@ -2393,8 +2393,14 @@ func (b *engineMergeBackend) ExecuteStep(ctx context.Context, _ *jobs.JobContext
 	}
 	var ctsEv *sappr.CTSEvidence
 	var ctsCalls int
-	if opName == "sap_write_source" && boolFromMap(resMap, "atomicBlocks") {
-		if ctsParts, ok := toStringSliceAny(resMap["ctsParts"]); ok && len(ctsParts) > 0 {
+	if opName == "sap_write_source" {
+		var ctsParts []string
+		if boolFromMap(resMap, "atomicBlocks") {
+			ctsParts, _ = toStringSliceAny(resMap["ctsParts"])
+		} else if strFromMap(resMap, "status") == "CLASS_PARTS_WRITTEN" {
+			ctsParts, _ = toStringSliceAny(resMap["writtenClassParts"])
+		}
+		if len(ctsParts) > 0 {
 			occ, _ := resMap["occupancy"].(map[string]any)
 			ctsEv, ctsCalls = b.engine.verifyStepCTSMembership(ctx, opCtx, pr, transport, stepCTSQuery{ObjectType: "CLASS", ObjectName: ts.objName, Parts: ctsParts}, occ)
 			if ctsEv != nil && ctsEv.Outcome != sappr.CTSConfirmed && ctsEv.Reason == "transport_entry_part_mismatch" {
@@ -2415,7 +2421,7 @@ func (b *engineMergeBackend) ExecuteStep(ctx context.Context, _ *jobs.JobContext
 
 func (b *engineMergeBackend) attachClassPartsForWriteSource(ctx context.Context, opCtx *operations.WorkspaceContext, pr *sappr.SapPullRequest, step sappr.MergeStep, ts typedStepTarget, args map[string]any, expectedETag string) error {
 	acceptsParts, acceptsSyntaxParts := sap.ToolAcceptsProperty("sap_write_source", "classParts"), sap.ToolAcceptsProperty("sap_write_source", "syntaxClassParts")
-	if (!acceptsParts && !acceptsSyntaxParts) || !strings.EqualFold(strFromMap(args, "type"), "CLASS") || ts.method != "" || strFromMap(args, "method") != "" || strFromMap(args, "section") != "" {
+	if (!acceptsParts && !acceptsSyntaxParts) || sappr.CanonicalObjectType(cmp.Or(strFromMap(args, "type"), step.ObjectType)) != "CLASS" || ts.method != "" || strFromMap(args, "method") != "" || strFromMap(args, "section") != "" {
 		delete(args, "classParts")
 		delete(args, "syntaxClassParts")
 		return nil
@@ -2425,21 +2431,21 @@ func (b *engineMergeBackend) attachClassPartsForWriteSource(ctx context.Context,
 		return nil
 	}
 	existingParts, prSteps := normalizeClassPartsArg(args), sappr.ExtractMergeSteps(pr)
-	siblingPartsByClass, resolvedPartsByClass, cpErr := b.engine.resolveSamePRClassParts(ctx, pr.HeadCommit(), pr.SyncedTargetFiles, prSteps)
+	siblingPartsByClass, _, cpErr := b.engine.resolveSamePRClassParts(ctx, pr.HeadCommit(), pr.SyncedTargetFiles, prSteps)
 	if cpErr != nil {
 		return cpErr
 	}
-	siblingParts, resolvedKeys := siblingPartsByClass[clsName], resolvedPartsByClass[clsName]
+	siblingParts, foldableSteps := siblingPartsByClass[clsName], collectFoldableSiblingClassPartSteps(clsName, prSteps)
 	writeParts, syntaxOnlyParts := make(map[string][]string, len(existingParts)+len(siblingParts)), maps.Clone(siblingParts)
 	if syntaxOnlyParts == nil {
 		syntaxOnlyParts = map[string][]string{}
 	}
 	for k, v := range existingParts {
-		if !resolvedKeys[k] {
+		if _, hasSiblingStep := foldableSteps[k]; !hasSiblingStep {
 			writeParts[k] = v
+			delete(syntaxOnlyParts, k)
 		}
 	}
-	foldableSteps := collectFoldableSiblingClassPartSteps(clsName, prSteps)
 	isNewClass := strings.EqualFold(strings.TrimSpace(expectedETag), "new")
 	canFold := acceptsParts && len(foldableSteps) > 0
 	if canFold {
@@ -2979,19 +2985,55 @@ func (b *engineMergeBackend) InspectStepInSAP(ctx context.Context, _ *jobs.JobCo
 	}
 	if hasWant {
 		if linesMatchForReconcile(step.ObjectType, step.ObjectName, wantLines, actualLines) {
-			st.State = "recorded"
-			cts, calls := b.engine.verifyStepCTSMembership(ctx, cachedOpCtx, pr, transport, buildStepCTSQuery(ts.opName, ts.sourceType, step.ObjectName, ts.args), nil)
-			if ts.sourceType == "CLASS" && ts.method == "" && cts != nil && cts.Outcome != sappr.CTSConfirmed && cts.Reason == "transport_entry_part_mismatch" {
-				if granParts := b.engine.granularClassMainCTSPartsForReconcile(ctx, pr, step, wantLines); len(granParts) > 0 {
-					granEv, granCalls := b.engine.verifyStepCTSMembership(ctx, cachedOpCtx, pr, transport, stepCTSQuery{ObjectType: "CLASS", ObjectName: step.ObjectName, Parts: granParts}, nil)
-					calls += granCalls
-					if granEv != nil && granEv.Outcome == sappr.CTSConfirmed {
-						cts = granEv
+			var inlineParts map[string][]string
+			if ts.sourceType == "CLASS" && ts.method == "" && strFromMap(ts.args, "section") == "" {
+				inlineParts = normalizeClassPartsArg(ts.args)
+			}
+			allPartsMatch := true
+			var partNames []string
+			for _, pn := range []string{"macros", "locals_def", "locals_imp", "testclasses"} {
+				wantPart, ok := inlineParts[pn]
+				if !ok {
+					continue
+				}
+				partNames = append(partNames, pn)
+				partMap, partNotFound, partErr := sapGet("sap_read_class_part", map[string]any{"name": step.ObjectName, "part": pn})
+				if partErr != nil {
+					return nil, partErr
+				}
+				st.HTTPCalls++
+				if partNotFound {
+					if classPartHasABAPCodeLine(wantPart) {
+						allPartsMatch = false
+						break
 					}
+					continue
+				}
+				actualPartLines, _ := toStringSliceAny(partMap["lines"])
+				if !linesMatchForReconcile("INCLUDE", step.ObjectName, wantPart, actualPartLines) {
+					allPartsMatch = false
+					break
 				}
 			}
-			attachStepCTSEvidence(st, cts, calls)
-			return st, nil
+			if allPartsMatch {
+				st.State = "recorded"
+				cts, calls := b.engine.verifyStepCTSMembership(ctx, cachedOpCtx, pr, transport, buildStepCTSQuery(ts.opName, ts.sourceType, step.ObjectName, ts.args), nil)
+				if ts.sourceType == "CLASS" && ts.method == "" && cts != nil && cts.Outcome != sappr.CTSConfirmed && cts.Reason == "transport_entry_part_mismatch" {
+					granParts := b.engine.granularClassMainCTSPartsForReconcile(ctx, pr, step, wantLines)
+					if len(granParts) == 0 && len(partNames) > 0 {
+						granParts = partNames
+					}
+					if len(granParts) > 0 {
+						granEv, granCalls := b.engine.verifyStepCTSMembership(ctx, cachedOpCtx, pr, transport, stepCTSQuery{ObjectType: "CLASS", ObjectName: step.ObjectName, Parts: granParts}, nil)
+						calls += granCalls
+						if granEv != nil && granEv.Outcome == sappr.CTSConfirmed {
+							cts = granEv
+						}
+					}
+				}
+				attachStepCTSEvidence(st, cts, calls)
+				return st, nil
+			}
 		}
 		if (ts.sourceType == "INTERFACE" && sap.IsEmptyInterfaceShell(step.ObjectName, actualLines) && !sap.IsEmptyInterfaceShell(step.ObjectName, wantLines)) ||
 			(ts.sourceType == "CLASS" && sap.IsEmptyClassShell(step.ObjectName, actualLines) && !sap.IsEmptyClassShell(step.ObjectName, wantLines)) {
@@ -3758,10 +3800,75 @@ func (b *engineMergeBackend) EmitPrChanged(pr *sappr.SapPullRequest) {
 	b.engine.emitPrChanged(pr)
 }
 
+func materializeInlineWriteSourceClassParts(req *sappr.CommitRequest) {
+	if req == nil || len(req.Steps) == 0 {
+		return
+	}
+	for _, raw := range req.Steps {
+		opName, args := parseMergeStepRaw(sappr.MergeStep{Raw: raw})
+		if opName != "" && opName != "sap_write_source" {
+			continue
+		}
+		var top struct{ ObjectType, ObjectName, Type, Name, Path, Method, Section string }
+		_ = json.Unmarshal(raw, &top)
+		if sappr.CanonicalObjectType(cmp.Or(strFromMap(args, "type"), strFromMap(args, "objectType"), top.ObjectType, top.Type)) != "CLASS" {
+			continue
+		}
+		if strings.TrimSpace(cmp.Or(strFromMap(args, "method"), top.Method)) != "" || strings.TrimSpace(cmp.Or(strFromMap(args, "section"), top.Section)) != "" {
+			continue
+		}
+		clsName := strings.ToUpper(strings.TrimSpace(cmp.Or(strFromMap(args, "name"), strFromMap(args, "objectName"), top.ObjectName, top.Name)))
+		if clsName == "" {
+			continue
+		}
+		parts := normalizeClassPartsArg(args)
+		if len(parts) == 0 {
+			continue
+		}
+		mainPath := strings.TrimSpace(cmp.Or(strFromMap(args, "path"), top.Path))
+		if mainPath == "" {
+			clsKey := sappr.CanonicalObjectKey("CLASS", clsName)
+			for _, to := range req.TouchedObjects {
+				if sappr.CanonicalObjectKey(to.ObjectType, to.ObjectName) == clsKey {
+					for _, p := range to.Paths {
+						if !isClassPartFilePath(p) {
+							mainPath = p
+							break
+						}
+					}
+				}
+			}
+		}
+		dir := "src"
+		if mainPath != "" {
+			if d := filepath.ToSlash(filepath.Dir(filepath.FromSlash(mainPath))); d != "" && d != "." && d != "/" {
+				dir = d
+			}
+		}
+		safeName := strings.ToLower(strings.ReplaceAll(clsName, "/", "#"))
+		for _, pn := range []string{"macros", "locals_def", "locals_imp", "testclasses"} {
+			partLines, ok := parts[pn]
+			if !ok || len(partLines) == 0 {
+				continue
+			}
+			partPath := dir + "/" + safeName + ".clas." + pn + ".abap"
+			if _, exists := req.Files[partPath]; !exists {
+				if _, existsAfter := req.AfterFiles[partPath]; !existsAfter {
+					if req.Files == nil {
+						req.Files = map[string][]byte{}
+					}
+					req.Files[partPath] = []byte(strings.Join(partLines, "\n") + "\n")
+				}
+			}
+		}
+	}
+}
+
 func (e *Engine) PrepareAndCommitPR(ctx context.Context, req sappr.CommitRequest) (*sappr.CommitResult, error) {
 	if e.prMgr == nil {
 		return nil, errors.New("SAP PR subsystem is not initialized")
 	}
+	materializeInlineWriteSourceClassParts(&req)
 	if len(req.Files) > 0 && e.prMgr.Blobs() != nil {
 		blobs, afterFiles := e.prMgr.Blobs(), make(map[string]string, len(req.Files)+len(req.AfterFiles))
 		maps.Copy(afterFiles, req.AfterFiles)

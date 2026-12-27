@@ -1232,3 +1232,114 @@ func mustMarshalRaw(t *testing.T, v any) json.RawMessage {
 	}
 	return b
 }
+
+// Scenario (#316): sap_write_source with args.classParts.testclasses on new class creation (expectedEtag="new")
+// and on updating an existing class with unchanged MAIN must persist TESTCLASSES and report changedFiles >= 1.
+func TestScenario_Issue316_WriteSourceClassParts_CreateNewAndUpdateUnchangedMain(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+
+	const clsNewUpper, clsNewLower, clsUpdUpper, clsUpdLower, tr, task = "ZCL_316_NEW", "zcl_316_new", "ZCL_316_UPD", "zcl_316_upd", "DEVK900316", "DEVK900317"
+	env := setupScenarioEnv(t, tr, task)
+
+	newMain := []string{
+		"CLASS " + clsNewLower + " DEFINITION PUBLIC FINAL CREATE PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS run RETURNING VALUE(rv_val) TYPE i.",
+		"ENDCLASS.",
+		"CLASS " + clsNewLower + " IMPLEMENTATION.",
+		"  METHOD run.",
+		"    rv_val = 42.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	newCCAU := []string{
+		"CLASS ltcl_316_new DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.",
+		"  PRIVATE SECTION.",
+		"    METHODS test_run FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltcl_316_new IMPLEMENTATION.",
+		"  METHOD test_run.",
+		"    DATA(lv_res) = NEW " + clsNewLower + "( )->run( ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+
+	// Case 1: New class creation (type="CLAS", expectedEtag="new") with inline args.classParts.testclasses.
+	createCommit := env.client.callOK(ctx, "sap_pr_commit", map[string]any{
+		"createNew": true, "title": "Create ZCL_316_NEW with inline testclasses", "message": "create with CCAU", "transport": tr,
+		"steps": []any{map[string]any{
+			"tool": "sap_write_source",
+			"args": map[string]any{
+				"type": "CLAS", "name": clsNewUpper, "expectedEtag": "new", "packageName": env.pkg, "transport": tr,
+				"source":     strings.Join(newMain, "\n") + "\n",
+				"classParts": map[string]any{"testclasses": newCCAU},
+			},
+		}},
+	})
+	createPRID := createCommit["prId"].(string)
+	if cf, _ := createCommit["changedFiles"].(float64); cf < 2 {
+		t.Fatalf("create PR: expected changedFiles >= 2 (main + testclasses), got %v (%#v)", createCommit["changedFiles"], createCommit)
+	}
+	waitAllActiveJobs(t, ctx, env.h.eng)
+	if merged := env.prRPCAndWait(t, ctx, "sap.pr.merge", createPRID); merged.State != sappr.StateMerged {
+		t.Fatalf("create PR: expected StateMerged, got %s (%+v)", merged.State, merged.LastMergeJob)
+	}
+	if gotMain, ok := env.h.fake.SourceLines("CLASS", clsNewUpper); !ok || !slices.Equal(gotMain, newMain) {
+		t.Fatalf("create PR: SAP MAIN mismatch: ok=%v got=%#v", ok, gotMain)
+	}
+	if gotCCAU, ok := env.h.fake.ClassPartLines(clsNewUpper, "testclasses"); !ok || !slices.Equal(gotCCAU, newCCAU) {
+		t.Fatalf("create PR: expected TESTCLASSES persisted in SAP, got ok=%v lines=%#v", ok, gotCCAU)
+	}
+
+	// Case 2: Existing class update with unchanged MAIN and populated args.classParts.testclasses.
+	updMain := []string{
+		"CLASS " + clsUpdLower + " DEFINITION PUBLIC FINAL CREATE PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS run RETURNING VALUE(rv_val) TYPE i.",
+		"ENDCLASS.",
+		"CLASS " + clsUpdLower + " IMPLEMENTATION.",
+		"  METHOD run.",
+		"    rv_val = 7.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	updCCAU := []string{
+		"CLASS ltcl_316_upd DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.",
+		"  PRIVATE SECTION.",
+		"    METHODS test_run FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltcl_316_upd IMPLEMENTATION.",
+		"  METHOD test_run.",
+		"    DATA(lv_res) = NEW " + clsUpdLower + "( )->run( ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	updETag, _ := env.sim.SeedClass(clsUpdUpper, env.pkg, updMain, nil)
+	updMainText := strings.Join(updMain, "\n") + "\n"
+	env.seedThreadBaseline(t, ctx, "CLASS:"+clsUpdUpper, updETag, updMainText, "src/"+clsUpdLower+".clas.abap")
+
+	updCommit := env.client.callOK(ctx, "sap_pr_commit", map[string]any{
+		"createNew": true, "title": "Add testclasses to ZCL_316_UPD with unchanged MAIN", "message": "add CCAU", "transport": tr,
+		"steps": []any{map[string]any{
+			"tool": "sap_write_source",
+			"args": map[string]any{
+				"type": "CLAS", "name": clsUpdUpper, "expectedEtag": updETag, "transport": tr,
+				"source":     updMainText,
+				"classParts": map[string]any{"testclasses": updCCAU},
+			},
+		}},
+	})
+	updPRID := updCommit["prId"].(string)
+	if cf, _ := updCommit["changedFiles"].(float64); cf < 1 {
+		t.Fatalf("update PR: expected changedFiles >= 1 for unchanged MAIN + testclasses, got %v (%#v)", updCommit["changedFiles"], updCommit)
+	}
+	waitAllActiveJobs(t, ctx, env.h.eng)
+	if merged := env.prRPCAndWait(t, ctx, "sap.pr.merge", updPRID); merged.State != sappr.StateMerged {
+		t.Fatalf("update PR: expected StateMerged, got %s (%+v)", merged.State, merged.LastMergeJob)
+	}
+	if gotCCAU, ok := env.h.fake.ClassPartLines(clsUpdUpper, "testclasses"); !ok || !slices.Equal(gotCCAU, updCCAU) {
+		t.Fatalf("update PR: expected TESTCLASSES persisted in SAP, got ok=%v lines=%#v", ok, gotCCAU)
+	}
+}
