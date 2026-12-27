@@ -68,13 +68,21 @@ type BindingProfile struct {
 }
 
 type BindingBaseline struct {
-	SHA         string   `json:"sha,omitempty"`
-	Paths       []string `json:"paths,omitempty"`
-	Etag        string   `json:"etag,omitempty"`
-	Hash        string   `json:"hash,omitempty"`
-	Transport   string   `json:"transport,omitempty"`
-	Repository  bool     `json:"repository,omitempty"`
-	PackageName string   `json:"packageName,omitempty"`
+	SHA         string            `json:"sha,omitempty"`
+	Paths       []string          `json:"paths,omitempty"`
+	Etag        string            `json:"etag,omitempty"`
+	PartEtags   map[string]string `json:"partEtags,omitempty"`
+	Hash        string            `json:"hash,omitempty"`
+	Transport   string            `json:"transport,omitempty"`
+	Repository  bool              `json:"repository,omitempty"`
+	PackageName string            `json:"packageName,omitempty"`
+}
+
+func (b BindingBaseline) PartEtag(part string) string {
+	if len(b.PartEtags) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(b.PartEtags[strings.ToLower(strings.TrimSpace(part))])
 }
 
 type WorkspaceBinding struct {

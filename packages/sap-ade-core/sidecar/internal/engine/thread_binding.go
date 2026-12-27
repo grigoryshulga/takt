@@ -339,6 +339,7 @@ func cloneBaselines(in map[string]BindingBaseline) map[string]BindingBaseline {
 	out := make(map[string]BindingBaseline, len(in))
 	for k, v := range in {
 		v.Paths = slices.Clone(v.Paths)
+		v.PartEtags = maps.Clone(v.PartEtags)
 		out[k] = v
 	}
 	return out

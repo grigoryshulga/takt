@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,13 +23,14 @@ type (
 		State string `json:"state,omitempty"`
 	}
 	SapSourcePayload struct {
-		Type     string              `json:"type"`
-		Name     string              `json:"name"`
-		Etag     string              `json:"etag"`
-		Lines    []string            `json:"lines"`
-		Group    string              `json:"group,omitempty"`
-		Function *SapFunctionMeta    `json:"function,omitempty"`
-		Locals   map[string][]string `json:"locals,omitempty"`
+		Type      string              `json:"type"`
+		Name      string              `json:"name"`
+		Etag      string              `json:"etag"`
+		PartEtags map[string]string   `json:"partEtags,omitempty"`
+		Lines     []string            `json:"lines"`
+		Group     string              `json:"group,omitempty"`
+		Function  *SapFunctionMeta    `json:"function,omitempty"`
+		Locals    map[string][]string `json:"locals,omitempty"`
 	}
 	CheckoutOptions struct {
 		IncludeDiff            *bool
@@ -243,9 +245,10 @@ func CheckoutSources(ctx context.Context, root string, target Target, source *Sa
 					}
 					u := *baseline
 					u.Etag = source.Etag
+					u.PartEtags = maps.Clone(source.PartEtags)
 					return &CheckoutResult{Status: "ready", Baseline: &u}, nil
 				}
-				return &CheckoutResult{Status: "ready", Message: map[bool]string{true: "Baseline .sap-ade обновлён до актуального состояния SAP."}[!(diskOK && len(paths) == len(files))], Baseline: &Baseline{SHA: head, Paths: paths, Etag: source.Etag, Hash: hash}}, nil
+				return &CheckoutResult{Status: "ready", Message: map[bool]string{true: "Baseline .sap-ade обновлён до актуального состояния SAP."}[!(diskOK && len(paths) == len(files))], Baseline: &Baseline{SHA: head, Paths: paths, Etag: source.Etag, PartEtags: maps.Clone(source.PartEtags), Hash: hash}}, nil
 			}
 		}
 		switch {
@@ -266,6 +269,6 @@ func CheckoutSources(ctx context.Context, root string, target Target, source *Sa
 		}
 		sha, paths, err := commitSources(ctx, realRoot, must(readStartingFolder(realRoot)), files, head, target.Name)
 		abortIf(err)
-		return &CheckoutResult{Status: "ready", Created: true, Baseline: &Baseline{SHA: sha, Paths: paths, Etag: source.Etag, Hash: hash}}, nil
+		return &CheckoutResult{Status: "ready", Created: true, Baseline: &Baseline{SHA: sha, Paths: paths, Etag: source.Etag, PartEtags: maps.Clone(source.PartEtags), Hash: hash}}, nil
 	})
 }
