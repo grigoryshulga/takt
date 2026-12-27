@@ -91,20 +91,31 @@ function makePr(overrides: Partial<SapPullRequest> = {}): SapPullRequest {
 
 function createFakeClient(opts?: {
   readonly profiles?: readonly Record<string, unknown>[];
-  readonly rpcCalls?: Array<{ readonly method: string; readonly params: unknown }>;
+  readonly rpcCalls?: Array<{
+    readonly method: string;
+    readonly params: unknown;
+    readonly options?: unknown;
+  }>;
+  readonly diffFiles?: readonly Record<string, unknown>[];
 }): SapApiClient {
   const profiles = opts?.profiles ?? DEFAULT_PROFILES;
   const rpcCalls = opts?.rpcCalls ?? [];
   return {
-    request: async (method: string, params: unknown) => {
-      rpcCalls.push({ method, params });
+    request: async (method: string, params: unknown, options?: unknown) => {
+      rpcCalls.push({ method, params, options });
       if (method === "sap.settings") return { profiles };
       if (method === "sap.transports.inspect") return INSPECT_RESULT;
       if (method === "sap.transport.importHistory") return { available: false, systems: [] };
       if (method === "sap.classOverview") return { name: "ZCL_ORDER_SVC", methods: [] };
-      if (method === "sap.pr.diff") return { files: [], unifiedDiff: "" };
+      if (method === "sap.pr.diff") return { files: opts?.diffFiles ?? [], unifiedDiff: "" };
       if (method === "sap.pr.activity") return { comments: [], reviewThreads: [] };
       if (method === "sap.pr.get") return {};
+      if (method === "sap.unit.run")
+        return {
+          status: "passed",
+          summary: { total: 1, passed: 1, failed: 0, errors: 0, skipped: 0 },
+          classes: [],
+        };
       if (method === "sap.atc.check")
         return { findings: [], summary: { total: 0, p1: 0, p2: 0, p3: 0 } };
       return {};
@@ -522,6 +533,104 @@ describe("SapPrWorkspaceHost transport navigation (#310)", () => {
     await userEvent.click(overflowTrigger!);
     await vi.waitFor(() => {
       expect(document.querySelector('[data-slot="sap-pr-overflow-menu"]')).not.toBeNull();
+    });
+  });
+
+  it("runs ABAP Unit using PR profileId and workspaceId when opened from another thread (#318)", async () => {
+    using _scope = useTransportHostTestScope();
+    const otherThreadRef = { environmentId: ENV_ID, threadId: ThreadId.make("t-other") };
+    const rpcCalls: Array<{
+      readonly method: string;
+      readonly params: unknown;
+      readonly options?: unknown;
+    }> = [];
+    const client = createFakeClient({
+      rpcCalls,
+      diffFiles: [
+        {
+          path: "src/zcl_order_svc.clas.abap",
+          status: "modified",
+          additions: 2,
+          deletions: 0,
+          patch: '@@ -1,1 +1,3 @@\n CLASS zcl_order_svc DEFINITION.\n+  " test\n ENDCLASS.',
+        },
+      ],
+    });
+    recordSapActiveWorkspace(ENV_ID, "ws-other");
+    useSapStore.getState().setActiveWorkspace("ws-other");
+    useSapStore.getState().hydratePrs(
+      [
+        makePr({
+          workspaceId: "ws-pr",
+          profileId: "prof-pr",
+          worktreePath: "/tmp/wt-pr",
+          ownerThreadId: "t-owner",
+          commits: [
+            {
+              oid: "abc1234",
+              contentHash: "hash-abc1234",
+              title: "feat: order svc",
+              createdAt: "2026-12-26T10:00:00.000Z",
+              additions: 2,
+              deletions: 0,
+              changedFiles: 1,
+              touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_ORDER_SVC" }],
+            },
+          ],
+        }),
+      ],
+      { environmentId: ENV_ID },
+    );
+
+    await using screen = await render(
+      <TooltipProvider>
+        <T3SapHostProvider
+          availability="enabled"
+          environment={{
+            readConnection: () => makeConnection(),
+            createClient: () => client,
+            readActiveWorkspaceId: () => "ws-other",
+          }}
+          environmentId={ENV_ID}
+          isConnected
+          threadRef={otherThreadRef}
+        >
+          <div className="flex h-[700px] w-[700px] flex-col">
+            <SapPrWorkspaceHost
+              {...makeHostProps({ context: "thread", threadRef: otherThreadRef })}
+            />
+          </div>
+        </T3SapHostProvider>
+      </TooltipProvider>,
+    );
+
+    const testsTab = screen.getByRole("tab", { name: /Тесты/i });
+    await userEvent.click(testsTab);
+
+    let runBtn: Element | null = null;
+    await vi.waitFor(() => {
+      runBtn = screen.container.querySelector('[data-slot="sap-pr-tests-run-all"]');
+      expect(runBtn).not.toBeNull();
+    });
+    await userEvent.click(runBtn!);
+
+    await vi.waitFor(() => {
+      expect(rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "sap.unit.run",
+          params: expect.objectContaining({
+            workspaceId: "",
+            profileId: "prof-pr",
+            name: "ZCL_ORDER_SVC",
+          }),
+          options: expect.objectContaining({
+            caller: expect.objectContaining({
+              workspaceId: "ws-pr",
+              threadId: otherThreadRef.threadId,
+            }),
+          }),
+        }),
+      );
     });
   });
 });

@@ -595,7 +595,7 @@ func (e *Engine) rpcPrPostAtcRerun(ctx context.Context, raw json.RawMessage, cal
 	if err := unmarshalRPCParams(raw, &in); err != nil {
 		return nil, err
 	}
-	pr, err := e.resolvePR(ctx, in.prLocatorInput)
+	pr, err := e.resolvePR(ctx, in.prLocatorInput, caller)
 	if err != nil {
 		return nil, err
 	}
