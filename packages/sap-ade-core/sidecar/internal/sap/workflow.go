@@ -1424,6 +1424,15 @@ func (w *Workflow) recoverClassMainPutError(ctx context.Context, path string, p 
 		setIf(extra, bridgeAttempted, "bridgeAttempted", true)
 		setNonEmpty(extra, "bridgeError", bridgeErrorMsg)
 		attachToolErrorDetails(putErr, extra)
+		if bridgeAttempted && bridgeErrorMsg != "" {
+			var te *ToolError
+			if errors.As(putErr, &te) && te != nil {
+				te.Message = fmt.Sprintf(
+					"%s; automatic CCAU bridge (clear testclasses) was also rejected by SAP (%s): both CLASS %s MAIN and CCAU have syntax errors in SAP, so a single REST PUT cannot activate either part — activate MAIN + CCAU together in SE24",
+					te.Message, bridgeErrorMsg, p.target.Name,
+				)
+			}
+		}
 		return nil, putErr
 	}
 	if isClassActivationRejection(putErr) {

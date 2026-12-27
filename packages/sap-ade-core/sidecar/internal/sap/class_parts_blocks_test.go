@@ -521,3 +521,95 @@ func TestWriteSourceCCAUBridgeAllowedForAdditionalSkipReasons(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteSourceCCAUBridgeRejectedBothPartsBroken(t *testing.T) {
+	t.Parallel()
+	oldMain := []string{
+		"CLASS zcl_dbl DEFINITION PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS m1.",
+		"ENDCLASS.",
+		"CLASS zcl_dbl IMPLEMENTATION.",
+		"  METHOD m1.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	newMain := []string{
+		"CLASS zcl_dbl DEFINITION PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS m2.",
+		"ENDCLASS.",
+		"CLASS zcl_dbl IMPLEMENTATION.",
+		"  METHOD m2.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	oldCCAU := []string{
+		"CLASS ltc_dbl DEFINITION FOR TESTING.",
+		"  PRIVATE SECTION.",
+		"    METHODS t FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltc_dbl IMPLEMENTATION.",
+		"  METHOD t.",
+		"    zcl_dbl=>m1( ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	newCCAU := []string{
+		"CLASS ltc_dbl DEFINITION FOR TESTING.",
+		"  PRIVATE SECTION.",
+		"    METHODS t FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltc_dbl IMPLEMENTATION.",
+		"  METHOD t.",
+		"    zcl_dbl=>m2( ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+
+	f := newFakeSAP()
+	f.sources["CLASS/ZCL_DBL"] = oldMain
+	f.sources["CLASS/ZCL_DBL/part/testclasses"] = oldCCAU
+	var bridgeStubAttempted atomic.Bool
+	f.onReq = func(w http.ResponseWriter, r *http.Request, body Object) bool {
+		if r.Method == "OPTIONS" && strings.HasSuffix(r.URL.Path, "/blocks") {
+			w.Header().Set("Allow", "GET")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return true
+		}
+		if r.Method == "PUT" && r.URL.Path == "/api/ide/source/CLASS/ZCL_DBL" {
+			writeJSON(w, http.StatusConflict, Object{"title": "Activation failed", "detail": "ZCL_DBL==========CCAU references m1"})
+			return true
+		}
+		if r.Method == "PUT" && r.URL.Path == "/api/ide/source/CLASS/ZCL_DBL/part/testclasses" {
+			ls := extractStringSlice(body["lines"])
+			if len(ls) == 1 && strings.HasPrefix(ls[0], "* temporary bridge") {
+				bridgeStubAttempted.Store(true)
+				writeJSON(w, http.StatusConflict, Object{"title": "Activation failed", "detail": "MAIN has interface signature mismatch"})
+				return true
+			}
+			writeJSON(w, http.StatusConflict, Object{"title": "Activation failed", "detail": "m2 does not exist"})
+			return true
+		}
+		return false
+	}
+	wf, _ := newTestWF(t, f, true)
+
+	errRes := mustCallErr(t, wf, "sap_write_source", map[string]any{
+		"type": "CLASS", "name": "ZCL_DBL", "source": strings.Join(newMain, "\n"),
+		"expectedEtag": testETag(oldMain), "transport": testTransport,
+		"classParts": Object{"testclasses": newCCAU},
+	}, "HTTP_409")
+	if !bridgeStubAttempted.Load() {
+		t.Fatal("expected bridge_clear_testclasses stub PUT to be attempted")
+	}
+	if !boolean(errRes, "classPartDeadlock") || !boolean(errRes, "bridgeAttempted") || !strings.Contains(str(errRes, "bridgeError"), "MAIN has interface signature mismatch") {
+		t.Fatalf("expected deadlock and bridge details, got %#v", errRes)
+	}
+	msg := str(errRes, "message")
+	for _, want := range []string{"CCAU", "bridge", "MAIN", "SE24", "MAIN has interface signature mismatch"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("expected error message to contain %q, got: %s", want, msg)
+		}
+	}
+}
