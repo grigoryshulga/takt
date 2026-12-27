@@ -230,3 +230,50 @@ func TestCompile_OrderingCyclesDeletesETagsIntegrityAndSchema(t *testing.T) {
 		t.Fatalf("SQLite schema: ddl=%v ok=%v bad=%v", eDDL, eOK, eBad)
 	}
 }
+
+func TestVerifyPRCompleteness_InlineWriteSourceClassParts(t *testing.T) {
+	t.Parallel()
+	stepRaw, err := json.Marshal(M{
+		"tool": "sap_write_source",
+		"args": M{
+			"type": "CLAS", "name": "ZCL_316", "expectedEtag": "new",
+			"source":     "CLASS zcl_316 DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_316 IMPLEMENTATION.\nENDCLASS.\n",
+			"classParts": M{"testclasses": []string{"CLASS ltc DEFINITION FOR TESTING.", "ENDCLASS."}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseRawStepChecked(stepRaw, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prCovered := PRInput{
+		Commits: []CommitInput{{
+			OID: "c1",
+			AfterFiles: map[string]string{
+				"src/zcl_316.clas.abap":             "sha-main",
+				"src/zcl_316.clas.testclasses.abap": "sha-ccau",
+			},
+			Steps: []json.RawMessage{stepRaw},
+		}},
+	}
+	if issues := VerifyPRCompleteness(prCovered, []RawStep{parsed}); len(issues) != 0 {
+		t.Fatalf("expected inline classParts.testclasses to satisfy completeness, got %+v", issues)
+	}
+	prUnlistedPart := PRInput{
+		Commits: []CommitInput{{
+			OID: "c1",
+			AfterFiles: map[string]string{
+				"src/zcl_316.clas.abap":             "sha-main",
+				"src/zcl_316.clas.testclasses.abap": "sha-ccau",
+				"src/zcl_316.clas.locals_def.abap":  "sha-ccdef",
+			},
+			Steps: []json.RawMessage{stepRaw},
+		}},
+	}
+	issues := VerifyPRCompleteness(prUnlistedPart, []RawStep{parsed})
+	if len(issues) != 1 || issues[0].Path != "src/zcl_316.clas.locals_def.abap" || issues[0].Reason != "missing_from_merge_plan" {
+		t.Fatalf("expected unlisted locals_def to fail completeness, got %+v", issues)
+	}
+}
