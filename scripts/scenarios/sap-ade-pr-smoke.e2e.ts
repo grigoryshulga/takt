@@ -623,7 +623,7 @@ test(
       const resumeBtn = naBanner.getByRole("button", /^Повторить с шага/);
       const reconcileBtn = naBanner.getByRole("button", "Сверить с SAP", { exact: true });
       await expect(resumeBtn).toHaveCount(0);
-      await expect(naBanner).toContainText("Неизвестно: 1");
+      await expect(naBanner).toContainText(/неизвестно: 1/i);
       await assertFlatUiAndNoQas(browser, "main");
       await app.screenshot("sap-pr-needs-attention");
 
@@ -651,7 +651,7 @@ test(
         )
         .toBe("needs_attention:1:1:0");
       await expect(resumeBtn).toHaveText("Повторить с шага 2", { timeout: 20_000 });
-      await expect(naBanner).not.toContainText("Неизвестно:");
+      await expect(naBanner).not.toContainText(/неизвестно:/i);
       await resumeBtn.tap();
 
       await expect(
