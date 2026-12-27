@@ -620,7 +620,7 @@ test(
       const naBanner = browser.locator(
         '[data-slot="sap-pr-merge-status-banner"][data-pr-state="needs_attention"]',
       );
-      const resumeBtn = naBanner.getByRole("button", /^Долить оставшиеся/);
+      const resumeBtn = naBanner.getByRole("button", /^Повторить с шага/);
       const reconcileBtn = naBanner.getByRole("button", "Сверить с SAP", { exact: true });
       await expect(resumeBtn).toHaveCount(0);
       await expect(naBanner).toContainText("Неизвестно: 1");
@@ -650,7 +650,7 @@ test(
           { timeout: 30_000 },
         )
         .toBe("needs_attention:1:1:0");
-      await expect(resumeBtn).toHaveText("Долить оставшиеся (1)", { timeout: 20_000 });
+      await expect(resumeBtn).toHaveText("Повторить с шага 2", { timeout: 20_000 });
       await expect(naBanner).not.toContainText("Неизвестно:");
       await resumeBtn.tap();
 
