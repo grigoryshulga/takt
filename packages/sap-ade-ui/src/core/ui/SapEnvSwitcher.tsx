@@ -4,6 +4,7 @@ import {
   DEV_DATA_TOOLTIP,
   formatEnvLabel,
   resolveProfileEnvironment,
+  SAND_TOOLTIP,
   type Profile,
   type PublicLandscapeEnvironment,
   type SapEnvDisplayLabel,
@@ -39,18 +40,23 @@ const PILL_CLS: Readonly<Record<SapEnvSwitcherOptionId, string>> = {
   DEV: "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
   DEV_DATA:
     "border-[var(--sap-env-dev)]/60 bg-[var(--sap-env-dev-surface)]/75 text-[var(--sap-env-dev-fg)]",
+  SAND: "border-[var(--sap-env-sand)]/65 bg-[var(--sap-env-sand-surface)] text-[var(--sap-env-sand-fg)]",
   TEST: "border-[var(--sap-env-test)]/70 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
   PRD: "border-[var(--sap-env-prd)]/70 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
 };
 const DOT_CLS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "bg-[var(--sap-env-dev)]",
   DEV_DATA: "bg-[var(--sap-env-dev)]",
+  SAND: "bg-[var(--sap-env-sand)]",
   TEST: "bg-[var(--sap-env-test)]",
   PRD: "bg-[var(--sap-env-prd)]",
 };
 
 export const isDevDataConfigured = (envs?: SapLandscapeEnvironmentsMap | null): boolean =>
   Boolean(envs?.DEV_DATA && envs.DEV_DATA.enabled !== false);
+
+export const isSandConfigured = (envs?: SapLandscapeEnvironmentsMap | null): boolean =>
+  Boolean(envs?.SAND && envs.SAND.enabled !== false);
 
 export const resolveDefaultDataEnv = (
   environments: SapLandscapeEnvironmentsMap | null | undefined,
@@ -119,7 +125,7 @@ export function extractProfileLandscapeEnvironments(
 ): SapLandscapeEnvironmentsMap {
   if (!profile) return {};
   const out: Partial<Record<SapEnvironment, PublicLandscapeEnvironment>> = {};
-  for (const env of ["DEV", "DEV_DATA", "TEST", "PRD"] as const) {
+  for (const env of ["DEV", "DEV_DATA", "SAND", "TEST", "PRD"] as const) {
     const resolved = resolveProfileEnvironment(profile, env);
     if (resolved) out[env] = resolved;
   }
@@ -132,7 +138,10 @@ export function useLandscapeEnvironments(
 ): SapLandscapeEnvironmentsMap {
   const inlineEnvs = extractProfileLandscapeEnvironments(profile);
   const hasMulti = Boolean(
-    profile?.environments?.DEV_DATA || profile?.environments?.TEST || profile?.environments?.PRD,
+    profile?.environments?.DEV_DATA ||
+    profile?.environments?.SAND ||
+    profile?.environments?.TEST ||
+    profile?.environments?.PRD,
   );
   const profileId = profile?.id ?? "";
   const [loaded, setLoaded] = useState<{
@@ -192,11 +201,14 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
   className,
 }: SapEnvSwitcherProps<T>) {
   const showDevData = includeDevData && showDev && isDevDataConfigured(environments);
-  const envs: SapEnvironment[] = showDev
-    ? showDevData
-      ? ["DEV", "DEV_DATA", "TEST", "PRD"]
-      : ["DEV", "TEST", "PRD"]
-    : ["TEST", "PRD"];
+  const showSand = isSandConfigured(environments);
+  const envs: SapEnvironment[] = [
+    ...(showDev ? (["DEV"] as const) : []),
+    ...(showDevData ? (["DEV_DATA"] as const) : []),
+    ...(showSand ? (["SAND"] as const) : []),
+    "TEST",
+    "PRD",
+  ];
   const options = [
     ...(includeGitBase
       ? [
@@ -217,7 +229,9 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
         label: s.label,
         available: s.available,
         disabledReason: s.disabledReason,
-        tooltip: s.disabledReason ?? (env === "DEV_DATA" ? DEV_DATA_TOOLTIP : undefined),
+        tooltip:
+          s.disabledReason ??
+          (env === "DEV_DATA" ? DEV_DATA_TOOLTIP : env === "SAND" ? SAND_TOOLTIP : undefined),
         env,
       };
     }),

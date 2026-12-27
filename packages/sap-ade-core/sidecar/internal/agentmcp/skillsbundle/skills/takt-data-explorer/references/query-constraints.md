@@ -63,15 +63,15 @@ When `indexCoverage` reports a full table scan or weak selectivity, refine the `
 
 ## Environment Guardrails (`DEV / TEST / PRD`) & Deep Links
 
-Always pass `targetEnv: "DEV" | "TEST" | "PRD"` consistently across metadata and data calls, and use clean environment labels (never attach client numbers):
+Always pass `targetEnv: "DEV" | "DEV_DATA" | "SAND" | "TEST" | "PRD"` consistently across metadata and data calls, and use clean environment labels (never attach client numbers):
 
-| Environment | Access Mode                                                                       | Unindexed Scan Policy                                                                                       | Row Budget                                                              | `sap_query_benchmark`                                                           |
-| ----------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| **`PRD`**   | Read-only, capability-gated (`LANDSCAPE_CAPABILITY_DENIED` respected immediately) | **Hard block** on unindexed scans                                                                           | Strict **`<= 500` rows** (only if table read capability is enabled)     | **Forbidden** — never run against `PRD`                                         |
-| **`TEST`**  | Strictly read-only (`targetEnv: "TEST"`)                                          | **Unindexed scan limit `maxRows <= 100`** (blocked when `maxRows > 100`; require selective indexed `WHERE`) | Default **`<= 5,000` rows** (max **`50,000` rows** on explicit request) | **Allowed** (primary target with `sap_dataset_fetch` + `sap_dataset_transform`) |
-| **`DEV`**   | Read + primary write/verification tier (`targetEnv: "DEV"`)                       | **Warning + automatic cap `maxRows <= 500`** on unindexed scans                                             | Default **`<= 5,000` rows** (max **`50,000` rows** on explicit request) | **Allowed**                                                                     |
+| Environment        | Access Mode                                                                       | Unindexed Scan Policy                                                                                       | Row Budget                                                              | `sap_query_benchmark`                                                           |
+| ------------------ | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| **`PRD`**          | Read-only, capability-gated (`LANDSCAPE_CAPABILITY_DENIED` respected immediately) | **Hard block** on unindexed scans                                                                           | Strict **`<= 500` rows** (only if table read capability is enabled)     | **Forbidden** — never run against `PRD`                                         |
+| **`TEST`**         | Strictly read-only (`targetEnv: "TEST"`)                                          | **Unindexed scan limit `maxRows <= 100`** (blocked when `maxRows > 100`; require selective indexed `WHERE`) | Default **`<= 5,000` rows** (max **`50,000` rows** on explicit request) | **Allowed** (primary target with `sap_dataset_fetch` + `sap_dataset_transform`) |
+| **`DEV` / `SAND`** | Read + write/sandbox tier (`targetEnv: "DEV"` / `"SAND"`)                         | **Warning + automatic cap `maxRows <= 500`** on unindexed scans                                             | Default **`<= 5,000` rows** (max **`50,000` rows** on explicit request) | **Allowed**                                                                     |
 
-- **Table deep links:** Always include `?env=TEST|DEV|PRD` (never client numbers):
+- **Table deep links:** Always include `?env=TEST|DEV|SAND|PRD` (never client numbers):
   - `sap://table/MARA?env=TEST&mode=data`
   - `sap://table/T001W?env=TEST&fields=WERKS,NAME1&maxRows=50&mode=data`
   - `sap://table/ZTAB_ORDERS?env=DEV&mode=struct`

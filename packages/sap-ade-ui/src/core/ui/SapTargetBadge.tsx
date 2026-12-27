@@ -1,6 +1,7 @@
 import { DatabaseIcon } from "lucide-react";
 import {
   isDevDataTarget,
+  isSandTarget,
   targetLabel,
   targetTitle,
   targetTone,
@@ -29,6 +30,9 @@ const envBadgeClasses: Readonly<Record<TargetTone, string>> = {
 const devDataBadgeClass =
   "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]";
 
+const sandBadgeClass =
+  "border-transparent bg-[var(--sap-env-sand-surface)] text-[var(--sap-env-sand-fg)]";
+
 const envDotClasses: Readonly<Record<TargetTone, string>> = {
   danger: "bg-[var(--sap-env-prd)]",
   neutral: "bg-muted-foreground/60",
@@ -54,14 +58,15 @@ export function SapTargetBadge({
   className,
 }: SapTargetBadgeProps) {
   const devData = isDevDataTarget(profile);
+  const sand = !devData && isSandTarget(profile);
   const tone: TargetTone = devData
     ? "success"
     : targetTone(`${profile.system} ${profile.label ?? ""}`);
-  const envAttr = devData ? "dev_data" : envAttrByTone[tone];
+  const envAttr = devData ? "dev_data" : sand ? "sand" : envAttrByTone[tone];
   const prd = tone === "danger";
   const showDot =
     !devData && !hideDot && (statusDotClassName !== undefined || envAttr !== undefined);
-  const dotClass = statusDotClassName ?? envDotClasses[tone];
+  const dotClass = statusDotClassName ?? (sand ? "bg-[var(--sap-env-sand)]" : envDotClasses[tone]);
   return (
     <SapTooltip label={targetTitle(profile)}>
       <span
@@ -74,7 +79,7 @@ export function SapTargetBadge({
           className={cn(
             "h-4.5 whitespace-nowrap rounded-sm px-1.5 font-medium text-3xs leading-none tabular-nums tracking-tight",
             devData ? "gap-1 font-mono" : "gap-1.5 font-sans",
-            devData ? devDataBadgeClass : envBadgeClasses[tone],
+            devData ? devDataBadgeClass : sand ? sandBadgeClass : envBadgeClasses[tone],
             prd && emphasizePrd && "border-[var(--sap-env-prd)]",
           )}
           variant="outline"

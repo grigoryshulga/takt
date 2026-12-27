@@ -44,6 +44,7 @@ const (
 	SurfacePRStep              Surface        = "pr_step"
 	EnvDEV                     Environment    = "DEV"
 	EnvDevData                 Environment    = "DEV_DATA"
+	EnvSAND                    Environment    = "SAND"
 	EnvTEST                    Environment    = "TEST"
 	EnvPRD                     Environment    = "PRD"
 	CapNone                    PRDCapability  = ""
@@ -69,7 +70,7 @@ func (s Surface) IsValid() bool {
 	return slices.Contains([]Surface{SurfaceSAPCatalog, SurfaceMCPBuiltIn, SurfaceMCPPassthrough, SurfaceMCPCodeExec, SurfacePRStep}, s)
 }
 func (e Environment) IsValid() bool {
-	return slices.Contains([]Environment{EnvDEV, EnvDevData, EnvTEST, EnvPRD}, e)
+	return slices.Contains([]Environment{EnvDEV, EnvDevData, EnvSAND, EnvTEST, EnvPRD}, e)
 }
 func (c PRDCapability) IsValid() bool {
 	return slices.Contains([]PRDCapability{CapNone, CapST22Dumps, CapSTMSStatus, CapSE16Read, CapReadSource}, c)

@@ -34,6 +34,12 @@ const META: Readonly<Record<SapEnvironment, readonly [string, string, string, st
     "bg-[var(--sap-env-dev)]",
     "text-[var(--sap-env-dev-fg)]",
   ],
+  SAND: [
+    "Песочница для экспериментов и исполнения ABAP-кода (codeexec). Не участвует в STMS.",
+    "Песочница",
+    "bg-[var(--sap-env-sand)]",
+    "text-[var(--sap-env-sand-fg)]",
+  ],
   TEST: [
     "Только чтение: SE16, ST22, просмотр кода и статусы STMS.",
     "Только чтение",
@@ -83,6 +89,7 @@ export function LandscapeProfileCard(p: LandscapeProfileCardProps) {
   const envs: readonly SapEnvironment[] = [
     "DEV",
     ...(devData && devData.enabled !== false ? (["DEV_DATA"] as const) : []),
+    "SAND",
     "TEST",
     "PRD",
   ];

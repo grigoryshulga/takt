@@ -65,7 +65,16 @@ export function normalizeStmsDisplayEnv(raw: string | null | undefined): Canonic
     return "TEST";
   return "DEV";
 }
-const NON_STMS_ENVS = new Set(["DEV_DATA", "DEV-DATA", "DEV-D", "DEV_D", "DEVDATA"]);
+const NON_STMS_ENVS = new Set([
+  "DEV_DATA",
+  "DEV-DATA",
+  "DEV-D",
+  "DEV_D",
+  "DEVDATA",
+  "SAND",
+  "SANDBOX",
+  "SBX",
+]);
 const isNonStmsEnv = (raw: string | null | undefined): boolean =>
   NON_STMS_ENVS.has(
     String(raw ?? "")

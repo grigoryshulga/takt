@@ -82,7 +82,7 @@ func (e *Engine) Fetch(ctx context.Context, reader TableReader, env, workspaceID
 	return runChecked(func() (*FetchResult, error) {
 		started, table, normEnv := e.now(), upperTrim(req.Table), NormalizeEnv(env)
 		failIf(table == "", CodeInvalidArguments, "table name is required")
-		failIf(normEnv == "UNKNOWN", CodeLandscapeEnvUnknown, "SAP environment is unknown (%q); specify DEV, DEV_DATA, TEST, or PRD explicitly", env)
+		failIf(normEnv == "UNKNOWN", CodeLandscapeEnvUnknown, "SAP environment is unknown (%q); specify DEV, DEV_DATA, SAND, TEST, or PRD explicitly", env)
 		normLabels := must(normalizeColumnLabels(req.ColumnLabels))
 		effectiveWhere := strings.TrimSpace(req.Where)
 		if req.InFilter != nil {
@@ -271,7 +271,7 @@ func resolveEnvFetchPolicy(env, table, effectiveWhere string, requestedMaxRows i
 			return 0, "", newError(CodeUnindexedScanDenied, "Unindexed full table scan on %s is denied in PRD (TABKAT=%d).", table, meta.SizeCategory)
 		}
 		return eff, fmt.Sprintf("PRD full table scan allowed only because %s is small (TABKAT=%d) with WHERE.", table, meta.SizeCategory), nil
-	case "TEST", "DEV", "DEV_DATA":
+	case "TEST", "DEV", "DEV_DATA", "SAND":
 		if requestedMaxRows > maxFetchRowsDevTest {
 			return 0, "", newError(CodeInvalidArguments, "maxRows=%d exceeds maximum allowed %d", requestedMaxRows, maxFetchRowsDevTest)
 		}
@@ -290,7 +290,7 @@ func resolveEnvFetchPolicy(env, table, effectiveWhere string, requestedMaxRows i
 		}
 		return eff, fmt.Sprintf("Full table scan on %s in %s (maxRows=%d).", table, env, eff), nil
 	default:
-		return 0, "", newError(CodeLandscapeEnvUnknown, "SAP environment is unknown (%q); specify DEV, DEV_DATA, TEST, or PRD explicitly", env)
+		return 0, "", newError(CodeLandscapeEnvUnknown, "SAP environment is unknown (%q); specify DEV, DEV_DATA, SAND, TEST, or PRD explicitly", env)
 	}
 }
 

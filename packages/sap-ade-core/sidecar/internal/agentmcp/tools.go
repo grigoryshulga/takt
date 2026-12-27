@@ -287,7 +287,7 @@ func init() {
 	srcName, readName, dictName := jStr(40, `^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$<>=]+$`), jStr(40, `^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$`), jStr(30, `^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$`)
 	csvFields := jStr(3100, `^ *(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+ *(?:, *(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+ *)*$`)
 	objType, tadirType, reqNum := jStr(20, `^[A-Za-z_ ]+$`), jStr(20, `^[A-Za-z0-9_ ]+$`), jStr(20, `^[A-Za-z0-9]+$`)
-	readEnv := jObj{"targetEnv": jStr(10, `^(?i)(DEV|DEV_DATA|TEST|PRD|PROD|QAS)$`), "profileId": jStr(128, `^[^\s\x00-\x1f\x7f]+$`)}
+	readEnv := jObj{"targetEnv": jStr(10, `^(?i)(DEV|DEV_DATA|SAND|SANDBOX|SBX|TEST|PRD|PROD|QAS)$`), "profileId": jStr(128, `^[^\s\x00-\x1f\x7f]+$`)}
 	objProps, methPat := jObj{"type": objType, "name": readName}, strings.ReplaceAll(`^`+abap.MethodIdentifier+`$`, "A-Z", "A-Za-z")
 	ctxRef := jStrict(jObj{"type": jStr(20, `^[A-Za-z_]+$`), "name": jStr(40, `^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$`)}, "type", "name")
 	fFalse, fTrue := false, true

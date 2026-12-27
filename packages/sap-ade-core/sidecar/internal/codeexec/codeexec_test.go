@@ -103,6 +103,18 @@ func TestManager_PolicyRollbackAllowanceAndTTL(t *testing.T) {
 	if err != nil || prop.State != string(PlanStatePendingApproval) || prop.Plan == nil || !prop.Plan.EnforceRollback || prop.Plan.Commit || !prop.Plan.AllowanceEligible {
 		t.Fatalf("Propose DEV: (%+v, %v)", prop, err)
 	}
+	sandReq := devReq("Z_SAND_CHECK", "Run sandbox check in SAND")
+	sandReq.Env = policy.EnvSAND
+	sandReq.Profile = &policy.ProfileInfo{ID: "prof-sand", Env: "sandbox", System: "S01"}
+	sandProp, err := mgr.Propose(ctx, sandReq)
+	if err != nil || sandProp.State != string(PlanStatePendingApproval) || sandProp.Plan == nil || sandProp.Plan.Env != policy.EnvSAND || !sandProp.Plan.EnforceRollback {
+		t.Fatalf("Propose SAND: (%+v, %v)", sandProp, err)
+	}
+	sandRes, err := mgr.Confirm(ctx, ConfirmOptions{ExecutionID: sandProp.Plan.ExecutionID, EffectiveCodeDigest: sandProp.Plan.EffectiveCodeDigest})
+	if err != nil || sandRes.Env != string(policy.EnvSAND) || !sandRes.RollbackVerified || sandRes.State != PlanStateSucceeded {
+		t.Fatalf("Confirm SAND: (%+v, %v)", sandRes, err)
+	}
+	exec.requests = nil
 	res, err := mgr.Confirm(ctx, ConfirmOptions{ExecutionID: prop.Plan.ExecutionID, EffectiveCodeDigest: prop.Plan.EffectiveCodeDigest, GrantObjectAllowance: true})
 	if err != nil || !res.RollbackVerified || res.Commit || res.State != PlanStateSucceeded || !res.AllowanceGranted || res.AllowanceExpiresAt == "" {
 		t.Fatalf("Confirm DEV: (%+v, %v)", res, err)

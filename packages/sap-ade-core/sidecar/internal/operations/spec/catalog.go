@@ -1,11 +1,12 @@
 package spec
 
 var (
-	envsDEVOnly   = []Environment{EnvDEV}
-	envsDEVAndTST = []Environment{EnvDEV, EnvTEST}
-	envsNoPRD     = []Environment{EnvDEV, EnvDevData, EnvTEST}
-	envsSTMS      = []Environment{EnvDEV, EnvTEST, EnvPRD}
-	envsAll       = []Environment{EnvDEV, EnvDevData, EnvTEST, EnvPRD}
+	envsDEVOnly    = []Environment{EnvDEV}
+	envsDevAndSand = []Environment{EnvDEV, EnvSAND}
+	envsDEVAndTST  = []Environment{EnvDEV, EnvSAND, EnvTEST}
+	envsNoPRD      = []Environment{EnvDEV, EnvDevData, EnvSAND, EnvTEST}
+	envsSTMS       = []Environment{EnvDEV, EnvTEST, EnvPRD}
+	envsAll        = []Environment{EnvDEV, EnvDevData, EnvSAND, EnvTEST, EnvPRD}
 
 	sourceObjectTypes = []string{"CLASS", "INTERFACE", "REPORT", "INCLUDE", "FUNCTION"}
 	ddicObjectTypes   = []string{"STRUCTURE", "DOMA", "DTEL", "TTYP", "TABL", "VIEW", "ENQU", "SHLP", "MSAG", "ENHO"}
@@ -46,7 +47,7 @@ var (
 	optSTMS        specOpt = func(s *OperationSpec) { s.SupportedEnvs, s.PRDCapability = envsSTMS, CapSTMSStatus }
 	optSurfMCPSAP  specOpt = func(s *OperationSpec) { s.Surfaces = surfMCPAndSAP }
 	optSandbox     specOpt = func(s *OperationSpec) {
-		s.SandboxExecute, s.MCPReadOnlyHint, s.SupportedEnvs, s.PRDCapability = true, false, envsDEVOnly, CapNone
+		s.SandboxExecute, s.MCPReadOnlyHint, s.SupportedEnvs, s.PRDCapability = true, false, envsDevAndSand, CapNone
 	}
 )
 
@@ -191,9 +192,9 @@ var defaultCatalog = func() *Catalog {
 		passSpec("sap_call_abap", "call_abap", objClassFunc, optSandbox, optTask),
 
 		// 7. Phase 1A ABAP Code Execution MCP Tools
-		buildSpec(OperationSpec{Name: "sap_code_execute", Kind: KindCodeExec, Surfaces: surfCodeExec, PolicyCategory: PolicyRead, CTSPolicy: CTSNone, Verifiability: VerifiabilityNotApplicable, CodeExec: true, ObjectTypes: objClassFunc, SupportedEnvs: envsDEVOnly}, optDryRun),
-		OperationSpec{Name: "sap_ui_confirm_code_execute", Kind: KindCodeExec, Surfaces: surfCodeExec, PolicyCategory: PolicyRead, CTSPolicy: CTSNone, Verifiability: VerifiabilityNotApplicable, CodeExec: true, SupportedEnvs: envsDEVOnly},
-		OperationSpec{Name: "sap_ui_dismiss_code_execute", Kind: KindCodeExec, Surfaces: surfCodeExec, PolicyCategory: PolicyRead, CTSPolicy: CTSNone, Verifiability: VerifiabilityNotApplicable, CodeExec: true, SupportedEnvs: envsDEVOnly},
+		buildSpec(OperationSpec{Name: "sap_code_execute", Kind: KindCodeExec, Surfaces: surfCodeExec, PolicyCategory: PolicyRead, CTSPolicy: CTSNone, Verifiability: VerifiabilityNotApplicable, CodeExec: true, ObjectTypes: objClassFunc, SupportedEnvs: envsDevAndSand}, optDryRun),
+		OperationSpec{Name: "sap_ui_confirm_code_execute", Kind: KindCodeExec, Surfaces: surfCodeExec, PolicyCategory: PolicyRead, CTSPolicy: CTSNone, Verifiability: VerifiabilityNotApplicable, CodeExec: true, SupportedEnvs: envsDevAndSand},
+		OperationSpec{Name: "sap_ui_dismiss_code_execute", Kind: KindCodeExec, Surfaces: surfCodeExec, PolicyCategory: PolicyRead, CTSPolicy: CTSNone, Verifiability: VerifiabilityNotApplicable, CodeExec: true, SupportedEnvs: envsDevAndSand},
 
 		// 8. SAP Backend Read-Only Operations
 		sapReadSpec("sap_connection_info", nil, optCap(CapSTMSStatus)),

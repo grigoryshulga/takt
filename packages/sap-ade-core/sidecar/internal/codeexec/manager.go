@@ -246,7 +246,7 @@ func resolveRequestEnv(req Request) policy.Environment {
 		explicit = norm
 	}
 	if req.Profile != nil {
-		if pe := policy.ResolveCodeExecEnvironment(req.Profile); !has || pe != policy.EnvDEV {
+		if pe := policy.ResolveCodeExecEnvironment(req.Profile); !has || !policy.IsCodeExecAllowedEnv(pe) {
 			return pe
 		}
 	}

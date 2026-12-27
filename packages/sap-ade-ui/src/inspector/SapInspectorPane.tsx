@@ -53,6 +53,7 @@ const ENV_CHIP: Record<SapEnvironment, string> = {
   DEV: "border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
   DEV_DATA:
     "border-[var(--sap-env-dev)]/50 bg-[var(--sap-env-dev-surface)]/60 text-[var(--sap-env-dev-fg)]",
+  SAND: "border-[var(--sap-env-sand)]/50 bg-[var(--sap-env-sand-surface)] text-[var(--sap-env-sand-fg)]",
   TEST: "border-[var(--sap-env-test)]/55 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
   PRD: "border-[var(--sap-env-prd)]/55 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
 };

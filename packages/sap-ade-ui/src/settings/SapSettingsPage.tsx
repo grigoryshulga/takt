@@ -74,7 +74,8 @@ import {
 
 export { buildAtcProfileSyncPayload };
 
-const envName = (env: SapEnvironment) => (env === "DEV_DATA" ? "DEV Данные" : formatEnvLabel(env));
+const envName = (env: SapEnvironment) =>
+  env === "DEV_DATA" ? "DEV Данные" : env === "SAND" ? "SAND (Песочница)" : formatEnvLabel(env);
 const resolveProjectQuery = (
   selId: string,
   projects: readonly SapScopeProjectOption[],
@@ -107,7 +108,7 @@ const SECTION_META: Readonly<Record<string, { title: string; description: string
   landscape: {
     title: "Профили и ландшафт",
     description:
-      "Системы SAP и контуры DEV, DEV-D, TEST, PRD. Учётные данные хранятся в системном Keyring.",
+      "Системы SAP и контуры DEV, DEV-D, SAND, TEST, PRD. Учётные данные хранятся в системном Keyring.",
   },
   checks: {
     title: "Проверки SAP PR",

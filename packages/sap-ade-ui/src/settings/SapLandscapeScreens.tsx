@@ -54,11 +54,13 @@ import { storageBlockMessage, type CredentialStoragePolicy } from "./SecretProte
 import { SapSettingsGroup, settingsErrorMessage as messageOf } from "./SettingsLayout";
 
 type Opt<T> = T | undefined;
-const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
+const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "SAND", "TEST", "PRD"];
 const STMS_ENVS = ["DEV", "TEST", "PRD"] as const;
+const DEFAULT_VISIBLE_ENVS: readonly SapEnvironment[] = ["DEV", "SAND", "TEST", "PRD"];
 const ENV_ROLE: Readonly<Record<SapEnvironment, string>> = {
   DEV: "Чтение и запись",
   DEV_DATA: "Только чтение",
+  SAND: "Песочница",
   TEST: "Только чтение",
   PRD: "Ограничено",
 };
@@ -75,7 +77,8 @@ const BACK_BTN =
 const MASK_CLS =
   "flex h-8 min-w-0 flex-1 items-center rounded-[var(--control-radius)] border border-input bg-muted/70 px-2.5 font-mono text-xs text-muted-foreground tracking-widest select-none";
 
-const envName = (e: SapEnvironment) => (e === "DEV_DATA" ? "DEV Данные" : formatEnvLabel(e));
+const envName = (e: SapEnvironment) =>
+  e === "DEV_DATA" ? "DEV Данные" : e === "SAND" ? "SAND (Песочница)" : formatEnvLabel(e);
 const isEnvCfg = (p: SettingsProfile | null, e: Exclude<SapEnvironment, "DEV">) => {
   const x = p ? resolveProfileEnvironment(p, e) : null;
   return x !== null && x.enabled !== false;
@@ -710,6 +713,7 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
   const [expanded, setExpanded] = useState<Readonly<Record<SapEnvironment, boolean>>>(() => ({
     DEV: true,
     DEV_DATA: Boolean(profile && isEnvCfg(profile, "DEV_DATA")),
+    SAND: Boolean(profile && isEnvCfg(profile, "SAND")),
     TEST: false,
     PRD: Boolean(profile && resolveProfileEnvironment(profile, "PRD")),
   }));
@@ -792,7 +796,7 @@ export function SapProfileDetailScreen(props: SapProfileDetailScreenProps) {
     resolveProfileEnvironment(profile, e)?.credentialMode === "stored" ||
     (e === "DEV" && profile.credentialMode === "stored");
   const showDevData = isEnvCfg(profile, "DEV_DATA") || addingDevData;
-  const visibleEnvs: readonly SapEnvironment[] = showDevData ? ENV_ORDER : STMS_ENVS;
+  const visibleEnvs: readonly SapEnvironment[] = showDevData ? ENV_ORDER : DEFAULT_VISIBLE_ENVS;
   const configuredEnvs = ENV_ORDER.filter(
     (e) => e === "DEV" || (e === "DEV_DATA" && addingDevData) || isEnvCfg(profile, e),
   );
