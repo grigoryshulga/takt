@@ -50,6 +50,7 @@ import {
   validateReportSchema,
   writeReportAtomic,
 } from "./staging-qa/report.mjs";
+import { SAP_PR_WORKSPACE_TAB_SLOTS } from "./staging-qa/scenarios.mjs";
 import { SERVER_READY_PATH, buildStagingChildEnv } from "./staging-qa/server-lifecycle.mjs";
 
 const REPO_ROOT = NodePath.resolve(
@@ -765,5 +766,16 @@ NodeTest.describe("report.json schema & dry-run end-to-end", () => {
       specs.some((spec) => spec.includes("staging-qa")),
       false,
     );
+  });
+
+  NodeTest.it("covers all 6 SapPrWorkspace tabs in B07", () => {
+    NodeAssert.deepEqual(SAP_PR_WORKSPACE_TAB_SLOTS, [
+      "sap-pr-tab-summary",
+      "sap-pr-tab-code",
+      "sap-pr-tab-steps",
+      "sap-pr-tab-commits",
+      "sap-pr-tab-atc",
+      "sap-pr-tab-tests",
+    ]);
   });
 });
