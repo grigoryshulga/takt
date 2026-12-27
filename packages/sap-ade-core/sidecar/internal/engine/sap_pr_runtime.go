@@ -2327,7 +2327,7 @@ func (b *engineMergeBackend) ExecuteStep(ctx context.Context, _ *jobs.JobContext
 		}
 		delete(args, "lines")
 		delete(args, "skipPreWriteBufferCheck")
-		if err := b.attachClassPartsForWriteSource(ctx, opCtx, pr, step, ts, args, transport, expectedETag); err != nil {
+		if err := b.attachClassPartsForWriteSource(ctx, opCtx, pr, step, ts, args, expectedETag); err != nil {
 			return nil, err
 		}
 	} else if opName == "sap_write_class_part" {
@@ -2413,7 +2413,7 @@ func (b *engineMergeBackend) ExecuteStep(ctx context.Context, _ *jobs.JobContext
 	return out, nil
 }
 
-func (b *engineMergeBackend) attachClassPartsForWriteSource(ctx context.Context, opCtx *operations.WorkspaceContext, pr *sappr.SapPullRequest, step sappr.MergeStep, ts typedStepTarget, args map[string]any, transport, expectedETag string) error {
+func (b *engineMergeBackend) attachClassPartsForWriteSource(ctx context.Context, opCtx *operations.WorkspaceContext, pr *sappr.SapPullRequest, step sappr.MergeStep, ts typedStepTarget, args map[string]any, expectedETag string) error {
 	acceptsParts, acceptsSyntaxParts := sap.ToolAcceptsProperty("sap_write_source", "classParts"), sap.ToolAcceptsProperty("sap_write_source", "syntaxClassParts")
 	if (!acceptsParts && !acceptsSyntaxParts) || !strings.EqualFold(strFromMap(args, "type"), "CLASS") || ts.method != "" || strFromMap(args, "method") != "" || strFromMap(args, "section") != "" {
 		delete(args, "classParts")
@@ -2440,14 +2440,8 @@ func (b *engineMergeBackend) attachClassPartsForWriteSource(ctx context.Context,
 		}
 	}
 	foldableSteps := collectFoldableSiblingClassPartSteps(clsName, prSteps)
-	isNewClass, isLocalPkg := strings.EqualFold(strings.TrimSpace(expectedETag), "new"), ts.pkgName == "$TMP" || strings.TrimSpace(transport) == ""
+	isNewClass := strings.EqualFold(strings.TrimSpace(expectedETag), "new")
 	canFold := acceptsParts && len(foldableSteps) > 0
-	if canFold && !isNewClass && !isLocalPkg {
-		var blkErr error
-		if canFold, blkErr = b.supportsClassBlocks(ctx, opCtx, clsName); blkErr != nil {
-			return blkErr
-		}
-	}
 	if canFold {
 		partStaleErr := func(partStep sappr.MergeStep, partName, expET, actET, msg string) error {
 			return sappr.NewDomainFailure("STALE_SOURCE", "execute", failure.EffectNone, failure.RetryAfterUserAction, msg, map[string]any{
@@ -2505,23 +2499,6 @@ func (b *engineMergeBackend) attachClassPartsForWriteSource(ctx context.Context,
 		delete(args, "syntaxClassParts")
 	}
 	return nil
-}
-
-func (b *engineMergeBackend) supportsClassBlocks(ctx context.Context, opCtx *operations.WorkspaceContext, clsName string) (bool, error) {
-	if b == nil || b.engine == nil || b.engine.sapBridge == nil || b.engine.sapBridge.pool == nil || opCtx == nil || opCtx.Profile == nil {
-		return false, nil
-	}
-	spec, _, err := clientSpecFromOpProfile(opCtx.Profile, b.engine.sapBridge.resolveTimeoutMs(ctx))
-	if err != nil {
-		return false, nil
-	}
-	b.engine.sapBridge.applyRetryDelays(&spec)
-	wf, release, err := b.engine.sapBridge.pool.AcquireReadLease(spec)
-	if err != nil {
-		return false, nil
-	}
-	defer release()
-	return wf.SupportsClassBlocks(ctx, clsName)
 }
 
 func collectFoldableSiblingClassPartSteps(clsName string, prSteps []sappr.MergeStep) map[string]sappr.MergeStep {

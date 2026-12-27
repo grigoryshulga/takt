@@ -1365,11 +1365,12 @@ func (w *Workflow) recoverClassMainPutError(ctx context.Context, path string, p 
 	}
 	recheckAndBufferCheck := func(parts map[string][]string) (bool, bool) {
 		recheck, err := w.API.Source(ctx, p.target, "")
-		if err != nil || str(recheck, "etag") != origMainETag || !slices.Equal(lines(recheck), origMainLines) {
+		if err != nil || !slices.Equal(lines(recheck), origMainLines) {
 			return false, false
 		}
 		oldMainText := linesToText(origMainLines)
-		chk, err := w.checkSourceWithETag(ctx, p.target, &oldMainText, parts, origMainETag)
+		recheckETag := cmp.Or(str(recheck, "etag"), origMainETag)
+		chk, err := w.checkSourceWithETag(ctx, p.target, &oldMainText, parts, recheckETag)
 		return true, err == nil && syntaxOK(chk) && str(chk, "checkedSource") == "BUFFER"
 	}
 	if refParts, isConflict := detectClassPartActivationConflict(putErr, p.classPartOrder); isConflict {

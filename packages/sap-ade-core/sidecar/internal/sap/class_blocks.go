@@ -542,5 +542,5 @@ func preMainClassParts(order []string) (out []string) {
 }
 func classPartHasABAPCode(src []string) bool { return slices.ContainsFunc(src, abapCodeLine) }
 func isAutoBridgeAllowedSkipReason(reason string) bool {
-	return reason == "method_set_changed" || reason == "blocks_endpoint_unsupported" || reason == "local_package"
+	return reason != "" && reason != "no_part_changes"
 }
