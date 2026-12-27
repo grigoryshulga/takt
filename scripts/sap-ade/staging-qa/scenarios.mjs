@@ -229,6 +229,15 @@ async function searchAction(page, query, objName, action) {
   await menu.getByRole("button", { name: action, exact: true }).click();
 }
 
+export const SAP_PR_WORKSPACE_TAB_SLOTS = [
+  "sap-pr-tab-summary",
+  "sap-pr-tab-code",
+  "sap-pr-tab-steps",
+  "sap-pr-tab-commits",
+  "sap-pr-tab-atc",
+  "sap-pr-tab-tests",
+];
+
 // Declarative B01-B09 table; B06 prefixes table queries with `tb:` (e.g. `tb:VTTK`).
 const SCENARIOS = [
   [
@@ -514,9 +523,7 @@ const SCENARIOS = [
         const row = page.locator('[data-slot="sap-pr-row-meta"]').first();
         if (await isVis(row, 5_000)) {
           await row.click();
-          for (const s of "sap-pr-tab-summary sap-pr-tab-code sap-pr-tab-commits sap-pr-tab-tests".split(
-            " ",
-          )) {
+          for (const s of SAP_PR_WORKSPACE_TAB_SLOTS) {
             const tab = page.locator(`nav[aria-label="Навигация SAP PR"] [data-slot="${s}"]`);
             if (await isVis(tab)) await tab.click();
           }
