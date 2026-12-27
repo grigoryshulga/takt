@@ -1326,7 +1326,9 @@ sap-ade:e2e:
       fi
     - |
       if [ "$NODE_MODULES_HIT" != "true" ] || [ ! -x scripts/node_modules/.bin/e2e ]; then
-        pnpm install --frozen-lockfile --prefer-offline \
+        # --ignore-scripts skips iOS/mobile postinstall (react-native-enriched-markdown ~8m);
+        # rebuild only the Linux native/runtime packages needed by server + e2e scripts.
+        pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
           --filter @t3tools/monorepo \
           --filter t3... \
           --filter @t3tools/web... \
@@ -1334,6 +1336,7 @@ sap-ade:e2e:
           --filter @sap-ade/core... \
           --filter @sap-ade/t3-adapter... \
           --filter @sap-ade/ui...
+        pnpm rebuild --filter t3... --filter @t3tools/scripts... esbuild node-pty sharp
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
@@ -1474,7 +1477,9 @@ sap-ade:package-linux:
       fi
     - |
       if [ "$NODE_MODULES_HIT" != "true" ]; then
-        pnpm install --frozen-lockfile --prefer-offline \
+        # --ignore-scripts skips iOS/mobile postinstall (react-native-enriched-markdown ~8m);
+        # rebuild only the Linux native/runtime packages needed by desktop packaging.
+        pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
           --filter @t3tools/monorepo \
           --filter @t3tools/desktop... \
           --filter t3... \
@@ -1483,6 +1488,7 @@ sap-ade:package-linux:
           --filter @sap-ade/core... \
           --filter @sap-ade/t3-adapter... \
           --filter @sap-ade/ui...
+        pnpm rebuild --filter @t3tools/desktop... --filter t3... --filter @t3tools/scripts... esbuild node-pty sharp
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
@@ -1580,15 +1586,14 @@ sap-ade:sync-github-release:
       allow_failure: true
   script:
     - |
+      mkdir -p "$SAP_TEST_TMPDIR"
+      export TMPDIR="$SAP_TEST_TMPDIR"
       sync_tag="${SAP_ADE_SYNC_RELEASE_TAG:-${CI_COMMIT_TAG:-}}"
       if [ -z "$sync_tag" ]; then
         echo "SAP_ADE_SYNC_RELEASE_TAG or CI_COMMIT_TAG must be set." >&2
         exit 1
       fi
-      node scripts/sap-ade/publish-gitlab-updates.mjs \
-        --from-github-release "$sync_tag" \
-        --release-tag "$sync_tag" \
-        --archive-version "$sync_tag"
+      node scripts/sap-ade/release.mjs sync --tag "$sync_tag"
       for manifest in latest.yml latest-linux.yml; do
         manifest_url="${T3CODE_DESKTOP_UPDATE_URL}/${manifest}"
         http_code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "$manifest_url")"
