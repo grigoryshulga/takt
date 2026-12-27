@@ -36,7 +36,13 @@ import {
   runContourSettingsTest,
 } from "./SapLandscapeScreens";
 import { SapMixedIndicator, SapMixedValuesPopoverContent } from "./SapMixedIndicator";
-import { SapSettingsPage, buildAtcProfileSyncPayload } from "./SapSettingsPage";
+import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
+import {
+  SapSettingsPage,
+  buildAtcProfileSyncPayload,
+  formatForceDeleteDescription,
+  requestDeleteProfile,
+} from "./SapSettingsPage";
 import { SapSettingsScopeBar } from "./SapSettingsScopeBar";
 import { SapSyncSection, prepareSyncImportSnapshot } from "./SapSyncSection";
 import * as sm from "./sapSyncModel";
@@ -958,5 +964,91 @@ describe("Sync, Scope bar, Mixed indicator, Auto-settle, Bug reporting & Diagnos
     expect(ctrl.getState().expanded).toBe(true);
     ctrl.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("handles PROFILE_IN_USE by switching to force-delete confirmation ('Отвязать и удалить') and retries with force: true", async () => {
+    const profileA = makeProfile({ id: "prof-a", label: "SAP Dev A" });
+    const profileB = makeProfile({ id: "prof-b", label: "SAP Dev B" });
+    const afterDeleteSnap: SapSettingsSnapshot = {
+      revision: 4,
+      profiles: [profileB],
+      projects: [],
+      defaultGit: null,
+      timeoutSeconds: 120,
+      agentMcp: true,
+      legacyCount: 0,
+      legacyError: "",
+      keyringAvailable: true,
+      projectsTruncated: false,
+    };
+    const requests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { params?: Record<string, unknown> };
+      const params = body.params ?? {};
+      requests.push(params);
+      if (params.force !== true) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            code: "PROFILE_IN_USE",
+            error:
+              "Профиль используется в 2 тредах и 1 worktree. Отвяжите его или выполните принудительное удаление.",
+            details: { profileId: "prof-a", boundThreads: 2, boundWorkspaces: 1 },
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, data: afterDeleteSnap }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const client = createSapApiClient(
+      { environmentId: "env-local", httpBaseUrl: "http://127.0.0.1:0" },
+      { fetch: fetchMock as unknown as typeof fetch },
+    );
+
+    const first = await requestDeleteProfile(client, { id: "prof-a", revision: 3, force: false });
+    expect(first).toEqual({
+      status: "needs_force",
+      details: { boundThreads: 2, boundWorkspaces: 1 },
+    });
+
+    const desc = formatForceDeleteDescription(
+      profileA.label,
+      first.status === "needs_force" ? first.details : { boundThreads: 0, boundWorkspaces: 0 },
+    );
+    expect(desc).toBe(
+      "Профиль «SAP Dev A» привязан к 2 тредам и 1 worktree. Отвязать везде и удалить?",
+    );
+    expect(
+      formatForceDeleteDescription(profileA.label, { boundThreads: 0, boundWorkspaces: 0 }),
+    ).toBe("Профиль «SAP Dev A» привязан к старым тредам/worktree. Отвязать везде и удалить?");
+
+    const dialogHtml = render(
+      <SapConfirmDialog
+        confirmLabel="Отвязать и удалить"
+        description={desc}
+        onConfirm={noop}
+        onOpenChange={noop}
+        open
+        title="Профиль используется в привязках"
+        tone="danger"
+      />,
+    );
+    expect(dialogHtml).toContain("Отвязать и удалить");
+    expect(dialogHtml).toContain("Отмена");
+    expect(dialogHtml).toContain(desc);
+
+    const second = await requestDeleteProfile(client, { id: "prof-a", revision: 3, force: true });
+    expect(second.status).toBe("deleted");
+    if (second.status === "deleted") {
+      expect(second.snapshot.profiles.map((p) => p.id)).toEqual(["prof-b"]);
+    }
+    expect(requests).toEqual([
+      { confirmed: true, id: "prof-a", revision: 3 },
+      { confirmed: true, id: "prof-a", revision: 3, force: true },
+    ]);
   });
 });

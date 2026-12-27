@@ -9,7 +9,7 @@ import {
   type SapLandscapeCapabilityKey,
   type SettingsProfile,
 } from "../core/models";
-import { createSapApiClient, type SapApiClient } from "../core/sapApiClient";
+import { createSapApiClient, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import { useSapBugReportStore } from "../core/sapBugReportStore";
 import type {
   SapAtcVariant,
@@ -123,6 +123,65 @@ const SECTION_META: Readonly<Record<string, { title: string; description: string
   },
   advanced: { title: "Дополнительно", description: "Секреты, синхронизация и диагностика." },
 };
+
+export interface ProfileInUseDetails {
+  readonly boundThreads: number;
+  readonly boundWorkspaces: number;
+}
+
+const parseNonNegInt = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+
+export function extractProfileInUse(err: unknown): ProfileInUseDetails | null {
+  const msg = messageOf(err, "");
+  const isCode = err instanceof SapRpcError && err.code === "PROFILE_IN_USE";
+  if (!isCode && !msg.includes("Профиль используется в")) return null;
+  const details = err instanceof SapRpcError ? err.details : undefined;
+  return {
+    boundThreads: parseNonNegInt(details?.boundThreads),
+    boundWorkspaces: parseNonNegInt(details?.boundWorkspaces),
+  };
+}
+
+function formatThreadsDative(n: number): string {
+  if (n % 10 === 1 && n % 100 !== 11) return `${n} треду`;
+  return `${n} тредам`;
+}
+
+export function formatForceDeleteDescription(label: string, info: ProfileInUseDetails): string {
+  const parts: string[] = [];
+  if (info.boundThreads > 0) parts.push(formatThreadsDative(info.boundThreads));
+  if (info.boundWorkspaces > 0) parts.push(`${info.boundWorkspaces} worktree`);
+  if (parts.length > 0) {
+    return `Профиль «${label}» привязан к ${parts.join(" и ")}. Отвязать везде и удалить?`;
+  }
+  return `Профиль «${label}» привязан к старым тредам/worktree. Отвязать везде и удалить?`;
+}
+
+export type DeleteProfileOutcome =
+  | { readonly status: "deleted"; readonly snapshot: SapSettingsSnapshot }
+  | { readonly status: "needs_force"; readonly details: ProfileInUseDetails };
+
+export async function requestDeleteProfile(
+  client: SapApiClient,
+  input: { readonly id: string; readonly revision: number; readonly force: boolean },
+): Promise<DeleteProfileOutcome> {
+  try {
+    const next = await client.request("sap.settingsDeleteProfile", {
+      confirmed: true,
+      id: input.id,
+      revision: input.revision,
+      ...(input.force ? { force: true } : {}),
+    });
+    return { status: "deleted", snapshot: next };
+  } catch (err) {
+    if (!input.force) {
+      const details = extractProfileInUse(err);
+      if (details) return { status: "needs_force", details };
+    }
+    throw err;
+  }
+}
 
 interface ConfirmState {
   readonly title: string;
@@ -678,27 +737,39 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       );
       setMessage(`Git-проект профиля «${p.label}» назначен по умолчанию.`);
     });
+  const executeDeleteProfile = (p: SettingsProfile, force: boolean) => {
+    if (!snapshot) return;
+    run(force ? "Отвязываем и удаляем профиль SAP" : "Удаляем профиль SAP", async () => {
+      const outcome = await requestDeleteProfile(client, {
+        id: p.id,
+        revision: snapshot.revision,
+        force,
+      });
+      if (outcome.status === "needs_force") {
+        setConfirm({
+          title: "Профиль используется в привязках",
+          description: formatForceDeleteDescription(p.label, outcome.details),
+          confirmLabel: "Отвязать и удалить",
+          tone: "danger",
+          onConfirm: () => executeDeleteProfile(p, true),
+        });
+        return;
+      }
+      setSnapshot(outcome.snapshot);
+      setConfirm(null);
+      setCreatingProfile(false);
+      setSelectedProfileId(outcome.snapshot.profiles?.[0]?.id ?? "");
+      if (isDetailView && p.id === props.profileId) navigateSection("landscape");
+      setMessage(force ? "Профиль отвязан и удалён." : "Профиль удалён.");
+    });
+  };
   const askDeleteProfile = (p: SettingsProfile) =>
     setConfirm({
       title: "Удалить профиль SAP?",
       description: `Профиль «${p.label}» будет удалён. Привязанные треды потеряют маршрут.`,
       confirmLabel: "Удалить профиль",
       tone: "danger",
-      onConfirm: () =>
-        snapshot &&
-        run("Удаляем профиль SAP", async () => {
-          const next = await client.request("sap.settingsDeleteProfile", {
-            confirmed: true,
-            id: p.id,
-            revision: snapshot.revision,
-          });
-          setSnapshot(next);
-          setConfirm(null);
-          setCreatingProfile(false);
-          setSelectedProfileId(next.profiles?.[0]?.id ?? "");
-          if (isDetailView && p.id === props.profileId) navigateSection("landscape");
-          setMessage("Профиль удалён.");
-        }),
+      onConfirm: () => executeDeleteProfile(p, false),
     });
   const askDeleteContour = (p: SettingsProfile, env: Exclude<SapEnvironment, "DEV">) =>
     setConfirm({

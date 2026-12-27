@@ -18,7 +18,10 @@ import (
 	"sap-ade-sidecar/internal/protocol"
 )
 
-const msgSettingsProfileNotFound = "Профиль SAP больше не найден. Обновите настройки."
+const (
+	msgSettingsProfileNotFound = "Профиль SAP больше не найден. Обновите настройки."
+	errCodeProfileInUse        = "PROFILE_IN_USE"
+)
 
 func (e *Engine) registerSettingsRPCs() {
 	e.registerRPCMap(map[string]rpcHandler{
@@ -676,11 +679,82 @@ func (e *Engine) rpcSettingsDuplicateProfile(ctx context.Context, raw json.RawMe
 	})
 }
 
+type boundThreadRef struct {
+	key string
+	rec ThreadBindingRecord
+}
+
+type boundWorkspaceRef struct {
+	key  string
+	wsID string
+	name string
+	rec  WorkspaceBinding
+}
+
+func formatThreadsPrepositional(n int) string {
+	if n%10 == 1 && n%100 != 11 {
+		return fmt.Sprintf("%d треде", n)
+	}
+	return fmt.Sprintf("%d тредах", n)
+}
+
+func formatProfileInUseMessage(threads []boundThreadRef, workspaces []boundWorkspaceRef) string {
+	if len(threads) == 1 && len(workspaces) == 0 && strings.TrimSpace(threads[0].rec.ThreadID) != "" {
+		return fmt.Sprintf("Профиль используется в треде «%s». Отвяжите его в настройках треда или выполните принудительное удаление.", threads[0].rec.ThreadID)
+	}
+	if len(workspaces) == 1 && len(threads) == 0 && strings.TrimSpace(workspaces[0].name) != "" {
+		return fmt.Sprintf("Профиль используется в «%s». Отвяжите его в настройках этого worktree или выполните принудительное удаление.", workspaces[0].name)
+	}
+	parts := make([]string, 0, 2)
+	if len(threads) > 0 {
+		parts = append(parts, formatThreadsPrepositional(len(threads)))
+	}
+	if len(workspaces) > 0 {
+		parts = append(parts, fmt.Sprintf("%d worktree", len(workspaces)))
+	}
+	return fmt.Sprintf("Профиль используется в %s. Отвяжите его или выполните принудительное удаление.", strings.Join(parts, " и "))
+}
+
+func pickNextDefaultProfileID(remaining []ProfileRecord) string {
+	for _, p := range remaining {
+		if profileReadyForAutoAttach(normalizeLandscapeProfile(p)) {
+			return p.ID
+		}
+	}
+	if len(remaining) > 0 {
+		return remaining[0].ID
+	}
+	return ""
+}
+
+func (e *Engine) reassignDefaultProfile(ctx context.Context, deletedID string, remaining []ProfileRecord) {
+	if e.settingsStore == nil {
+		return
+	}
+	all, err := e.settingsStore.GetAll(ctx)
+	if err != nil {
+		return
+	}
+	nextDefault := pickNextDefaultProfileID(remaining)
+	updated := false
+	for _, key := range []string{"defaultProfileId", "defaultProfile"} {
+		if decodeSettingString(all, key, "") == deletedID {
+			if serr := e.settingsStore.Set(ctx, key, nextDefault); serr == nil {
+				updated = true
+			}
+		}
+	}
+	if updated {
+		e.emitSettingsChanged(ctx, "defaultProfileId")
+	}
+}
+
 func (e *Engine) rpcSettingsDeleteProfile(ctx context.Context, raw json.RawMessage, _ *protocol.RpcCaller) (any, error) {
 	in := decodeRPC[struct {
 		Revision  *int   `json:"revision"`
 		ID        string `json:"id"`
 		Confirmed bool   `json:"confirmed"`
+		Force     bool   `json:"force,omitempty"`
 	}](raw)
 	if !in.Confirmed {
 		return nil, errors.New("Подтвердите удаление профиля SAP.")
@@ -691,35 +765,111 @@ func (e *Engine) rpcSettingsDeleteProfile(ctx context.Context, raw json.RawMessa
 			return nil, errors.New(msgSettingsProfileNotFound)
 		}
 		const checkErr = "Не удалось проверить привязки профиля. Повторите удаление позже."
-		if e.kv != nil {
-			keys, kerr := e.kv.Keys(ctx)
-			if kerr != nil {
-				return nil, errors.New(checkErr)
-			}
-			for _, k := range keys {
-				if !strings.HasPrefix(k, "thread-binding-v1-") {
-					continue
-				}
-				rawRec, found, rerr := e.kv.Get(ctx, k)
-				if rerr != nil {
-					return nil, errors.New(checkErr)
-				}
-				var rec ThreadBindingRecord
-				if found && len(rawRec) > 0 && json.Unmarshal(rawRec, &rec) == nil && !rec.Detached && rec.ProfileID == in.ID {
-					return nil, fmt.Errorf("Профиль используется в треде «%s». Сначала отвяжите его в настройках треда.", rec.ThreadID)
-				}
-			}
-		}
+		var boundThreads []boundThreadRef
+		var boundWorkspaces []boundWorkspaceRef
+		seenWSKeys := map[string]struct{}{}
 		if e.workspace != nil {
 			wsRes, err := e.workspace.ListWorkspaces(ctx)
 			if err != nil || wsRes.Truncated {
 				return nil, errors.New(checkErr)
 			}
 			for _, ws := range wsRes.Workspaces {
-				if isLocalWorkspace(ws) {
-					if saved, err := e.loadBinding(ctx, ws.ID); err == nil && saved != nil && !saved.Detached && saved.Profile.ID == in.ID {
-						return nil, fmt.Errorf("Профиль используется в «%s». Сначала отвяжите его в настройках этого worktree.", ws.Name)
+				if !isLocalWorkspace(ws) {
+					continue
+				}
+				wsKey := WorkspaceStorageKey(ws.ID)
+				seenWSKeys[wsKey] = struct{}{}
+				if saved, err := e.loadBinding(ctx, ws.ID); err == nil && saved != nil && !saved.Detached && saved.Profile.ID == in.ID {
+					boundWorkspaces = append(boundWorkspaces, boundWorkspaceRef{key: wsKey, wsID: ws.ID, name: ws.Name, rec: *saved})
+				}
+			}
+		}
+		if e.kv != nil {
+			keys, kerr := e.kv.Keys(ctx)
+			if kerr != nil {
+				return nil, errors.New(checkErr)
+			}
+			for _, k := range keys {
+				switch {
+				case strings.HasPrefix(k, "thread-binding-v1-"):
+					rawRec, found, rerr := e.kv.Get(ctx, k)
+					if rerr != nil {
+						return nil, errors.New(checkErr)
 					}
+					var rec ThreadBindingRecord
+					if found && len(rawRec) > 0 && json.Unmarshal(rawRec, &rec) == nil && !rec.Detached && rec.ProfileID == in.ID {
+						boundThreads = append(boundThreads, boundThreadRef{key: k, rec: rec})
+					}
+				case strings.HasPrefix(k, "workspace-"):
+					if _, seen := seenWSKeys[k]; seen {
+						continue
+					}
+					rawRec, found, rerr := e.kv.Get(ctx, k)
+					if rerr != nil {
+						return nil, errors.New(checkErr)
+					}
+					var wb WorkspaceBinding
+					if found && len(rawRec) > 0 && json.Unmarshal(rawRec, &wb) == nil && !wb.Detached && wb.Profile.ID == in.ID {
+						boundWorkspaces = append(boundWorkspaces, boundWorkspaceRef{key: k, rec: wb})
+					}
+				}
+			}
+		}
+		if !in.Force && (len(boundThreads) > 0 || len(boundWorkspaces) > 0) {
+			return nil, bindingError(
+				errCodeProfileInUse,
+				formatProfileInUseMessage(boundThreads, boundWorkspaces),
+				map[string]any{
+					"profileId":       in.ID,
+					"boundThreads":    len(boundThreads),
+					"boundWorkspaces": len(boundWorkspaces),
+				},
+			)
+		}
+		if in.Force && e.kv != nil {
+			now := e.bindingNow().UTC().Format(time.RFC3339Nano)
+			for _, bt := range boundThreads {
+				rec := bt.rec
+				rec.SchemaVersion = threadBindingSchemaVersion
+				rec.Version++
+				rec.Source = bindingSourceManual
+				rec.ProfileID = ""
+				rec.ActiveEnv = ""
+				rec.RouteFingerprint = ""
+				rec.Detached = true
+				rec.Diagnostic = ""
+				rec.Undo = nil
+				rec.UpdatedAt = now
+				encoded, merr := json.Marshal(rec)
+				if merr != nil {
+					return nil, merr
+				}
+				if serr := e.kv.Set(ctx, bt.key, encoded); serr != nil {
+					return nil, serr
+				}
+				if rec.OriginWorkspaceID != "" {
+					e.resetThreadCaches(rec.OriginWorkspaceID, "")
+				}
+				if rec.ThreadID != "" {
+					e.emitBindingChanged(rec.ThreadID, "", bindingSourceManual)
+				}
+			}
+			for _, bw := range boundWorkspaces {
+				wb := bw.rec
+				wb.Detached = true
+				if wb.Transports == nil {
+					wb.Transports = []string{}
+				}
+				encoded, merr := json.Marshal(wb)
+				if merr != nil {
+					return nil, merr
+				}
+				if serr := e.kv.Set(ctx, bw.key, encoded); serr != nil {
+					return nil, serr
+				}
+				if bw.wsID != "" {
+					e.handleWorkspaceRemoved(ctx, bw.wsID)
+					e.emitContextChanged(bw.wsID)
 				}
 			}
 		}
@@ -730,6 +880,7 @@ func (e *Engine) rpcSettingsDeleteProfile(ctx context.Context, raw json.RawMessa
 		if err != nil {
 			return nil, err
 		}
+		e.reassignDefaultProfile(ctx, in.ID, reg.Profiles)
 		e.invalidateProfileAndRoutes(prior)
 		e.settingsMgr.drainSecretCleanup(ctx)
 		return snap, nil
