@@ -491,6 +491,79 @@ describe("SAP PR Workspace v2.0.1 Redesign (#310)", () => {
     expect(failedUnitHtml).toContain("Ожидалось:");
     expect(failedUnitHtml).toContain("CLOSED");
     expect(failedUnitHtml).toContain("ACTIVE");
+
+    // Class-level ABORT rendered as failed row MUST suppress the duplicate top diagnostic banner
+    const abortUnitHtml = renderWithHost(
+      <SapPrTestsTab
+        baseEnv="DEV"
+        loading={false}
+        objectName="ZCL_ORDER_SERVICE"
+        objectType="CLAS"
+        onFixRunWithAgent={noop}
+        onFixWithAgent={noop}
+        onRerunTest={noop}
+        onRunAll={noop}
+        unitResult={{
+          testsFound: true,
+          passed: false,
+          failureCount: 1,
+          warning:
+            "ABAP Unit reported testsFound=true, but 0 test methods were executed; result forced to passed=false.",
+          message: "Test classes were found (testsFound=true), but 0 test methods executed.",
+          details: [
+            "0 методов, 1 падений",
+            "LTC_ORDER_SERVICE=>: ABORT — Runtime Error <ITAB_ILLEGAL_REG>",
+          ],
+          summary: { total: 1, passed: 0, failed: 1, skipped: 0, durationMs: 0 },
+          testClasses: [
+            {
+              name: "LTC_ORDER_SERVICE",
+              methods: [
+                {
+                  name: "ABORT",
+                  status: "failed",
+                  message: "Runtime Error <ITAB_ILLEGAL_REG>",
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(abortUnitHtml).not.toContain('data-slot="sap-pr-tests-diagnostic"');
+    expect(abortUnitHtml).toContain("LTC_ORDER_SERVICE");
+    expect(abortUnitHtml).toContain("ABORT");
+    expect(abortUnitHtml).toContain("Runtime Error &lt;ITAB_ILLEGAL_REG&gt;");
+
+    // Empty-list zero-methods diagnostic renders concise Russian text, omits raw summary noise, and stacks actions below text
+    const zeroMethodsHtml = renderWithHost(
+      <SapPrTestsTab
+        baseEnv="DEV"
+        loading={false}
+        objectName="ZCL_ORDER_SERVICE"
+        objectType="CLAS"
+        onFixRunWithAgent={noop}
+        onRunAll={noop}
+        unitResult={{
+          testsFound: true,
+          passed: false,
+          failureCount: 0,
+          warning:
+            "ABAP Unit reported testsFound=true, but 0 test methods were executed; result forced to passed=false.",
+          message:
+            "Test classes were found (testsFound=true), but 0 test methods executed, so the run is NOT considered passed (passed=false). Verify that the class and its CCAU testclasses include are active (for example via sap_activate), test methods declare FOR TESTING, and RISK LEVEL / DURATION / runMode allow execution.",
+          details: ["0 методов, 0 падений"],
+          summary: { total: 0, passed: 0, failed: 0, skipped: 0, durationMs: 0 },
+          testClasses: [],
+        }}
+      />,
+    );
+    expect(zeroMethodsHtml).toContain('data-slot="sap-pr-tests-diagnostic"');
+    expect(zeroMethodsHtml).toContain("Тестовые классы найдены, но ни один метод не выполнился");
+    expect(zeroMethodsHtml).not.toContain("Verify that the class and its CCAU");
+    expect(zeroMethodsHtml).not.toContain("0 методов, 0 падений");
+    expect(zeroMethodsHtml).toContain('data-slot="sap-pr-tests-diagnostic-actions"');
+    expect(zeroMethodsHtml).not.toMatch(THICK_LEFT_BORDER);
   });
 
   it("wires Base UI render-prop onClick and ref through Popover and DropdownMenu triggers without swallowing props", () => {
