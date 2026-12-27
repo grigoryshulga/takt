@@ -86,14 +86,15 @@ type (
 	}
 	GitResult struct{ Stdout, Stderr []byte }
 	Baseline  struct {
-		SHA         string   `json:"sha"`
-		Paths       []string `json:"paths"`
-		Etag        string   `json:"etag,omitempty"`
-		Hash        string   `json:"hash,omitempty"`
-		Transport   string   `json:"transport,omitempty"`
-		PackageName string   `json:"packageName,omitempty"`
-		System      string   `json:"system,omitempty"`
-		Client      string   `json:"client,omitempty"`
+		SHA         string            `json:"sha"`
+		Paths       []string          `json:"paths"`
+		Etag        string            `json:"etag,omitempty"`
+		PartEtags   map[string]string `json:"partEtags,omitempty"`
+		Hash        string            `json:"hash,omitempty"`
+		Transport   string            `json:"transport,omitempty"`
+		PackageName string            `json:"packageName,omitempty"`
+		System      string            `json:"system,omitempty"`
+		Client      string            `json:"client,omitempty"`
 	}
 	PathBaseline   struct{ Key, SHA, Transport, PackageName string }
 	OpenGitOptions struct{ Isolated, NoLazyFetch bool }

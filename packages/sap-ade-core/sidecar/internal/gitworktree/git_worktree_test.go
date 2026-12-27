@@ -135,13 +135,14 @@ func TestCheckoutSources(t *testing.T) {
 	target := Target{Type: "CLASS", Name: "ZCL_DEMO"}
 	src := &SapSourcePayload{
 		Type: "CLASS", Name: "ZCL_DEMO", Etag: etagOf("a"),
-		Lines: []string{"CLASS zcl_demo DEFINITION PUBLIC.", "ENDCLASS."}, Locals: map[string][]string{"localsDef": {"* local def"}},
+		PartEtags: map[string]string{"locals_def": etagOf("a-def")},
+		Lines:     []string{"CLASS zcl_demo DEFINITION PUBLIC.", "ENDCLASS."}, Locals: map[string][]string{"localsDef": {"* local def"}},
 	}
 	res, err := CheckoutSources(testCtx(), root, target, src, nil)
-	if err != nil || res.Status != "ready" || !res.Created || len(res.Baseline.Paths) != 2 {
+	if err != nil || res.Status != "ready" || !res.Created || len(res.Baseline.Paths) != 2 || res.Baseline.PartEtags["locals_def"] != etagOf("a-def") {
 		t.Fatalf("CheckoutSources: %+v err=%v", res, err)
 	}
-	if res2, err := CheckoutSources(testCtx(), root, target, src, res.Baseline); err != nil || res2.Created || res2.Baseline.SHA != res.Baseline.SHA {
+	if res2, err := CheckoutSources(testCtx(), root, target, src, res.Baseline); err != nil || res2.Created || res2.Baseline.SHA != res.Baseline.SHA || res2.Baseline.PartEtags["locals_def"] != etagOf("a-def") {
 		t.Fatalf("CheckoutSources reuse: %+v err=%v", res2, err)
 	}
 	writeTestFile(t, root, "src/zcl_demo.clas.abap", "CLASS zcl_demo DEFINITION PUBLIC.\n* dirty\nENDCLASS.\n")

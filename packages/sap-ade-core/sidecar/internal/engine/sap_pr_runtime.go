@@ -1582,12 +1582,12 @@ func (e *Engine) tryAutoSyncStepETag(ctx context.Context, pr *sappr.SapPullReque
 	if err != nil {
 		return false, err, nil
 	}
-	if !ts.isPart && step.ObjectKey != "" && strings.TrimSpace(updated.WorkspaceID) != "" {
+	if step.ObjectKey != "" && strings.TrimSpace(updated.WorkspaceID) != "" && (!ts.isPart || ts.normPath != "") {
 		scope, _, sErr := e.resolvePRScopeContext(ctx, updated, false)
 		if sErr != nil {
 			return false, sErr, nil
 		}
-		if uErr := e.updateBindingBaselineETags(ctx, scope, []sappr.StepWriteResult{{StepIndex: step.Index, ObjectKey: step.ObjectKey, Path: ts.normPath, ActualETag: currentETag}}); uErr != nil {
+		if uErr := e.updateBindingBaselineETags(ctx, scope, []sappr.StepWriteResult{{StepIndex: step.Index, ObjectKey: step.ObjectKey, Path: ts.normPath, IsClassPart: ts.isPart, ActualETag: currentETag}}); uErr != nil {
 			return false, uErr, nil
 		}
 	}
@@ -3727,8 +3727,18 @@ func (e *Engine) updateBindingBaselineETags(ctx context.Context, scope sappr.PRE
 		}
 		changed := false
 		for _, r := range results {
-			if r.ActualETag == "" || r.IsClassPart || r.Method != "" || (r.Path != "" && isClassPartFilePath(r.Path)) {
+			if r.ActualETag == "" || r.Method != "" {
 				continue
+			}
+			isPart := r.IsClassPart || (r.Path != "" && isClassPartFilePath(r.Path))
+			partName := ""
+			if isPart {
+				if cp, ok := gitworktree.ParseClassPartPath(r.Path); ok {
+					partName = strings.ToLower(strings.TrimSpace(cp.Part))
+				}
+				if partName == "" {
+					continue
+				}
 			}
 			matchedKey := ""
 			if r.ObjectKey != "" {
@@ -3752,8 +3762,19 @@ func (e *Engine) updateBindingBaselineETags(ctx context.Context, scope sappr.PRE
 					}
 				}
 			}
-			if matchedKey != "" && act.Baselines[matchedKey].Etag != r.ActualETag {
-				bl := act.Baselines[matchedKey]
+			if matchedKey == "" {
+				continue
+			}
+			bl := act.Baselines[matchedKey]
+			if isPart {
+				if bl.PartEtag(partName) != r.ActualETag {
+					if bl.PartEtags == nil {
+						bl.PartEtags = map[string]string{}
+					}
+					bl.PartEtags[partName] = r.ActualETag
+					act.Baselines[matchedKey], changed = bl, true
+				}
+			} else if bl.Etag != r.ActualETag {
 				bl.Etag = r.ActualETag
 				act.Baselines[matchedKey], changed = bl, true
 			}

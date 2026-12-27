@@ -1343,3 +1343,153 @@ func TestScenario_Issue316_WriteSourceClassParts_CreateNewAndUpdateUnchangedMain
 		t.Fatalf("update PR: expected TESTCLASSES persisted in SAP, got ok=%v lines=%#v", ok, gotCCAU)
 	}
 }
+
+// Scenario (#321): follow-up testclasses-only PR after PR #1 merges CLASS + testclasses
+// and sap_checkout(force=true, refreshBaseline=true) refreshes baseline must pass preflight_etag
+// using the per-part testclasses ETag rather than the main class ETag.
+func TestIssue321_FollowUpTestclassesOnlyPR_PreflightUsesPerPartETag(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	const clsUpper, clsLower, tr, task = "ZCL_ORDER_SERVICE", "zcl_order_service", "DEVK900321", "DEVK900322"
+	env := setupScenarioEnv(t, tr, task)
+
+	mainV1 := []string{
+		"CLASS " + clsLower + " DEFINITION PUBLIC FINAL CREATE PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS calc_total RETURNING VALUE(rv_total) TYPE i.",
+		"ENDCLASS.",
+		"CLASS " + clsLower + " IMPLEMENTATION.",
+		"  METHOD calc_total.",
+		"    rv_total = 10.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	mainV2 := []string{
+		"CLASS " + clsLower + " DEFINITION PUBLIC FINAL CREATE PUBLIC.",
+		"  PUBLIC SECTION.",
+		"    METHODS calc_total RETURNING VALUE(rv_total) TYPE i.",
+		"ENDCLASS.",
+		"CLASS " + clsLower + " IMPLEMENTATION.",
+		"  METHOD calc_total.",
+		"    rv_total = 20.",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	ccauV1 := []string{
+		"CLASS ltcl_order_service DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.",
+		"  PRIVATE SECTION.",
+		"    METHODS test_calc_total FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltcl_order_service IMPLEMENTATION.",
+		"  METHOD test_calc_total.",
+		"    DATA(lv_val) = NEW " + clsLower + "( )->calc_total( ).",
+		"    cl_abap_unit_assert=>assert_equals( act = lv_val exp = 10 ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	ccauV2 := []string{
+		"CLASS ltcl_order_service DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.",
+		"  PRIVATE SECTION.",
+		"    METHODS test_calc_total FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltcl_order_service IMPLEMENTATION.",
+		"  METHOD test_calc_total.",
+		"    DATA(lv_val) = NEW " + clsLower + "( )->calc_total( ).",
+		"    cl_abap_unit_assert=>assert_equals( act = lv_val exp = 20 ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+	ccauV3 := []string{
+		"CLASS ltcl_order_service DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.",
+		"  PRIVATE SECTION.",
+		"    METHODS test_calc_total FOR TESTING.",
+		"ENDCLASS.",
+		"CLASS ltcl_order_service IMPLEMENTATION.",
+		"  METHOD test_calc_total.",
+		"    DATA(lv_actual) = NEW " + clsLower + "( )->calc_total( ).",
+		"    cl_abap_unit_assert=>assert_equals( act = lv_actual exp = 20 msg = 'total' ).",
+		"    cl_abap_unit_assert=>assert_not_initial( lv_actual ).",
+		"  ENDMETHOD.",
+		"ENDCLASS.",
+	}
+
+	env.sim.SeedClass(clsUpper, env.pkg, mainV1, map[string][]string{"testclasses": ccauV1})
+
+	// Initial checkout creates main + testclasses files in worktree and records baseline.
+	co1 := env.client.callOK(ctx, "sap_checkout", map[string]any{
+		"type": "CLASS", "name": clsUpper, "transport": tr,
+	})
+	if co1["status"] != "ready" {
+		t.Fatalf("initial sap_checkout expected ready, got %#v", co1)
+	}
+	co1BL, _ := co1["baseline"].(map[string]any)
+	co1PartETags, _ := co1BL["partEtags"].(map[string]any)
+	ccauETagV1, _ := co1PartETags["testclasses"].(string)
+	if ccauETagV1 == "" || ccauETagV1 == co1BL["etag"] {
+		t.Fatalf("initial sap_checkout expected distinct testclasses partEtag, got baseline=%#v", co1BL)
+	}
+
+	mainRel, ccauRel := "src/"+clsLower+".clas.abap", "src/"+clsLower+".clas.testclasses.abap"
+
+	// PR #1: edit both MAIN and testclasses and merge.
+	env.writeLines(t, mainRel, mainV2)
+	env.writeLines(t, ccauRel, ccauV2)
+	pr1ID := env.client.callOK(ctx, "sap_pr_commit", map[string]any{
+		"createNew": true, "title": "Update ZCL_ORDER_SERVICE and tests", "message": "v2", "transport": tr,
+		"paths": []any{mainRel, ccauRel},
+	})["prId"].(string)
+	waitAllActiveJobs(t, ctx, env.h.eng)
+	checkedPR1 := env.runChecks(t, ctx, pr1ID, sappr.CheckKindPreflightEtag)
+	if chk := scenarioFindCheck(checkedPR1, sappr.CheckKindPreflightEtag); chk == nil || chk.Status != sappr.CheckStatusSuccess || chk.Blocking {
+		t.Fatalf("PR #1 expected preflight_etag=success, got %+v", chk)
+	}
+	if merged := env.prRPCAndWait(t, ctx, "sap.pr.merge", pr1ID); merged.State != sappr.StateMerged {
+		t.Fatalf("PR #1 expected StateMerged, got %s (%+v)", merged.State, merged.LastMergeJob)
+	}
+
+	// Refresh baseline via sap_checkout(force=true, refreshBaseline=true).
+	co2 := env.client.callOK(ctx, "sap_checkout", map[string]any{
+		"type": "CLASS", "name": clsUpper, "transport": tr, "force": true, "refreshBaseline": true,
+	})
+	if co2["status"] != "ready" {
+		t.Fatalf("refresh sap_checkout expected ready, got %#v", co2)
+	}
+	co2BL, _ := co2["baseline"].(map[string]any)
+	co2PartETags, _ := co2BL["partEtags"].(map[string]any)
+	ccauETagV2, _ := co2PartETags["testclasses"].(string)
+	if ccauETagV2 == "" || ccauETagV2 == ccauETagV1 || ccauETagV2 == co2BL["etag"] {
+		t.Fatalf("refresh sap_checkout expected updated distinct testclasses partEtag, got baseline=%#v (v1=%q)", co2BL, ccauETagV1)
+	}
+
+	// PR #2: edit only testclasses (3 lines) and commit via paths[].
+	env.writeLines(t, ccauRel, ccauV3)
+	pr2ID := env.client.callOK(ctx, "sap_pr_commit", map[string]any{
+		"createNew": true, "title": "Refine ZCL_ORDER_SERVICE testclasses", "message": "v3", "transport": tr,
+		"paths": []any{ccauRel},
+	})["prId"].(string)
+	waitAllActiveJobs(t, ctx, env.h.eng)
+
+	pr2, err := env.h.eng.prMgr.Get(ctx, pr2ID)
+	if err != nil {
+		t.Fatalf("get PR #2: %v", err)
+	}
+	if got := pr2.StepBaseETags[ccauRel]; got != ccauETagV2 {
+		t.Fatalf("PR #2 StepBaseETags[%q] = %q, want testclasses ETag %q (main=%q)", ccauRel, got, ccauETagV2, co2BL["etag"])
+	}
+	if got := pr2.StepBaseETags["CLASS:"+clsUpper+":part:testclasses"]; got != ccauETagV2 {
+		t.Fatalf("PR #2 StepBaseETags[part] = %q, want %q", got, ccauETagV2)
+	}
+
+	checkedPR2 := env.runChecks(t, ctx, pr2ID, sappr.CheckKindPreflightEtag)
+	if chk := scenarioFindCheck(checkedPR2, sappr.CheckKindPreflightEtag); chk == nil || chk.Status != sappr.CheckStatusSuccess || chk.Blocking {
+		t.Fatalf("PR #2 expected preflight_etag=success, got %+v", chk)
+	}
+	if merged := env.prRPCAndWait(t, ctx, "sap.pr.merge", pr2ID); merged.State != sappr.StateMerged {
+		t.Fatalf("PR #2 expected StateMerged, got %s (%+v)", merged.State, merged.LastMergeJob)
+	}
+	if gotCCAU, ok := env.h.fake.ClassPartLines(clsUpper, "testclasses"); !ok || !slices.Equal(gotCCAU, ccauV3) {
+		t.Fatalf("PR #2 SAP CCAU mismatch: ok=%v got=%#v", ok, gotCCAU)
+	}
+}

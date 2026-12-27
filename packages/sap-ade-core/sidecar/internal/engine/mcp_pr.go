@@ -319,8 +319,10 @@ func (b *engineMCPBackend) collectCommitPaths(
 			clsName, part := strings.ToUpper(cp.ClassName), strings.ToLower(strings.TrimSpace(cp.Part))
 			objKey := sappr.CanonicalObjectKey("CLASS", clsName)
 			covered := explicitCov.coversPart(clean, objKey, part)
-			if !covered && hasPM && pm.baseline.Etag != "" {
-				stepETags[clean] = pm.baseline.Etag
+			partETag := pm.baseline.PartEtag(part)
+			if !covered && hasPM && partETag != "" {
+				stepETags[clean] = partETag
+				stepETags[objKey+":part:"+part] = partETag
 			}
 			addTouchedObjectRefWithMethods(touchedMap, fullScopeMap, "CLASS", clsName, clean, pm.baseline.PackageName, nil)
 			if key := objKey + "|" + part; !covered && !generated[key] {
@@ -331,7 +333,7 @@ func (b *engineMCPBackend) collectCommitPaths(
 					return nil, fmt.Errorf("cannot auto-generate step for new class part %q without checkout baseline: use steps[] with sap_write_class_part, packageName/class creation, and expectedEtag: \"new\"", clean)
 				}
 				partArgs := map[string]any{"name": clsName, "part": part}
-				setIfNonEmpty(partArgs, "expectedEtag", pm.baseline.Etag)
+				setIfNonEmpty(partArgs, "expectedEtag", partETag)
 				if err := addAuto(&autoPart, map[string]any{"tool": "sap_write_class_part", "args": partArgs, "path": clean}, fmt.Sprintf("class part step for %q", clean)); err != nil {
 					return nil, err
 				}

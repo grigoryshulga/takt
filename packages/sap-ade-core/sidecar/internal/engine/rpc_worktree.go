@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -417,29 +418,33 @@ func (e *Engine) checkoutSAPObjectResolvedWithOptions(ctx context.Context, rc *R
 		lines = []string{}
 	}
 	locals := map[string][]string{}
+	partEtags := map[string]string{}
 	if target.Type == "CLASS" {
 		verifiedParts, partErr := operations.ReadVerifiedClassParts(ctx, func(c context.Context, tool string, args map[string]any) (any, error) {
 			return e.sapBridge.ReadTool(c, profile, tool, args)
-		}, target.Name, srcRes, operations.ClassPartsReadOptions{})
+		}, target.Name, srcRes, operations.ClassPartsReadOptions{RequireETag: true})
 		if partErr != nil {
 			return nil, partErr
 		}
 		for _, ent := range abap.PartNames {
 			if partRes, ok := verifiedParts[ent.Suffix]; ok && partRes.Present && len(partRes.Lines) > 0 {
 				locals[ent.Property] = partRes.Lines
+				if et := strings.TrimSpace(partRes.ETag); et != "" {
+					partEtags[ent.Suffix] = et
+				}
 			}
 		}
 	}
 	objectKey := target.Type + ":" + target.Name
 	var existingBaseline *gitworktree.Baseline
 	if bl, ok := rc.Saved.Baselines[objectKey]; ok {
-		existingBaseline = &gitworktree.Baseline{SHA: bl.SHA, Paths: bl.Paths, Etag: bl.Etag, Hash: bl.Hash, Transport: bl.Transport, System: rc.Saved.Profile.System, Client: rc.Saved.Profile.Client}
+		existingBaseline = &gitworktree.Baseline{SHA: bl.SHA, Paths: bl.Paths, Etag: bl.Etag, PartEtags: maps.Clone(bl.PartEtags), Hash: bl.Hash, Transport: bl.Transport, System: rc.Saved.Profile.System, Client: rc.Saved.Profile.Client}
 	}
 	statusRes, _ := e.sapBridge.ReadTool(ctx, profile, "sap_object_status", map[string]any{"type": target.Type, "name": target.Name})
 	occMap, _ := statusRes["occupancy"].(map[string]any)
 	effectivePkg := strings.ToUpper(firstNonEmptyStr(pkgName, strFromMap(srcRes, "packageName"), strFromMap(occMap, "packageName")))
 	coRes, err := gitworktree.CheckoutSources(ctx, rc.Workspace.Path, gitworktree.Target{Type: target.Type, Name: target.Name}, &gitworktree.SapSourcePayload{
-		Type: target.Type, Name: target.Name, Etag: strFromMap(srcRes, "etag"), Lines: lines, Group: strFromMap(srcRes, "group"), Locals: locals,
+		Type: target.Type, Name: target.Name, Etag: strFromMap(srcRes, "etag"), PartEtags: partEtags, Lines: lines, Group: strFromMap(srcRes, "group"), Locals: locals,
 	}, existingBaseline, gitworktree.CheckoutOptions{Config: e.gitWorktreeConfig(), PackageName: effectivePkg, RefreshBaseline: refreshBaseline, Force: force})
 	if err != nil {
 		return nil, err
@@ -450,7 +455,7 @@ func (e *Engine) checkoutSAPObjectResolvedWithOptions(ctx context.Context, rc *R
 			saved.Baselines = map[string]BindingBaseline{}
 		}
 		saved.Baselines[objectKey] = BindingBaseline{
-			SHA: coRes.Baseline.SHA, Paths: coRes.Baseline.Paths, Etag: coRes.Baseline.Etag, Hash: coRes.Baseline.Hash,
+			SHA: coRes.Baseline.SHA, Paths: coRes.Baseline.Paths, Etag: coRes.Baseline.Etag, PartEtags: maps.Clone(coRes.Baseline.PartEtags), Hash: coRes.Baseline.Hash,
 			Transport: transport, Repository: fromRepo, PackageName: firstNonEmptyStr(effectivePkg, pkgName),
 		}
 		if _, err := e.saveBindingAndEmit(ctx, rc.Workspace.ID, rc.Workspace.Path, saved, true); err != nil {
