@@ -112,8 +112,16 @@ func (e *Engine) lookupPR(ctx context.Context, loc prLocatorInput, fallbackProfi
 	return match, nil
 }
 
-func (e *Engine) resolvePR(ctx context.Context, loc prLocatorInput) (*sappr.SapPullRequest, error) {
-	resolved, err := e.ResolvePRInScope(ctx, PRScopeRequest{Locator: loc, Caller: callerFocusFromContext(ctx), Mode: PRScopeExecute, RequireProfile: true, RequireCallerContext: true})
+func (e *Engine) resolvePR(ctx context.Context, loc prLocatorInput, caller *protocol.RpcCaller) (*sappr.SapPullRequest, error) {
+	effectiveCaller := cmp.Or(caller, callerFocusFromContext(ctx))
+	resolved, err := e.ResolvePRInScope(ctx, PRScopeRequest{
+		Locator:                    loc,
+		Caller:                     effectiveCaller,
+		Mode:                       PRScopeExecute,
+		RequireProfile:             true,
+		RequireCallerContext:       true,
+		AllowDifferentCallerThread: !isAgentCaller(effectiveCaller),
+	})
 	if err != nil {
 		return nil, err
 	}

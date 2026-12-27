@@ -51,6 +51,73 @@ function mapInitialTab(tab: SapPrWorkspaceRendererProps["initialTab"]): SapPrWor
   return "code";
 }
 
+interface PrScopedClientContext {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly worktreePath?: string | undefined;
+}
+
+const PR_CHECK_METHODS = new Set([
+  "sap.unit.run",
+  "sap.atc.check",
+  "sap.atc.variants",
+  "sap.pr.postAtcRerun",
+  "sap.pr.recheck",
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function wrapPrScopedClient(client: SapApiClient, scope: PrScopedClientContext): SapApiClient {
+  if (!scope.workspaceId && !scope.profileId && !scope.worktreePath) return client;
+  return new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop !== "request") return Reflect.get(target, prop, receiver);
+      return (method: string, params?: unknown, options?: Record<string, unknown>) => {
+        if (!PR_CHECK_METHODS.has(method)) {
+          return (target.request as (...args: unknown[]) => unknown)(method, params, options);
+        }
+        const nextParams: Record<string, unknown> = isPlainRecord(params) ? { ...params } : {};
+        const hasProfile =
+          typeof nextParams.profileId === "string" && nextParams.profileId.trim().length > 0;
+        const hasWorkspace =
+          typeof nextParams.workspaceId === "string" && nextParams.workspaceId.trim().length > 0;
+        if (method === "sap.unit.run") {
+          if (scope.profileId && !hasProfile) {
+            // Route read-only ABAP Unit through PR profileId so cross-thread/page runs do not require focused worktree.
+            nextParams.workspaceId = "";
+            nextParams.profileId = scope.profileId;
+          } else if (scope.workspaceId && !hasWorkspace) {
+            nextParams.workspaceId = scope.workspaceId;
+          }
+        } else {
+          if (scope.profileId && !hasProfile) nextParams.profileId = scope.profileId;
+          if (scope.workspaceId && !hasWorkspace) nextParams.workspaceId = scope.workspaceId;
+          if (
+            (method === "sap.pr.postAtcRerun" || method === "sap.pr.recheck") &&
+            scope.worktreePath &&
+            !(
+              typeof nextParams.workspaceRoot === "string" &&
+              nextParams.workspaceRoot.trim().length > 0
+            )
+          ) {
+            nextParams.workspaceRoot = scope.worktreePath;
+          }
+        }
+        let nextOptions = options;
+        if (scope.workspaceId && isPlainRecord(options) && isPlainRecord(options.caller)) {
+          nextOptions = {
+            ...options,
+            caller: { ...options.caller, workspaceId: scope.workspaceId },
+          };
+        }
+        return (target.request as (...args: unknown[]) => unknown)(method, nextParams, nextOptions);
+      };
+    },
+  });
+}
+
 interface EmbeddedPrTransportDetailProps {
   readonly environmentId: EnvironmentId;
   readonly prNumber: number;
@@ -278,7 +345,12 @@ export function SapPrWorkspaceHost({
   );
   const prWorkspaceId = sapPr?.workspaceId?.trim() || undefined;
   const prProfileId = sapPr?.profileId?.trim() || undefined;
-  const effectiveWorkspaceId = prWorkspaceId ?? activeWorkspaceId ?? undefined;
+  const prWorktreePath = sapPr?.worktreePath?.trim() || undefined;
+  const prBoundWorkspaceId = prWorktreePath
+    ? (findSapBindingByWorktreePath(environmentId, prWorktreePath)?.workspaceId ?? undefined)
+    : undefined;
+  const prOwnedWorkspaceId = prWorkspaceId ?? prBoundWorkspaceId;
+  const effectiveWorkspaceId = prOwnedWorkspaceId ?? activeWorkspaceId ?? undefined;
   const ownerThreadId = sapPr?.ownerThreadId?.trim() || undefined;
   const boundThreadRef = effectiveWorkspaceId ? readSapBoundThreadRef(effectiveWorkspaceId) : null;
   const effectiveThreadRef: ScopedThreadRef | null =
@@ -289,7 +361,7 @@ export function SapPrWorkspaceHost({
         ? boundThreadRef
         : null);
   const threadShell = useThreadShell(effectiveThreadRef);
-  const prCwd = sapPr?.worktreePath ?? threadShell?.worktreePath ?? undefined;
+  const prCwd = prWorktreePath ?? threadShell?.worktreePath ?? undefined;
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const prScopeKey = `${environmentId}:${resolvedReference.repository}#${resolvedReference.number}`;
   const [activeTransportState, setActiveTransportState] = useState<{
@@ -407,10 +479,34 @@ export function SapPrWorkspaceHost({
     await dispatchSapLink(parsed, linkContext);
   };
 
+  const prHostEnvironment = {
+    readConnection: (envId: string) => {
+      const conn = readConnection(envId as EnvironmentId);
+      if (!conn || envId !== environmentId) return conn;
+      return {
+        ...conn,
+        getFocusedWorkspaceId: () => prOwnedWorkspaceId ?? conn.getFocusedWorkspaceId?.() ?? null,
+        getFocusedThreadId: () =>
+          ownerThreadId ?? effectiveThreadRef?.threadId ?? conn.getFocusedThreadId?.() ?? null,
+      };
+    },
+    readActiveWorkspaceId: (envId: string) =>
+      envId === environmentId && prOwnedWorkspaceId
+        ? prOwnedWorkspaceId
+        : readActiveWorkspace(envId as EnvironmentId),
+    createClient: (conn: SapConnectionConfig) =>
+      wrapPrScopedClient((createClient ?? createSapApiClient)(conn), {
+        workspaceId: prOwnedWorkspaceId,
+        profileId: prProfileId,
+        worktreePath: prWorktreePath,
+      }),
+  };
+
   return (
     <T3SapHostProvider
       agent={{ dispatchAction }}
       availability="enabled"
+      environment={prHostEnvironment}
       environmentId={environmentId}
       navigation={{ openLink }}
       reuseIfPresent

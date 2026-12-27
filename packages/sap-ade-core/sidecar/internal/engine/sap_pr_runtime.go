@@ -1025,7 +1025,7 @@ func (e *Engine) ResolvePRInScope(ctx context.Context, req PRScopeRequest) (*Res
 			}
 		}
 	}
-	if prOwner != "" && callerTID != "" && callerTID != prOwner && (isAgent || !req.AllowDifferentCallerThread) {
+	if isAgent && prOwner != "" && callerTID != "" && callerTID != prOwner {
 		return nil, sappr.NewScopeMismatchError(sappr.ErrCodeScopeMismatch, "owner_thread", prOwner, callerTID, fmt.Sprintf("Тред %s не совпадает с тредом-владельцем PR#%d (%s).", callerTID, pr.Number, prOwner),
 			map[string]any{"prId": pr.ID, "prNumber": pr.Number, "ownerThreadId": prOwner, "callerThreadId": callerTID})
 	}
@@ -1112,7 +1112,7 @@ func (e *Engine) ResolvePRInScope(ctx context.Context, req PRScopeRequest) (*Res
 	if err := validatePinnedScopeHeader(outCtx, pr, wsID, effTID, prProf, isLegacy); err != nil {
 		return nil, err
 	}
-	if callerTID != "" {
+	if callerTID != "" && (isAgent || isLegacy || callerTID == prOwner) {
 		rec, err := loadCallerRec()
 		if err != nil {
 			return nil, err

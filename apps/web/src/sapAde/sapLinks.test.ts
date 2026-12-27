@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import {
+  refreshSapBindingsSummary,
+  resetSapBindingsStoreForTests,
+  setSapBindingsStoreDepsForTests,
+} from "./sapBindingsStore";
+import {
   dispatchSapLink,
   invalidateVerifiedProfilesCache,
   isSapMarkdownHref,
@@ -32,6 +37,7 @@ function makeClient(profiles: readonly Record<string, unknown>[] = []) {
 describe("sapLinks", () => {
   beforeEach(() => {
     invalidateVerifiedProfilesCache();
+    resetSapBindingsStoreForTests();
     useRightPanelStore.setState({ byThreadKey: {} });
     useSapStore.setState({ activeWorkspaceId: null, byWorkspaceId: {} });
   });
@@ -275,5 +281,78 @@ describe("sapLinks", () => {
     );
     expect(useSapStore.getState().activeWorkspaceId).toBeNull();
     expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toBeUndefined();
+  });
+
+  it("resolves workspaceId from thread SAP binding when clicking sap://object from Issue card without SAP tab opened (#318)", async () => {
+    const envId = EnvironmentId.make("env-issue-1");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-bound-issue") };
+    const connection = { environmentId: envId, httpBaseUrl: "http://127.0.0.1:0" };
+    setSapBindingsStoreDepsForTests({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              [threadRef.threadId]: {
+                threadId: threadRef.threadId,
+                workspaceId: "ws-bound",
+                profileId: "prof-dev",
+                systemId: "DEV",
+                client: "100",
+                environmentTone: "dev",
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+    await refreshSapBindingsSummary(envId, connection);
+
+    const { calls, client } = makeClient([
+      { id: "prof-dev", label: "DEV", system: "DEV", client: "100", baseUrl: "https://sap.local" },
+    ]);
+    const notify = vi.fn();
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => null,
+      readWorkspaceId: async () => null,
+      notify,
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_DEMO")!, ctx);
+
+    expect(notify).not.toHaveBeenCalled();
+    expect(useSapStore.getState().activeWorkspaceId).toBe("ws-bound");
+    expect(calls).toContain("sap.classOverview");
+  });
+
+  it("falls back to verified SAP profile for read-only sap://object link when cwd and activeWorkspaceId are absent (#318)", async () => {
+    const envId = EnvironmentId.make("env-issue-2");
+    const threadRef = { environmentId: envId, threadId: ThreadId.make("t-unbound-issue") };
+    const { calls, client } = makeClient([
+      { id: "prof-dev", label: "DEV", system: "DEV", client: "100", baseUrl: "https://sap.local" },
+    ]);
+    const notify = vi.fn();
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef,
+      cwd: undefined,
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => null,
+      readWorkspaceId: async () => null,
+      notify,
+      createClient: () => client,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_DEMO?profile=DEV")!, ctx);
+
+    expect(notify).not.toHaveBeenCalled();
+    expect(useSapStore.getState().activeWorkspaceId).toBe("sap-readonly:prof-dev");
+    expect(calls).toContain("sap.settings");
+    expect(calls).toContain("sap.classOverview");
   });
 });

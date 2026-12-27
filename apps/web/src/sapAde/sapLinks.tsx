@@ -42,8 +42,12 @@ import { useState, type ReactNode } from "react";
 
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { useRightPanelStore } from "../rightPanelStore";
-import { readThreadShell } from "../state/entities";
-import { findSapBindingByWorktreePath } from "./sapBindingsStore";
+import { readProject, readThreadShell } from "../state/entities";
+import {
+  findSapBindingByThreadId,
+  findSapBindingByWorktreePath,
+  readSapBindingsSummary,
+} from "./sapBindingsStore";
 import {
   bindSapWorkspaceThread,
   openSapViewRightPanelTab,
@@ -462,19 +466,67 @@ export async function dispatchSapLink(
     return;
   }
 
+  const requestedProfile =
+    (("profile" in parsed ? parsed.profile : undefined) ?? context.profileId)?.trim() || undefined;
   const explicitWorkspaceId = context.workspaceId?.trim() || null;
+  const threadShell = context.threadRef ? readThreadShell(context.threadRef) : null;
+  const projectCwd = threadShell?.projectId
+    ? (readProject({ environmentId, projectId: threadShell.projectId })?.workspaceRoot ?? undefined)
+    : undefined;
+  const effectiveCwd =
+    context.cwd?.trim() || threadShell?.worktreePath?.trim() || projectCwd?.trim() || undefined;
+  const threadBinding = context.threadRef
+    ? findSapBindingByThreadId(environmentId, context.threadRef.threadId)
+    : null;
   let workspaceId =
     explicitWorkspaceId ??
-    (context.cwd
-      ? (findSapBindingByWorktreePath(environmentId, context.cwd)?.workspaceId ?? null)
+    threadBinding?.workspaceId ??
+    (effectiveCwd
+      ? (findSapBindingByWorktreePath(environmentId, effectiveCwd)?.workspaceId ?? null)
       : null);
-  if (!workspaceId && context.cwd)
+  if (!workspaceId && effectiveCwd)
     workspaceId = await context.readWorkspaceId(
       connection,
-      context.cwd,
+      effectiveCwd,
       context.threadRef?.threadId,
     );
   if (!workspaceId) workspaceId = context.readActiveWorkspaceId(environmentId) ?? null;
+
+  const client = (context.createClient ?? createSapApiClient)(connection);
+  let fallbackProfileId = requestedProfile;
+  const isReadOnlyLink =
+    parsed.kind === "object" ||
+    parsed.kind === "table" ||
+    parsed.kind === "fm" ||
+    parsed.kind === "where-used" ||
+    parsed.kind === "search";
+  if (!workspaceId && (requestedProfile || isReadOnlyLink)) {
+    const bindings = Object.values(readSapBindingsSummary(environmentId));
+    if (requestedProfile) {
+      const needle = requestedProfile.toLowerCase();
+      const matchedBinding = bindings.find(
+        (b) =>
+          b.workspaceId &&
+          (b.profileId?.toLowerCase() === needle || b.systemId.toLowerCase() === needle),
+      );
+      if (matchedBinding?.workspaceId) workspaceId = matchedBinding.workspaceId;
+    } else if (isReadOnlyLink) {
+      const boundWs = bindings.find((b) => Boolean(b.workspaceId))?.workspaceId;
+      if (boundWs) workspaceId = boundWs;
+    }
+  }
+  if (!workspaceId && (requestedProfile || isReadOnlyLink)) {
+    const profiles = await loadVerifiedProfiles(client, "");
+    const matched = requestedProfile
+      ? matchSapProfileQuery(profiles, requestedProfile)
+      : isReadOnlyLink
+        ? (profiles[0] ?? null)
+        : null;
+    if (matched) {
+      fallbackProfileId = matched.id;
+      workspaceId = `sap-readonly:${matched.id}`;
+    }
+  }
   if (!workspaceId) {
     context.notify({
       title: "SAP ADE",
@@ -485,7 +537,6 @@ export async function dispatchSapLink(
   }
 
   const store = useSapStore.getState();
-  const client = (context.createClient ?? createSapApiClient)(connection);
   const makeCaller = (
     contributionId: SapContributionId,
     surface: SapCallerSurface = "panel",
@@ -497,14 +548,11 @@ export async function dispatchSapLink(
   });
 
   try {
-    const requestedProfile =
-      (("profile" in parsed ? parsed.profile : undefined) ?? context.profileId)?.trim() ||
-      undefined;
     const resolved = await resolveSapProfileOverride(
       client,
       environmentId,
       workspaceId,
-      requestedProfile,
+      fallbackProfileId,
     );
     if (!resolved.ok) {
       context.notify({ title: "SAP ADE", body: resolved.message, tone: "error" });

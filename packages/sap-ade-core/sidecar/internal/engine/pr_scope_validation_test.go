@@ -606,3 +606,57 @@ func TestPRScope_RpcPrRecheckLegacyCallerThread(t *testing.T) {
 		t.Fatalf("owned PR must use OwnerThreadID: st=%q readsB=%d", st, readsB.Load())
 	}
 }
+
+func TestPRScope_CrossThreadHumanVsAgent(t *testing.T) {
+	t.Parallel()
+	fakeA := fakesaptest.New()
+	t.Cleanup(fakeA.Close)
+	etagA := fakeA.SeedSource("REPORT", "ZREP_CROSS", "ZPKG", []string{"REPORT zrep_cross."}, true)
+	fakeA.SeedTransport("D01K900010", "", "TESTUSER", "D", "K", "Cross-thread transport")
+	proxyA, _, _ := wrapFakeSAPWithCounters(t, fakeA.Server(), nil, nil)
+	eng, _, wsID, wsDir, profileA := setupThreadScopedPREngine(t, proxyA)
+	ctx := context.Background()
+
+	bindThreadProfile(t, eng, wsID, "th-owner", profileA)
+	openPR := commitScopeTestPR(t, eng, wsID, wsDir, "feat/cross-open", profileA, "th-owner", sappr.BaseEnvDEV, "Cross-thread open PR", "ZREP_CROSS", "src/zrep_cross.prog.abap", etagA, "REPORT zrep_cross.\nWRITE 'cross'.\n")
+
+	humanOther := &protocol.RpcCaller{Surface: "panel", ContributionId: "sap", WorkspaceId: wsID, ThreadId: "th-other-unbound"}
+	agentOther := &protocol.RpcCaller{Surface: "agent", ContributionId: "sap", WorkspaceId: wsID, ThreadId: "th-other-agent"}
+
+	// 1. sap.pr.recheck: human in another thread succeeds; agent in another thread gets SAP_PR_SCOPE_MISMATCH.
+	recheckPayload, _ := json.Marshal(map[string]any{"prId": openPR.ID, "checks": []string{sappr.CheckKindPreflightEtag}})
+	if res := eng.CallRPC(ctx, "sap.pr.recheck", recheckPayload, humanOther); !res.OK {
+		t.Fatalf("human cross-thread sap.pr.recheck must succeed, got code=%s err=%s", res.Code, res.Error)
+	} else if jobID, _ := res.Data.(map[string]any)["jobId"].(string); jobID != "" {
+		_ = waitForMergeJob(t, eng, jobID)
+	}
+	if res := eng.CallRPC(ctx, "sap.pr.recheck", recheckPayload, agentOther); res.OK || res.Code != sappr.ErrCodeScopeMismatch {
+		t.Fatalf("agent cross-thread sap.pr.recheck must fail with %s, got ok=%v code=%s err=%s", sappr.ErrCodeScopeMismatch, res.OK, res.Code, res.Error)
+	}
+
+	// 2. sap.pr.comment & sap.pr.submitReview: human in another (unbound) thread succeeds; agent in another thread gets SAP_PR_SCOPE_MISMATCH.
+	commentPayload, _ := json.Marshal(map[string]any{"prId": openPR.ID, "body": "Human cross-thread comment"})
+	if res := eng.CallRPC(ctx, "sap.pr.comment", commentPayload, humanOther); !res.OK {
+		t.Fatalf("human cross-thread sap.pr.comment must succeed, got code=%s err=%s", res.Code, res.Error)
+	}
+	if res := eng.CallRPC(ctx, "sap.pr.comment", commentPayload, agentOther); res.OK || res.Code != sappr.ErrCodeScopeMismatch {
+		t.Fatalf("agent cross-thread sap.pr.comment must fail with %s, got ok=%v code=%s err=%s", sappr.ErrCodeScopeMismatch, res.OK, res.Code, res.Error)
+	}
+	reviewPayload, _ := json.Marshal(map[string]any{"prId": openPR.ID, "verdict": "comment", "body": "LGTM from another thread"})
+	if res := eng.CallRPC(ctx, "sap.pr.submitReview", reviewPayload, humanOther); !res.OK {
+		t.Fatalf("human cross-thread sap.pr.submitReview must succeed, got code=%s err=%s", res.Code, res.Error)
+	}
+
+	// 3. sap.pr.postAtcRerun on merged PR: human in another thread succeeds; agent in another thread gets SAP_PR_SCOPE_MISMATCH.
+	mergedPR := commitScopeTestPR(t, eng, wsID, wsDir, "feat/cross-merged", profileA, "th-owner", sappr.BaseEnvDEV, "Cross-thread merged PR", "ZREP_CROSS", "src/zrep_cross.prog.abap", etagA, "REPORT zrep_cross.\nWRITE 'merged'.\n")
+	if _, _, err := eng.prMgr.TransitionState(ctx, mergedPR.ID, sappr.StateMerged, sappr.TransitionOptions{}); err != nil {
+		t.Fatalf("transition merged PR: %v", err)
+	}
+	postAtcPayload, _ := json.Marshal(map[string]any{"prId": mergedPR.ID})
+	if res := eng.CallRPC(ctx, "sap.pr.postAtcRerun", postAtcPayload, humanOther); !res.OK {
+		t.Fatalf("human cross-thread sap.pr.postAtcRerun must succeed, got code=%s err=%s", res.Code, res.Error)
+	}
+	if res := eng.CallRPC(ctx, "sap.pr.postAtcRerun", postAtcPayload, agentOther); res.OK || res.Code != sappr.ErrCodeScopeMismatch {
+		t.Fatalf("agent cross-thread sap.pr.postAtcRerun must fail with %s, got ok=%v code=%s err=%s", sappr.ErrCodeScopeMismatch, res.OK, res.Code, res.Error)
+	}
+}
