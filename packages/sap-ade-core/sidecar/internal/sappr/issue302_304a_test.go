@@ -53,8 +53,14 @@ func TestIssue302_AutoReconcileZeroAppliedAndFailClosed(t *testing.T) {
 		}
 		_, _ = jr.Wait(ctx, j1.ID)
 		after, _ := mgr.Get(ctx, res.PR.ID)
-		if after.State != StateNeedsAttention || after.RecoveryBlock != nil || ActiveRecoveryBlock(after) != nil || b.inspectCalls.Load() != 1 {
-			t.Fatalf("expected reversible needs_attention without RecoveryBlock, got state=%q block=%+v inspect=%d", after.State, after.RecoveryBlock, b.inspectCalls.Load())
+		if after.State != StateOpen || after.RecoveryBlock != nil || ActiveRecoveryBlock(after) != nil || b.inspectCalls.Load() != 1 {
+			t.Fatalf("expected auto-reconcile revert to open without RecoveryBlock, got state=%q block=%+v inspect=%d", after.State, after.RecoveryBlock, b.inspectCalls.Load())
+		}
+		if after.LastMergeJob == nil || after.LastMergeJob.State != "failed" || after.LastMergeJob.ErrorCode != "HTTP_409" || after.LastMergeJob.CompletedSteps != 0 {
+			t.Fatalf("expected failed 0-step LastMergeJob preserved on open PR, got %+v", after.LastMergeJob)
+		}
+		if after.LastReconcile == nil || after.LastReconcile.Outcome != "reverted_to_open" || after.LastReconcile.RecordedSteps != 0 || after.LastReconcile.UnknownSteps != 0 {
+			t.Fatalf("expected reverted_to_open LastReconcile preserved on open PR, got %+v", after.LastReconcile)
 		}
 		if _, err := mgr.Commit(ctx, CommitRequest{
 			WorkspaceID: "ws-302-ok", ProfileID: "dev", BaseEnv: BaseEnvDEV, PrID: res.PR.ID, ReplaceSteps: true,
@@ -70,6 +76,88 @@ func TestIssue302_AutoReconcileZeroAppliedAndFailClosed(t *testing.T) {
 		_, _ = jr.Wait(ctx, j2.ID)
 		if final, _ := mgr.Get(ctx, res.PR.ID); final.State != StateMerged {
 			t.Fatalf("expected merged after repair, got %q", final.State)
+		}
+	})
+
+	// 1b. #317: EffectNone step-0 errors (STALE_SOURCE / ABAP_SYNTAX_ERROR) revert to open with error context and direct retry, while recordedSteps>0 stays protected.
+	t.Run("zero_applied_effect_none_reverts_to_open_and_partial_stays_blocked", func(t *testing.T) {
+		t.Parallel()
+		for _, errCode := range []string{"STALE_SOURCE", "ABAP_SYNTAX_ERROR"} {
+			errCode := errCode
+			var failOnce atomic.Bool
+			failOnce.Store(true)
+			b := &fakeMergeBackend{
+				executeStepFn: func(_ context.Context, _ *jobs.JobContext, _ *SapPullRequest, step MergeStep, tr, _ string, _ bool) (*StepWriteResult, error) {
+					if failOnce.Swap(false) {
+						return nil, failure.New(errCode, "execute", failure.EffectNone, failure.RetryAfterUserAction, "step 0 failed: "+errCode)
+					}
+					return &StepWriteResult{
+						StepIndex: step.Index, ObjectKey: step.ObjectKey, Path: step.Path, ActualETag: "etag-1",
+						CTS: &CTSEvidence{Outcome: CTSConfirmed, Transport: tr}, NormalizedReadback: true,
+					}, nil
+				},
+			}
+			mgr, jr, runner := newTestMergeHarness(t, b, nil)
+			res, err := mgr.Commit(ctx, CommitRequest{
+				WorkspaceID: "ws-317-" + errCode, ProfileID: "dev", BaseEnv: BaseEnvDEV, Title: "Zero applied " + errCode, RequestedTransport: "DEVK900317",
+				Files: map[string][]byte{"src/z317.prog.abap": []byte("REPORT z317.")},
+				Steps: []json.RawMessage{makeStepJSON("REPORT", "Z317", "src/z317.prog.abap", "etag-0")},
+			})
+			if err != nil {
+				t.Fatalf("Commit(%s): %v", errCode, err)
+			}
+			_, j1, err := runner.StartMerge(ctx, MergeStartRequest{PrID: res.PR.ID, ApprovedBy: testActor})
+			if err != nil {
+				t.Fatalf("StartMerge #1(%s): %v", errCode, err)
+			}
+			_, _ = jr.Wait(ctx, j1.ID)
+			after, _ := mgr.Get(ctx, res.PR.ID)
+			if after.State != StateOpen || after.RecoveryBlock != nil || ActiveRecoveryBlock(after) != nil {
+				t.Fatalf("%s: expected open without RecoveryBlock, got state=%q block=%+v", errCode, after.State, after.RecoveryBlock)
+			}
+			if after.LastMergeJob == nil || after.LastMergeJob.ErrorCode != errCode || after.LastReconcile == nil || after.LastReconcile.Outcome != "reverted_to_open" || after.LastReconcile.RecordedSteps != 0 {
+				t.Fatalf("%s: expected preserved error context on open PR, job=%+v rec=%+v", errCode, after.LastMergeJob, after.LastReconcile)
+			}
+			// Direct retry succeeds without AcceptSapState.
+			_, j2, err := runner.StartMerge(ctx, MergeStartRequest{PrID: res.PR.ID, ApprovedBy: testActor})
+			if err != nil {
+				t.Fatalf("StartMerge #2(%s): %v", errCode, err)
+			}
+			_, _ = jr.Wait(ctx, j2.ID)
+			if final, _ := mgr.Get(ctx, res.PR.ID); final.State != StateMerged {
+				t.Fatalf("%s: expected merged after direct retry, got %q", errCode, final.State)
+			}
+		}
+
+		// Partial write (step 0 recorded, step 1 fails with EffectNone ABAP_SYNTAX_ERROR) MUST stay in needs_attention with active partial_write RecoveryBlock.
+		bPart := &fakeMergeBackend{
+			executeStepFn: func(_ context.Context, _ *jobs.JobContext, _ *SapPullRequest, step MergeStep, tr, _ string, _ bool) (*StepWriteResult, error) {
+				if step.Index == 0 {
+					return &StepWriteResult{
+						StepIndex: 0, ObjectKey: step.ObjectKey, Path: step.Path, ActualETag: "etag-p1",
+						CTS: &CTSEvidence{Outcome: CTSConfirmed, Transport: tr}, NormalizedReadback: true,
+					}, nil
+				}
+				return nil, failure.New("ABAP_SYNTAX_ERROR", "execute", failure.EffectNone, failure.RetryAfterUserAction, "syntax error on step 2")
+			},
+		}
+		mgrP, jrP, runnerP := newTestMergeHarness(t, bPart, nil)
+		resP, err := mgrP.Commit(ctx, CommitRequest{
+			WorkspaceID: "ws-317-part", ProfileID: "dev", BaseEnv: BaseEnvDEV, Title: "Partial #317", RequestedTransport: "DEVK900318",
+			Files: map[string][]byte{"src/z317a.prog.abap": []byte("REPORT z317a."), "src/z317b.prog.abap": []byte("REPORT z317b.")},
+			Steps: []json.RawMessage{makeStepJSON("REPORT", "Z317A", "src/z317a.prog.abap", "e0"), makeStepJSON("REPORT", "Z317B", "src/z317b.prog.abap", "e0")},
+		})
+		if err != nil {
+			t.Fatalf("Commit partial: %v", err)
+		}
+		_, jp, _ := runnerP.StartMerge(ctx, MergeStartRequest{PrID: resP.PR.ID, ApprovedBy: testActor})
+		_, _ = jrP.Wait(ctx, jp.ID)
+		afterP, _ := mgrP.Get(ctx, resP.PR.ID)
+		if afterP.State != StateNeedsAttention || afterP.RecoveryBlock == nil || !afterP.RecoveryBlock.Active || afterP.RecoveryBlock.Reason != RecoveryReasonPartialWrite || afterP.RecoveryBlock.RecordedSteps != 1 {
+			t.Fatalf("partial write must stay protected in needs_attention/partial_write, got state=%q block=%+v", afterP.State, afterP.RecoveryBlock)
+		}
+		if _, err := mgrP.Commit(ctx, CommitRequest{WorkspaceID: "ws-317-part", ProfileID: "dev", PrID: resP.PR.ID, Message: "blocked"}); !IsCode(err, ErrCodePendingPublication) {
+			t.Fatalf("partial write commit must fail closed with %s, got %v", ErrCodePendingPublication, err)
 		}
 	})
 

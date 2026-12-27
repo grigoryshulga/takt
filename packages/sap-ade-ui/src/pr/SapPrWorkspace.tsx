@@ -539,6 +539,7 @@ function SapPrWorkspaceBody(p: SapPrWorkspaceProps) {
                 : undefined
             }
             onResumeMerge={op(() => data.operations.resumeMerge())}
+            onRetryPublish={publishDisabledReason ? undefined : () => publishAction.run()}
             onSyncBaseline={
               data.canOperate
                 ? async () => (await data.operations.syncBaseline(), p.onActed?.("sync"))
@@ -600,6 +601,9 @@ function SapPrWorkspaceBody(p: SapPrWorkspaceProps) {
             pr ? async (body) => void (await data.operations.addComment(body)) : undefined
           }
           onCloseVersionCompare={versionCompare.closeCompare}
+          onFixWithAgent={
+            pr && host.agent.dispatchAction ? () => handleFixPrWithAgent(pr) : undefined
+          }
           onOpenParentPr={p.onOpenParentPr}
           onRecheck={op(() => data.operations.recheck())}
           onReconcile={

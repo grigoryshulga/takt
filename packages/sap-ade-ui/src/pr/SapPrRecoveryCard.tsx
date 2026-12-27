@@ -9,6 +9,7 @@ import {
   isRecoveryRequiredReason,
   isTransportUnresolvedReason,
   resolveCtsBlockKind,
+  resolveLinearRecoveryCopy,
 } from "./deriveRecoveryPresentation";
 import { PrActionBtn } from "./prUiPrimitives";
 import { makeCanonicalEnvProfile } from "./sapPrFormatting";
@@ -35,6 +36,7 @@ export interface SapPrRecoveryCardProps {
   readonly onReconcile?: (() => Promise<void> | void) | undefined;
   readonly onResume?: (() => Promise<void> | void) | undefined;
   readonly onAcceptSapState?: (() => Promise<void> | void) | undefined;
+  readonly onFixWithAgent?: (() => Promise<void> | void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -84,6 +86,7 @@ export function SapPrRecoveryCard({
   onReconcile,
   onResume,
   onAcceptSapState,
+  onFixWithAgent,
   className,
 }: SapPrRecoveryCardProps) {
   const blk: SapPrRecoveryBlock | null =
@@ -114,14 +117,28 @@ export function SapPrRecoveryCard({
     outcome === "conflict" ||
     blk?.reason === "conflict" ||
     steps.some((s) => s.status === "conflict");
+  const isConfirmedPartialBlock =
+    blk !== null &&
+    blk.reason === "partial_write" &&
+    !hasUnknown &&
+    !hasConflict &&
+    !isTrUnres &&
+    cts === null &&
+    !isRecoveryRequiredReason(conflictReason);
   const blocked =
     hasUnknown ||
-    blk !== null ||
+    (blk !== null && !isConfirmedPartialBlock) ||
     isRecoveryRequiredReason(conflictReason) ||
     isTrUnres ||
     cts !== null;
   const canResume = Boolean(onResume) && !fatalUnsupported && !blocked && !hasConflict && rem > 0;
   const hint = transportHint ?? (isTrUnres ? TRANSPORT_UNRESOLVED_HINT : undefined);
+  const linear = resolveLinearRecoveryCopy({
+    recordedCount: rec,
+    remainingCount: rem,
+    unknownCount: unk,
+    hasSafetyBlock: blocked,
+  });
   const heading = isTrUnres
     ? "Не удалось подтвердить создание транспорта"
     : cts === "cts_missing"
@@ -132,7 +149,18 @@ export function SapPrRecoveryCard({
           ? "Требуется сверка с SAP"
           : hasConflict
             ? "Конфликт публикации"
-            : "Сверка незавершённой операции";
+            : linear.allStepsRecorded
+              ? "Все шаги записаны в SAP"
+              : linear.zeroStepsRecorded
+                ? "В SAP ничего не записано"
+                : "Публикация остановлена";
+  const summaryLine = blocked
+    ? `Исходная система ${sourceSystem}. Автоповтор и продолжение скрыты до проверки состояния в SAP.`
+    : linear.allStepsRecorded
+      ? `${linear.factLine} (${sourceSystem}).`
+      : linear.zeroStepsRecorded
+        ? `В SAP ничего не записано (${sourceSystem}). Можно вернуть PR в правку или повторить публикацию.`
+        : `${linear.factLine} (${sourceSystem}). Уже записанные шаги не будут повторены.`;
 
   return (
     <SapCard className={cn("flex min-w-0 flex-col gap-2.5", className)} padding="sm" tone="default">
@@ -148,11 +176,7 @@ export function SapPrRecoveryCard({
           </div>
           <SapTargetBadge hideDot profile={makeCanonicalEnvProfile(environment)} />
         </div>
-        <p className="text-xs text-muted-foreground leading-relaxed">
-          {blocked
-            ? `Исходная система ${sourceSystem}. Автоповтор и продолжение скрыты до проверки состояния в SAP.`
-            : `Исходная система ${sourceSystem}. Выполненные шаги не будут записаны повторно.`}
-        </p>
+        <p className="text-xs text-muted-foreground leading-relaxed tabular-nums">{summaryLine}</p>
         {(unk > 0 || (blocked && (rec > 0 || rem > 0))) && (
           <div
             className="flex flex-wrap items-center gap-1.5 text-2xs tabular-nums"
@@ -207,31 +231,68 @@ export function SapPrRecoveryCard({
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          {onReconcile && (
-            <PrActionBtn
-              dataSlot="sap-pr-recovery-reconcile"
-              label="Сверить с SAP"
-              onRun={onReconcile}
-              pendingLabel="Сверяем…"
-              variant={blocked || !canResume ? "default" : "outline"}
-            />
-          )}
-          {canResume && (
-            <PrActionBtn
-              dataSlot="sap-pr-recovery-resume"
-              label="Продолжить остаток"
-              onRun={onResume!}
-              pendingLabel="Доливаем…"
-              variant="default"
-            />
-          )}
-          {onAcceptSapState && (
-            <PrActionBtn
-              dataSlot="sap-pr-recovery-accept"
-              label="Принять состояние SAP"
-              onRun={onAcceptSapState}
-              pendingLabel="Принимаем…"
-            />
+          {blocked ? (
+            onReconcile && (
+              <PrActionBtn
+                dataSlot="sap-pr-recovery-reconcile"
+                label="Сверить с SAP"
+                onRun={onReconcile}
+                pendingLabel="Сверяем…"
+                variant="default"
+              />
+            )
+          ) : (
+            <>
+              {hasConflict && onReconcile && (
+                <PrActionBtn
+                  dataSlot="sap-pr-recovery-reconcile"
+                  label="Сверить с SAP"
+                  onRun={onReconcile}
+                  pendingLabel="Сверяем…"
+                  variant="default"
+                />
+              )}
+              {canResume && linear.resumeLabel && (
+                <PrActionBtn
+                  dataSlot="sap-pr-recovery-resume"
+                  label={linear.resumeLabel}
+                  onRun={onResume!}
+                  pendingLabel={linear.resumePendingLabel}
+                  variant="default"
+                />
+              )}
+              {!canResume && fatalUnsupported && onFixWithAgent && (
+                <PrActionBtn
+                  dataSlot="sap-pr-recovery-fix"
+                  label="Исправить с агентом"
+                  onRun={onFixWithAgent}
+                  pendingLabel="Отправка…"
+                  variant="default"
+                />
+              )}
+              {onAcceptSapState && linear.acceptLabel && (
+                <PrActionBtn
+                  dataSlot="sap-pr-recovery-accept"
+                  label={linear.acceptLabel}
+                  onRun={onAcceptSapState}
+                  pendingLabel={linear.acceptPendingLabel}
+                  variant={
+                    linear.allStepsRecorded || (!canResume && !hasConflict && !fatalUnsupported)
+                      ? "default"
+                      : "outline"
+                  }
+                />
+              )}
+              {!hasConflict && onReconcile && (
+                <PrActionBtn
+                  dataSlot="sap-pr-recovery-reconcile"
+                  label="Перепроверить SAP"
+                  onRun={onReconcile}
+                  pendingLabel="Сверяем…"
+                  variant="ghost"
+                />
+              )}
+            </>
           )}
         </div>
       </div>

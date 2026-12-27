@@ -149,7 +149,7 @@ func (r *MergeRunner) handleMergeFailureWithContext(
 	if prior := ActiveRecoveryBlock(pr); prior != nil && prior.UnknownSteps > unknownSteps && commitMatchesHead(pr, prior.CommitOID) {
 		unknownSteps = prior.UnknownSteps
 	}
-	reversibleNeedsAttention, uncertainTR := fc.autoReconciledNotApplied && mutationsRecorded == 0 && unknownSteps == 0 && CanAutoClearRecoveryOnPreMutationFailure(pr), hasUncertainTransportCreate(pr)
+	confirmedZeroApplied, uncertainTR := (fc.autoReconciledNotApplied || cls.Effect == failure.EffectNone) && mutationsRecorded == 0 && unknownSteps == 0 && CanAutoClearRecoveryOnPreMutationFailure(pr), hasUncertainTransportCreate(pr)
 	var activeBlock *RecoveryBlock
 	if !CanAutoClearRecoveryOnPreMutationFailure(pr) {
 		if activeBlock = ActiveRecoveryBlock(pr); activeBlock == nil {
@@ -173,8 +173,8 @@ func (r *MergeRunner) handleMergeFailureWithContext(
 	switch {
 	case unknownSteps > 0 || uncertainTR:
 		failEv.Kind = fsm.StepEventUncertain
-	case reversibleNeedsAttention:
-		failEv.Kind, failEv.ReversibleNoMutation = fsm.StepEventFailedPreDispatch, true
+	case confirmedZeroApplied:
+		failEv.Kind = fsm.StepEventFailedPreDispatch
 	case cls.Fatal:
 		failEv.Kind = fsm.StepEventConflict
 	default:
@@ -1360,10 +1360,14 @@ func (r *MergeRunner) AcceptSapState(ctx context.Context, prID string, actor Sap
 	}
 	mergeTrimmedMap(&newBaseETags, updatedETags)
 	partialRemaining, conflictReason := summary.RemainingSteps+summary.ConflictSteps, strings.Join(summary.ConflictReasons, "; ")
+	acceptSummary := fmt.Sprintf("Оставлено записанным в SAP: %d, открыто для правки: %d.", summary.RecordedSteps, partialRemaining)
+	if summary.RecordedSteps == 0 {
+		acceptSummary = fmt.Sprintf("В SAP ничего не записано (%d осталось). PR возвращён в правку.", partialRemaining)
+	}
 	reopenedPR, err := r.mgr.AcceptPartialSapStateAtomic(ctx, pr.ID, guard, newBaseFiles, newBaseETags, TransitionOptions{
 		AcquireExecutionEpoch: true, ClearActiveJob: true, RevokeGrantReason: "accepted_sap_state_partial", ClearRecoveryBlock: true,
 		AttemptMode: AttemptModeAcceptSapState, AttemptOutcome: AttemptOutcomeAcceptedPartial, AttemptActor: actor, OutboxEffects: acceptEffects,
-		Reconcile: &ReconcileReport{Outcome: "reverted_to_open", CheckedAt: now, CommitOID: pr.HeadCommitOID, RecordedSteps: summary.RecordedSteps, RemainingSteps: partialRemaining, UnknownSteps: summary.UnknownSteps, ConflictReason: conflictReason, DriftedObjects: summary.DriftedObjects, StepStatuses: summary.StepStatuses, Summary: fmt.Sprintf("Принято частичное состояние SAP (%d записано, %d осталось). База обновлена, PR открыт.", summary.RecordedSteps, partialRemaining)},
+		Reconcile: &ReconcileReport{Outcome: "reverted_to_open", CheckedAt: now, CommitOID: pr.HeadCommitOID, RecordedSteps: summary.RecordedSteps, RemainingSteps: partialRemaining, UnknownSteps: summary.UnknownSteps, ConflictReason: conflictReason, DriftedObjects: summary.DriftedObjects, StepStatuses: summary.StepStatuses, Summary: acceptSummary},
 	})
 	if err != nil {
 		return nil, err

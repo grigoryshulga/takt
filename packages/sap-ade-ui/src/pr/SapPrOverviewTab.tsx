@@ -72,6 +72,7 @@ export interface SapPrOverviewTabProps {
   readonly onReconcile?: (() => Promise<void>) | undefined;
   readonly onResumeMerge?: (() => Promise<void>) | undefined;
   readonly onAcceptSapState?: (() => Promise<void>) | undefined;
+  readonly onFixWithAgent?: (() => Promise<void>) | undefined;
   readonly onAddComment?: ((body: string) => Promise<void>) | undefined;
 }
 
@@ -393,6 +394,7 @@ export function SapPrOverviewTab(p: SapPrOverviewTabProps) {
               environment={baseEnv}
               fatalUnsupported={p.recovery.kind === "fatal_unsupported"}
               onAcceptSapState={p.onAcceptSapState}
+              onFixWithAgent={p.onFixWithAgent}
               onReconcile={p.onReconcile}
               onResume={p.recovery.canResume ? p.onResumeMerge : undefined}
               outcome={(pr.reconcileReport ?? pr.lastReconcile)?.outcome}

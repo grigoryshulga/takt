@@ -38,6 +38,7 @@ type PrCb = (pr: SapPullRequest) => Promise<void> | void;
 export interface SapPrMergeStatusBannerProps extends Opt<{
   activeJob: SapBackgroundJob | null;
   childPrNumbers: readonly number[];
+  onRetryPublish: PrCb;
   onResumeMerge: PrCb;
   onAcceptSapState: PrCb;
   onReconcile: PrCb;
@@ -71,6 +72,7 @@ export interface SapPrMergeStatusBannerProps extends Opt<{
 export function SapPrMergeStatusBanner({
   pr,
   activeJob,
+  onRetryPublish,
   onResumeMerge,
   onAcceptSapState,
   onReconcile,
@@ -133,12 +135,14 @@ export function SapPrMergeStatusBanner({
       data-recovery-kind={opts.recoveryKind}
       data-slot="sap-pr-merge-status-banner"
     >
-      <div className="flex h-7 min-w-0 flex-nowrap items-center justify-between gap-2 px-3 text-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+      <div className="flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1 text-xs">
+        <div className="flex min-w-[min(100%,180px)] flex-1 items-center gap-1.5 overflow-hidden">
           {opts.icon}
           <span className="min-w-0 truncate">{opts.text}</span>
         </div>
-        {opts.action && <div className="flex shrink-0 items-center gap-1">{opts.action}</div>}
+        {opts.action && (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">{opts.action}</div>
+        )}
       </div>
       {opts.progressPct !== undefined && (
         <div
@@ -159,57 +163,100 @@ export function SapPrMergeStatusBanner({
 
   // 1. Recovery / unknown SAP state (highest safety priority — never show Resume when unknown!)
   if (recovery.hasSafetyBlock || pr.state === "needs_attention") {
-    const label =
-      recovery.unknownCount > 0
-        ? `Неизвестно: ${recovery.unknownCount}`
-        : recovery.recordedCount > 0 || recovery.remainingCount > 0
-          ? `Записано ${recovery.recordedCount} из ${recovery.recordedCount + recovery.remainingCount}`
-          : humanizeLimuMethodText(recovery.heading);
+    const { linear } = recovery;
+    const label = humanizeLimuMethodText(linear.factLine || recovery.heading);
 
-    const actions = (
+    const actions = recovery.hasSafetyBlock ? (
       <>
-        {recovery.canResume && onResumeMerge && (
-          <PrActionBtn
-            label={`Долить оставшиеся (${recovery.remainingCount})`}
-            onRun={() => onResumeMerge(pr)}
-            pendingLabel="Доливаем…"
-            size="micro"
-            variant="default"
-          />
-        )}
-        {recovery.allowedActions.includes("reconcile") && onReconcile && (
+        {onReconcile && (
           <PrActionBtn
             label="Сверить с SAP"
             onRun={() => onReconcile(pr)}
             pendingLabel="Сверяем…"
             size="micro"
-            variant={recovery.primaryAction === "reconcile" ? "default" : "outline"}
+            variant="default"
           />
         )}
-        {!recovery.canResume &&
-          !recovery.allowedActions.includes("reconcile") &&
-          recovery.allowedActions.includes("fix_with_agent") &&
-          onFixWithAgent && (
-            <PrActionBtn
-              label="Исправить с агентом"
-              onRun={() => onFixWithAgent(pr)}
-              pendingLabel="Отправка…"
-              size="micro"
-              variant="outline"
-            />
-          )}
-        {recovery.allowedActions.includes("accept_sap_state") &&
-          !recovery.canResume &&
-          !recovery.allowedActions.includes("reconcile") &&
-          onAcceptSapState && (
-            <PrActionBtn
-              label="Принять состояние SAP"
-              onRun={() => onAcceptSapState(pr)}
-              pendingLabel="Принимаем…"
-              size="micro"
-              variant="ghost"
-            />
-          )}
+      </>
+    ) : linear.allStepsRecorded && recovery.kind === "partial_write" ? (
+      <>
+        {onAcceptSapState && (
+          <PrActionBtn
+            dataSlot="sap-pr-banner-accept"
+            label={linear.acceptLabel}
+            onRun={() => onAcceptSapState(pr)}
+            pendingLabel={linear.acceptPendingLabel}
+            size="micro"
+            variant="default"
+          />
+        )}
+      </>
+    ) : recovery.kind === "conflict" ? (
+      <>
+        {onReconcile && (
+          <PrActionBtn
+            label="Сверить с SAP"
+            onRun={() => onReconcile(pr)}
+            pendingLabel="Сверяем…"
+            size="micro"
+            variant="default"
+          />
+        )}
+        {onAcceptSapState && linear.acceptLabel && (
+          <PrActionBtn
+            dataSlot="sap-pr-banner-accept"
+            label={linear.acceptLabel}
+            onRun={() => onAcceptSapState(pr)}
+            pendingLabel={linear.acceptPendingLabel}
+            size="micro"
+            variant="outline"
+          />
+        )}
+      </>
+    ) : recovery.kind === "fatal_unsupported" ? (
+      <>
+        {onFixWithAgent && (
+          <PrActionBtn
+            label="Исправить с агентом"
+            onRun={() => onFixWithAgent(pr)}
+            pendingLabel="Отправка…"
+            size="micro"
+            variant="default"
+          />
+        )}
+        {onAcceptSapState && linear.acceptLabel && (
+          <PrActionBtn
+            dataSlot="sap-pr-banner-accept"
+            label={linear.acceptLabel}
+            onRun={() => onAcceptSapState(pr)}
+            pendingLabel={linear.acceptPendingLabel}
+            size="micro"
+            variant={onFixWithAgent ? "outline" : "default"}
+          />
+        )}
+      </>
+    ) : (
+      <>
+        {recovery.canResume && onResumeMerge && linear.resumeLabel && (
+          <PrActionBtn
+            dataSlot="sap-pr-banner-resume"
+            label={linear.resumeLabel}
+            onRun={() => onResumeMerge(pr)}
+            pendingLabel={linear.resumePendingLabel}
+            size="micro"
+            variant="default"
+          />
+        )}
+        {onAcceptSapState && linear.acceptLabel && (
+          <PrActionBtn
+            dataSlot="sap-pr-banner-accept"
+            label={linear.acceptLabel}
+            onRun={() => onAcceptSapState(pr)}
+            pendingLabel={linear.acceptPendingLabel}
+            size="micro"
+            variant={recovery.canResume && onResumeMerge ? "outline" : "default"}
+          />
+        )}
       </>
     );
 
@@ -395,11 +442,40 @@ export function SapPrMergeStatusBanner({
 
   // 5. Operation failure or failed checks on open PR
   if (pr.state === "open" && recovery.kind === "zero_mutation_retry") {
+    const canShowRetry =
+      Boolean(onRetryPublish) && !pr.blockedByPostAtc && !pr.stack?.membership?.blockedByParent;
+    const canShowFix = Boolean(onFixWithAgent) && !recovery.isSapUnavailableOpenRetry;
+    const openRetryActions =
+      canShowFix || canShowRetry ? (
+        <>
+          {canShowFix && onFixWithAgent && (
+            <PrActionBtn
+              dataSlot="sap-pr-open-retry-fix"
+              label="Исправить с агентом"
+              onRun={() => onFixWithAgent(pr)}
+              pendingLabel="Отправка…"
+              size="micro"
+              variant="outline"
+            />
+          )}
+          {canShowRetry && onRetryPublish && (
+            <PrActionBtn
+              dataSlot="sap-pr-retry-publish"
+              label="Повторить публикацию"
+              onRun={() => onRetryPublish(pr)}
+              pendingLabel="Публикация…"
+              size="micro"
+              variant={canShowFix ? "outline" : "default"}
+            />
+          )}
+        </>
+      ) : undefined;
     return renderStrip({
       kind: "open-retry",
       toneCls: "bg-error/10 text-error-foreground dark:bg-error/16",
       icon: <XCircleIcon aria-hidden className="size-3.5 shrink-0" />,
       text: humanizeLimuMethodText(recovery.description || recovery.heading),
+      action: openRetryActions,
     });
   }
 

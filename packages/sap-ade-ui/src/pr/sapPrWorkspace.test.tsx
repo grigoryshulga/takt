@@ -173,6 +173,8 @@ describe("SapPrWorkspace (#236, #237, #238, #270)", () => {
       }),
     );
     expect(domainErr).toContain("THREAD_REQUIRED: нет профиля.");
+    expect(domainErr).toContain("Исправить с агентом");
+    expect(domainErr).toContain("Повторить публикацию");
     expect(domainErr).not.toContain("SAP недоступен");
     expect(domainErr.match(/data-slot="sap-pr-publish-button"/g)).toHaveLength(1);
 
@@ -188,7 +190,10 @@ describe("SapPrWorkspace (#236, #237, #238, #270)", () => {
       }),
     );
     expect(attention).toContain('data-slot="sap-pr-recovery-card"');
-    expect(attention).toContain("Продолжить остаток");
+    expect(attention).toContain("Записано 1 из 2 шагов, остановка на шаге 2");
+    expect(attention).toContain("Повторить с шага 2");
+    expect(attention).toContain("Оставить записанное и править");
+    expect(attention).not.toContain("Принять состояние SAP");
     expect(attention).not.toContain('data-slot="sap-pr-publish-button"');
   });
 

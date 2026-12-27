@@ -32,12 +32,22 @@ export interface RecoveryBadge {
   readonly label: string;
   readonly tone: RecoveryTone;
 }
+export interface LinearRecoveryActionCopy {
+  readonly factLine: string;
+  readonly acceptLabel: string;
+  readonly acceptPendingLabel: string;
+  readonly resumeLabel: string;
+  readonly resumePendingLabel: string;
+  readonly allStepsRecorded: boolean;
+  readonly zeroStepsRecorded: boolean;
+}
 export interface RecoveryPresentation {
   readonly kind: RecoveryKind;
   readonly tone: RecoveryTone;
   readonly heading: string;
   readonly description: string;
   readonly hint?: string | undefined;
+  readonly linear: LinearRecoveryActionCopy;
   readonly badges: readonly RecoveryBadge[];
   readonly allowedActions: readonly RecoveryActionId[];
   readonly primaryAction: RecoveryActionId | null;
@@ -54,6 +64,68 @@ export interface RecoveryPresentation {
   readonly recordedItems: readonly Readonly<Record<string, unknown>>[];
   readonly remainingItems: readonly Readonly<Record<string, unknown>>[];
   readonly activeRecoveryBlock: SapPrRecoveryBlock | null;
+}
+
+export function resolveLinearRecoveryCopy(input: {
+  readonly recordedCount: number;
+  readonly remainingCount: number;
+  readonly unknownCount: number;
+  readonly hasSafetyBlock?: boolean | undefined;
+  readonly heading?: string | undefined;
+}): LinearRecoveryActionCopy {
+  const rec = Math.max(0, Math.trunc(input.recordedCount));
+  const rem = Math.max(0, Math.trunc(input.remainingCount));
+  const unk = Math.max(0, Math.trunc(input.unknownCount));
+  if (input.hasSafetyBlock || unk > 0) {
+    const factLine =
+      unk > 0
+        ? rec > 0
+          ? `Записано ${rec}, неизвестно: ${unk}`
+          : `Неизвестно: ${unk}`
+        : input.heading?.trim() || "Требуется сверка с SAP";
+    return {
+      factLine,
+      acceptLabel: "",
+      acceptPendingLabel: "",
+      resumeLabel: "",
+      resumePendingLabel: "",
+      allStepsRecorded: false,
+      zeroStepsRecorded: false,
+    };
+  }
+  if (rec > 0 && rem === 0) {
+    return {
+      factLine: `Все ${rec} из ${rec} шагов записаны в SAP`,
+      acceptLabel: "Отметить опубликованным",
+      acceptPendingLabel: "Отмечаем…",
+      resumeLabel: "",
+      resumePendingLabel: "",
+      allStepsRecorded: true,
+      zeroStepsRecorded: false,
+    };
+  }
+  if (rec === 0) {
+    return {
+      factLine: "В SAP ничего не записано",
+      acceptLabel: "Вернуть в правку",
+      acceptPendingLabel: "Возвращаем…",
+      resumeLabel: "Повторить публикацию",
+      resumePendingLabel: "Повторяем…",
+      allStepsRecorded: false,
+      zeroStepsRecorded: true,
+    };
+  }
+  const total = rec + rem;
+  const nextStep = rec + 1;
+  return {
+    factLine: `Записано ${rec} из ${total} шагов, остановка на шаге ${nextStep}`,
+    acceptLabel: "Оставить записанное и править",
+    acceptPendingLabel: "Открываем…",
+    resumeLabel: `Повторить с шага ${nextStep}`,
+    resumePendingLabel: "Повторяем…",
+    allStepsRecorded: false,
+    zeroStepsRecorded: false,
+  };
 }
 
 export const TRANSPORT_UNRESOLVED_HINT =
@@ -286,29 +358,43 @@ export function deriveRecoveryPresentation(
       ? Math.max(recRem ?? 0, blkRem ?? 0)
       : Math.max(0, total - recordedCount - unknownCount);
 
-  const make = (over: Partial<RecoveryPresentation>): RecoveryPresentation => ({
-    kind: "none",
-    tone: "muted",
-    heading: "",
-    description: "",
-    badges: [],
-    allowedActions: [],
-    primaryAction: null,
-    reconcileLabel: "Сверить с SAP",
-    canResume: false,
-    canAutoRetry: false,
-    requiresReconcile: false,
-    hasSafetyBlock: false,
-    isTransportUnresolved: false,
-    isSapUnavailableOpenRetry: false,
-    recordedCount,
-    remainingCount,
-    unknownCount,
-    recordedItems,
-    remainingItems,
-    activeRecoveryBlock: blk,
-    ...over,
-  });
+  const make = (over: Partial<RecoveryPresentation>): RecoveryPresentation => {
+    const recCnt = over.recordedCount ?? recordedCount;
+    const remCnt = over.remainingCount ?? remainingCount;
+    const unkCnt = over.unknownCount ?? unknownCount;
+    const hasSafety = over.hasSafetyBlock ?? false;
+    const heading = over.heading ?? "";
+    return {
+      kind: "none",
+      tone: "muted",
+      heading,
+      description: "",
+      linear: resolveLinearRecoveryCopy({
+        recordedCount: recCnt,
+        remainingCount: remCnt,
+        unknownCount: unkCnt,
+        hasSafetyBlock: hasSafety,
+        heading,
+      }),
+      badges: [],
+      allowedActions: [],
+      primaryAction: null,
+      reconcileLabel: "Сверить с SAP",
+      canResume: false,
+      canAutoRetry: false,
+      requiresReconcile: false,
+      hasSafetyBlock: false,
+      isTransportUnresolved: false,
+      isSapUnavailableOpenRetry: false,
+      recordedCount,
+      remainingCount,
+      unknownCount,
+      recordedItems,
+      remainingItems,
+      activeRecoveryBlock: blk,
+      ...over,
+    };
+  };
 
   if (["merging", "reconciling", "checkpoint_pending", "merged", "closed"].includes(pr.state)) {
     return make({ tone: pr.state === "closed" ? "muted" : "info" });
@@ -333,7 +419,7 @@ export function deriveRecoveryPresentation(
       heading,
       description: withDetail(desc, safeDetail),
       badges: buildBadges(kind, recordedCount, remainingCount, unknownCount, true),
-      allowedActions: ["reconcile", "accept_sap_state"],
+      allowedActions: ["reconcile"],
       primaryAction: "reconcile",
       requiresReconcile: true,
       hasSafetyBlock: true,
@@ -380,7 +466,13 @@ export function deriveRecoveryPresentation(
       "Публикация заблокирована до проверки записи в CTS/E071.",
     );
   }
-  if (blk !== null || codes.some(isRecoveryRequiredReason)) {
+  const isConfirmedPartialWriteBlock =
+    pr.state === "needs_attention" &&
+    blk !== null &&
+    blk.reason === "partial_write" &&
+    unknownCount === 0 &&
+    !codes.some(isRecoveryRequiredReason);
+  if ((blk !== null && !isConfirmedPartialWriteBlock) || codes.some(isRecoveryRequiredReason)) {
     const isReq =
       blk?.reason === "reconcile_required" ||
       (!blk &&
@@ -400,11 +492,12 @@ export function deriveRecoveryPresentation(
 
   if (pr.state === "needs_attention") {
     const reason = resolvePrAttentionReason(pr, activeJob);
+    const activePartialBlk = isConfirmedPartialWriteBlock ? blk : null;
     const base = {
       tone: "warning" as const,
       heading: `Требует внимания: ${reason}`,
       unknownCount: 0,
-      activeRecoveryBlock: null,
+      activeRecoveryBlock: activePartialBlk,
     };
     if (hasFatalUnsupportedPrError(pr, activeJob)) {
       return make({
@@ -432,6 +525,20 @@ export function deriveRecoveryPresentation(
         requiresReconcile: true,
       });
     }
+    if (recordedCount > 0 && remainingCount === 0) {
+      return make({
+        ...base,
+        kind: "partial_write",
+        heading: "Все шаги записаны в SAP",
+        description: reason,
+        badges: buildBadges("partial_write", recordedCount, 0, 0, false),
+        allowedActions: ["accept_sap_state", "reconcile"],
+        primaryAction: "accept_sap_state",
+        reconcileLabel: "Перепроверить SAP",
+        canResume: false,
+        requiresReconcile: false,
+      });
+    }
     const canResume = remainingCount > 0;
     const preferFix = /активац|компиляц|синтакс|syntax|activat|compil/.test(
       `${mj?.errorCode ?? activeJob?.errorCode ?? ""} ${reason}`.toLowerCase(),
@@ -442,18 +549,25 @@ export function deriveRecoveryPresentation(
         : ["fix_with_agent", "accept_sap_state", "reconcile"]
       : canResume
         ? ["resume", "fix_with_agent", "accept_sap_state", "reconcile"]
-        : ["fix_with_agent", "accept_sap_state", "reconcile"];
+        : ["accept_sap_state", "fix_with_agent", "reconcile"];
     return make({
       ...base,
       kind: "partial_write",
+      heading: recordedCount === 0 ? "В SAP ничего не записано" : base.heading,
       description: reason,
       badges: buildBadges("partial_write", recordedCount, remainingCount, 0, false),
       allowedActions,
-      primaryAction: preferFix ? "fix_with_agent" : canResume ? "resume" : "fix_with_agent",
+      primaryAction: preferFix
+        ? "fix_with_agent"
+        : canResume
+          ? "resume"
+          : recordedCount === 0
+            ? "accept_sap_state"
+            : "fix_with_agent",
       reconcileLabel:
         remainingCount === 0 && recordedCount === 0 ? "Сверить с SAP" : "Перепроверить SAP",
       canResume,
-      requiresReconcile: remainingCount === 0,
+      requiresReconcile: remainingCount === 0 && recordedCount === 0,
     });
   }
 

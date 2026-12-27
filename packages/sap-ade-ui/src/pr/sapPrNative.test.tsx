@@ -100,7 +100,7 @@ describe("Native SAP PR UI & comments (Figma 72-74, Decision #7)", () => {
     expect(unavailHtml).toContain("Подмена текущим исходником запрещена");
   });
 
-  it("renders SapPrRecoveryCard and hides resume on safety blocks (#229)", () => {
+  it("renders SapPrRecoveryCard linear actions and hides resume/accept on safety blocks (#229, #317)", () => {
     const resumable = renderWithHost(
       <SapPrRecoveryCard
         environment="DEV"
@@ -114,9 +114,47 @@ describe("Native SAP PR UI & comments (Figma 72-74, Decision #7)", () => {
         ]}
       />,
     );
-    expect(resumable).toContain("Сверка незавершённой операции");
-    expect(resumable).toContain("Продолжить остаток");
+    expect(resumable).toContain("Записано 1 из 2 шагов, остановка на шаге 2");
+    expect(resumable).toContain("Повторить с шага 2");
+    expect(resumable).toContain("Оставить записанное и править");
+    expect(resumable).not.toContain("Принять состояние SAP");
     expect(resumable).not.toMatch(THICK_LEFT_BORDER);
+
+    const zeroRec = renderWithHost(
+      <SapPrRecoveryCard
+        environment="DEV"
+        onAcceptSapState={noop}
+        onReconcile={noop}
+        onResume={noop}
+        recordedCount={0}
+        remainingCount={2}
+        sourceSystem="ERP-DEV"
+        steps={[{ id: "s1", label: "Сохранение", status: "remaining" }]}
+      />,
+    );
+    expect(zeroRec).toContain("В SAP ничего не записано");
+    expect(zeroRec).toContain("Повторить публикацию");
+    expect(zeroRec).toContain("Вернуть в правку");
+    expect(zeroRec).not.toContain("Принять состояние SAP");
+
+    const allRec = renderWithHost(
+      <SapPrRecoveryCard
+        environment="DEV"
+        onAcceptSapState={noop}
+        onReconcile={noop}
+        onResume={noop}
+        recordedCount={2}
+        remainingCount={0}
+        sourceSystem="ERP-DEV"
+        steps={[
+          { id: "s1", label: "Сохранение", status: "recorded" },
+          { id: "s2", label: "Активация", status: "recorded" },
+        ]}
+      />,
+    );
+    expect(allRec).toContain("Все 2 из 2 шагов записаны в SAP");
+    expect(allRec).toContain("Отметить опубликованным");
+    expect(allRec).not.toContain("Принять состояние SAP");
 
     const blocked = renderWithHost(
       <SapPrRecoveryCard
@@ -134,7 +172,9 @@ describe("Native SAP PR UI & comments (Figma 72-74, Decision #7)", () => {
     );
     expect(blocked).toContain('data-recovery-blocked="true"');
     expect(blocked).toContain("SE09/SE10");
-    expect(blocked).not.toContain("Продолжить остаток");
+    expect(blocked).toContain("Сверить с SAP");
+    expect(blocked).not.toContain("Повторить с шага");
+    expect(blocked).not.toContain("Принять состояние SAP");
 
     for (const reason of [
       "cts_missing (E071 empty)",
@@ -154,7 +194,8 @@ describe("Native SAP PR UI & comments (Figma 72-74, Decision #7)", () => {
         />,
       );
       expect(html, reason).toContain('data-recovery-blocked="true"');
-      expect(html, reason).not.toContain("Продолжить остаток");
+      expect(html, reason).not.toContain("Повторить с шага");
+      expect(html, reason).not.toContain("Повторить публикацию");
     }
   });
 });
