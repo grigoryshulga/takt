@@ -1359,3 +1359,85 @@ func TestCollectLocalSwitchBlockersSkipsTerminalPRTransports(t *testing.T) {
 		t.Fatalf("expected open PR transport DEVK900305, got %+v", blockers.transports)
 	}
 }
+
+func TestSettingsDeleteProfileForceDetachesAndReassignsDefault(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	wtDir := initTempGitWorktree(t)
+	env := newBindingTestEngine(t, stateDir, wtDir, "Takt", nil)
+	ctx := context.Background()
+
+	seedProfiles(t, env.eng,
+		devProfile("prof-a", "DEV", "100", "https://dev-a.example.test", "verified"),
+		devProfile("prof-b", "DEV", "200", "https://dev-b.example.test", "verified"),
+	)
+	if err := env.eng.settingsStore.Set(ctx, "defaultProfileId", "prof-a"); err != nil {
+		t.Fatalf("seed defaultProfileId: %v", err)
+	}
+
+	// Bind a subagent thread (thread:subagent:*) while active, then mark it finished/archived, plus a workspace-* record.
+	subThreadID := "thread:subagent:child-1"
+	env.threads.Set(ThreadInfo{ID: subThreadID, ProjectID: "proj-1", WorkspaceID: "ws-1", Alive: true, Archived: false})
+	subCaller := &protocol.RpcCaller{Surface: "panel", ContributionId: "sap", WorkspaceId: "ws-1", ThreadId: subThreadID}
+	if res := callBindingRPC(t, env.eng, "sap.binding.set", map[string]any{"threadId": subThreadID, "profileId": "prof-a"}, subCaller); !res.OK {
+		t.Fatalf("bind subagent thread failed: %+v", res)
+	}
+	env.threads.Set(ThreadInfo{ID: subThreadID, ProjectID: "proj-1", WorkspaceID: "ws-1", Alive: false, Archived: true})
+	if err := env.eng.saveBindingRecord(ctx, "ws-1", WorkspaceBinding{
+		Profile:    BindingProfile{ID: "prof-a", System: "DEV", Client: "100", BaseURL: "https://dev-a.example.test"},
+		Transports: []string{},
+	}); err != nil {
+		t.Fatalf("seed workspace binding: %v", err)
+	}
+
+	// 1. Delete without force must fail with PROFILE_IN_USE and exact binding counts.
+	caller := &protocol.RpcCaller{Surface: "panel", WorkspaceId: "ws-1"}
+	blocked := callBindingRPC(t, env.eng, "sap.settingsDeleteProfile", map[string]any{
+		"id":        "prof-a",
+		"confirmed": true,
+	}, caller)
+	if blocked.OK {
+		t.Fatalf("expected sap.settingsDeleteProfile without force to fail")
+	}
+	if blocked.Code != errCodeProfileInUse {
+		t.Fatalf("expected code %q, got %+v", errCodeProfileInUse, blocked)
+	}
+	details, ok := blocked.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("expected structured details map, got %T (%+v)", blocked.Data, blocked.Data)
+	}
+	if details["boundThreads"] != 1 || details["boundWorkspaces"] != 1 {
+		t.Fatalf("expected boundThreads=1 and boundWorkspaces=1, got %+v", details)
+	}
+
+	// 2. Delete with force: true detaches both thread:subagent:* and workspace-*, switches default to prof-b, and deletes prof-a.
+	forced := callBindingRPC(t, env.eng, "sap.settingsDeleteProfile", map[string]any{
+		"id":        "prof-a",
+		"confirmed": true,
+		"force":     true,
+	}, caller)
+	if !forced.OK {
+		t.Fatalf("expected forced sap.settingsDeleteProfile to succeed, got %+v", forced)
+	}
+	snap := decodeRPCData[SettingsSnapshot](t, forced)
+	if len(snap.Profiles) != 1 || snap.Profiles[0].ID != "prof-b" {
+		t.Fatalf("expected only prof-b to remain, got %+v", snap.Profiles)
+	}
+
+	subRec, err := env.eng.loadThreadBinding(ctx, subThreadID)
+	if err != nil || subRec == nil || !subRec.Detached || subRec.ProfileID != "" {
+		t.Fatalf("expected subagent thread binding detached, got rec=%+v err=%v", subRec, err)
+	}
+	wsRec, err := env.eng.loadBinding(ctx, "ws-1")
+	if err != nil || wsRec == nil || !wsRec.Detached {
+		t.Fatalf("expected workspace binding detached, got rec=%+v err=%v", wsRec, err)
+	}
+
+	allSettings, err := env.eng.settingsStore.GetAll(ctx)
+	if err != nil {
+		t.Fatalf("GetAll settingsStore: %v", err)
+	}
+	if got := decodeSettingString(allSettings, "defaultProfileId", ""); got != "prof-b" {
+		t.Fatalf("expected defaultProfileId reassigned to prof-b, got %q", got)
+	}
+}

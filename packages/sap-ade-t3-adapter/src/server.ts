@@ -1563,6 +1563,28 @@ const invokeSapAdeRpc = async (
     if (enabled !== undefined) setAgentMcpAndSync(rt.host.stateDir, enabled);
   } else if (method === "sap.settingsSetBugReporting") {
     publishTo(rt.pubsub, "sap.settings.changed", { scope: "bugReporting" });
+  } else if (method === "sap.settingsDeleteProfile") {
+    const deletedId = str(params.id);
+    if (deletedId) {
+      const remaining =
+        isRec(outcome.data) && Array.isArray(outcome.data.profiles)
+          ? outcome.data.profiles.filter((item): item is Record<string, unknown> => isRec(item))
+          : [];
+      const nextDefault =
+        str(
+          remaining.find(
+            (p) =>
+              str(p.id) &&
+              typeof p.verification === "string" &&
+              p.verification.trim().toLowerCase() !== "unverified",
+          )?.id,
+        ) ??
+        str(remaining[0]?.id) ??
+        null;
+      if (rt.projectSettings.reassignDefaultProfile(deletedId, nextDefault)) {
+        publishTo(rt.pubsub, "sap.settings.changed", { scope: "projectSettings" });
+      }
+    }
   } else if (method === "sap.attach") {
     const d = isRec(outcome.data) ? outcome.data : {};
     const rawWs =

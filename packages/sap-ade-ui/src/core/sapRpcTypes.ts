@@ -1066,7 +1066,12 @@ export interface SapRpcMethodMap {
     SapSettingsSnapshot
   >;
   readonly "sap.settingsDeleteProfile": Rpc<
-    { readonly revision: number; readonly id: string; readonly confirmed: true },
+    {
+      readonly revision: number;
+      readonly id: string;
+      readonly confirmed: true;
+      readonly force?: boolean | undefined;
+    },
     SapSettingsSnapshot
   >;
   readonly "sap.settingsImport": Rpc<{ readonly revision: number }, SapSettingsSnapshot>;

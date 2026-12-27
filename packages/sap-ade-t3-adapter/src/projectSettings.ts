@@ -67,6 +67,7 @@ export interface SapAdeProjectSettingsStore {
   readonly filePath: string;
   get(query: SapProjectSettingsGetParams): SapProjectSettings;
   set(input: SapProjectSettingsSetParams): SapProjectSettings;
+  reassignDefaultProfile(deletedProfileId: string, nextDefaultProfileId: string | null): boolean;
   isWorktreeDetached(workspaceId: string, worktreePath?: string | undefined): boolean;
   markWorktreeDetached(workspaceId: string, worktreePath?: string | undefined): void;
   clearWorktreeDetached(workspaceId: string, worktreePath?: string | undefined): void;
@@ -315,6 +316,27 @@ export function createSapAdeProjectSettingsStore(
       if (resolvedRoot) doc.projectsByRoot[resolvedRoot] = entry;
       persist();
       return toResult(entry);
+    },
+    reassignDefaultProfile(deletedProfileId, nextDefaultProfileId) {
+      const target = optId(deletedProfileId);
+      if (!target) return false;
+      const replacement = optId(nextDefaultProfileId);
+      const updatedAt = nowIso();
+      let changed = false;
+      for (const map of [doc.projectsById, doc.projectsByRoot]) {
+        for (const [k, entry] of Object.entries(map)) {
+          if (entry.defaultProfileId !== target) continue;
+          map[k] = {
+            ...entry,
+            defaultProfileId: replacement,
+            ...(replacement === null ? { autoAttachWorktrees: false } : {}),
+            updatedAt,
+          };
+          changed = true;
+        }
+      }
+      if (changed) persist();
+      return changed;
     },
     isWorktreeDetached(workspaceId, worktreePath) {
       const id = optId(workspaceId);

@@ -49,6 +49,12 @@ describe("projectSettings", () => {
     expect(reloaded.isWorktreeDetached("other", NodePath.join(dir, "wt-1"))).toBe(true);
     reloaded.clearWorktreeDetached("wt:1");
     expect(reloaded.isWorktreeDetached("wt:1")).toBe(false);
+
+    expect(reloaded.reassignDefaultProfile("prof-dev", "prof-next")).toBe(true);
+    expect(reloaded.get({ projectId: "p1" }).defaultProfileId).toBe("prof-next");
+    expect(reloaded.reassignDefaultProfile("prof-next", null)).toBe(true);
+    expect(reloaded.get({ projectId: "p1" }).defaultProfileId).toBeNull();
+    expect(reloaded.get({ projectId: "p1" }).autoAttachWorktrees).toBe(false);
   });
 
   it("classifies sap.context binding states and normalizes workflow/ui defaults", () => {
