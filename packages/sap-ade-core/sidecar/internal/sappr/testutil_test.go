@@ -170,10 +170,13 @@ func (f *fakeMergeBackend) UpdateCheckpoints(ctx context.Context, pr *SapPullReq
 	}
 	etags := make(map[string]string, len(results)*2)
 	for _, r := range results {
-		if r.ObjectKey != "" && r.ActualETag != "" {
+		if r.ActualETag == "" || r.Method != "" {
+			continue
+		}
+		if r.ObjectKey != "" {
 			etags[r.ObjectKey] = r.ActualETag
 		}
-		if r.Path != "" && r.ActualETag != "" {
+		if r.Path != "" {
 			etags[r.Path] = r.ActualETag
 		}
 	}

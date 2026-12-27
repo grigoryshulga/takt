@@ -17,7 +17,10 @@ import (
 	"sap-ade-sidecar/internal/views"
 )
 
-const classPartETagMarker = ":part:"
+const (
+	classPartETagMarker   = ":part:"
+	classMethodETagMarker = ":method:"
+)
 
 type (
 	CompileInput struct {
@@ -253,6 +256,10 @@ func normalizeETagKey(rawKey string) string {
 		if p := trimLower(t[idx+len(classPartETagMarker):]); p != "" {
 			head, suf = strings.TrimSpace(t[:idx]), classPartETagMarker+p
 		}
+	} else if idx := strings.Index(strings.ToLower(t), classMethodETagMarker); idx >= 0 {
+		if m := trimUpper(t[idx+len(classMethodETagMarker):]); m != "" {
+			head, suf = strings.TrimSpace(t[:idx]), classMethodETagMarker+m
+		}
 	}
 	if l, r, ok := strings.Cut(head, ":"); ok && len(strings.TrimSpace(l)) >= 2 && !strings.ContainsAny(l, "/\\") {
 		if ct, cn := publishorder.CanonicalType(strings.TrimSpace(l)), trimUpper(r); ct != "" && cn != "" {
@@ -291,16 +298,22 @@ func prepareStep(idx int, raw StepInput, cat *spec.Catalog, env spec.Environment
 		return nil, newPlanError(ErrCodeInvalidStep, fmt.Sprintf("step %d missing object identity", idx), nil)
 	}
 	objKey, normPath, expETag := objType+":"+objName, NormalizePRPath(firstNonEmpty(raw.Path, argString(argsCopy, "path"))), firstNonEmpty(raw.ExpectedBaseETag, argString(argsCopy, "expectedEtag"))
-	if expETag == "" && len(baseETags) > 0 && !isClassMethodOp(opSpec.Name, argsCopy) {
-		key := objKey
-		if opSpec.Name == "sap_write_class_part" {
-			if p := strings.ToLower(argString(argsCopy, "part")); p != "" {
-				key = objKey + classPartETagMarker + p
-			} else {
-				key = ""
+	if expETag == "" && len(baseETags) > 0 {
+		if isClassMethodOp(opSpec.Name, argsCopy) {
+			if m := trimUpper(argString(argsCopy, "method")); m != "" {
+				expETag = baseETags[objKey+classMethodETagMarker+m]
 			}
+		} else {
+			key := objKey
+			if opSpec.Name == "sap_write_class_part" {
+				if p := strings.ToLower(argString(argsCopy, "part")); p != "" {
+					key = objKey + classPartETagMarker + p
+				} else {
+					key = ""
+				}
+			}
+			expETag = cmp.Or(baseETags[normPath], baseETags[key])
 		}
-		expETag = cmp.Or(baseETags[normPath], baseETags[key])
 	}
 	expIdx, expDep := make([]int, 0, len(raw.DependsOnIndices)), make([]string, 0, len(raw.DependsOn))
 	for _, di := range raw.DependsOnIndices {
@@ -812,6 +825,26 @@ func StepClassPartETagKey(st RawStep) string {
 	}
 	return CanonicalObjectKey("CLASS", cls) + classPartETagMarker + part
 }
+func StepClassMethodETagKey(st RawStep) string {
+	method := StepMethod(st)
+	if method == "" {
+		return ""
+	}
+	cls := ""
+	bk := strings.TrimSpace(st.ObjectKey)
+	if idx := strings.Index(strings.ToLower(bk), classMethodETagMarker); idx >= 0 {
+		bk = strings.TrimSpace(bk[:idx])
+	}
+	if c, ok := strings.CutPrefix(bk, "CLASS:"); ok {
+		cls = c
+	} else {
+		cls = trimUpper(st.ObjectName)
+	}
+	if cls == "" {
+		return ""
+	}
+	return CanonicalObjectKey("CLASS", cls) + classMethodETagMarker + method
+}
 
 func ParseRawStepChecked(raw json.RawMessage, index int) (RawStep, error) {
 	var p struct {
@@ -901,6 +934,12 @@ func LookupStepETag(st RawStep, etags map[string]string) string {
 	if len(etags) == 0 {
 		return ""
 	}
+	if IsClassMethodStep(st) {
+		if mk := StepClassMethodETagKey(st); mk != "" {
+			return strings.TrimSpace(etags[mk])
+		}
+		return ""
+	}
 	if v := strings.TrimSpace(etags[NormalizePRPath(st.Path)]); v != "" {
 		return v
 	}
@@ -910,7 +949,11 @@ func LookupStepETag(st RawStep, etags map[string]string) string {
 	return firstNonEmpty(etags[st.ObjectKey], etags[CanonicalObjectKey(st.ObjectType, st.ObjectName)])
 }
 func ApplyStepBaseETags(st *RawStep, etags, baseNorm map[string]string) {
-	if st == nil || etags == nil || IsClassMethodStep(*st) {
+	if st == nil || etags == nil {
+		return
+	}
+	if IsClassMethodStep(*st) {
+		st.ExpectedETag = cmp.Or(LookupStepETag(*st, etags), st.ExpectedETag)
 		return
 	}
 	if _, inBase := baseNorm[NormalizePRPath(st.Path)]; strings.EqualFold(st.ExpectedETag, "new") && !inBase {

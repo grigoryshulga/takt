@@ -117,9 +117,9 @@ type (
 		Author                      SapPrActor
 	}
 	partialReplacePlan struct {
-		confirmedSteps                              []MergeStep
-		confirmedStatuses                           []ReconcileStepStatus
-		dedupKeys, preservedPaths, preservedETagKey map[string]bool
+		confirmedSteps                                                    []MergeStep
+		confirmedStatuses                                                 []ReconcileStepStatus
+		dedupKeys, preservedPaths, preservedMethodPaths, preservedETagKey map[string]bool
 	}
 )
 
@@ -438,7 +438,7 @@ func (m *Manager) Commit(ctx context.Context, req CommitRequest) (*CommitResult,
 		maps.Copy(afterFiles, fileSHAs)
 	}
 	for _, delPath := range req.DeletedPaths {
-		if !partialPlan.isPreservedPath(delPath) {
+		if !partialPlan.isPreservedPath(delPath) && !partialPlan.isPreservedMethodPath(delPath) {
 			delete(afterFiles, delPath)
 		}
 	}
@@ -446,6 +446,10 @@ func (m *Manager) Commit(ctx context.Context, req CommitRequest) (*CommitResult,
 		for p, sha := range beforeFiles {
 			if partialPlan.isPreservedPath(p) {
 				afterFiles[p] = sha
+			} else if partialPlan.isPreservedMethodPath(p) {
+				if _, provided := afterFiles[p]; !provided {
+					afterFiles[p] = sha
+				}
 			}
 		}
 	}
@@ -566,11 +570,19 @@ func (p *partialReplacePlan) isPreservedPath(raw string) bool {
 	return p.preservedPaths[raw] || (norm != "" && p.preservedPaths[norm])
 }
 
+func (p *partialReplacePlan) isPreservedMethodPath(raw string) bool {
+	if p == nil {
+		return false
+	}
+	norm := normalizePRPath(raw)
+	return p.preservedMethodPaths[raw] || (norm != "" && p.preservedMethodPaths[norm])
+}
+
 func detectPartialReplaceSteps(pr *SapPullRequest) (*partialReplacePlan, bool) {
 	if pr == nil || pr.State != StateOpen || ActiveRecoveryBlock(pr) != nil || pr.RecoveryBlock != nil ||
 		strings.TrimSpace(pr.ActiveJobID) != "" || pr.PendingCheckpoint != nil ||
 		strings.TrimSpace(pr.SapConfirmedAt) != "" || strings.TrimSpace(pr.MergedAt) != "" ||
-		pr.PendingTransportCreate || strings.TrimSpace(pr.TransportCreateAttemptedAt) != "" {
+		pr.PendingTransportCreate || hasUncertainTransportCreate(pr) {
 		return nil, false
 	}
 	rec := pr.LastReconcile
@@ -598,7 +610,7 @@ func detectPartialReplaceSteps(pr *SapPullRequest) (*partialReplacePlan, bool) {
 	if len(applied) == 0 {
 		return nil, false
 	}
-	p := &partialReplacePlan{dedupKeys: map[string]bool{}, preservedPaths: map[string]bool{}, preservedETagKey: map[string]bool{}}
+	p := &partialReplacePlan{dedupKeys: map[string]bool{}, preservedPaths: map[string]bool{}, preservedMethodPaths: map[string]bool{}, preservedETagKey: map[string]bool{}}
 	for _, st := range curSteps {
 		rs, ok := applied[st.Index]
 		if !ok {
@@ -614,6 +626,18 @@ func detectPartialReplaceSteps(pr *SapPullRequest) (*partialReplacePlan, bool) {
 		p.confirmedStatuses = append(p.confirmedStatuses, rs)
 		op, am := parseStepOpAndArgs(st.Raw)
 		p.dedupKeys[mergeStepDedupKey(st, op, am, 0, st.Index)] = true
+		if isClassMethodMergeStep(st) {
+			if st.Path != "" {
+				p.preservedMethodPaths[st.Path] = true
+				if norm := normalizePRPath(st.Path); norm != "" {
+					p.preservedMethodPaths[norm] = true
+				}
+			}
+			if mk := stepClassMethodETagKey(st); mk != "" {
+				p.preservedETagKey[mk] = true
+			}
+			continue
+		}
 		if st.Path != "" {
 			p.preservedPaths[st.Path] = true
 			if norm := normalizePRPath(st.Path); norm != "" {
@@ -651,22 +675,36 @@ func mergePartialReplaceSteps(p *partialReplacePlan, incoming []json.RawMessage)
 }
 
 func mergePartialReplaceTouchedObjects(p *partialReplacePlan, incoming []SapPrObjectRef) []SapPrObjectRef {
-	seen := make(map[string]bool, len(incoming))
-	for _, ref := range incoming {
+	out := slices.Clone(incoming)
+	indexByKey := make(map[string]int, len(out))
+	for i, ref := range out {
 		if ref.ObjectKey != "" {
-			seen[ref.ObjectKey] = true
+			indexByKey[ref.ObjectKey] = i
 		}
 	}
-	out := slices.Clone(incoming)
 	for _, st := range p.confirmedSteps {
-		if st.ObjectKey != "" && !seen[st.ObjectKey] {
-			seen[st.ObjectKey] = true
-			var paths []string
-			if st.Path != "" {
-				paths = []string{st.Path}
-			}
-			out = append(out, SapPrObjectRef{ObjectType: st.ObjectType, ObjectName: st.ObjectName, ObjectKey: st.ObjectKey, Paths: paths})
+		if st.ObjectKey == "" {
+			continue
 		}
+		method := StepMethod(st)
+		if idx, exists := indexByKey[st.ObjectKey]; exists {
+			if st.Path != "" && !slices.Contains(out[idx].Paths, st.Path) {
+				out[idx].Paths = append(out[idx].Paths, st.Path)
+			}
+			if method != "" && len(out[idx].Methods) > 0 && !slices.Contains(out[idx].Methods, method) {
+				out[idx].Methods = append(out[idx].Methods, method)
+			}
+			continue
+		}
+		indexByKey[st.ObjectKey] = len(out)
+		var paths, methods []string
+		if st.Path != "" {
+			paths = []string{st.Path}
+		}
+		if method != "" {
+			methods = []string{method}
+		}
+		out = append(out, SapPrObjectRef{ObjectType: st.ObjectType, ObjectName: st.ObjectName, ObjectKey: st.ObjectKey, Methods: methods, Paths: paths})
 	}
 	return normalizeObjectRefs(out)
 }
@@ -685,9 +723,9 @@ func newReplaceStepsBlockedError(pr *SapPullRequest, reason string) *DomainError
 	return de
 }
 
-func jobStateBlocksReplace(pr *SapPullRequest, state, createdTR string, completed int, isPartial bool) bool {
+func jobStateBlocksReplace(pr *SapPullRequest, state, createdTR string, completed int, isPartial, allowSucceeded bool) bool {
 	st := strings.ToLower(strings.TrimSpace(state))
-	return st == "queued" || st == "running" || st == "succeeded" || isTransportCreatedByPublication(pr, createdTR) || (!isPartial && completed > 0)
+	return st == "queued" || st == "running" || (!allowSucceeded && st == "succeeded") || (!isPartial && isTransportCreatedByPublication(pr, createdTR)) || (!isPartial && completed > 0)
 }
 
 func validateReplaceStepsAllowed(pr *SapPullRequest) error {
@@ -706,6 +744,7 @@ func validateReplaceStepsAllowed(pr *SapPullRequest) error {
 	}
 	autoZero := isAutoReconciledZeroApplied(pr)
 	_, isPartial := detectPartialReplaceSteps(pr)
+	uncertainTR := hasUncertainTransportCreate(pr)
 	for _, chk := range []struct {
 		bad bool
 		msg string
@@ -714,14 +753,14 @@ func validateReplaceStepsAllowed(pr *SapPullRequest) error {
 		{strings.TrimSpace(pr.ActiveJobID) != "", fmt.Sprintf("active publication job %q is in progress", pr.ActiveJobID)},
 		{pr.PendingCheckpoint != nil, "pending checkpoint proves SAP publication already occurred"},
 		{strings.TrimSpace(pr.SapConfirmedAt) != "" || strings.TrimSpace(pr.MergedAt) != "", "PR already has confirmed SAP publication history"},
-		{pr.PendingTransportCreate || strings.TrimSpace(pr.TransportCreateAttemptedAt) != "", "transport creation was already attempted"},
+		{uncertainTR || (!isPartial && (pr.PendingTransportCreate || strings.TrimSpace(pr.TransportCreateAttemptedAt) != "")), "transport creation was already attempted"},
 		{!isPartial && !CanResetPublicationEvidence(pr), "PR has unresolved publication or reconciliation evidence"},
 	} {
 		if chk.bad {
 			return newReplaceStepsBlockedError(pr, chk.msg)
 		}
 	}
-	if mj := pr.LastMergeJob; mj != nil && (jobStateBlocksReplace(pr, mj.State, mj.CreatedTransport, mj.CompletedSteps, isPartial) || mj.PendingTransportCreate || strings.TrimSpace(mj.TransportCreateAttemptedAt) != "") {
+	if mj := pr.LastMergeJob; mj != nil && (jobStateBlocksReplace(pr, mj.State, mj.CreatedTransport, mj.CompletedSteps, isPartial, isPartial || autoZero) || mj.PendingTransportCreate || ((!isPartial || uncertainTR) && strings.TrimSpace(mj.TransportCreateAttemptedAt) != "")) {
 		return newReplaceStepsBlockedError(pr, fmt.Sprintf("last merge job %q has state %q, %d completed steps", mj.JobID, mj.State, mj.CompletedSteps))
 	}
 	if !isPartial && !autoZero && pr.LastReconcile != nil {
@@ -772,7 +811,13 @@ func validateReplaceStepsTx(tx *PublicationTx, pr *SapPullRequest) error {
 		if job == nil {
 			return nil
 		}
-		if jobStateBlocksReplace(freshPR, job.State, job.CreatedTRKORR, job.CompletedSteps, isPartial) {
+		if job.Kind == jobs.KindPrReconcile {
+			if st := strings.ToLower(strings.TrimSpace(job.State)); st == "queued" || st == "running" {
+				return newReplaceStepsBlockedError(freshPR, fmt.Sprintf("reconcile job %q is active", job.ID))
+			}
+			return nil
+		}
+		if jobStateBlocksReplace(freshPR, job.State, job.CreatedTRKORR, job.CompletedSteps, isPartial, false) {
 			return newReplaceStepsBlockedError(freshPR, fmt.Sprintf("publication job %q blocks replaceSteps", job.ID))
 		}
 		for i, stepSt := range job.StepStates {
@@ -805,7 +850,7 @@ func validateReplaceStepsTx(tx *PublicationTx, pr *SapPullRequest) error {
 	switch {
 	case isPartial:
 		hasBlocking, err = txHasAnyRow(tx, freshPR.ID,
-			`SELECT COUNT(*) FROM publication_attempts WHERE pr_id = ? AND (pending_transport_create = 1 OR transport_create_attempted_at <> '' OR outcome_state IN ('in_progress','merged','checkpoint_pending','auto_resuming'))`,
+			`SELECT COUNT(*) FROM publication_attempts WHERE pr_id = ? AND (pending_transport_create = 1 OR (resolved_transport = '' AND transport_create_attempted_at <> '') OR outcome_state IN ('in_progress','merged','checkpoint_pending'))`,
 			`SELECT COUNT(*) FROM mutation_receipts WHERE pr_id = ? AND attempt_id = (SELECT attempt_id FROM publication_attempts WHERE pr_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1) AND (dispatch_state = 'dispatched' OR (dispatch_state = 'uncertain' AND reconcile_outcome NOT IN ('confirmed_applied','confirmed_not_applied')) OR reconcile_outcome IN ('unknown','conflict'))`,
 		)
 	case autoZero:
@@ -855,7 +900,7 @@ func replaceBaseBaselineForCommit(oldBaseline map[string]string, req CommitReque
 	})
 	out := map[string]string{}
 	for k, sha := range oldBaseline {
-		if rawSet[k] || normSet[normalizePRPath(k)] || partial.isPreservedPath(k) {
+		if rawSet[k] || normSet[normalizePRPath(k)] || partial.isPreservedPath(k) || partial.isPreservedMethodPath(k) {
 			out[k] = sha
 		}
 	}
@@ -886,6 +931,10 @@ func replaceStepBaseETagsForCommit(oldETags map[string]string, req CommitRequest
 	}
 	for i, raw := range req.Steps {
 		st := parseSingleRawStep(raw, i)
+		if mk := stepClassMethodETagKey(st); mk != "" {
+			activeKeys[mk] = true
+			continue
+		}
 		if pk := stepClassPartETagKey(st); pk != "" {
 			activeKeys[pk] = true
 		} else if st.ObjectKey != "" {
@@ -1728,6 +1777,10 @@ func collectParentPreMergeETags(parent *SapPullRequest) map[string]map[string]bo
 	}
 	recStep := func(st MergeStep) {
 		if exp := strings.TrimSpace(st.ExpectedETag); exp != "" {
+			if mk := stepClassMethodETagKey(st); mk != "" {
+				add(mk, exp)
+				return
+			}
 			if p := normalizePRPath(st.Path); p != "" {
 				add(p, exp)
 			}
@@ -1894,7 +1947,8 @@ func (m *Manager) propagateParentTransitionWithPreETagsTx(tx *PublicationTx, par
 			if len(updatedETags) > 0 {
 				childExp := map[string][]string{}
 				for _, st := range ExtractMergeSteps(child) {
-					if isClassMethodMergeStep(st) {
+					if mk := stepClassMethodETagKey(st); mk != "" {
+						childExp[mk] = append(childExp[mk], strings.TrimSpace(st.ExpectedETag))
 						continue
 					}
 					if p := normalizePRPath(st.Path); p != "" {
@@ -2372,11 +2426,17 @@ func (m *Manager) setMergeJobSummary(ctx context.Context, prID string, guard *Ex
 		}
 		if len(promotedETags) > 0 {
 			mergeTrimmedMap(&pr.StepBaseETags, promotedETags)
-		} else if receipt != nil && receipt.ReconcileOutcome == ReceiptOutcomeConfirmedApplied && strings.TrimSpace(receipt.ActualETag) != "" && strings.TrimSpace(receipt.Method) == "" {
+		} else if receipt != nil && receipt.ReconcileOutcome == ReceiptOutcomeConfirmedApplied && strings.TrimSpace(receipt.ActualETag) != "" {
 			if pr.StepBaseETags == nil {
 				pr.StepBaseETags = make(map[string]string, 2)
 			}
-			recordStepETagEntries(pr.StepBaseETags, MergeStep{ObjectKey: receipt.ObjectKey, ObjectType: receipt.ObjectType, ObjectName: receipt.ObjectName, Path: receipt.Path}, receipt.ActualETag)
+			if m := strings.ToUpper(strings.TrimSpace(receipt.Method)); m != "" {
+				if objKey := firstNonEmpty(receipt.ObjectKey, CanonicalObjectKey(receipt.ObjectType, receipt.ObjectName)); objKey != "" && !isPlaceholderETag(receipt.ActualETag) {
+					pr.StepBaseETags[objKey+":method:"+m] = strings.TrimSpace(receipt.ActualETag)
+				}
+			} else {
+				recordStepETagEntries(pr.StepBaseETags, MergeStep{ObjectKey: receipt.ObjectKey, ObjectType: receipt.ObjectType, ObjectName: receipt.ObjectName, Path: receipt.Path}, receipt.ActualETag)
+			}
 		}
 		pr.UpdatedAt = m.nowRFC3339()
 		if err := tx.SavePR(pr); err != nil {

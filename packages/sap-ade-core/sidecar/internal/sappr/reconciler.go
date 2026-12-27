@@ -774,7 +774,22 @@ func (r *MergeRunner) executeReconcileJobWithContextGuarded(ctx context.Context,
 }
 
 func recordReconcileStatusETag(dst map[string]string, st StepReconcileStatus, stepByIdx map[int]MergeStep) {
-	if strings.TrimSpace(st.ActualETag) == "" || st.Identity.Method != "" {
+	etag := strings.TrimSpace(st.ActualETag)
+	if etag == "" || isPlaceholderETag(etag) {
+		return
+	}
+	if method := strings.ToUpper(strings.TrimSpace(st.Identity.Method)); method != "" {
+		if st.EffectiveOutcome() != ReconcileConfirmedApplied {
+			return
+		}
+		if found, ok := stepByIdx[st.StepIndex]; ok && isClassMethodMergeStep(found) {
+			recordStepETagEntries(dst, found, etag)
+			return
+		}
+		objKey := firstNonEmpty(st.ObjectKey, st.Identity.ObjectKey)
+		if cls, ok := strings.CutPrefix(strings.TrimSpace(objKey), "CLASS:"); ok && cls != "" {
+			dst[CanonicalObjectKey("CLASS", cls)+":method:"+method] = etag
+		}
 		return
 	}
 	ms := MergeStep{ObjectKey: st.ObjectKey, Path: st.Path}
@@ -782,7 +797,7 @@ func recordReconcileStatusETag(dst map[string]string, st StepReconcileStatus, st
 		found.Path, found.ObjectKey = firstNonEmpty(found.Path, st.Path), firstNonEmpty(found.ObjectKey, st.ObjectKey)
 		ms = found
 	}
-	recordStepETagEntries(dst, ms, st.ActualETag)
+	recordStepETagEntries(dst, ms, etag)
 }
 
 func collectConfirmedStepETags(statuses []StepReconcileStatus, steps []MergeStep) map[string]string {
@@ -792,7 +807,7 @@ func collectConfirmedStepETags(statuses []StepReconcileStatus, steps []MergeStep
 	}
 	var out map[string]string
 	for _, st := range statuses {
-		if st.EffectiveOutcome() == ReconcileConfirmedApplied && strings.TrimSpace(st.ActualETag) != "" && st.Identity.Method == "" {
+		if st.EffectiveOutcome() == ReconcileConfirmedApplied && strings.TrimSpace(st.ActualETag) != "" {
 			if out == nil {
 				out = make(map[string]string, len(statuses)*2)
 			}
@@ -1292,6 +1307,7 @@ func (r *MergeRunner) AcceptSapState(ctx context.Context, prID string, actor Sap
 	newBaseFiles, newBaseETags := make(map[string][]byte), make(map[string]string)
 	for _, st := range statuses {
 		if st.Identity.Method != "" {
+			recordReconcileStatusETag(newBaseETags, st, stepByIdx)
 			continue
 		}
 		if st.EffectiveOutcome() == ReconcileConfirmedApplied && st.Path != "" {
