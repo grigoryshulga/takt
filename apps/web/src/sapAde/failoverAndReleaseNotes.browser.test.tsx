@@ -1,13 +1,8 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Isolates ThreadErrorBanner failover wrapper and SidebarUpdateReleaseNotes without booting a live server.
-import {
-  EnvironmentId,
-  MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type DesktopUpdateState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";

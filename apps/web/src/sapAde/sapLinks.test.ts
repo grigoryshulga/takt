@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useSapStore } from "@sap-ade/ui/store";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useRightPanelStore } from "../rightPanelStore";

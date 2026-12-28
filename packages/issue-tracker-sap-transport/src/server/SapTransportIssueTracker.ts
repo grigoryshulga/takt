@@ -8,7 +8,7 @@ import type {
   IssueState,
   IssueViewerPermissions,
   StandaloneIssueTrackerDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,

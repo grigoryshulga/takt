@@ -24,7 +24,7 @@ import type {
 import { useSapStore } from "@sap-ade/ui/store";
 import type { AnyRouter } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { AtomRegistry } from "effect/reactivity";
 
 import { toastManager } from "../components/ui/toast";

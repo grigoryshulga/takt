@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { RpcCaller, SapAdeMcpRoleProfile } from "@sap-ade/core/ports";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   normalizeSapTransportKey,
   normalizeSapTransportScope,

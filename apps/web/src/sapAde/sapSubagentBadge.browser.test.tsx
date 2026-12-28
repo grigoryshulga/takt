@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
 import { useSapStore } from "@sap-ade/ui/store";
 import type { SapBindingsSummaryMap, SapSidebarBindingSummary } from "@sap-ade/ui/types";

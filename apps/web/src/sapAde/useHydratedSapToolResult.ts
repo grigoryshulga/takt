@@ -1,5 +1,5 @@
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useState } from "react";
 
 import { postSapRpcJson, readSapActiveWorkspaceId, readSapAdeConnection } from "./sapRuntime";

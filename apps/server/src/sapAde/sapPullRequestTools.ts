@@ -1,9 +1,7 @@
-import type {
-  OrchestrationProjectShell,
-  OrchestrationV2ThreadShell,
-  PullRequestRef,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   SAP_PR_HOST,
   SAP_PR_REPOSITORY_PREFIX,

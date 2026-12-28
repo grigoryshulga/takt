@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { describe, expect, it, vi } from "vite-plus/test";
 

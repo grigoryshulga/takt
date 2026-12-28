@@ -1,4 +1,8 @@
-import type { PullRequestAction, PullRequestDetail, PullRequestSummary } from "@t3tools/contracts";
+import type {
+  PullRequestAction,
+  PullRequestDetail,
+  PullRequestSummary,
+} from "@t3tools/contracts/pullRequest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,14 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
   issueTrackerBindingScopes,
   type IssueTrackerProjectBinding,
-  type OrchestrationProjectShell,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   SAP_TRANSPORT_TRACKER_HOST,
   SAP_TRANSPORT_TRACKER_KIND,

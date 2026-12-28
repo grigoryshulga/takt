@@ -2,14 +2,14 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
-  SourceControlProviderKind,
-  type OrchestrationProjectShell,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   SAP_TRANSPORT_TRACKER_HOST,
   SAP_TRANSPORT_TRACKER_KIND,

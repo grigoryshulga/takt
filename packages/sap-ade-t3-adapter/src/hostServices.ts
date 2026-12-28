@@ -1,5 +1,6 @@
 import type { SapInheritedWritingStyle } from "@sap-ade/core/ports";
-import type { AuthEnvironmentScope, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type { HttpServerRequest } from "effect/http";

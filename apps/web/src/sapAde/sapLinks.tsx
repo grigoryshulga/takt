@@ -24,7 +24,8 @@ import type {
 } from "@sap-ade/ui/rpc-types";
 import { selectSapPrByNumber, useSapStore } from "@sap-ade/ui/store";
 import { describeDatasetView } from "@sap-ade/ui/views";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   Code2Icon,
   DatabaseIcon,

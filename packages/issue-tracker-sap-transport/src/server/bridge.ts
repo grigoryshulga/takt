@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { IssueTrackerKind, type IssueTrackerAccountId } from "@t3tools/contracts";
+import { IssueTrackerKind, type IssueTrackerAccountId } from "@t3tools/contracts/issue";
 import type { IssueLink } from "@t3tools/source-control-core/shared/definition";
 
 export const SAP_TRANSPORT_TRACKER_KIND = IssueTrackerKind.make("sap-transport");

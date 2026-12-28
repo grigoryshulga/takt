@@ -1,5 +1,5 @@
 import type { SapPrBridge, SapPrBridgeEvent } from "@sap-ade/t3-adapter";
-import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { SAP_PR_HOST } from "@t3tools/source-control-sap";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";

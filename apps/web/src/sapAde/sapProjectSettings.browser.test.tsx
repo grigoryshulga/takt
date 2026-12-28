@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { SapApiClient } from "@sap-ade/ui/api-client";
 import type { SettingsProfile } from "@sap-ade/ui/models";
 import type { SapProjectSettings, SapSettingsSnapshot } from "@sap-ade/ui/rpc-types";

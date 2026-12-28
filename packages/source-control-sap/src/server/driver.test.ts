@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { SourceControlProviderError } from "@t3tools/contracts";
+import { SourceControlProviderError } from "@t3tools/contracts/sourceControl";
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

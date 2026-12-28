@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
-import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDetail, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { normalizeSapEnvironment } from "@sap-ade/ui/models";
 import { SapPrRowProgressPill, deriveRecoveryPresentation } from "@sap-ade/ui/pr";
 import type { SapPullRequest } from "@sap-ade/ui/rpc-types";

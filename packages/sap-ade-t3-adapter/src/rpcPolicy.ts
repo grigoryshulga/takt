@@ -1,6 +1,6 @@
 import type { RpcAccessLevel, RpcManifestEntry } from "@sap-ade/core/ports";
 import { SAP_ADE_RPC_MANIFEST } from "@sap-ade/core/rpc-manifest";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 
 export type SapAdeRpcAccess = RpcAccessLevel;
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;

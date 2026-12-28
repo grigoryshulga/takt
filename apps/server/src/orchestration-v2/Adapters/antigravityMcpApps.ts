@@ -1,9 +1,5 @@
-import type {
-  OrchestrationV2ProviderThread,
-  ProviderThreadId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import type { ProviderThreadId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import type { makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";

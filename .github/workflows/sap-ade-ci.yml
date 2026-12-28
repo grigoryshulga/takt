@@ -41,7 +41,7 @@ jobs:
       - name: Fetch seam budget base tag
         run: |
           base_tag="$(sed -nE 's/^[[:space:]]*SAP_ADE_BASE_TAG:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' .gitlab-ci.yml | head -n 1)"
-          base_tag="${base_tag:-v0.1.17}"
+          base_tag="${base_tag:-v0.1.18}"
           echo "SAP_ADE_BASE_TAG=${base_tag}" >> "$GITHUB_ENV"
           echo "Using seam budget base tag: ${base_tag}"
           if ! git merge-base "$base_tag" HEAD >/dev/null 2>&1; then

@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { SapApiClient, SapConnectionConfig } from "@sap-ade/ui/api-client";
 import type { SapUiNotification } from "@sap-ade/ui/lane-contracts";
 import type { SapPullRequest, SapTransportsInspectResult } from "@sap-ade/ui/rpc-types";

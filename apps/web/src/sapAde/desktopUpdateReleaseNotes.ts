@@ -1,4 +1,4 @@
-import type { DesktopUpdateReleaseNote, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateReleaseNote, DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import {
   getDesktopUpdateReleaseHistoryUrl,

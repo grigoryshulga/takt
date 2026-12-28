@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
 import { normalizeSapEnvironmentTone } from "@sap-ade/ui/models";
 import type { SapBindingsSummaryMap, SapSidebarBindingSummary } from "@sap-ade/ui/types";

@@ -1,6 +1,6 @@
 import { it as effectIt } from "@effect/vitest";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
