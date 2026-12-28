@@ -846,15 +846,14 @@ const make = Effect.gen(function* () {
             .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
             ?.toLowerCase();
     // A number names a PR on the project's own host when it has one; links only fill a missing host.
-    const links = threadPullRequestsOf(thread);
-    const matchedLinks = visibleThreadPullRequests(links).filter(
+    const matchedLinks = visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
       (link) =>
         link.number === input.number &&
         (projectHost == null || link.host.toLowerCase() === projectHost) &&
         (targetRepository === undefined ||
           link.repository.toLowerCase() === targetRepository.toLowerCase()),
     );
-    const sap = locateSapPr(input, thread, project, links, null, matchedLinks);
+    const sap = locateSapPr(input, thread, project, undefined, null, matchedLinks);
     if (sap !== null) return sap;
     // A known PR's own URL names its host, which a project without a recognised remote cannot.
     const known = matchedLinks.length === 1 ? matchedLinks[0] : undefined;

@@ -10283,10 +10283,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const asyncCompaction = yield* backgroundCompactionEnabled;
-              const mcpSession = yield* readMcpSession(appThreadId);
               yield* CodexThreadLifecycle.reloadIfStale(loadedConfig, {
                 nativeThreadId,
-                mcpSession,
+                mcpSession: yield* readThreadMcpSession(
+                  appThreadId,
+                  threadInput.runtimePolicy?.cwd,
+                  mcpServerNames,
+                ),
                 runtimePolicy: threadInput.runtimePolicy,
                 asyncCompaction,
                 unsubscribe: unsubscribeNativeThread,

@@ -303,6 +303,7 @@ describe("OpenCode stdio MCP T3CODE_THREAD_ID injection", () => {
         url: "http://opencode2.test",
         version: "2.3.0",
         external: true,
+        environment: {},
       };
       const server = OpenCode2Server.OpenCode2Server.of({
         withConnection: (use) => use(connection),
@@ -344,6 +345,7 @@ describe("OpenCode stdio MCP T3CODE_THREAD_ID injection", () => {
           SAP_ADE_CLIENT: "100",
           T3CODE_THREAD_ID: LAUNCH_V2_THREAD_ID,
         },
+        disabled: true,
       });
     }).pipe(Effect.provide(testLayer)),
   );

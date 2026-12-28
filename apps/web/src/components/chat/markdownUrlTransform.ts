@@ -7,7 +7,7 @@ import {
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 
 import { isLocalEditorFileHref, rewriteMarkdownFileUriHref } from "../../markdown-links";
-import { isSapHref } from "../../sapAde/sapLinks";
+import { isSapMarkdownHref as isSapHref } from "../../sapAde";
 
 // react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
 const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/i;

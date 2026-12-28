@@ -120,14 +120,17 @@ export const shouldSkipUnloadedMcpResume = <A>(
   !servers.all.includes(opts.serverName) &&
   opts.onMissingServer !== undefined;
 
+type McpSessionAndServers = readonly [
+  McpProviderSession.McpProviderSessionConfig | undefined,
+  { readonly all: ReadonlyArray<string> },
+];
+
 export const skipMissingMcpServer =
   <A>(opts?: CodexLoadedThreadOptions<A>) =>
   <
-    T extends readonly [
-      McpProviderSession.McpProviderSessionConfig | undefined,
-      { readonly all: ReadonlyArray<string> },
-      ...ReadonlyArray<unknown>,
-    ],
+    T extends
+      | readonly [...McpSessionAndServers, ...ReadonlyArray<unknown>]
+      | readonly [McpSessionAndServers, ...ReadonlyArray<unknown>],
     E,
     R,
   >(
@@ -135,7 +138,12 @@ export const skipMissingMcpServer =
   ) =>
     Effect.filterOrFail(
       effect,
-      (l) => !shouldSkipUnloadedMcpResume(l[0], l[1], opts),
+      (l) => {
+        const [session, servers] = Array.isArray(l[0])
+          ? (l[0] as McpSessionAndServers)
+          : ([l[0], l[1]] as McpSessionAndServers);
+        return !shouldSkipUnloadedMcpResume(session, servers, opts);
+      },
       () => new MissingCodexMcpServerShortCircuit(),
     );
 

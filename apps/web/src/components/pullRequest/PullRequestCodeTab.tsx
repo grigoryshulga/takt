@@ -1310,22 +1310,22 @@ function PullRequestCodeTab({
     themeType: resolvedTheme,
     stickyHeaders: true,
     // Full contents would not match the cut lines, and would bring back the lines just cut.
-    loadDiffFiles: useStableCallback(
+    loadDiffFiles: useStableCallback((fileDiff: FileDiffMetadata) =>
       expandFailures.wrapLoader(
         scopeKey,
-        (fileDiff: FileDiffMetadata) =>
-          cutFiles.has(fileDiff)
+        (f: FileDiffMetadata) =>
+          cutFiles.has(f)
             ? Promise.reject(
                 new Error(
                   messages(msg("Unchanged lines are unavailable in a file with cut lines.")),
                 ),
               )
-            : loadDiffFiles(fileDiff),
+            : loadDiffFiles(f),
         {
           fallbackMessage: messages(msg("Could not load this file.")),
           onFailure: (message) => toastManager.add({ type: "error", title: message }),
         },
-      ),
+      )(fileDiff),
     ),
     enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
     enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
@@ -1335,25 +1335,21 @@ function PullRequestCodeTab({
       (range: SelectedLineRange | null, context: { item: CodeViewItem<ReviewAnnotationGroup> }) =>
         beginComment(range, context, true),
     ),
-    onPostRender: useStableCallback(
-      (fileContainer: HTMLElement, instance: object, phase?: string) => {
-        codeViewScroll.flushAfterRender();
-        codeViewReveal.flush();
-        // Containers are reused across files, so the flag is set or cleared on every render.
-        fileContainer.toggleAttribute(
-          "data-cut-lines",
-          phase !== "unmount" && "fileDiff" in instance && cutFiles.has(instance.fileDiff),
-        );
-        if (phase !== "unmount" && withheldFiles.size > 0) markCutLineNotes(fileContainer);
-        expandFailures.apply(
-          fileContainer,
-          "fileDiff" in instance ? instance.fileDiff : null,
-          scopeKey,
-          phase,
-        );
-        if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
-      },
-    ),
+    onPostRender: useStableCallback((fileContainer: HTMLElement, instance: object) => {
+      codeViewScroll.flushAfterRender();
+      codeViewReveal.flush();
+      // Containers are reused across files, so the flag is set or cleared on every render.
+      fileContainer.toggleAttribute(
+        "data-cut-lines",
+        "fileDiff" in instance && cutFiles.has(instance.fileDiff),
+      );
+      if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      expandFailures.apply(
+        fileContainer,
+        "fileDiff" in instance ? instance.fileDiff : null,
+        scopeKey,
+      );
+    }),
     onItemCollapsedChange: useStableCallback(
       (
         _item: CodeViewItem<ReviewAnnotationGroup>,

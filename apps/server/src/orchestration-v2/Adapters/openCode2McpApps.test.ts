@@ -508,9 +508,14 @@ const replayEntries = (input: {
   reply("session.update", null),
   out("mcp.add", {
     ...userMcpMessage,
-    config: { ...userMcpMessage.config, url: input.mcpUrl },
+    config: { ...userMcpMessage.config, url: input.mcpUrl, disabled: true },
   }),
   reply("mcp.add", null),
+  out("mcp.list", { "location[directory]": WORK }),
+  reply("mcp.list", {
+    location: { directory: WORK },
+    data: [{ name: userMcpMessage.server, status: { status: "connected" } }],
+  }),
   out("session.instructions.entry.put", {
     sessionID: SESSION,
     key: "t3-code",
