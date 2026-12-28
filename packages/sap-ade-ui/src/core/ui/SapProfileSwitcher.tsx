@@ -8,7 +8,7 @@ import {
   Settings2Icon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { normalizeSapEnvironment, type SapEnvironment, type SettingsProfile } from "../models";
 import { SapRpcError, type SapApiClient } from "../sapApiClient";
 import type { SapCallerContext, SapThreadBinding, SapThreadBindingSetResult } from "../sapRpcTypes";
@@ -19,7 +19,7 @@ import { SapSkeleton } from "./SapSkeleton";
 import { useDelayedLoading } from "./useDelayedLoading";
 
 export const SAP_PROFILE_UNDO_MS = 5_000;
-const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "TEST", "PRD"];
+const ENV_ORDER: readonly SapEnvironment[] = ["DEV", "DEV_DATA", "SAND", "TEST", "PRD"];
 const NEW_THREAD_HINT = "Чтобы работать с другим профилем, откройте новый тред";
 const NEW_THREAD_NOTE = "В новом треде выберите нужный профиль";
 
@@ -93,6 +93,7 @@ export interface SapProfileSwitcherProps {
   readonly onBlockAction?: ((action: SapProfileBlockActionKind, code: string) => void) | undefined;
   readonly onBindingChanged?: ((binding: SapThreadBinding) => void) | undefined;
   readonly onNotify?: ((notification: SapProfileNotification) => void) | undefined;
+  readonly triggerRender?: ReactElement | undefined;
   readonly className?: string | undefined;
 }
 
@@ -443,6 +444,7 @@ function SapProfileSwitcherInner({
   onBlockAction,
   onBindingChanged,
   onNotify,
+  triggerRender,
   className,
   scopeKey,
 }: SapProfileSwitcherProps & { readonly scopeKey: string }) {
@@ -869,22 +871,29 @@ function SapProfileSwitcherInner({
     return (
       <div
         aria-busy="true"
-        className={cn("min-h-8 w-full min-w-0 px-2.5 py-0.5", className)}
+        className={cn("flex h-8 w-full min-w-0 items-center px-2.5", className)}
         data-slot="sap-profile-switcher"
         data-state="loading"
       >
         {showSkeleton ? (
-          <div className="flex h-7 items-center gap-2.5">
+          <div className="flex h-full w-full items-center gap-2.5">
             <SapLogoIcon className="size-4 shrink-0 text-muted-foreground/70" />
             <SapSkeleton className="h-3.5 w-24" />
             <span className="ml-auto text-3xs text-muted-foreground">Загрузка…</span>
           </div>
-        ) : (
-          <div className="h-7" />
-        )}
+        ) : null}
       </div>
     );
   }
+
+  const triggerStatusHint =
+    pendingAction === "set"
+      ? "Меняем профиль…"
+      : pendingAction === "undo"
+        ? "Отменяем смену…"
+        : hasDiag
+          ? "Выбрать другой"
+          : null;
 
   return (
     <div
@@ -907,14 +916,14 @@ function SapProfileSwitcherInner({
       {noProfiles && !isBound && !bindingError ? (
         <button
           aria-label="Профиль SAP этого треда, Добавить профиль SAP"
-          className="flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex h-8 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-transparent bg-transparent px-2.5 text-left text-[13px] font-medium text-foreground/80 shadow-none outline-none transition-colors hover:bg-black/[0.035] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.08]"
           data-slot="sap-profile-empty"
           onClick={handleOpenSettings}
           ref={triggerRef}
           type="button"
         >
-          <PlusIcon aria-hidden className="size-3.5 shrink-0 text-[var(--sap-cta-batch)]" />
-          <span className="min-w-0 flex-1 truncate font-medium text-[var(--sap-cta-batch)]">
+          <PlusIcon aria-hidden className="size-4 shrink-0 text-[var(--sap-cta-batch)]" />
+          <span className="min-w-0 flex-1 truncate text-[var(--sap-cta-batch)] [text-box:trim-both_cap_alphabetic]">
             Добавить профиль SAP
           </span>
           <span className="shrink-0 text-3xs text-muted-foreground">Настройки</span>
@@ -931,37 +940,70 @@ function SapProfileSwitcherInner({
             aria-busy={isBusy || undefined}
             aria-haspopup="menu"
             aria-label={`Профиль SAP этого треда, ${displayLabel}`}
-            className={cn(
-              "flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-foreground/80 outline-none transition-colors hover:bg-black/[0.035] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] disabled:cursor-default disabled:opacity-70 dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
-              hasDiag && "text-[var(--warning-foreground)]",
-            )}
+            className={
+              triggerRender
+                ? cn(
+                    "min-w-0 max-w-full active:scale-100",
+                    hasDiag && "text-[var(--warning-foreground)]",
+                  )
+                : cn(
+                    "flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-transparent bg-transparent px-2.5 text-left text-[13px] font-medium text-foreground/80 shadow-none outline-none transition-colors hover:bg-black/[0.035] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] disabled:cursor-default disabled:opacity-70 dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
+                    hasDiag && "text-[var(--warning-foreground)]",
+                  )
+            }
             data-slot="sap-profile-trigger"
             disabled={isBusy || (!canWrite && !isBound && profileList.length === 0)}
             ref={triggerRef}
+            {...(triggerRender ? { render: triggerRender } : {})}
           >
-            <span className="flex min-w-0 flex-1 items-center gap-2.5">
-              <SapLogoIcon
-                className={cn(
-                  "size-4 shrink-0",
-                  hasDiag ? "text-[var(--warning-foreground)]" : "text-muted-foreground",
-                )}
-              />
-              <span
-                className={cn("min-w-0 truncate", !isBound && !hasDiag && "text-muted-foreground")}
-              >
-                {displayLabel}
-              </span>
-            </span>
-            <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              {pendingAction === "set" ? (
-                <span className="text-3xs text-muted-foreground">Меняем профиль…</span>
-              ) : pendingAction === "undo" ? (
-                <span className="text-3xs text-muted-foreground">Отменяем смену…</span>
-              ) : hasDiag ? (
-                <span className="text-3xs text-muted-foreground">Выбрать другой</span>
-              ) : null}
-              <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            </span>
+            {triggerRender ? (
+              <>
+                <SapLogoIcon
+                  className={cn(
+                    "size-4 shrink-0",
+                    hasDiag ? "text-[var(--warning-foreground)]" : "text-muted-foreground",
+                  )}
+                />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate [text-box:trim-both_cap_alphabetic]",
+                    !isBound && !hasDiag && "text-muted-foreground",
+                  )}
+                >
+                  {displayLabel}
+                </span>
+                {triggerStatusHint ? (
+                  <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
+                    {triggerStatusHint}
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <SapLogoIcon
+                    className={cn(
+                      "size-4 shrink-0",
+                      hasDiag ? "text-[var(--warning-foreground)]" : "text-muted-foreground",
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "min-w-0 truncate [text-box:trim-both_cap_alphabetic]",
+                      !isBound && !hasDiag && "text-muted-foreground",
+                    )}
+                  >
+                    {displayLabel}
+                  </span>
+                </span>
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {triggerStatusHint ? (
+                    <span className="text-3xs text-muted-foreground">{triggerStatusHint}</span>
+                  ) : null}
+                  <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                </span>
+              </>
+            )}
           </MenuPrimitive.Trigger>
           <MenuPrimitive.Portal container={portalContainer ?? undefined}>
             <MenuPrimitive.Positioner

@@ -19,6 +19,7 @@ import {
 } from "@sap-ade/ui/ui";
 import { Component, Suspense, type ErrorInfo, type ReactNode } from "react";
 
+import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { usePortalContainer } from "../components/ui/portal-container";
 import { toastManager } from "../components/ui/toast";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -203,7 +204,7 @@ export function SapProfileSlot({
     >
       <SapProfileErrorBoundary>
         <Suspense fallback={null}>
-          <div className="flex min-w-0 flex-col px-1 py-0.5" data-slot="sap-profile-slot">
+          <div className="flex min-w-0 flex-col" data-slot="sap-profile-slot">
             <SapProfileSwitcher
               caller={{
                 surface: "panel",
@@ -221,6 +222,7 @@ export function SapProfileSlot({
               onOpenSettings={onOpenSettings}
               portalContainer={portalContainer}
               threadId={threadId}
+              triggerRender={<ThreadDetailsControl part="select" />}
               workspaceId={workspaceId}
             />
           </div>
