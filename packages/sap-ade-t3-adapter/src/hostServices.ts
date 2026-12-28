@@ -3,7 +3,7 @@ import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
-import type { HttpServerRequest } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type * as Scope from "effect/Scope";
 import type { SapAdeThreadIssueSummary } from "./protocol.ts";
 
