@@ -1,14 +1,12 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
-  ThreadId,
-  ThreadIssueLink,
-} from "@t3tools/contracts";
-import {
-  CommandId,
-  SecretReference as SecretReferenceSchema,
-  isListedThreadLineage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { SecretReference as SecretReferenceSchema } from "@t3tools/contracts/secretReference";
 import * as SapAdeHttp from "@sap-ade/t3-adapter";
 import type {
   SapAdeAuthenticatedClient,

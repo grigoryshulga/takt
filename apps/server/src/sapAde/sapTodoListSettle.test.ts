@@ -1,5 +1,5 @@
 import * as NodeSqlite from "node:sqlite";
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import { describe, expect, it } from "vite-plus/test";

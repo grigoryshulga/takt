@@ -5,14 +5,10 @@ import type * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  type OrchestrationV2ProviderThread,
-  type ResolvedMcpServer,
-} from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";

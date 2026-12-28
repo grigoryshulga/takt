@@ -3,7 +3,7 @@ import type {
   PullRequestMergeability,
   PullRequestStackMembership,
   PullRequestState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import type {
   ProviderChangeRequestStack,
   ProviderChangeRequestStackLayer,

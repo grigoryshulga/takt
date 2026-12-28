@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { DesktopUpdateStateSchema } from "@t3tools/contracts";
+import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

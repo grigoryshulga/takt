@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { normalizeSapEnvironmentTone } from "@sap-ade/ui/models";
 import { useSapStore } from "@sap-ade/ui/store";
 import type {

@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- Browser test isolates MCP tool commands and sap:// dispatch without a live SAP server */
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

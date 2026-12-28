@@ -6,7 +6,7 @@ import type {
   PullRequestReviewCommentDraft,
   PullRequestReviewDecision,
   PullRequestReviewVerdict,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import { SAP_PR_REPOSITORY_PREFIX } from "../shared/definition.ts";
 

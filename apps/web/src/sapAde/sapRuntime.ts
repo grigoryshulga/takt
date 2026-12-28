@@ -7,7 +7,8 @@ import {
   withDeviceHubQuery,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { ThreadId, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
 import type { SapUiNotification } from "@sap-ade/ui/lane-contracts";

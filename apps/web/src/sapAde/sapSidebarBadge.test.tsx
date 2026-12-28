@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SapConnectionConfig } from "@sap-ade/ui/api-client";
 import type { SapBindingsSummaryMap, SapSidebarBindingSummary } from "@sap-ade/ui/types";
 import { renderToStaticMarkup } from "react-dom/server";

@@ -1,5 +1,5 @@
 import type { SapPullRequest } from "@sap-ade/ui/rpc-types";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

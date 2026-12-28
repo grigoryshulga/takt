@@ -2,13 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
-import {
-  mcpServerVariableRecord,
-  type OrchestrationV2ProviderThread,
-  type ProviderDriverKind,
-  type ResolvedMcpServer,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   injectMcpAppCsp,
   MCP_APP_EXTENSION_ID,

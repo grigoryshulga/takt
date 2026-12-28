@@ -5,22 +5,24 @@ import type * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderInstanceId,
-  ProviderReplayEntry,
   ProviderSessionId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type ModelSelection,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  ProviderReplayEntry,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
-  type ResolvedMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { resolveMcpAppAttachmentPath } from "@t3tools/provider-core/server/mcpApps";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -506,9 +508,14 @@ const replayEntries = (input: {
   reply("session.update", null),
   out("mcp.add", {
     ...userMcpMessage,
-    config: { ...userMcpMessage.config, url: input.mcpUrl },
+    config: { ...userMcpMessage.config, url: input.mcpUrl, disabled: true },
   }),
   reply("mcp.add", null),
+  out("mcp.list", { "location[directory]": WORK }),
+  reply("mcp.list", {
+    location: { directory: WORK },
+    data: [{ name: userMcpMessage.server, status: { status: "connected" } }],
+  }),
   out("session.instructions.entry.put", {
     sessionID: SESSION,
     key: "t3-code",

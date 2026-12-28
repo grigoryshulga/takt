@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -302,6 +303,7 @@ describe("OpenCode stdio MCP T3CODE_THREAD_ID injection", () => {
         url: "http://opencode2.test",
         version: "2.3.0",
         external: true,
+        environment: {},
       };
       const server = OpenCode2Server.OpenCode2Server.of({
         withConnection: (use) => use(connection),
@@ -343,6 +345,7 @@ describe("OpenCode stdio MCP T3CODE_THREAD_ID injection", () => {
           SAP_ADE_CLIENT: "100",
           T3CODE_THREAD_ID: LAUNCH_V2_THREAD_ID,
         },
+        disabled: true,
       });
     }).pipe(Effect.provide(testLayer)),
   );

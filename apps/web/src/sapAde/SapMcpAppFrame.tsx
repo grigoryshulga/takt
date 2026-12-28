@@ -13,7 +13,8 @@ import { SapPrListSkeleton, useDelayedLoading } from "@sap-ade/ui/ui";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import { useEffect, useState, type ComponentType } from "react";
 

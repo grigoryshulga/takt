@@ -14,7 +14,8 @@ import type {
   SecretStorePort,
   StatusBarItemUpdate,
 } from "@sap-ade/core/ports";
-import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { registerActiveSapTransportTrackerBridge } from "@t3tools/issue-tracker-sap-transport/server/bridge";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";

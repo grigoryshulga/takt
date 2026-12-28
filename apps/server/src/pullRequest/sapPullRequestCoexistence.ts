@@ -1,13 +1,15 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
-  type OrchestrationProjectShell,
-  type ProjectId,
   type PullRequestListInput,
   type PullRequestListResult,
-  type ThreadPullRequestSnapshot,
-  type ThreadPullRequestStack,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type {
+  ThreadPullRequestSnapshot,
+  ThreadPullRequestStack,
+} from "@t3tools/contracts/threadPullRequest";
 import {
   SAP_PR_HOST,
   SAP_PR_PROVIDER_KIND,

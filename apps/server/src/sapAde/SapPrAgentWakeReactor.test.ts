@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import type { SapPrBridgeEvent } from "@sap-ade/t3-adapter";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { describe, expect, vi } from "vite-plus/test";
 

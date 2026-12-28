@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 import { createSapApiClient, SapRpcError } from "@sap-ade/ui/api-client";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { describe, expect, vi } from "vite-plus/test";
 

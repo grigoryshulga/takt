@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Deterministic SHA-256 suffix keeps long auto-group IDs within ThreadGroup's 64-char limit.
 import * as NodeCrypto from "node:crypto";
 
-import type { ThreadGroup } from "@t3tools/contracts";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   SAP_TRANSPORT_TRACKER_KIND,
   isValidSapTransportKey,

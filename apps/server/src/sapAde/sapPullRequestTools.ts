@@ -1,9 +1,7 @@
-import type {
-  OrchestrationProjectShell,
-  OrchestrationV2ThreadShell,
-  PullRequestRef,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   SAP_PR_HOST,
   SAP_PR_REPOSITORY_PREFIX,
@@ -18,6 +16,7 @@ import type { ThreadPullRequestInput } from "../mcp/toolkits/pullRequests/tools.
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import {
   normalizeThreadPullRequestKey,
+  threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 
@@ -72,9 +71,9 @@ export function locateSapPr(
   input: ThreadPullRequestInput,
   thread: OrchestrationV2ThreadShell,
   project: OrchestrationProjectShell,
-  links: ReadonlyArray<ThreadPullRequestLink>,
-  branchPr: BranchPr | null,
-  matchedLinks: ReadonlyArray<ThreadPullRequestLink>,
+  links: ReadonlyArray<ThreadPullRequestLink> = threadPullRequestsOf(thread),
+  branchPr: BranchPr | null = null,
+  matchedLinks: ReadonlyArray<ThreadPullRequestLink> = [],
 ): LocatedSapPullRequest | null {
   const sapLinks = visibleThreadPullRequests(links).filter(isSapLink);
   if (input.repository !== undefined) {

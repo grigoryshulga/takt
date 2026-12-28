@@ -1,15 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  isProviderAvailable,
-  type EnvironmentId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import { msg, useGT, useMessages } from "gt-react";
 import * as Option from "effect/Option";
 import { useRef, useState } from "react";

@@ -1,4 +1,5 @@
-import type { BranchNamingMode, BranchNamingOptions, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BranchNamingMode, BranchNamingOptions } from "@t3tools/contracts/settings";
 import { formatGeneratedBranchName, sanitizeBranchFragment } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";
 

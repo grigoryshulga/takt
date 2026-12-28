@@ -1,12 +1,8 @@
 import { it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  McpServerTransport,
-  ProjectId,
-  ProviderDriverKind,
-  type AgentMcpServer,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { McpServerTransport, type AgentMcpServer } from "@t3tools/contracts/agentTools";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";

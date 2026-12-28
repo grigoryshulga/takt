@@ -1,5 +1,5 @@
 import { getMessages } from "gt-react";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { GTProvider, initializeGT } from "gt-react/testing";
 import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

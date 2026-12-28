@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createSapAgentEventDeduplicator } from "@sap-ade/ui/agent-bridge";
 import { useSapStore } from "@sap-ade/ui/store";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProjectId,
-  ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2ThreadShell,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { SAP_PR_HOST } from "@t3tools/source-control-sap";
 
 import { locateSapPr } from "./sapPullRequestTools.ts";

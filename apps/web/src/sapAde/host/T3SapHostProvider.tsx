@@ -16,12 +16,9 @@ import {
 } from "@sap-ade/ui/host";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useLocale, useMessages } from "gt-react";
 import { Fragment, Suspense, lazy, type ReactNode } from "react";
 

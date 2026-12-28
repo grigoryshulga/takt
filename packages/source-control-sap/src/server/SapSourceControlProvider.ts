@@ -2,7 +2,7 @@ import {
   SourceControlProviderError,
   type ChangeRequest,
   type SourceControlProviderAuth,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import {
   providerAuth,
   type SourceControlApiDiscoverySpec,

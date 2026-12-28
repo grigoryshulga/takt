@@ -1,9 +1,6 @@
-import {
-  ProjectId,
-  SourceControlProviderKind,
-  type PullRequestDetail,
-  type PullRequestSummary,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDetail, PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

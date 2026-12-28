@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type AnyRouter, useNavigate } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useSapStore } from "@sap-ade/ui/store";
 import { SapLogoIcon } from "@sap-ade/ui/ui";
 import * as Effect from "effect/Effect";

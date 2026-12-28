@@ -1,16 +1,15 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Isolates PullRequestDetailPanel and action runners without booting a live server.
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   PullRequestOperationError,
-  SourceControlProviderKind,
   type PullRequestAction,
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestRef,
   type PullRequestStack,
   type PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";

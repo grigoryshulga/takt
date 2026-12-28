@@ -8,7 +8,7 @@ import type {
   PullRequestCheckStatus,
   PullRequestCommentKind,
   PullRequestReviewDecision,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   getActiveSapTransportTrackerBridge,
   normalizeSapTransportScope,

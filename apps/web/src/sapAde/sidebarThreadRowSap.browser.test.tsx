@@ -1,6 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "@t3tools/client-runtime/thread-row-layout";
-import { IssueTrackerKind, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { SapBindingsSummaryMap, SapSidebarBindingSummary } from "@sap-ade/ui/types";
 import type * as Context from "effect/Context";
 import { describe, expect, it, vi } from "vite-plus/test";

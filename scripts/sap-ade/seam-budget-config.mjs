@@ -1,7 +1,7 @@
 // Shared seam-budget rules for the Takt (SAP ADE) fork. Kept in one module so the
 // budget gate, verification orchestrator, drift guard, and upstream sync script cannot drift apart.
 
-export const DEFAULT_UPSTREAM_BASE_TAG = "v0.1.17";
+export const DEFAULT_UPSTREAM_BASE_TAG = "v0.1.18";
 
 // Exact measured floor after D2 isolation without hacks or new exemptions (zero RED_ZONE;
 // includes shared PR UI pending-state and diff-expand fixes alongside thin SAP ADE seams).
