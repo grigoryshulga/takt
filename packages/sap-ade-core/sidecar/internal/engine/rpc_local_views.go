@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -741,6 +742,137 @@ func (e *Engine) rpcClassOverview(ctx context.Context, raw json.RawMessage, _ *p
 		return e.readEnrichedClassOverviewCore(ctx, target.Profile, name, e.classEnrichOptions(target, true))
 	})
 }
+const (
+	se16DefaultRFCRowWidthBudget = 480
+	se16MaxRFCFieldsPerCall      = 100
+)
+
+func parseSE16FieldLength(raw any, dataType string) int {
+	var n int
+	switch v := raw.(type) {
+	case float64:
+		n = int(v)
+	case int:
+		n = v
+	case int64:
+		n = int(v)
+	case json.Number:
+		if parsed, err := v.Int64(); err == nil {
+			n = int(parsed)
+		}
+	case string:
+		s := strings.TrimSpace(v)
+		if parsed, err := strconv.Atoi(s); err == nil {
+			n = parsed
+		}
+	}
+	if n < 1 {
+		n = 1
+	}
+	switch strings.ToUpper(strings.TrimSpace(dataType)) {
+	case "DEC", "CURR", "QUAN", "FLTP", "DF16_DEC", "DF34_DEC":
+		n += 2
+	}
+	return n
+}
+
+func isSE16DeepDataType(dataType string) bool {
+	switch strings.ToUpper(strings.TrimSpace(dataType)) {
+	case "STRG", "RSTR", "STRING", "RAWSTRING", "LCHR", "LRAW", "SSTR":
+		return true
+	default:
+		return false
+	}
+}
+
+// selectDefaultSE16Fields returns a safe RFC_READ_TABLE field subset when the caller
+// did not specify explicit fields and the full table exceeds the 512-byte row budget
+// or contains deep fields unsupported by RFC_READ_TABLE.
+func selectDefaultSE16Fields(def map[string]any) []string {
+	rawFields, ok := def["fields"].([]any)
+	if !ok || len(rawFields) == 0 {
+		return nil
+	}
+	type fieldInfo struct {
+		name  string
+		width int
+		isKey bool
+		index int
+	}
+	var usable []fieldInfo
+	totalWidth := 0
+	hasDeep := false
+	seen := make(map[string]bool, len(rawFields))
+	strField := func(m map[string]any, key string) string {
+		s, _ := m[key].(string)
+		return s
+	}
+	for _, rf := range rawFields {
+		fm, ok := rf.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := strings.ToUpper(strings.TrimSpace(strField(fm, "fieldname")))
+		if name == "" || strings.HasPrefix(name, ".") || seen[name] {
+			continue
+		}
+		seen[name] = true
+		dt := strField(fm, "datatype")
+		if isSE16DeepDataType(dt) {
+			hasDeep = true
+			continue
+		}
+		w := parseSE16FieldLength(fm["leng"], dt)
+		isKey := strings.EqualFold(strings.TrimSpace(strField(fm, "keyflag")), "X")
+		usable = append(usable, fieldInfo{name: name, width: w, isKey: isKey, index: len(usable)})
+		if totalWidth > 0 {
+			totalWidth++
+		}
+		totalWidth += w
+	}
+	if len(usable) == 0 {
+		return nil
+	}
+	if !hasDeep && len(usable) <= se16MaxRFCFieldsPerCall && totalWidth <= se16DefaultRFCRowWidthBudget {
+		return nil
+	}
+	picked := make([]bool, len(usable))
+	usedWidth := 0
+	usedCount := 0
+	tryPick := func(f fieldInfo) {
+		if picked[f.index] || usedCount >= se16MaxRFCFieldsPerCall {
+			return
+		}
+		add := f.width
+		if usedCount > 0 {
+			add++
+		}
+		if usedWidth+add > se16DefaultRFCRowWidthBudget {
+			return
+		}
+		picked[f.index] = true
+		usedWidth += add
+		usedCount++
+	}
+	for _, f := range usable {
+		if f.isKey {
+			tryPick(f)
+		}
+	}
+	for _, f := range usable {
+		if !f.isKey {
+			tryPick(f)
+		}
+	}
+	out := make([]string, 0, usedCount)
+	for _, f := range usable {
+		if picked[f.index] {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
 func (e *Engine) rpcTableData(ctx context.Context, raw json.RawMessage, _ *protocol.RpcCaller) (any, error) {
 	in := decodeRPC[struct {
 		WorkspaceID, TargetEnv, Name, Table string
@@ -763,7 +895,11 @@ func (e *Engine) rpcTableData(ctx context.Context, raw json.RawMessage, _ *proto
 		if err != nil {
 			return nil, err
 		}
-		data, err := e.readTableData(ctx, target.Profile, table, fields, where, limit)
+		effectiveFields := fields
+		if len(effectiveFields) == 0 {
+			effectiveFields = selectDefaultSE16Fields(def)
+		}
+		data, err := e.readTableData(ctx, target.Profile, table, effectiveFields, where, limit)
 		if err != nil {
 			return nil, err
 		}
