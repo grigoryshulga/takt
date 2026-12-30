@@ -12,6 +12,7 @@ import {
   initialLimit,
   initialMode,
   keyFieldNames,
+  normalizeSapEnvironment,
   queryFields,
   returnedFields,
   rowLimits,
@@ -83,6 +84,10 @@ const STRUCT_TONES: Readonly<Record<Exclude<StructureColumnId, "keyflag">, strin
   description: "text-muted-foreground",
 };
 
+export function initialTargetEnv(doc: TableViewDocument): SapEnvironment | null {
+  return doc.targetEnv ? normalizeSapEnvironment(doc.targetEnv) : null;
+}
+
 export function initialWhere(doc: TableViewDocument): string {
   const d = (doc as { readonly where?: unknown }).where;
   if (typeof d === "string") return d;
@@ -90,7 +95,7 @@ export function initialWhere(doc: TableViewDocument): string {
   return typeof n === "string" ? n : "";
 }
 export const documentKey = (d: TableViewDocument) =>
-  `${d.viewId ?? d.tableName}|${d.kind ?? ""}|${d.mode ?? ""}|${initialWhere(d)}|${d.profileId ?? ""}`;
+  `${d.viewId ?? d.tableName}|${d.kind ?? ""}|${d.mode ?? ""}|${initialWhere(d)}|${initialTargetEnv(d) ?? ""}|${d.profileId ?? ""}`;
 
 export function mergeQueryResult(
   snap: TableViewDocument,
@@ -154,7 +159,7 @@ function TableSession({
 
   const [where, setWhere] = useState(() => initialWhere(document));
   const [limit, setLimit] = useState(() => initialLimit(document, defaultLimit));
-  const [selEnv, setSelEnv] = useState<SapEnvironment | null>(null);
+  const [selEnv, setSelEnv] = useState<SapEnvironment | null>(() => initialTargetEnv(document));
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<TableSort | null>(null);
   const [selected, setSelected] = useState<Readonly<Record<string, unknown>> | null>(null);

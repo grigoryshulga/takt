@@ -56,7 +56,7 @@ export interface CommonWidgetProps {
   readonly errorMessage?: string | undefined;
 }
 
-interface ListRow {
+export interface SapDeclarativeListRow {
   readonly key: string;
   readonly searchText?: string | undefined;
   readonly badge?:
@@ -71,13 +71,14 @@ interface ListRow {
   readonly right?: ReactNode;
 }
 
-function SapDeclarativeListWidget(
+export function SapDeclarativeListWidget(
   props: CommonWidgetProps & {
     readonly kind: SapMcpAppKind;
     readonly emptyMessage: string;
-    readonly rows: readonly ListRow[];
+    readonly rows: readonly SapDeclarativeListRow[];
     readonly filterPlaceholder?: string | undefined;
     readonly headerStrip?: ReactNode;
+    readonly footerStrip?: ReactNode;
     readonly limit?: number | undefined;
   },
 ) {
@@ -155,6 +156,7 @@ function SapDeclarativeListWidget(
           </div>
         ))}
       </div>
+      {props.footerStrip}
     </SapChatWidgetCard>
   );
 }

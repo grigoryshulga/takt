@@ -10,11 +10,17 @@ import {
   setSapBindingsStoreDepsForTests,
 } from "./sapBindingsStore";
 import {
+  DEFAULT_DATAGEN_WEB_BASE_URL,
   dispatchSapLink,
+  formatDatagenWebUrl,
+  formatSapDocumentTableUri,
   invalidateVerifiedProfilesCache,
+  isDatagenPrdStandId,
   isSapMarkdownHref,
   mapWhereUsedRpcHits,
+  parseDatagenUri,
   parseSapUri,
+  standIdToSapTargetEnv,
   type SapLinkDispatchContext,
 } from "./sapLinks";
 
@@ -354,5 +360,100 @@ describe("sapLinks", () => {
     expect(useSapStore.getState().activeWorkspaceId).toBe("sap-readonly:prof-dev");
     expect(calls).toContain("sap.settings");
     expect(calls).toContain("sap.classOverview");
+  });
+
+  it("parses datagen:// links, formats external URLs, and rejects malformed URIs", () => {
+    const runUuid = "019412f0-9900-7000-8000-000000000777";
+    expect(isSapMarkdownHref(`datagen://run/${runUuid}?stand=rd0-800`)).toBe(true);
+    expect(isSapMarkdownHref("datagen://scenario/paid-pickup@2?stand=rt0-800&team=logistics")).toBe(
+      true,
+    );
+    expect(isSapMarkdownHref("datagen://stand/rd0-800")).toBe(true);
+    expect(isSapMarkdownHref("datagen://run/not-a-uuid")).toBe(false);
+    expect(isSapMarkdownHref("datagen://scenario/../escape")).toBe(false);
+    expect(isSapMarkdownHref("datagen://unknown/123")).toBe(false);
+
+    const parsedRun = parseDatagenUri(`datagen://run/${runUuid}?stand=rd0-800`);
+    expect(parsedRun).toEqual({ kind: "datagen-run", runId: runUuid, standId: "rd0-800" });
+    expect(formatDatagenWebUrl(parsedRun!)).toBe(
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${runUuid}?stand=rd0-800`,
+    );
+
+    const parsedScenario = parseDatagenUri(
+      "datagen://scenario/paid-pickup@2?stand=rt0-800&team=team-logistics",
+    );
+    expect(parsedScenario).toEqual({
+      kind: "datagen-scenario",
+      slug: "paid-pickup",
+      version: 2,
+      standId: "rt0-800",
+      team: "team-logistics",
+    });
+    expect(formatDatagenWebUrl(parsedScenario!)).toBe(
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/scenarios/paid-pickup?stand=rt0-800&team=team-logistics&version=2&launch=1`,
+    );
+
+    const parsedStand = parseDatagenUri("datagen://stand/rt0-800");
+    expect(parsedStand).toEqual({ kind: "datagen-stand", standId: "rt0-800" });
+    expect(formatDatagenWebUrl(parsedStand!)).toBe(
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/stands/rt0-800`,
+    );
+
+    expect(isDatagenPrdStandId("rp0-800")).toBe(true);
+    expect(isDatagenPrdStandId("p01-800")).toBe(true);
+    expect(isDatagenPrdStandId("ewm-lab-01")).toBe(false);
+    expect(formatDatagenWebUrl({ kind: "datagen-run", runId: runUuid, standId: "rp0-800" })).toBe(
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${runUuid}`,
+    );
+  });
+
+  it("propagates targetEnv on sap://table/ and builds ALPHA10 document links fail-closed", async () => {
+    expect(standIdToSapTargetEnv("rd0-800")).toBe("DEV_DATA");
+    expect(standIdToSapTargetEnv("rt0-800")).toBe("TEST");
+    expect(standIdToSapTargetEnv("rs0-800")).toBe("SAND");
+    expect(standIdToSapTargetEnv("rp0-800")).toBeUndefined();
+    expect(standIdToSapTargetEnv("erp-prd-800")).toBeUndefined();
+
+    const vbakUri = formatSapDocumentTableUri("SALE_ORDER", "20030068", "rd0-800");
+    expect(vbakUri).toBe("sap://table/VBAK?where=VBELN+%3D+%270020030068%27&targetEnv=DEV_DATA");
+    const likpTestUri = formatSapDocumentTableUri("OUTBOUND_DELIVERY", "80014520", "rt0-800");
+    expect(likpTestUri).toBe("sap://table/LIKP?where=VBELN+%3D+%270080014520%27&targetEnv=TEST");
+    const huUri = formatSapDocumentTableUri("HANDLING_UNIT", "1000045120", "rd0-800");
+    expect(huUri).toBe(
+      "sap://table/VEKP?where=EXIDV+%3D+%2700000000001000045120%27&targetEnv=DEV_DATA",
+    );
+
+    const parsed = parseSapUri(likpTestUri!);
+    expect(parsed).toMatchObject({
+      kind: "table",
+      table: "LIKP",
+      where: "VBELN = '0080014520'",
+      targetEnv: "TEST",
+    });
+
+    const { client } = makeClient();
+    const envId = EnvironmentId.make("env-table-1");
+    const ctx: SapLinkDispatchContext = {
+      environmentId: envId,
+      threadRef: { environmentId: envId, threadId: ThreadId.make("t-table-1") },
+      cwd: "/tmp/wt",
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "" }),
+      readActiveWorkspaceId: () => "ws-1",
+      readWorkspaceId: async () => "ws-1",
+      notify: vi.fn(),
+      createClient: () => client,
+    };
+    await dispatchSapLink(parsed!, ctx);
+    const openTable = Object.values(
+      useSapStore.getState().byWorkspaceId["ws-1"]?.openViews ?? {},
+    ).find((v) => v.kind === "table");
+    expect(openTable).toMatchObject({
+      kind: "table",
+      document: {
+        tableName: "LIKP",
+        where: "VBELN = '0080014520'",
+        targetEnv: "TEST",
+      },
+    });
   });
 });

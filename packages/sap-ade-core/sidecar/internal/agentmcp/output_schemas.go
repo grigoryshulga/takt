@@ -147,7 +147,7 @@ func buildToolOutputSchemas() map[string]schemaObj {
 		"findings!": sArr("priority!:e(P1|P2|P3) checkTitle! message! objectType! objectName! include line!:i0 column!:i0 sapUri! pragma pseudoComment suppressible!:b"),
 	})
 	schemas := map[string]schemaObj{
-		"sap_task_context": sWrap("bound!:b warnings:[s] workspaceId! worktreeRoot! name! branch! defaultEnv:envU environments:{o} transports:[s] transportTasks:{[s]} pendingProposalsCount:i0 capabilities:o transportCreation:[o] openPrs:[o] prStacks:[o] prWritingStyle:o env", schemaObj{
+		"sap_task_context": sWrap("bound!:b warnings:[s] workspaceId! worktreeRoot! name! branch! defaultEnv:envU environments:{o} transports:[s] transportTasks:{[s]} pendingProposalsCount:i0 capabilities:o transportCreation:[o] openPrs:[o] prStacks:[o] prWritingStyle:o datagen:o env", schemaObj{
 			"binding!": binding, "availableEnvs": envArr, "baselines": sMapOf(baseline), "agentRequests": sArray(sDef("id! kind! name! transport! title! description! state!")),
 			"profiles!": sArray(sStrictDef("id! label! system duplicateLabel:b verified!:b", schemaObj{"availableEnvs!": envArr})),
 			"profile":   sDef("id! label! system! client! defaultEnv:envU environments:{o}", schemaObj{"availableEnvs": envArr}), "policy": sDef("workspaceId env effectivePolicy:o"),

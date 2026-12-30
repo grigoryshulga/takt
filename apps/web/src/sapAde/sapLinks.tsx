@@ -30,11 +30,13 @@ import {
   Code2Icon,
   DatabaseIcon,
   FileDiffIcon,
+  FlaskConicalIcon,
   FolderGit2Icon,
   LoaderCircleIcon,
   PackageIcon,
   PlayIcon,
   SearchIcon,
+  ServerIcon,
   TableIcon,
   WaypointsIcon,
   type LucideIcon,
@@ -42,6 +44,7 @@ import {
 import { useState, type ReactNode } from "react";
 
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
+import { readLocalApi } from "../localApi";
 import { useRightPanelStore } from "../rightPanelStore";
 import { readProject, readThreadShell } from "../state/entities";
 import {
@@ -55,8 +58,31 @@ import {
   preloadSapPanelsChunk,
 } from "./sapViewRightPanelBridge";
 
+export const DEFAULT_DATAGEN_WEB_BASE_URL = "https://datagen.sklad.itlabs.io" as const;
+
 export type SapObjectLinkView = "definition" | "source" | "overview" | "history";
 export type SapDiffLinkKind = "object";
+export type SapTableTargetEnv = "DEV" | "DEV_DATA" | "SAND" | "TEST" | "PRD";
+
+export type DatagenParsedLink =
+  | {
+      readonly kind: "datagen-run";
+      readonly runId: string;
+      readonly standId?: string | undefined;
+    }
+  | {
+      readonly kind: "datagen-scenario";
+      readonly slug: string;
+      readonly version?: number | undefined;
+      readonly standId?: string | undefined;
+      readonly team?: string | undefined;
+      readonly taskId?: string | undefined;
+    }
+  | {
+      readonly kind: "datagen-stand";
+      readonly standId: string;
+    };
+
 export type SapParsedLink =
   | {
       readonly kind: "object";
@@ -73,6 +99,7 @@ export type SapParsedLink =
       readonly maxRows: number;
       readonly mode: "data" | "struct";
       readonly profile?: string | undefined;
+      readonly targetEnv?: SapTableTargetEnv | undefined;
     }
   | {
       readonly kind: "diff";
@@ -103,7 +130,8 @@ export type SapParsedLink =
       readonly datasetId: string;
       readonly title?: string | undefined;
       readonly profile?: string | undefined;
-    };
+    }
+  | DatagenParsedLink;
 
 export interface SapLinkDispatchContext {
   readonly environmentId: EnvironmentId | null | undefined;
@@ -222,7 +250,216 @@ const safeDecode = (raw: string): string | null => {
     return null;
   }
 };
-const hasPathTraversal = (v: string) => v.includes("..") || v.includes("\\") || v.includes("\0");
+const hasControlChars = (v: string) => /[\x00-\x1f\x7f]/.test(v);
+const hasPathTraversal = (v: string) =>
+  v.includes("..") || v.includes("\\") || v.includes("\0") || hasControlChars(v);
+const DATAGEN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATAGEN_SCENARIO_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const DATAGEN_STAND_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const DATAGEN_PRD_STAND_RE =
+  /(?:^|[-_./])(prd|prod|production|прод|[a-z]\dp|[a-z]p\d|p\d{2})(?:$|[-_./])/i;
+
+export function isDatagenPrdStandId(standId: string | null | undefined): boolean {
+  const s = standId?.trim();
+  return Boolean(s && DATAGEN_PRD_STAND_RE.test(s));
+}
+
+export function parseTableTargetEnv(raw: string | null | undefined): SapTableTargetEnv | undefined {
+  const s = raw?.trim().toUpperCase();
+  if (!s) return undefined;
+  if (s === "DEV_DATA" || s === "DEV-D") return "DEV_DATA";
+  if (s === "DEV") return "DEV";
+  if (s === "TEST" || s === "QA" || s === "TST") return "TEST";
+  if (s === "SAND" || s === "SANDBOX" || s === "SBX") return "SAND";
+  if (s === "PRD" || s === "PROD") return "PRD";
+  return undefined;
+}
+
+export function standIdToSapTargetEnv(
+  standId: string | null | undefined,
+): "DEV_DATA" | "TEST" | "SAND" | undefined {
+  const s = standId?.trim().toLowerCase();
+  if (!s || isDatagenPrdStandId(s)) return undefined;
+  if (/^rt\d/.test(s) || /(?:^|[-_])(test|qa|tst)(?:$|[-_])/.test(s)) return "TEST";
+  if (/^rs\d/.test(s) || /(?:^|[-_])(sand|sandbox|sbx)(?:$|[-_])/.test(s)) return "SAND";
+  if (/^rd\d/.test(s) || /(?:^|[-_])dev(?:$|[-_])/.test(s)) return "DEV_DATA";
+  return undefined;
+}
+
+function normalizeSapAlphaNumber(raw: string, width: number): string {
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed) && trimmed.length < width) {
+    return trimmed.padStart(width, "0");
+  }
+  return trimmed;
+}
+
+const SAP_DOC_TABLE_MAP: Readonly<
+  Record<string, { readonly table: string; readonly field: string; readonly alphaWidth?: number }>
+> = Object.freeze({
+  SALE_ORDER: { table: "VBAK", field: "VBELN", alphaWidth: 10 },
+  SALES_ORDER: { table: "VBAK", field: "VBELN", alphaWidth: 10 },
+  "SALES-ORDER": { table: "VBAK", field: "VBELN", alphaWidth: 10 },
+  ORDER: { table: "VBAK", field: "VBELN", alphaWidth: 10 },
+  VBAK: { table: "VBAK", field: "VBELN", alphaWidth: 10 },
+  OUTBOUND_DELIVERY: { table: "LIKP", field: "VBELN", alphaWidth: 10 },
+  INBOUND_DELIVERY: { table: "LIKP", field: "VBELN", alphaWidth: 10 },
+  "INBOUND-DELIVERY": { table: "LIKP", field: "VBELN", alphaWidth: 10 },
+  "EWM-OUTBOUND-DELIVERY": { table: "LIKP", field: "VBELN", alphaWidth: 10 },
+  "EWM-INBOUND-DELIVERY": { table: "LIKP", field: "VBELN", alphaWidth: 10 },
+  DELIVERY: { table: "LIKP", field: "VBELN", alphaWidth: 10 },
+  LIKP: { table: "LIKP", field: "VBELN", alphaWidth: 10 },
+  SHIPMENT: { table: "VTTK", field: "TKNUM", alphaWidth: 10 },
+  VTTK: { table: "VTTK", field: "TKNUM", alphaWidth: 10 },
+  PURCHASE_ORDER: { table: "EKKO", field: "EBELN", alphaWidth: 10 },
+  "PURCHASE-ORDER": { table: "EKKO", field: "EBELN", alphaWidth: 10 },
+  STO: { table: "EKKO", field: "EBELN", alphaWidth: 10 },
+  STOCK_TRANSFER: { table: "EKKO", field: "EBELN", alphaWidth: 10 },
+  "STOCK-TRANSFER": { table: "EKKO", field: "EBELN", alphaWidth: 10 },
+  RETURN_PO: { table: "EKKO", field: "EBELN", alphaWidth: 10 },
+  EKKO: { table: "EKKO", field: "EBELN", alphaWidth: 10 },
+  BILLING_DOCUMENT: { table: "VBRK", field: "VBELN", alphaWidth: 10 },
+  BILLING: { table: "VBRK", field: "VBELN", alphaWidth: 10 },
+  VBRK: { table: "VBRK", field: "VBELN", alphaWidth: 10 },
+  HANDLING_UNIT: { table: "VEKP", field: "EXIDV", alphaWidth: 20 },
+  HU: { table: "VEKP", field: "EXIDV", alphaWidth: 20 },
+  VEKP: { table: "VEKP", field: "EXIDV", alphaWidth: 20 },
+  ACCEPTANCE_ACT: { table: "ZINVOICE", field: "INVOICE_ID" },
+  "ACCEPTANCE-ACT": { table: "ZINVOICE", field: "INVOICE_ID" },
+  ZINVOICE: { table: "ZINVOICE", field: "INVOICE_ID" },
+  MATERIAL_DOCUMENT: { table: "MKPF", field: "MBLNR", alphaWidth: 10 },
+  MATDOC: { table: "MKPF", field: "MBLNR", alphaWidth: 10 },
+  MKPF: { table: "MKPF", field: "MBLNR", alphaWidth: 10 },
+});
+
+export function formatSapDocumentTableUri(
+  docType: string,
+  docNumber: string,
+  standId?: string | null,
+): string | null {
+  const key = docType.trim().toUpperCase();
+  const rawNum = docNumber.trim();
+  if (!key || !rawNum || hasControlChars(rawNum)) return null;
+  const spec = SAP_DOC_TABLE_MAP[key];
+  if (!spec) return null;
+  const normalized = spec.alphaWidth ? normalizeSapAlphaNumber(rawNum, spec.alphaWidth) : rawNum;
+  const escaped = normalized.replaceAll("'", "''");
+  const params = new URLSearchParams();
+  params.set("where", `${spec.field} = '${escaped}'`);
+  const targetEnv = standIdToSapTargetEnv(standId);
+  if (targetEnv) params.set("targetEnv", targetEnv);
+  return `sap://table/${spec.table}?${params.toString()}`;
+}
+
+export function parseDatagenUri(href: string): DatagenParsedLink | null {
+  const trimmed = href.trim();
+  if (!/^datagen:\/\//i.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed.replace(/^datagen:\/\//i, "https://datagen.local/"));
+  } catch {
+    return null;
+  }
+  const segments = url.pathname.split("/").filter(Boolean);
+  if (segments.length !== 2) return null;
+  const host = segments[0]!.toLowerCase();
+  const rawId = safeDecode(segments[1]!)?.trim();
+  if (!rawId || hasPathTraversal(rawId)) return null;
+
+  const parseStandParam = (raw: string | null): string | undefined | null => {
+    if (raw === null || raw.trim() === "") return undefined;
+    const s = raw.trim();
+    return DATAGEN_STAND_ID_RE.test(s) && !hasPathTraversal(s) ? s : null;
+  };
+
+  if (host === "run") {
+    if (!DATAGEN_UUID_RE.test(rawId)) return null;
+    const standId = parseStandParam(url.searchParams.get("stand"));
+    if (standId === null) return null;
+    return { kind: "datagen-run", runId: rawId, ...(standId ? { standId } : {}) };
+  }
+  if (host === "scenario") {
+    const atIdx = rawId.indexOf("@");
+    const slug = atIdx >= 0 ? rawId.slice(0, atIdx) : rawId;
+    const rawVer = atIdx >= 0 ? rawId.slice(atIdx + 1) : undefined;
+    if (!DATAGEN_SCENARIO_SLUG_RE.test(slug)) return null;
+    let version: number | undefined;
+    if (rawVer !== undefined) {
+      if (!/^[1-9]\d*$/.test(rawVer)) return null;
+      const n = Number.parseInt(rawVer, 10);
+      if (!Number.isSafeInteger(n) || n < 1) return null;
+      version = n;
+    }
+    const standId = parseStandParam(url.searchParams.get("stand"));
+    const team = parseStandParam(url.searchParams.get("team"));
+    const rawTask = url.searchParams.get("task")?.trim();
+    if (standId === null || team === null) return null;
+    if (rawTask && !DATAGEN_UUID_RE.test(rawTask)) return null;
+    return {
+      kind: "datagen-scenario",
+      slug,
+      ...(version !== undefined ? { version } : {}),
+      ...(standId ? { standId } : {}),
+      ...(team ? { team } : {}),
+      ...(rawTask ? { taskId: rawTask } : {}),
+    };
+  }
+  if (host === "stand") {
+    if (!DATAGEN_STAND_ID_RE.test(rawId)) return null;
+    return { kind: "datagen-stand", standId: rawId };
+  }
+  return null;
+}
+
+export function formatDatagenWebUrl(
+  link: DatagenParsedLink,
+  baseUrl: string = DEFAULT_DATAGEN_WEB_BASE_URL,
+): string {
+  const origin = baseUrl.replace(/\/+$/, "");
+  switch (link.kind) {
+    case "datagen-run": {
+      const params = new URLSearchParams();
+      if (link.standId && !isDatagenPrdStandId(link.standId)) params.set("stand", link.standId);
+      const qs = params.toString();
+      return `${origin}/runs/${encodeURIComponent(link.runId)}${qs ? `?${qs}` : ""}`;
+    }
+    case "datagen-scenario": {
+      const params = new URLSearchParams();
+      if (link.standId && !isDatagenPrdStandId(link.standId)) params.set("stand", link.standId);
+      if (link.team) params.set("team", link.team);
+      if (link.taskId) params.set("task", link.taskId);
+      if (link.version !== undefined) params.set("version", String(link.version));
+      params.set("launch", "1");
+      return `${origin}/scenarios/${encodeURIComponent(link.slug)}?${params.toString()}`;
+    }
+    case "datagen-stand":
+      return `${origin}/stands/${encodeURIComponent(link.standId)}`;
+  }
+}
+
+export async function openExternalHttpUrl(url: string): Promise<boolean> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const api = readLocalApi();
+  if (api) {
+    try {
+      await api.shell.openExternal(parsed.toString());
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+    return true;
+  }
+  return false;
+}
 const parseTypeAndName = (rest: string) => {
   const parts = rest.split("/").filter(Boolean);
   if (parts.length < 2) return null;
@@ -245,6 +482,7 @@ export const isSapMarkdownHref = (href: string | undefined): boolean =>
 
 export function parseSapUri(href: string): SapParsedLink | null {
   const trimmed = href.trim();
+  if (/^datagen:\/\//i.test(trimmed)) return parseDatagenUri(trimmed);
   if (!/^sap:\/\//i.test(trimmed)) return null;
   let url: URL;
   try {
@@ -270,10 +508,12 @@ export function parseSapUri(href: string): SapParsedLink | null {
     const table = safeDecode(rest)?.trim().toUpperCase();
     if (!table || hasPathTraversal(table)) return null;
     const fieldsParam = url.searchParams.get("fields")?.trim();
+    const targetEnv = parseTableTargetEnv(url.searchParams.get("targetEnv"));
     return {
       kind: "table",
       table,
       profile,
+      ...(targetEnv ? { targetEnv } : {}),
       where: url.searchParams.get("where")?.trim() || undefined,
       fields: fieldsParam
         ? fieldsParam
@@ -438,6 +678,21 @@ export async function dispatchSapLink(
   context: SapLinkDispatchContext,
   options?: SapLinkDispatchOptions,
 ): Promise<void> {
+  if (
+    parsed.kind === "datagen-run" ||
+    parsed.kind === "datagen-scenario" ||
+    parsed.kind === "datagen-stand"
+  ) {
+    const opened = await openExternalHttpUrl(formatDatagenWebUrl(parsed));
+    if (!opened) {
+      context.notify({
+        title: "Datagen",
+        body: "Не удалось открыть ссылку Datagen во внешнем браузере.",
+        tone: "error",
+      });
+    }
+    return;
+  }
   preloadSapPanelsChunk();
   const hydration = options?.hydration;
   const openMainSapSurface = () => {
@@ -661,6 +916,7 @@ export async function dispatchSapLink(
           tableName: parsed.table,
           ...(parsed.mode === "struct" ? { kind: "structure", mode: "struct" } : { mode: "data" }),
           ...(parsed.where ? { where: parsed.where } : {}),
+          ...(parsed.targetEnv ? { targetEnv: parsed.targetEnv } : {}),
           maxRows: th?.document.maxRows ?? parsed.maxRows,
           ...profileMeta,
         })?.viewKey;
@@ -892,6 +1148,12 @@ function formatDefaultLabel(p: SapParsedLink): string {
       return `SAP PR #${p.prNumber}`;
     case "dataset":
       return p.title ?? p.datasetId;
+    case "datagen-run":
+      return `Прогон ${p.runId.slice(0, 8)}`;
+    case "datagen-scenario":
+      return `Сценарий ${p.slug}`;
+    case "datagen-stand":
+      return `Стенд ${p.standId}`;
   }
 }
 
@@ -904,6 +1166,9 @@ const LINK_ICONS: Readonly<Partial<Record<SapParsedLink["kind"], LucideIcon>>> =
   worktree: FolderGit2Icon,
   search: SearchIcon,
   dataset: DatabaseIcon,
+  "datagen-run": FlaskConicalIcon,
+  "datagen-scenario": PlayIcon,
+  "datagen-stand": ServerIcon,
 };
 
 export function SapMarkdownLinkChip(props: {

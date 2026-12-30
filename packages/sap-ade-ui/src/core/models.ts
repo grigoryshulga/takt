@@ -1940,6 +1940,7 @@ export interface TableViewDocument extends TableSnapshot {
   readonly tableName: string;
   readonly table?: string | undefined;
   readonly where?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
   readonly title?: string | undefined;
   readonly description?: string | undefined;
   readonly profileId?: string | undefined;

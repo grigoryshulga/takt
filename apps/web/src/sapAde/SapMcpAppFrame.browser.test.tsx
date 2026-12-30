@@ -351,4 +351,218 @@ describe("SapMcpAppFrame native React widgets (0 iframes)", () => {
     expect(screen.container.querySelectorAll("iframe")).toHaveLength(0);
     expect(screen.container.textContent).toContain("ZREP_SALES");
   });
+
+  it("renders native Datagen run-card with ALPHA10 sap://table links and callAppTool cleanup/inspect", async () => {
+    resetMocks();
+    const runId = "019412f0-9900-7000-8000-000000000777";
+    mocks.callToolResponder = (name) =>
+      name === "datagen_cleanup"
+        ? {
+            content: [],
+            structuredContent: {
+              dryRun: false,
+              status: "SUCCEEDED",
+              summary: { total: 1, planned: 0, cleaned: 1, skipped: 0, failed: 0 },
+              actions: [],
+            },
+          }
+        : {
+            content: [],
+            structuredContent: {
+              stateHash: "deadbeef12345678",
+              blockers: [],
+              availableTransitions: ["dlv.create"],
+              documents: [],
+            },
+          };
+
+    await using screen = await mountApp(
+      "item-dg-run",
+      "ui://datagen/run-card",
+      "datagen_scenario_run",
+      {
+        id: runId,
+        standId: "rt0-800",
+        scenarioId: "paid-pickup-1024",
+        status: "SUCCEEDED",
+        steps: [{ id: "s1", op: "sd.create_order", state: "SUCCEEDED", document: "20030068" }],
+        documents: [{ id: "d1", type: "SALE_ORDER", number: "20030068", origin: "SYNTHETIC" }],
+      },
+    );
+
+    expect(screen.container.querySelectorAll("iframe")).toHaveLength(0);
+    const text = screen.container.textContent ?? "";
+    expect(text).toContain("paid-pickup-1024");
+    expect(text).toContain("rt0-800");
+    expect(text).not.toMatch(/[()·•]|ZTDTG_/);
+
+    const docBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="datagen-doc-link"]',
+    )!;
+    await userEvent.click(docBtn);
+    expect(mocks.dispatchedLinks).toEqual([
+      expect.objectContaining({
+        kind: "table",
+        table: "VBAK",
+        where: "VBELN = '0020030068'",
+        targetEnv: "TEST",
+      }),
+    ]);
+
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>('[data-slot="datagen-run-cleanup-btn"]')!,
+    );
+    expect(mocks.toolCalls[0]).toEqual({
+      name: "datagen_cleanup",
+      arguments: { runId, standId: "rt0-800", dryRun: false, scope: "synthetic_only" },
+    });
+    expect(
+      screen.container.querySelector('[data-slot="datagen-run-cleanup-notice"]'),
+    ).not.toBeNull();
+
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>('[data-slot="datagen-run-inspect-btn"]')!,
+    );
+    expect(mocks.toolCalls[1]).toEqual({
+      name: "datagen_inspect",
+      arguments: { runId, standId: "rt0-800" },
+    });
+    expect(
+      screen.container.querySelector('[data-slot="datagen-run-inspect-inline"]'),
+    ).not.toBeNull();
+  });
+
+  it("renders native Datagen cleanup-card with honest Защищён badge and executes cleanup from dryRun", async () => {
+    resetMocks();
+    const runId = "019412f0-9900-7000-8000-000000000888";
+    mocks.callToolResponder = () => ({
+      content: [],
+      structuredContent: {
+        dryRun: false,
+        status: "PARTIAL",
+        summary: { total: 2, planned: 0, cleaned: 1, skipped: 1, failed: 0 },
+        actions: [
+          {
+            sequence: 1,
+            step: "ORDER_REJECT",
+            documentType: "SALE_ORDER",
+            documentNumber: "20030068",
+            origin: "SYNTHETIC",
+            status: "SUCCEEDED",
+          },
+          {
+            sequence: 2,
+            step: "ACPT_SKIP",
+            documentType: "ACCEPTANCE_ACT",
+            documentNumber: "INV-42",
+            origin: "ADOPTED",
+            status: "SKIPPED",
+          },
+        ],
+      },
+    });
+
+    await using screen = await mountApp(
+      "item-dg-cleanup",
+      "ui://datagen/cleanup-card",
+      "datagen_cleanup",
+      {
+        dryRun: true,
+        status: "PLANNED",
+        summary: { total: 2, planned: 1, cleaned: 0, skipped: 1, failed: 0 },
+        actions: [
+          {
+            sequence: 1,
+            step: "ORDER_REJECT",
+            documentType: "SALE_ORDER",
+            documentNumber: "20030068",
+            origin: "SYNTHETIC",
+            status: "PLANNED",
+          },
+          {
+            sequence: 2,
+            step: "ACPT_SKIP",
+            documentType: "ACCEPTANCE_ACT",
+            documentNumber: "INV-42",
+            origin: "ADOPTED",
+            status: "SKIPPED",
+          },
+        ],
+      },
+      { input: { runId, standId: "rd0-800", dryRun: true } },
+    );
+
+    expect(screen.container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(screen.container.textContent).toContain("Защищён");
+    expect(screen.container.textContent).not.toMatch(/[()·•]|ZTDTG_/);
+
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="datagen-cleanup-execute-btn"]',
+      )!,
+    );
+    expect(mocks.toolCalls).toEqual([
+      {
+        name: "datagen_cleanup",
+        arguments: { runId, standId: "rd0-800", dryRun: false, scope: "synthetic_only" },
+      },
+    ]);
+    expect(screen.container.textContent).toContain("Очищен");
+    expect(screen.container.textContent).toContain("Защищён");
+  });
+
+  it("renders native Datagen inspect, catalog, and scenarios cards cleanly with zero forbidden copy", async () => {
+    resetMocks();
+    await using inspectScreen = await mountApp(
+      "item-dg-inspect",
+      "ui://datagen/inspect-card",
+      "datagen_inspect",
+      {
+        stateHash: "hash1234567890",
+        controlPlane: { mode: "EWM" },
+        documents: [{ id: "d1", type: "OUTBOUND_DELIVERY", number: "80014520" }],
+        markingSummary: { status: "READY", totalCodes: 4, scannedCodes: 4 },
+        blockers: [{ code: "EWM_LOCKED", message: "Поставка заблокирована" }],
+        availableTransitions: ["dlv.post_goods_issue"],
+      },
+      { input: { standId: "rd0-800", target: { type: "delivery", number: "80014520" } } },
+    );
+    expect(inspectScreen.container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(inspectScreen.container.textContent).toContain("hash1234567890");
+    expect(inspectScreen.container.textContent).toContain("EWM_LOCKED");
+    expect(inspectScreen.container.textContent).toContain("dlv.post_goods_issue");
+    expect(inspectScreen.container.textContent).not.toMatch(/[()·•]|ZTDTG_/);
+
+    await using catalogScreen = await mountApp(
+      "item-dg-catalog",
+      "ui://datagen/catalog-card",
+      "datagen_catalog",
+      {
+        environment: {
+          systemId: "RD0",
+          client: "800",
+          isolated: true,
+          flags: { WRITE_ENABLED: true, CLEANUP_ENABLED: false, EWM_ENABLED: true },
+        },
+        operations: [{ id: "sd.create_order", description: "Создать заказ", reversible: true }],
+      },
+      { input: { standId: "rd0-800" } },
+    );
+    expect(catalogScreen.container.textContent).toContain("Включено");
+    expect(catalogScreen.container.textContent).toContain("Выключено");
+    expect(catalogScreen.container.textContent).toContain("sd.create_order");
+    expect(catalogScreen.container.textContent).not.toMatch(/[()·•]|ZTDTG_/);
+
+    await using scenariosScreen = await mountApp(
+      "item-dg-scenarios",
+      "ui://datagen/scenarios-card",
+      "datagen_scenario_list",
+      {
+        scenarios: [{ scenarioId: "paid-pickup", version: 2, title: "Оплаченный самовывоз" }],
+      },
+      { input: { standId: "rd0-800" } },
+    );
+    expect(scenariosScreen.container.textContent).toContain("paid-pickup");
+    expect(scenariosScreen.container.textContent).not.toMatch(/[()·•]|ZTDTG_/);
+  });
 });

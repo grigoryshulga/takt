@@ -10,10 +10,22 @@ import type { SapAtcCheckResult } from "@sap-ade/ui/rpc-types";
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 
+import {
+  DEFAULT_DATAGEN_WEB_BASE_URL,
+  formatSapDocumentTableUri,
+  isDatagenPrdStandId,
+} from "./sapLinks";
+
 export const SAP_ADE_MCP_APP_URI_PREFIX = "ui://sap-ade/" as const;
+export const DATAGEN_MCP_APP_URI_PREFIX = "ui://datagen/" as const;
 export const SAP_DATA_EXPLORER_RESOURCE_URI = "ui://sap-ade/data-explorer" as const;
 export const SAP_PR_CARD_RESOURCE_URI = "ui://sap-ade/sap-pr-card" as const;
 export const SAP_CODE_EXEC_RESOURCE_URI = "ui://sap-ade/code-exec" as const;
+export const DATAGEN_RUN_CARD_RESOURCE_URI = "ui://datagen/run-card" as const;
+export const DATAGEN_INSPECT_CARD_RESOURCE_URI = "ui://datagen/inspect-card" as const;
+export const DATAGEN_CLEANUP_CARD_RESOURCE_URI = "ui://datagen/cleanup-card" as const;
+export const DATAGEN_CATALOG_CARD_RESOURCE_URI = "ui://datagen/catalog-card" as const;
+export const DATAGEN_SCENARIOS_CARD_RESOURCE_URI = "ui://datagen/scenarios-card" as const;
 
 export type SapMcpAppKind =
   | "data-explorer"
@@ -29,6 +41,11 @@ export type SapMcpAppKind =
   | "version-timeline"
   | "locks-queue"
   | "code-exec"
+  | "datagen-run"
+  | "datagen-inspect"
+  | "datagen-cleanup"
+  | "datagen-catalog"
+  | "datagen-scenarios"
   | "generic";
 
 export interface SapMcpAppMetadata {
@@ -53,7 +70,43 @@ const SAP_MCP_APP_CATALOG: Readonly<
   "ui://sap-ade/version-timeline": { title: "История версий", kind: "version-timeline" },
   "ui://sap-ade/locks-queue": { title: "Блокировки и очередь", kind: "locks-queue" },
   "ui://sap-ade/code-exec": { title: "Выполнение ABAP в DEV", kind: "code-exec" },
+  [DATAGEN_RUN_CARD_RESOURCE_URI]: { title: "Прогон Datagen", kind: "datagen-run" },
+  [DATAGEN_INSPECT_CARD_RESOURCE_URI]: { title: "Инспектор Datagen", kind: "datagen-inspect" },
+  [DATAGEN_CLEANUP_CARD_RESOURCE_URI]: { title: "Очистка Datagen", kind: "datagen-cleanup" },
+  [DATAGEN_CATALOG_CARD_RESOURCE_URI]: { title: "Каталог Datagen", kind: "datagen-catalog" },
+  [DATAGEN_SCENARIOS_CARD_RESOURCE_URI]: { title: "Сценарии Datagen", kind: "datagen-scenarios" },
 });
+
+const DATAGEN_TOOL_RESOURCE_URI_MAP: Readonly<Record<string, string>> = Object.freeze({
+  datagen_scenario_run: DATAGEN_RUN_CARD_RESOURCE_URI,
+  datagen_run_get: DATAGEN_RUN_CARD_RESOURCE_URI,
+  datagen_step: DATAGEN_RUN_CARD_RESOURCE_URI,
+  datagen_inspect: DATAGEN_INSPECT_CARD_RESOURCE_URI,
+  datagen_cleanup: DATAGEN_CLEANUP_CARD_RESOURCE_URI,
+  datagen_catalog: DATAGEN_CATALOG_CARD_RESOURCE_URI,
+  datagen_stands_list: DATAGEN_CATALOG_CARD_RESOURCE_URI,
+  datagen_scenario_list: DATAGEN_SCENARIOS_CARD_RESOURCE_URI,
+  datagen_discover: DATAGEN_SCENARIOS_CARD_RESOURCE_URI,
+});
+
+export function normalizeDatagenToolName(toolName: string | null | undefined): string | undefined {
+  if (typeof toolName !== "string") return undefined;
+  const trimmed = toolName.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("mcp__")) {
+    const idx = trimmed.indexOf("__", 5);
+    return idx > 5 ? trimmed.slice(idx + 2) : trimmed;
+  }
+  const dotIdx = trimmed.lastIndexOf(".");
+  return dotIdx >= 0 ? trimmed.slice(dotIdx + 1) : trimmed;
+}
+
+export function resolveDatagenMcpAppResourceUriByTool(
+  toolName: string | null | undefined,
+): string | undefined {
+  const normalized = normalizeDatagenToolName(toolName);
+  return normalized ? DATAGEN_TOOL_RESOURCE_URI_MAP[normalized] : undefined;
+}
 
 export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "sap_ui_dataset_page",
@@ -66,22 +119,38 @@ export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 const baseUri = (uri: string | null | undefined) =>
   typeof uri === "string" ? (uri.split(/[?#]/, 1)[0] ?? uri) : "";
 export const isSapAdeMcpApp = (
-  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+  app:
+    | (Pick<McpAppReference, "resourceUri"> & { readonly tool?: string | undefined })
+    | null
+    | undefined,
 ): boolean =>
-  typeof app?.resourceUri === "string" && app.resourceUri.startsWith(SAP_ADE_MCP_APP_URI_PREFIX);
+  (typeof app?.resourceUri === "string" &&
+    (app.resourceUri.startsWith(SAP_ADE_MCP_APP_URI_PREFIX) ||
+      app.resourceUri.startsWith(DATAGEN_MCP_APP_URI_PREFIX))) ||
+  resolveDatagenMcpAppResourceUriByTool(app?.tool) !== undefined;
 export const isSapPrCardMcpApp = (
   app: Pick<McpAppReference, "resourceUri"> | null | undefined,
 ): boolean => baseUri(app?.resourceUri) === SAP_PR_CARD_RESOURCE_URI;
 export const isSapAppOnlyReadOnlyTool = (toolName: string): boolean =>
   SAP_APP_ONLY_READ_ONLY_TOOLS.has(toolName);
 export const getSapMcpAppMetadata = (
-  app: Pick<McpAppReference, "resourceUri" | "server">,
+  app: Pick<McpAppReference, "resourceUri" | "server"> & { readonly tool?: string | undefined },
 ): SapMcpAppMetadata => {
-  const entry = SAP_MCP_APP_CATALOG[baseUri(app.resourceUri)];
+  const directUri = baseUri(app.resourceUri);
+  const directEntry = SAP_MCP_APP_CATALOG[directUri];
+  if (directEntry) {
+    return {
+      resourceUri: app.resourceUri,
+      title: directEntry.title,
+      kind: directEntry.kind,
+    };
+  }
+  const fallbackUri = resolveDatagenMcpAppResourceUriByTool(app.tool);
+  const fallbackEntry = fallbackUri ? SAP_MCP_APP_CATALOG[fallbackUri] : undefined;
   return {
-    resourceUri: app.resourceUri,
-    title: entry?.title ?? app.server,
-    kind: entry?.kind ?? "generic",
+    resourceUri: fallbackUri ?? app.resourceUri,
+    title: fallbackEntry?.title ?? app.server,
+    kind: fallbackEntry?.kind ?? "generic",
   };
 };
 
@@ -350,6 +419,146 @@ export interface SapCodeExecPayload {
   readonly errorMessage?: string | undefined;
 }
 
+export interface DatagenDocumentLink {
+  readonly id: string;
+  readonly type: string;
+  readonly number: string;
+  readonly role?: string | undefined;
+  readonly origin?: "SYNTHETIC" | "ADOPTED" | "UNKNOWN" | undefined;
+  readonly sapTableUri?: string | undefined;
+}
+export interface DatagenRunStepItem {
+  readonly id: string;
+  readonly op: string;
+  readonly state: "succeeded" | "failed" | "running" | "skipped" | "unknown";
+  readonly document?: string | undefined;
+  readonly objectType?: string | undefined;
+  readonly errorMessage?: string | undefined;
+}
+export interface DatagenRunCardPayload {
+  readonly runId?: string | undefined;
+  readonly sapRunId?: string | undefined;
+  readonly standId?: string | undefined;
+  readonly scenarioId?: string | undefined;
+  readonly scenarioVersion?: number | undefined;
+  readonly variantSlug?: string | undefined;
+  readonly status: "succeeded" | "failed" | "running" | "unknown";
+  readonly steps: readonly DatagenRunStepItem[];
+  readonly documents: readonly DatagenDocumentLink[];
+  readonly errorCode?: string | undefined;
+  readonly errorMessage?: string | undefined;
+  readonly webUrl?: string | undefined;
+}
+export interface DatagenInspectBlockerItem {
+  readonly code: string;
+  readonly message: string;
+  readonly severity?: "error" | "warning" | "info" | undefined;
+  readonly target?: string | undefined;
+}
+export interface DatagenMarkingSummary {
+  readonly status?: string | undefined;
+  readonly totalCodes?: number | undefined;
+  readonly scannedCodes?: number | undefined;
+  readonly items: ReadonlyArray<{ readonly label: string; readonly value: string }>;
+}
+export interface DatagenInspectCardPayload {
+  readonly runId?: string | undefined;
+  readonly standId?: string | undefined;
+  readonly target?: { readonly type: string; readonly number: string } | undefined;
+  readonly stateHash?: string | undefined;
+  readonly controlPlaneMode?: string | undefined;
+  readonly documents: readonly DatagenDocumentLink[];
+  readonly markingSummary?: DatagenMarkingSummary | undefined;
+  readonly blockers: readonly DatagenInspectBlockerItem[];
+  readonly availableTransitions: readonly string[];
+  readonly inspectorUrl?: string | undefined;
+}
+export interface DatagenCleanupActionItem {
+  readonly sequence: number;
+  readonly step: string;
+  readonly documentType: string;
+  readonly documentNumber: string;
+  readonly origin: "SYNTHETIC" | "ADOPTED" | "UNKNOWN";
+  readonly status: "planned" | "cleaned" | "protected" | "failed";
+  readonly reason?: string | undefined;
+  readonly message?: string | undefined;
+  readonly sapTableUri?: string | undefined;
+}
+export interface DatagenCleanupCardPayload {
+  readonly runId?: string | undefined;
+  readonly standId?: string | undefined;
+  readonly dryRun: boolean;
+  readonly status: "planned" | "succeeded" | "partial" | "failed";
+  readonly summary: {
+    readonly total: number;
+    readonly planned: number;
+    readonly cleaned: number;
+    readonly skipped: number;
+    readonly failed: number;
+  };
+  readonly actions: readonly DatagenCleanupActionItem[];
+}
+export interface DatagenStandItem {
+  readonly id: string;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly sapClient?: string | undefined;
+  readonly baseUrl?: string | undefined;
+}
+export interface DatagenEnvFlagItem {
+  readonly key: string;
+  readonly label: string;
+  readonly enabled: boolean;
+}
+export interface DatagenCatalogOperationItem {
+  readonly id: string;
+  readonly description?: string | undefined;
+  readonly requiredFlag?: string | undefined;
+  readonly reversible?: boolean | undefined;
+}
+export type DatagenCatalogCardPayload =
+  | {
+      readonly mode: "stands";
+      readonly stands: readonly DatagenStandItem[];
+    }
+  | {
+      readonly mode: "catalog";
+      readonly standId?: string | undefined;
+      readonly isolated?: boolean | undefined;
+      readonly flags: readonly DatagenEnvFlagItem[];
+      readonly operations: readonly DatagenCatalogOperationItem[];
+    };
+export interface DatagenScenarioItem {
+  readonly scenarioId: string;
+  readonly version: number;
+  readonly title: string;
+  readonly domain?: string | undefined;
+  readonly ownerTeam?: string | undefined;
+  readonly description?: string | undefined;
+  readonly variantsCount?: number | undefined;
+  readonly linkedTasksCount?: number | undefined;
+  readonly webUrl: string;
+}
+export interface DatagenDiscoverItem {
+  readonly key: string;
+  readonly label?: string | undefined;
+  readonly plant?: string | undefined;
+  readonly storage?: string | undefined;
+  readonly status?: string | undefined;
+}
+export type DatagenScenariosCardPayload =
+  | {
+      readonly mode: "scenarios";
+      readonly standId?: string | undefined;
+      readonly scenarios: readonly DatagenScenarioItem[];
+    }
+  | {
+      readonly mode: "discover";
+      readonly standId?: string | undefined;
+      readonly kind: string;
+      readonly items: readonly DatagenDiscoverItem[];
+    };
+
 export type SapAppResult =
   | { readonly kind: "data-explorer"; readonly payload: SapDataExplorerPayload }
   | { readonly kind: "table-preview"; readonly payload: SapMcpTablePayload }
@@ -363,6 +572,11 @@ export type SapAppResult =
   | { readonly kind: "atc-report"; readonly payload: SapAtcReportPayload }
   | { readonly kind: "benchmark"; readonly payload: SapBenchmarkPayload }
   | { readonly kind: "code-exec"; readonly payload: SapCodeExecPayload }
+  | { readonly kind: "datagen-run"; readonly payload: DatagenRunCardPayload }
+  | { readonly kind: "datagen-inspect"; readonly payload: DatagenInspectCardPayload }
+  | { readonly kind: "datagen-cleanup"; readonly payload: DatagenCleanupCardPayload }
+  | { readonly kind: "datagen-catalog"; readonly payload: DatagenCatalogCardPayload }
+  | { readonly kind: "datagen-scenarios"; readonly payload: DatagenScenariosCardPayload }
   | { readonly kind: "generic"; readonly payload: Record<string, unknown> };
 
 const normalizeStmsEnv = (raw: unknown): "DEV" | "TEST" | "PRD" | undefined => {
@@ -804,6 +1018,441 @@ export function parseSapCodeExecPayload(
   };
 }
 
+const DATAGEN_ENV_FLAG_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  WRITE_ENABLED: "Запись",
+  EXECUTE_ENABLED: "Выполнение",
+  CLEANUP_ENABLED: "Очистка",
+  SD_ENABLED: "Заказы SD",
+  DLV_ENABLED: "Поставки",
+  SHP_ENABLED: "Транспортировки",
+  PAYMENT_ENABLED: "Оплаты",
+  PGI_BILL_ENABLED: "Отпуск и фактуры",
+  STO_ENABLED: "Перемещения STO",
+  STOCK_REPLEN_ENABLED: "Пополнение 561",
+  EWM_ENABLED: "Интеграция EWM",
+  INBOUND_ENABLED: "Входящие поставки",
+  ACPT_ENABLED: "Акты приёмки",
+  MARKING_ENABLED: "Маркировка",
+  ADOPT_ENABLED: "Принятие документов",
+});
+
+function inferDatagenStandId(
+  data: Record<string, unknown> | undefined,
+  args: Record<string, unknown> | undefined,
+): string | undefined {
+  const direct = pickStr(data, "standId", "stand_id") ?? pickStr(args, "standId", "stand_id");
+  if (direct) return direct;
+  const envObj = isRec(data?.environment) ? data.environment : undefined;
+  const sys = pickStr(data, "systemId") ?? pickStr(envObj, "systemId");
+  const client = pickStr(data, "client") ?? pickStr(envObj, "client");
+  if (sys && client) return `${sys.toLowerCase()}-${client.toLowerCase()}`;
+  return undefined;
+}
+
+function normalizeDatagenOrigin(raw: unknown): "SYNTHETIC" | "ADOPTED" | "UNKNOWN" | undefined {
+  const s = asStr(raw)?.toUpperCase();
+  if (s === "SYNTHETIC" || s === "ADOPTED" || s === "UNKNOWN") return s;
+  return undefined;
+}
+
+function parseDatagenDocuments(
+  rawDocs: unknown,
+  standId: string | undefined,
+): DatagenDocumentLink[] {
+  if (!Array.isArray(rawDocs)) return [];
+  const seen = new Set<string>();
+  const out: DatagenDocumentLink[] = [];
+  for (const item of rawDocs) {
+    if (!isRec(item)) continue;
+    const type = pickStr(item, "type", "documentType", "objectType") ?? "";
+    const number = pickStr(item, "number", "documentNumber", "document", "objectKey") ?? "";
+    if (!type || !number) continue;
+    const dedup = `${type.toUpperCase()}:${number}`;
+    if (seen.has(dedup)) continue;
+    seen.add(dedup);
+    out.push({
+      id: pickStr(item, "id") ?? dedup,
+      type,
+      number,
+      role: asStr(item.role),
+      origin: normalizeDatagenOrigin(item.origin),
+      sapTableUri: formatSapDocumentTableUri(type, number, standId) ?? undefined,
+    });
+  }
+  return out;
+}
+
+function normalizeDatagenRunStatus(raw: unknown): DatagenRunCardPayload["status"] {
+  const s = asStr(raw)?.toUpperCase();
+  if (s === "SUCCEEDED" || s === "COMPLETED" || s === "OK" || s === "SUCCESS") return "succeeded";
+  if (s === "FAILED" || s === "ERROR") return "failed";
+  if (s === "RUNNING" || s === "IN_PROGRESS" || s === "PENDING") return "running";
+  return "unknown";
+}
+
+function normalizeDatagenStepState(raw: unknown): DatagenRunStepItem["state"] {
+  const s = asStr(raw)?.toUpperCase();
+  if (s === "SUCCEEDED" || s === "COMPLETED" || s === "OK" || s === "CONFIRMED_SUCCEEDED")
+    return "succeeded";
+  if (s === "FAILED" || s === "ERROR" || s === "CONFIRMED_FAILED") return "failed";
+  if (s === "RUNNING" || s === "PENDING") return "running";
+  if (s === "SKIPPED") return "skipped";
+  return "unknown";
+}
+
+export function parseDatagenRunCardPayload(
+  tr: McpAppCallToolResult | undefined,
+  toolInput?: unknown,
+): DatagenRunCardPayload | null {
+  const data = extractSapToolResultRecord(tr);
+  if (!data) return null;
+  const args = unwrapSapToolInputRecord(toolInput);
+  const standId = inferDatagenStandId(data, args);
+  const runId = pickStr(data, "id", "runId") ?? pickStr(args, "runId");
+  const sapRunId = pickStr(data, "sapRunId");
+  const scenarioId = pickStr(data, "scenarioId") ?? pickStr(args, "scenarioId");
+  const rawSteps = firstArr(data, "steps");
+  const steps: DatagenRunStepItem[] = rawSteps.filter(isRec).map((s, idx) => {
+    const errObj = isRec(s.error) ? s.error : undefined;
+    return {
+      id: pickStr(s, "id", "stepKeyClient", "stepKey") ?? `step-${idx + 1}`,
+      op: pickStr(s, "op", "operation") ?? "step",
+      state: normalizeDatagenStepState(s.state ?? s.status),
+      document: pickStr(s, "document", "objectKey"),
+      objectType: pickStr(s, "objectType"),
+      errorMessage: pickStr(errObj, "message") ?? pickStr(s, "message"),
+    };
+  });
+  let documents = parseDatagenDocuments(data.documents, standId);
+  if (documents.length === 0) {
+    const fromSteps: unknown[] = [];
+    for (const s of rawSteps) {
+      if (!isRec(s)) continue;
+      if (Array.isArray(s.documents)) fromSteps.push(...s.documents);
+      else if (asStr(s.objectType) && asStr(s.document ?? s.objectKey)) {
+        fromSteps.push({ type: s.objectType, number: s.document ?? s.objectKey });
+      }
+    }
+    documents = parseDatagenDocuments(fromSteps, standId);
+  }
+  const errObj = isRec(data.error)
+    ? data.error
+    : isRec(data.lastError)
+      ? data.lastError
+      : undefined;
+  const status = normalizeDatagenRunStatus(data.status ?? data.state);
+  if (!runId && !sapRunId && !scenarioId && steps.length === 0 && documents.length === 0) {
+    return null;
+  }
+  const safeStandId = standId && !isDatagenPrdStandId(standId) ? standId : undefined;
+  const webUrl = runId
+    ? `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${encodeURIComponent(runId)}${safeStandId ? `?stand=${encodeURIComponent(safeStandId)}` : ""}`
+    : undefined;
+  return {
+    runId,
+    sapRunId,
+    standId,
+    scenarioId,
+    scenarioVersion: asNum(data.scenarioVersion),
+    variantSlug: asStr(data.variantSlug) ?? asStr(args?.variant),
+    status,
+    steps,
+    documents,
+    errorCode: pickStr(errObj, "code"),
+    errorMessage: pickStr(errObj, "message"),
+    webUrl,
+  };
+}
+
+function parseDatagenMarkingSummary(raw: unknown): DatagenMarkingSummary | undefined {
+  if (!isRec(raw)) return undefined;
+  const status = pickStr(raw, "status", "state");
+  const totalCodes = pickNum(raw, "totalCodes", "total", "codesCount");
+  const scannedCodes = pickNum(raw, "scannedCodes", "scanned", "verifiedCount");
+  const items: Array<{ readonly label: string; readonly value: string }> = [];
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      [
+        "status",
+        "state",
+        "totalCodes",
+        "total",
+        "codesCount",
+        "scannedCodes",
+        "scanned",
+        "verifiedCount",
+      ].includes(k)
+    )
+      continue;
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      items.push({ label: k, value: typeof v === "boolean" ? (v ? "Да" : "Нет") : String(v) });
+    }
+  }
+  if (
+    status === undefined &&
+    totalCodes === undefined &&
+    scannedCodes === undefined &&
+    items.length === 0
+  ) {
+    return undefined;
+  }
+  return { status, totalCodes, scannedCodes, items };
+}
+
+export function parseDatagenInspectCardPayload(
+  tr: McpAppCallToolResult | undefined,
+  toolInput?: unknown,
+): DatagenInspectCardPayload | null {
+  const data = extractSapToolResultRecord(tr);
+  if (!data) return null;
+  const args = unwrapSapToolInputRecord(toolInput);
+  const standId = inferDatagenStandId(data, args);
+  const runId = pickStr(data, "runId") ?? pickStr(args, "runId");
+  const rawTarget = isRec(data.target)
+    ? data.target
+    : isRec(args?.target)
+      ? args.target
+      : undefined;
+  const targetType = pickStr(rawTarget, "type");
+  const targetNumber = pickStr(rawTarget, "number");
+  const target =
+    targetType && targetNumber ? { type: targetType, number: targetNumber } : undefined;
+  const stateHash = pickStr(data, "stateHash");
+  const cp = isRec(data.controlPlane) ? data.controlPlane : undefined;
+  const controlPlaneMode = pickStr(cp, "mode");
+  const documents = parseDatagenDocuments(data.documents, standId);
+  const zTables = isRec(data.zTables) ? data.zTables : undefined;
+  const markingSummary = parseDatagenMarkingSummary(
+    data.markingSummary ?? data.marking ?? zTables?.markingSummary,
+  );
+  const blockers: DatagenInspectBlockerItem[] = firstArr(data, "blockers")
+    .filter(isRec)
+    .map((b): DatagenInspectBlockerItem => {
+      const sev = asStr(b.severity)?.toLowerCase();
+      const severity: DatagenInspectBlockerItem["severity"] =
+        sev === "warning" ? "warning" : sev === "info" ? "info" : "error";
+      return {
+        code: pickStr(b, "code") ?? "BLOCKER",
+        message: pickStr(b, "message") ?? "",
+        severity,
+        target: asStr(b.target),
+      };
+    })
+    .filter((b) => Boolean(b.code || b.message));
+  const availableTransitions = firstArr(data, "availableTransitions")
+    .map((t) => asStr(t))
+    .filter((t): t is string => t !== undefined);
+  if (
+    !stateHash &&
+    !runId &&
+    !target &&
+    documents.length === 0 &&
+    blockers.length === 0 &&
+    availableTransitions.length === 0
+  ) {
+    return null;
+  }
+  const safeStandId = standId && !isDatagenPrdStandId(standId) ? standId : undefined;
+  const inspectorParams = new URLSearchParams();
+  if (safeStandId) {
+    inspectorParams.set("stand", safeStandId);
+  }
+  if (target) {
+    inspectorParams.set("type", target.type);
+    inspectorParams.set("doc", target.number);
+  } else if (runId) {
+    inspectorParams.set("runId", runId);
+  }
+  inspectorParams.set("autorun", "1");
+  const inspectorUrl = safeStandId
+    ? `${DEFAULT_DATAGEN_WEB_BASE_URL}/inspector?${inspectorParams.toString()}`
+    : undefined;
+  return {
+    runId,
+    standId,
+    target,
+    stateHash,
+    controlPlaneMode,
+    documents,
+    markingSummary,
+    blockers,
+    availableTransitions,
+    inspectorUrl,
+  };
+}
+
+export function parseDatagenCleanupCardPayload(
+  tr: McpAppCallToolResult | undefined,
+  toolInput?: unknown,
+): DatagenCleanupCardPayload | null {
+  const data = extractSapToolResultRecord(tr);
+  if (!data) return null;
+  const args = unwrapSapToolInputRecord(toolInput);
+  const standId = inferDatagenStandId(data, args);
+  const runId = pickStr(args, "runId") ?? pickStr(data, "runId");
+  const dryRun = asBool(data.dryRun) ?? asBool(args?.dryRun) ?? true;
+  const actions: DatagenCleanupActionItem[] = firstArr(data, "actions")
+    .filter(isRec)
+    .map((a, idx) => {
+      const origin = normalizeDatagenOrigin(a.origin) ?? "UNKNOWN";
+      const rawStatus = asStr(a.status)?.toUpperCase();
+      const documentType = pickStr(a, "documentType", "type") ?? "";
+      const documentNumber = pickStr(a, "documentNumber", "number") ?? "";
+      const isProtected = origin === "ADOPTED" || origin === "UNKNOWN" || rawStatus === "SKIPPED";
+      const status: DatagenCleanupActionItem["status"] = isProtected
+        ? "protected"
+        : rawStatus === "SUCCEEDED"
+          ? "cleaned"
+          : rawStatus === "FAILED"
+            ? "failed"
+            : "planned";
+      return {
+        sequence: asNum(a.sequence) ?? idx + 1,
+        step: pickStr(a, "step") ?? "CLEANUP",
+        documentType,
+        documentNumber,
+        origin,
+        status,
+        reason: asStr(a.reason),
+        message: asStr(a.message),
+        sapTableUri:
+          documentType && documentNumber
+            ? (formatSapDocumentTableUri(documentType, documentNumber, standId) ?? undefined)
+            : undefined,
+      };
+    });
+  if (actions.length === 0 && !isRec(data.summary) && !asStr(data.status)) return null;
+  const rawSummary = isRec(data.summary) ? data.summary : undefined;
+  const summary = {
+    total: asNum(rawSummary?.total) ?? actions.length,
+    planned: asNum(rawSummary?.planned) ?? actions.filter((a) => a.status === "planned").length,
+    cleaned: asNum(rawSummary?.cleaned) ?? actions.filter((a) => a.status === "cleaned").length,
+    skipped: asNum(rawSummary?.skipped) ?? actions.filter((a) => a.status === "protected").length,
+    failed: asNum(rawSummary?.failed) ?? actions.filter((a) => a.status === "failed").length,
+  };
+  const rawStatus = asStr(data.status)?.toUpperCase();
+  const status: DatagenCleanupCardPayload["status"] =
+    rawStatus === "FAILED"
+      ? "failed"
+      : rawStatus === "PARTIAL"
+        ? "partial"
+        : rawStatus === "SUCCEEDED"
+          ? "succeeded"
+          : dryRun
+            ? "planned"
+            : summary.failed > 0
+              ? "failed"
+              : summary.skipped > 0 && summary.cleaned > 0
+                ? "partial"
+                : "succeeded";
+  return { runId, standId, dryRun, status, summary, actions };
+}
+
+export function parseDatagenCatalogCardPayload(
+  tr: McpAppCallToolResult | undefined,
+  toolInput?: unknown,
+): DatagenCatalogCardPayload | null {
+  const data = extractSapToolResultRecord(tr);
+  if (!data) return null;
+  const args = unwrapSapToolInputRecord(toolInput);
+  if (Array.isArray(data.stands)) {
+    const stands: DatagenStandItem[] = data.stands
+      .filter(isRec)
+      .map((s) => ({
+        id: pickStr(s, "id") ?? "",
+        name: pickStr(s, "name", "id") ?? "",
+        enabled: asBool(s.enabled) ?? true,
+        sapClient: pickStr(s, "sap_client", "sapClient"),
+        baseUrl: pickStr(s, "base_url", "baseUrl"),
+      }))
+      .filter((s) => s.id.length > 0);
+    return { mode: "stands", stands };
+  }
+  const envObj = isRec(data.environment) ? data.environment : undefined;
+  const flagsObj = isRec(envObj?.flags) ? envObj.flags : isRec(data.flags) ? data.flags : undefined;
+  const rawOps = firstArr(data, "operations");
+  if (!flagsObj && rawOps.length === 0 && !envObj) return null;
+  const flags: DatagenEnvFlagItem[] = flagsObj
+    ? Object.entries(flagsObj)
+        .filter(([, v]) => typeof v === "boolean")
+        .map(([key, v]) => ({
+          key,
+          label:
+            DATAGEN_ENV_FLAG_LABELS[key] ?? key.replaceAll("_ENABLED", "").replaceAll("_", " "),
+          enabled: v === true,
+        }))
+    : [];
+  const operations: DatagenCatalogOperationItem[] = rawOps
+    .filter(isRec)
+    .map((op) => ({
+      id: pickStr(op, "id", "operation") ?? "",
+      description: asStr(op.description),
+      requiredFlag: asStr(op.requiredFlag),
+      reversible: asBool(op.reversible),
+    }))
+    .filter((op) => op.id.length > 0);
+  return {
+    mode: "catalog",
+    standId: inferDatagenStandId(data, args),
+    isolated: asBool(envObj?.isolated),
+    flags,
+    operations,
+  };
+}
+
+export function parseDatagenScenariosCardPayload(
+  tr: McpAppCallToolResult | undefined,
+  toolInput?: unknown,
+): DatagenScenariosCardPayload | null {
+  const data = extractSapToolResultRecord(tr);
+  if (!data) return null;
+  const args = unwrapSapToolInputRecord(toolInput);
+  const standId = inferDatagenStandId(data, args);
+  const safeStandId = standId && !isDatagenPrdStandId(standId) ? standId : undefined;
+  if (Array.isArray(data.scenarios)) {
+    const scenarios: DatagenScenarioItem[] = data.scenarios
+      .filter(isRec)
+      .map((s) => {
+        const scenarioId = pickStr(s, "scenarioId", "id") ?? "";
+        const params = new URLSearchParams();
+        if (safeStandId) params.set("stand", safeStandId);
+        params.set("launch", "1");
+        return {
+          scenarioId,
+          version: asNum(s.version) ?? 1,
+          title: pickStr(s, "title", "scenarioName", "scenarioId") ?? scenarioId,
+          domain: asStr(s.domain),
+          ownerTeam: asStr(s.ownerTeam),
+          description: pickStr(s, "description", "scenarioDescription"),
+          variantsCount: asNum(s.variantsCount),
+          linkedTasksCount: asNum(s.linkedTasksCount),
+          webUrl: `${DEFAULT_DATAGEN_WEB_BASE_URL}/scenarios/${encodeURIComponent(scenarioId)}?${params.toString()}`,
+        };
+      })
+      .filter((s) => s.scenarioId.length > 0);
+    return { mode: "scenarios", standId, scenarios };
+  }
+  if (Array.isArray(data.items) || asStr(data.kind)) {
+    const items: DatagenDiscoverItem[] = firstArr(data, "items")
+      .filter(isRec)
+      .map((it) => ({
+        key: pickStr(it, "key", "id", "code") ?? "",
+        label: pickStr(it, "label", "name", "description"),
+        plant: asStr(it.plant),
+        storage: asStr(it.storage),
+        status: asStr(it.status),
+      }))
+      .filter((it) => it.key.length > 0);
+    return {
+      mode: "discover",
+      standId,
+      kind: pickStr(data, "kind") ?? pickStr(args, "kind") ?? "items",
+      items,
+    };
+  }
+  return null;
+}
+
 const APP_PARSERS: Readonly<
   Partial<Record<SapMcpAppKind, (tr: McpAppCallToolResult | undefined, input?: unknown) => unknown>>
 > = {
@@ -819,6 +1468,11 @@ const APP_PARSERS: Readonly<
   "atc-report": parseSapAtcReportPayload,
   benchmark: parseSapBenchmarkPayload,
   "code-exec": parseSapCodeExecPayload,
+  "datagen-run": parseDatagenRunCardPayload,
+  "datagen-inspect": parseDatagenInspectCardPayload,
+  "datagen-cleanup": parseDatagenCleanupCardPayload,
+  "datagen-catalog": parseDatagenCatalogCardPayload,
+  "datagen-scenarios": parseDatagenScenariosCardPayload,
 };
 
 export function parseSapAppResult(
