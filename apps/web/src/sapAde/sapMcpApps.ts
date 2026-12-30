@@ -10,6 +10,7 @@ import type { SapAtcCheckResult } from "@sap-ade/ui/rpc-types";
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 
+import { rememberDatagenScenarios, rememberDatagenScenarioTitle } from "./datagenScenarioTitles";
 import {
   DEFAULT_DATAGEN_WEB_BASE_URL,
   formatSapDocumentTableUri,
@@ -440,6 +441,7 @@ export interface DatagenRunCardPayload {
   readonly sapRunId?: string | undefined;
   readonly standId?: string | undefined;
   readonly scenarioId?: string | undefined;
+  readonly scenarioTitle?: string | undefined;
   readonly scenarioVersion?: number | undefined;
   readonly variantSlug?: string | undefined;
   readonly status: "succeeded" | "failed" | "running" | "unknown";
@@ -525,6 +527,9 @@ export type DatagenCatalogCardPayload =
       readonly mode: "catalog";
       readonly standId?: string | undefined;
       readonly isolated?: boolean | undefined;
+      readonly includeOps?: boolean | undefined;
+      readonly scenariosCount?: number | undefined;
+      readonly ddicExtensionsCount?: number | undefined;
       readonly flags: readonly DatagenEnvFlagItem[];
       readonly operations: readonly DatagenCatalogOperationItem[];
     };
@@ -1111,6 +1116,8 @@ export function parseDatagenRunCardPayload(
   const runId = pickStr(data, "id", "runId") ?? pickStr(args, "runId");
   const sapRunId = pickStr(data, "sapRunId");
   const scenarioId = pickStr(data, "scenarioId") ?? pickStr(args, "scenarioId");
+  const scenarioTitle = pickStr(data, "scenarioTitle", "scenarioName", "title", "name");
+  if (scenarioId && scenarioTitle) rememberDatagenScenarioTitle(scenarioId, scenarioTitle);
   const rawSteps = firstArr(data, "steps");
   const steps: DatagenRunStepItem[] = rawSteps.filter(isRec).map((s, idx) => {
     const errObj = isRec(s.error) ? s.error : undefined;
@@ -1153,6 +1160,7 @@ export function parseDatagenRunCardPayload(
     sapRunId,
     standId,
     scenarioId,
+    scenarioTitle,
     scenarioVersion: asNum(data.scenarioVersion),
     variantSlug: asStr(data.variantSlug) ?? asStr(args?.variant),
     status,
@@ -1391,10 +1399,23 @@ export function parseDatagenCatalogCardPayload(
       reversible: asBool(op.reversible),
     }))
     .filter((op) => op.id.length > 0);
+  const rawScenarios = firstArr(data, "scenarios").filter(isRec);
+  if (rawScenarios.length > 0) {
+    rememberDatagenScenarios(
+      rawScenarios.map((s) => ({
+        scenarioId: pickStr(s, "scenarioId", "id"),
+        title: pickStr(s, "title", "scenarioName", "name"),
+      })),
+    );
+  }
+  const rawDdicExtensions = firstArr(data, "ddicExtensions");
   return {
     mode: "catalog",
     standId: inferDatagenStandId(data, args),
     isolated: asBool(envObj?.isolated),
+    includeOps: asBool(args?.includeOps),
+    scenariosCount: rawScenarios.length > 0 ? rawScenarios.length : undefined,
+    ddicExtensionsCount: rawDdicExtensions.length > 0 ? rawDdicExtensions.length : undefined,
     flags,
     operations,
   };
@@ -1430,6 +1451,7 @@ export function parseDatagenScenariosCardPayload(
         };
       })
       .filter((s) => s.scenarioId.length > 0);
+    rememberDatagenScenarios(scenarios);
     return { mode: "scenarios", standId, scenarios };
   }
   if (Array.isArray(data.items) || asStr(data.kind)) {

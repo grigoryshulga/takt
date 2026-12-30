@@ -200,7 +200,7 @@ function useSapNativeAppState(props: SapMcpAppFrameProps) {
     onToggle: () => sapMcpAppCollapseStore.set(collapseKey, !expanded),
     notice:
       hydration.hydrationState === "expired"
-        ? SAP_SPILLOVER_EXPIRED_NOTICE
+        ? (hydration.notice ?? SAP_SPILLOVER_EXPIRED_NOTICE)
         : hydration.hydrationState === "error"
           ? hydration.notice
           : undefined,

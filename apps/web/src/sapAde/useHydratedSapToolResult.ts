@@ -7,6 +7,8 @@ import { postSapRpcJson, readSapActiveWorkspaceId, readSapAdeConnection } from "
 export const SAP_SPILLOVER_EXPIRED_NOTICE =
   "Полные данные в .sap-ade/context удалены (>24 ч) или недоступны.";
 const SAP_SPILLOVER_ERROR_NOTICE = "Не удалось загрузить полные данные из .sap-ade/context.";
+const MCP_RESOURCE_LINK_EXPIRED_NOTICE = "Полные данные вывода инструмента недоступны или удалены.";
+const MCP_RESOURCE_LINK_ERROR_NOTICE = "Не удалось загрузить полные данные вывода инструмента.";
 
 const hydratedCache = new Map<string, Record<string, unknown>>();
 export const clearHydratedSapToolResultCache = (): void => {
@@ -35,14 +37,28 @@ function extractSpilledInfo(toolResult: unknown): {
   if (isObj(toolResult.structuredContent) && toolResult.structuredContent.spilled === true)
     return { isSpilled: true, filePath: asStr(toolResult.structuredContent.filePath) };
   if (Array.isArray(toolResult.content)) {
+    let resourceLinkUri: string | undefined;
+    let hasInlineJsonRecord = false;
     for (const b of toolResult.content) {
       if (isObj(b) && b.type === "text" && typeof b.text === "string") {
         try {
           const p: unknown = JSON.parse(b.text);
-          if (isObj(p) && p.spilled === true)
-            return { isSpilled: true, filePath: asStr(p.filePath) };
+          if (isObj(p)) {
+            if (p.spilled === true) return { isSpilled: true, filePath: asStr(p.filePath) };
+            hasInlineJsonRecord = true;
+          }
         } catch {}
+      } else if (
+        isObj(b) &&
+        b.type === "resource_link" &&
+        typeof b.uri === "string" &&
+        b.uri.trim().startsWith("file://")
+      ) {
+        resourceLinkUri ??= b.uri.trim();
       }
+    }
+    if (!hasInlineJsonRecord && resourceLinkUri) {
+      return { isSpilled: true, filePath: resourceLinkUri };
     }
   }
   return { isSpilled: false, filePath: undefined };
@@ -179,6 +195,7 @@ export function useHydratedSapToolResult(
     retry,
   });
 
+  const isResourceLink = Boolean(filePath?.startsWith("file://"));
   if (!enabled || !isSpilled) return makeOut("idle");
   if (!filePath) return makeOut("expired", undefined, SAP_SPILLOVER_EXPIRED_NOTICE);
   if (cachedData) return makeOut("hydrated", cachedData);
@@ -188,7 +205,13 @@ export function useHydratedSapToolResult(
     return makeOut(
       asyncState.status,
       undefined,
-      asyncState.status === "expired" ? SAP_SPILLOVER_EXPIRED_NOTICE : SAP_SPILLOVER_ERROR_NOTICE,
+      asyncState.status === "expired"
+        ? isResourceLink
+          ? MCP_RESOURCE_LINK_EXPIRED_NOTICE
+          : SAP_SPILLOVER_EXPIRED_NOTICE
+        : isResourceLink
+          ? MCP_RESOURCE_LINK_ERROR_NOTICE
+          : SAP_SPILLOVER_ERROR_NOTICE,
     );
   }
   return makeOut("loading");

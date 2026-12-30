@@ -6,6 +6,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { resetDatagenScenarioTitleCache } from "./datagenScenarioTitles";
 import { sapMcpAppCollapseStore } from "./sapMcpAppCollapseStore";
 import { clearHydratedSapToolResultCache } from "./useHydratedSapToolResult";
 
@@ -25,23 +26,35 @@ const mocks = vi.hoisted(() => ({
     }
   >,
   callToolResponder: null as ((name: string, args: unknown) => Promise<unknown> | unknown) | null,
+  postSapRpcJsonResponder: null as
+    | ((method: string, body: unknown) => Promise<unknown> | unknown)
+    | null,
 }));
 
 const resetMocks = () => {
   sapMcpAppCollapseStore.clear();
   clearHydratedSapToolResultCache();
+  resetDatagenScenarioTitleCache();
   mocks.toolCalls = [];
   mocks.dispatchedLinks = [];
   mocks.turnItemDetailById = {};
   mocks.callToolResponder = null;
+  mocks.postSapRpcJsonResponder = null;
 };
 
 vi.mock(import("~/sapAde/sapRuntime"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    readSapAdeConnection: () => null,
+    readSapAdeConnection: () =>
+      mocks.postSapRpcJsonResponder
+        ? { environmentId: "env-1" as EnvironmentId, httpBaseUrl: "http://localhost" }
+        : null,
     readSapActiveWorkspaceId: () => "ws-1",
+    postSapRpcJson: async (_conn: unknown, method: string, body: unknown) =>
+      mocks.postSapRpcJsonResponder
+        ? await mocks.postSapRpcJsonResponder(method, body)
+        : { ok: false },
   };
 });
 
@@ -412,7 +425,7 @@ describe("SapMcpAppFrame native React widgets (0 iframes)", () => {
     await userEvent.click(
       screen.container.querySelector<HTMLButtonElement>('[data-slot="datagen-run-cleanup-btn"]')!,
     );
-    expect(mocks.toolCalls[0]).toEqual({
+    expect(mocks.toolCalls).toContainEqual({
       name: "datagen_cleanup",
       arguments: { runId, standId: "rt0-800", dryRun: false, scope: "synthetic_only" },
     });
@@ -423,7 +436,7 @@ describe("SapMcpAppFrame native React widgets (0 iframes)", () => {
     await userEvent.click(
       screen.container.querySelector<HTMLButtonElement>('[data-slot="datagen-run-inspect-btn"]')!,
     );
-    expect(mocks.toolCalls[1]).toEqual({
+    expect(mocks.toolCalls).toContainEqual({
       name: "datagen_inspect",
       arguments: { runId, standId: "rt0-800" },
     });
@@ -564,5 +577,107 @@ describe("SapMcpAppFrame native React widgets (0 iframes)", () => {
     );
     expect(scenariosScreen.container.textContent).toContain("paid-pickup");
     expect(scenariosScreen.container.textContent).not.toMatch(/[()·•]|ZTDTG_/);
+  });
+
+  it("hydrates Antigravity resource_link spillover for datagen_catalog and resolves human-readable scenario titles for datagen_scenario_run", async () => {
+    resetMocks();
+    const spilledUri =
+      "file:///home/user/.t3-sap-ade/userdata/providers/antigravity/abc/brain/c1/.system_generated/steps/17/output.txt";
+    mocks.postSapRpcJsonResponder = async (method, body) => {
+      expect(method).toBe("sap.context.read");
+      expect((body as { params?: { filePath?: string } }).params?.filePath).toBe(spilledUri);
+      return {
+        ok: true,
+        data: {
+          found: true,
+          data: {
+            environment: {
+              systemId: "RT0",
+              client: "800",
+              isolated: true,
+              flags: { SD_ENABLED: true, WRITE_ENABLED: true },
+            },
+            operations: [{ id: "sd.create_order", description: "Создать заказ", reversible: true }],
+          },
+        },
+      };
+    };
+
+    const catalogItemId = "item-dg-catalog-spilled" as TurnItemId;
+    mocks.turnItemDetailById[catalogItemId] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        input: { standId: "rt0-800", includeOps: true },
+        output: {
+          result: {
+            content: [{ type: "resource_link", name: "mcp_tool_output", uri: spilledUri }],
+          },
+        },
+      },
+    };
+    await using spilledCatalogScreen = await render(
+      <TooltipProvider>
+        <SapMcpAppFrame
+          app={{
+            attachmentId: "att-dg-spilled",
+            resourceUri: "ui://datagen/catalog-card",
+            server: "datagen",
+            tool: "datagen_catalog",
+          }}
+          conversationThreadId={"thread-1" as ThreadId}
+          environmentId={"env-1" as EnvironmentId}
+          itemId={catalogItemId}
+          onSendMessage={undefined}
+          revision="1"
+          threadId={"thread-1" as ThreadId}
+        />
+      </TooltipProvider>,
+    );
+    await vi.waitFor(() => {
+      expect(spilledCatalogScreen.container.textContent).toContain("sd.create_order");
+    });
+    expect(spilledCatalogScreen.container.textContent).toContain("Каталог стенда");
+    expect(spilledCatalogScreen.container.textContent).toContain("1 операция");
+
+    mocks.callToolResponder = async (name) => {
+      expect(name).toBe("datagen_scenario_list");
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              scenarios: [
+                {
+                  scenarioId: "imkc-pvz-order-to-delivery",
+                  title: "Заказ интернет-магазина с выдачей в пункте самовывоза",
+                  version: 1,
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    };
+
+    await using runScreen = await mountApp(
+      "item-dg-run-title",
+      "ui://datagen/run-card",
+      "datagen_scenario_run",
+      {
+        id: "32df2d88-23a0-4627-8baa-d5c4543228b4",
+        standId: "rt0-800",
+        scenarioId: "imkc-pvz-order-to-delivery",
+        status: "FAILED",
+        steps: [{ id: "order_imkc", op: "sd.create_order", state: "FAILED" }],
+      },
+      { input: { standId: "rt0-800", scenarioId: "imkc-pvz-order-to-delivery" } },
+    );
+    await vi.waitFor(() => {
+      expect(runScreen.container.textContent).toContain(
+        "Заказ интернет-магазина с выдачей в пункте самовывоза",
+      );
+    });
+    expect(runScreen.container.textContent).toContain("imkc-pvz-order-to-delivery");
   });
 });
