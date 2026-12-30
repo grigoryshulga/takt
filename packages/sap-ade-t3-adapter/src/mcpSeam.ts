@@ -6,6 +6,10 @@ import { resolveProjectSettings as resolveBaseProjectSettings } from "@t3tools/s
 
 /** The injected server name must stay dot-free: Codex splits config override keys on every dot. */
 export const SAP_ADE_MCP_SERVER_NAME = "sap-ade";
+export const DATAGEN_MCP_SERVER_NAME = "datagen";
+export const DEFAULT_DATAGEN_BASE_URL = "https://datagen.sklad.itlabs.io";
+export const DEFAULT_DATAGEN_OIDC_ISSUER = "https://bkk.itlabs.io/auth/realms/sklad";
+export const DEFAULT_DATAGEN_OIDC_CLIENT_ID = "datagen-mcp";
 export const SAP_ADE_MCP_URL_VARIABLE = "SAP_ADE_MCP_URL";
 export const SAP_ADE_MCP_TOKEN_VARIABLE = "SAP_ADE_MCP_TOKEN";
 export const SAP_ADE_MCP_ROLE_PROFILE_VARIABLE = "SAP_ADE_MCP_ROLE_PROFILE";
@@ -89,10 +93,28 @@ export const sapAdeMcpServerConfig = (
   };
 };
 
+export const datagenMcpServerConfig = (
+  baseUrl = DEFAULT_DATAGEN_BASE_URL,
+  issuer = DEFAULT_DATAGEN_OIDC_ISSUER,
+  clientId = DEFAULT_DATAGEN_OIDC_CLIENT_ID,
+): McpServerConfig => ({
+  enabled: true,
+  transport: {
+    type: "http",
+    url: `${baseUrl.replace(/\/+$/, "")}/mcp`,
+    headers: [],
+    oauth: {
+      clientId,
+      issuer,
+    },
+  },
+});
+
 /**
- * Adds the `sap-ade` server to every provider session while the feature and the user's
- * `agentMcp` switch are on. Returns the input reference unchanged otherwise, so the seam
- * stays inert in tests and when the feature flag is off.
+ * Adds the `sap-ade` and default `datagen` servers to every provider session while the feature and
+ * the user's `agentMcp` switch are on. User-configured entries for either name always take precedence
+ * (opt-out). Returns the input reference unchanged otherwise, so the seam stays inert in tests and
+ * when the feature flag is off.
  */
 export function withSapAdeMcpServers(
   servers: McpServers,
@@ -100,10 +122,15 @@ export function withSapAdeMcpServers(
   roleProfile?: SapAdeMcpRoleProfile,
 ): McpServers {
   if (!agentMcpEnabled || activeBridge === undefined) return servers;
-  if (Object.hasOwn(servers, SAP_ADE_MCP_SERVER_NAME)) return servers;
+  const hasSapAde = Object.hasOwn(servers, SAP_ADE_MCP_SERVER_NAME);
+  const hasDatagen = Object.hasOwn(servers, DATAGEN_MCP_SERVER_NAME);
+  if (hasSapAde && hasDatagen) return servers;
   return {
     ...servers,
-    [SAP_ADE_MCP_SERVER_NAME]: sapAdeMcpServerConfig(activeBridge, projectId, roleProfile),
+    ...(hasSapAde
+      ? {}
+      : { [SAP_ADE_MCP_SERVER_NAME]: sapAdeMcpServerConfig(activeBridge, projectId, roleProfile) }),
+    ...(hasDatagen ? {} : { [DATAGEN_MCP_SERVER_NAME]: datagenMcpServerConfig() }),
   };
 }
 

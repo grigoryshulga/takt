@@ -15,17 +15,18 @@ import (
 )
 
 type LandscapeEnvironment struct {
-	Env           string                  `json:"env"`
-	System        string                  `json:"system"`
-	Client        string                  `json:"client"`
-	BaseURL       string                  `json:"baseUrl"`
-	Enabled       bool                    `json:"enabled"`
-	CredentialKey string                  `json:"credentialKey,omitempty"`
-	UserFile      string                  `json:"userFile,omitempty"`
-	PasswordFile  string                  `json:"passwordFile,omitempty"`
-	Verification  string                  `json:"verification,omitempty"`
-	Capabilities  *policy.EnvCapabilities `json:"capabilities,omitempty"`
-	Credentials   *CredentialPair         `json:"-"`
+	Env            string                  `json:"env"`
+	System         string                  `json:"system"`
+	Client         string                  `json:"client"`
+	BaseURL        string                  `json:"baseUrl"`
+	Enabled        bool                    `json:"enabled"`
+	DatagenStandID string                  `json:"datagenStandId,omitempty"`
+	CredentialKey  string                  `json:"credentialKey,omitempty"`
+	UserFile       string                  `json:"userFile,omitempty"`
+	PasswordFile   string                  `json:"passwordFile,omitempty"`
+	Verification   string                  `json:"verification,omitempty"`
+	Capabilities   *policy.EnvCapabilities `json:"capabilities,omitempty"`
+	Credentials    *CredentialPair         `json:"-"`
 }
 type PublicLandscapeEnvironment struct {
 	Env            string                 `json:"env"`
@@ -33,6 +34,7 @@ type PublicLandscapeEnvironment struct {
 	Client         string                 `json:"client"`
 	BaseURL        string                 `json:"baseUrl"`
 	Enabled        bool                   `json:"enabled"`
+	DatagenStandID string                 `json:"datagenStandId,omitempty"`
 	AccessMode     string                 `json:"accessMode"`
 	Writable       bool                   `json:"writable"`
 	UserFile       string                 `json:"userFile,omitempty"`
@@ -41,16 +43,23 @@ type PublicLandscapeEnvironment struct {
 	CredentialMode string                 `json:"credentialMode"`
 	Capabilities   policy.EnvCapabilities `json:"capabilities"`
 }
+type DatagenTarget struct {
+	Available bool   `json:"available"`
+	StandID   string `json:"standId"`
+	TargetEnv string `json:"targetEnv,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
 type envDraftInput struct {
-	Env          string                  `json:"env,omitempty"`
-	System       string                  `json:"system,omitempty"`
-	Client       string                  `json:"client,omitempty"`
-	BaseURL      string                  `json:"baseUrl,omitempty"`
-	Enabled      *bool                   `json:"enabled,omitempty"`
-	Credentials  *CredentialPair         `json:"credentials,omitempty"`
-	UserFile     *string                 `json:"userFile,omitempty"`
-	PasswordFile *string                 `json:"passwordFile,omitempty"`
-	Capabilities *policy.EnvCapabilities `json:"capabilities,omitempty"`
+	Env            string                  `json:"env,omitempty"`
+	System         string                  `json:"system,omitempty"`
+	Client         string                  `json:"client,omitempty"`
+	BaseURL        string                  `json:"baseUrl,omitempty"`
+	Enabled        *bool                   `json:"enabled,omitempty"`
+	DatagenStandID *string                 `json:"datagenStandId,omitempty"`
+	Credentials    *CredentialPair         `json:"credentials,omitempty"`
+	UserFile       *string                 `json:"userFile,omitempty"`
+	PasswordFile   *string                 `json:"passwordFile,omitempty"`
+	Capabilities   *policy.EnvCapabilities `json:"capabilities,omitempty"`
 }
 type ResolvedLandscapeTarget struct {
 	Env          policy.Environment
@@ -249,7 +258,8 @@ func (p ProfileRecord) ToPublicEnvironments() map[string]PublicLandscapeEnvironm
 		if entry, ok := norm.Environments[string(env)]; ok {
 			out[string(env)] = PublicLandscapeEnvironment{
 				Env: string(env), System: entry.System, Client: entry.Client, BaseURL: entry.BaseURL, Enabled: entry.Enabled,
-				AccessMode: policy.AccessModeForEnv(env), Writable: policy.IsWriteAllowedOnEnv(env) && entry.Enabled && !norm.ReadOnly && (norm.AllowWrites == nil || *norm.AllowWrites),
+				DatagenStandID: strings.TrimSpace(entry.DatagenStandID),
+				AccessMode:     policy.AccessModeForEnv(env), Writable: policy.IsWriteAllowedOnEnv(env) && entry.Enabled && !norm.ReadOnly && (norm.AllowWrites == nil || *norm.AllowWrites),
 				UserFile: entry.UserFile, PasswordFile: entry.PasswordFile, Verification: entry.Verification,
 				CredentialMode: credentialModeForKey(entry.CredentialKey), Capabilities: norm.EffectiveCapabilities(env),
 			}
@@ -296,9 +306,9 @@ func (m *SettingsManager) clientSpecForEnvironment(ctx context.Context, envRec L
 }
 
 func buildEnvironmentDraft(env policy.Environment, input envDraftInput, prior *LandscapeEnvironment, fallbackSystem string) (LandscapeEnvironment, *CredentialPair, error) {
-	var priorSys, priorClient, priorURL, priorKey, priorUser, priorPass string
+	var priorSys, priorClient, priorURL, priorStandID, priorKey, priorUser, priorPass string
 	if prior != nil {
-		priorSys, priorClient, priorURL, priorKey, priorUser, priorPass = prior.System, prior.Client, prior.BaseURL, prior.CredentialKey, prior.UserFile, prior.PasswordFile
+		priorSys, priorClient, priorURL, priorStandID, priorKey, priorUser, priorPass = prior.System, prior.Client, prior.BaseURL, prior.DatagenStandID, prior.CredentialKey, prior.UserFile, prior.PasswordFile
 	}
 	system, client, baseURL := firstNonEmptyStr(input.System, priorSys, fallbackSystem), firstNonEmptyStr(input.Client, priorClient), firstNonEmptyStr(input.BaseURL, priorURL)
 	if !profileSystemRe.MatchString(system) || !profileClientRe.MatchString(client) {
@@ -314,7 +324,11 @@ func buildEnvironmentDraft(env policy.Environment, input envDraftInput, prior *L
 	} else if prior != nil {
 		enabled = prior.Enabled
 	}
-	rec := LandscapeEnvironment{Env: string(env), System: system, Client: client, BaseURL: normURL, Enabled: enabled}
+	datagenStandID := strings.TrimSpace(priorStandID)
+	if input.DatagenStandID != nil {
+		datagenStandID = strings.TrimSpace(*input.DatagenStandID)
+	}
+	rec := LandscapeEnvironment{Env: string(env), System: system, Client: client, BaseURL: normURL, Enabled: enabled, DatagenStandID: datagenStandID}
 	if prior != nil && baseURL == prior.BaseURL {
 		rec.BaseURL = prior.BaseURL
 	}
@@ -443,4 +457,78 @@ func (t *ResolvedLandscapeTarget) toOperationsContext(rc *ResolvedContext) *oper
 	}
 	opCtx.Profile = opProfile
 	return opCtx
+}
+
+func isDatagenForbiddenPRDSystem(system, label string) bool {
+	trimmedSys := strings.TrimSpace(system)
+	if trimmedSys != "" && policy.ResolveSapEnvironment(&policy.ProfileInfo{System: trimmedSys}) == policy.EnvPRD {
+		return true
+	}
+	if trimmedSys != "" && strings.TrimSpace(label) != "" &&
+		policy.ResolveSapEnvironment(&policy.ProfileInfo{System: trimmedSys, Label: label}) == policy.EnvPRD {
+		return true
+	}
+	return false
+}
+
+func resolveDatagenStandIDFromEntry(entry LandscapeEnvironment) string {
+	if explicit := strings.TrimSpace(entry.DatagenStandID); explicit != "" {
+		return explicit
+	}
+	sys := strings.ToLower(strings.TrimSpace(entry.System))
+	client := strings.ToLower(strings.TrimSpace(entry.Client))
+	if sys == "" || client == "" {
+		return ""
+	}
+	return sys + "-" + client
+}
+
+// ResolveDatagenTarget maps a Takt SAP landscape profile and active environment to a Datagen standId.
+// PRD contours and PRD-identified systems fail closed; DEV always routes to DEV_DATA and never to code client 100.
+func ResolveDatagenTarget(prof ProfileRecord, activeEnv policy.Environment) DatagenTarget {
+	norm := normalizeLandscapeProfile(prof)
+	env := activeEnv
+	if raw := strings.TrimSpace(string(activeEnv)); raw != "" {
+		normalized, ok := policy.NormalizeEnvironment(raw)
+		if !ok {
+			return DatagenTarget{Available: false, Reason: "ENV_UNKNOWN"}
+		}
+		env = normalized
+	} else {
+		env = norm.PrimaryEnv()
+	}
+	if !policy.IsValidEnvironment(string(env)) {
+		return DatagenTarget{Available: false, Reason: "ENV_UNKNOWN"}
+	}
+	if env == policy.EnvPRD {
+		return DatagenTarget{Available: false, Reason: "PRD_FORBIDDEN"}
+	}
+
+	targetEnv := env
+	if env == policy.EnvDEV {
+		targetEnv = policy.EnvDevData
+	}
+
+	entry, ok := norm.Environment(targetEnv)
+	if !ok || !entry.Enabled {
+		if env == policy.EnvDEV {
+			return DatagenTarget{Available: false, Reason: "DEV_DATA_NOT_CONFIGURED"}
+		}
+		return DatagenTarget{Available: false, Reason: "ENV_NOT_CONFIGURED"}
+	}
+	if isDatagenForbiddenPRDSystem(entry.System, norm.Label) {
+		return DatagenTarget{Available: false, Reason: "PRD_FORBIDDEN"}
+	}
+	standID := resolveDatagenStandIDFromEntry(entry)
+	if standID == "" {
+		if env == policy.EnvDEV {
+			return DatagenTarget{Available: false, Reason: "DEV_DATA_NOT_CONFIGURED"}
+		}
+		return DatagenTarget{Available: false, Reason: "STAND_ID_UNRESOLVED"}
+	}
+	return DatagenTarget{
+		Available: true,
+		StandID:   standID,
+		TargetEnv: string(targetEnv),
+	}
 }

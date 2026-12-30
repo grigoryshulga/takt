@@ -1,7 +1,24 @@
 // oxlint-disable effecttsgo/global-date -- ephemeral UI focus timestamps are wall-clock ISO strings.
+import { DATAGEN_MCP_SERVER_NAME, DEFAULT_DATAGEN_BASE_URL } from "./mcpSeam.ts";
 import { isRec, omitUndef } from "./utils.ts";
 
 export type SapUiContextLandscapeEnv = "DEV" | "TEST" | "PROD";
+
+export interface SapTaskContextDatagen {
+  readonly available: boolean;
+  readonly standId: string;
+  readonly sapTargetEnv?: "DEV_DATA" | "TEST" | "SAND" | undefined;
+  readonly reason?: string | undefined;
+  readonly webBaseUrl: string;
+  readonly mcpServerName: string;
+  readonly defaultTeamSlug?: string | undefined;
+}
+
+export interface SapTaskContextDatagenOptions {
+  readonly webBaseUrl?: string | undefined;
+  readonly mcpServerName?: string | undefined;
+  readonly defaultTeamSlug?: string | undefined;
+}
 
 export interface SapUiContextRecord {
   readonly workspaceId: string;
@@ -198,24 +215,178 @@ export function extractSapTaskContextPayload(response: unknown): Record<string, 
   return null;
 }
 
+const PRD_SYSTEM_RE = /^(?:[A-Z][0-9]P|[A-Z]P[0-9]|P[0-9]{2})$/i;
+const PRD_ENV_HINT_RE = /(?:^|[\s\-_./])(prd|prod|production|прод)(?:$|[\s\-_./])/i;
+
+function isPrdSystemHint(system: string | undefined, label?: string | undefined): boolean {
+  const sys = system?.trim() ?? "";
+  if (sys && (PRD_SYSTEM_RE.test(sys) || PRD_ENV_HINT_RE.test(sys))) return true;
+  if (label && PRD_ENV_HINT_RE.test(label)) return true;
+  return false;
+}
+
+function normalizeDatagenContour(
+  raw: unknown,
+): "DEV" | "DEV_DATA" | "TEST" | "SAND" | "PRD" | null {
+  const s = bnd(raw, 32)?.toUpperCase();
+  if (!s) return null;
+  if (s === "PRD" || s === "PROD" || s === "PRODUCTION") return "PRD";
+  if (s === "DEV_DATA" || s === "DEV-D") return "DEV_DATA";
+  if (s === "TEST" || s === "QAS" || s === "QA" || s === "TST") return "TEST";
+  if (s === "SAND" || s === "SANDBOX" || s === "SBX") return "SAND";
+  if (s === "DEV") return "DEV";
+  return null;
+}
+
+function resolveStandIdFromEnvRecord(entry: Record<string, unknown>): string {
+  const explicit = bnd(entry.datagenStandId, 64);
+  if (explicit) return explicit;
+  const sys = bnd(entry.system, 32)?.toLowerCase();
+  const client = bnd(entry.client, 16)?.toLowerCase();
+  return sys && client ? `${sys}-${client}` : "";
+}
+
+export function resolveDatagenTaskContext(
+  payload: unknown,
+  uiContext: SapUiContextRecord | null,
+  options?: SapTaskContextDatagenOptions,
+): SapTaskContextDatagen | null {
+  if (!isRec(payload)) return null;
+  const webBaseUrl = (options?.webBaseUrl?.trim() || DEFAULT_DATAGEN_BASE_URL).replace(/\/+$/, "");
+  const mcpServerName = options?.mcpServerName?.trim() || DATAGEN_MCP_SERVER_NAME;
+  const defaultTeamSlug = bnd(options?.defaultTeamSlug, 64);
+  const existing = isRec(payload.datagen) ? payload.datagen : null;
+  const profile = isRec(payload.profile) ? payload.profile : null;
+  const envs = isRec(payload.environments)
+    ? payload.environments
+    : isRec(profile?.environments)
+      ? profile.environments
+      : null;
+
+  const uiEnv = normalizeDatagenContour(uiContext?.environment);
+  const payloadEnv = normalizeDatagenContour(
+    payload.env ?? payload.defaultEnv ?? profile?.defaultEnv,
+  );
+  const activeEnv = uiEnv ?? payloadEnv;
+
+  if (!existing && !envs && payload.bound !== true) return null;
+
+  if (activeEnv === "PRD") {
+    return omitUndef({
+      available: false,
+      standId: "",
+      reason: "PRD_FORBIDDEN",
+      webBaseUrl,
+      mcpServerName,
+      defaultTeamSlug,
+    }) as unknown as SapTaskContextDatagen;
+  }
+
+  // If the user switched the UI focus to a different contour (for example TEST or PROD) than the
+  // sidecar's default env, re-resolve from landscape environments; otherwise enrich sidecar output.
+  const canUseSidecarDatagen = existing !== null && (uiEnv === null || uiEnv === payloadEnv);
+  if (canUseSidecarDatagen) {
+    const available = existing.available === true;
+    const standId = available ? (bnd(existing.standId, 64) ?? "") : "";
+    const sapTargetEnv = normalizeDatagenContour(existing.sapTargetEnv ?? existing.targetEnv);
+    const safeTargetEnv =
+      sapTargetEnv === "DEV_DATA" || sapTargetEnv === "TEST" || sapTargetEnv === "SAND"
+        ? sapTargetEnv
+        : undefined;
+    return omitUndef({
+      available: available && standId.length > 0,
+      standId: available ? standId : "",
+      sapTargetEnv: available ? safeTargetEnv : undefined,
+      reason: available ? undefined : (bnd(existing.reason, 64) ?? "UNAVAILABLE"),
+      webBaseUrl,
+      mcpServerName,
+      defaultTeamSlug: bnd(existing.defaultTeamSlug, 64) ?? defaultTeamSlug,
+    }) as unknown as SapTaskContextDatagen;
+  }
+
+  if (!activeEnv || !envs) {
+    return omitUndef({
+      available: false,
+      standId: "",
+      reason: "ENV_UNKNOWN",
+      webBaseUrl,
+      mcpServerName,
+      defaultTeamSlug,
+    }) as unknown as SapTaskContextDatagen;
+  }
+
+  const targetContour = activeEnv === "DEV" ? "DEV_DATA" : activeEnv;
+  const entry = isRec(envs[targetContour]) ? envs[targetContour] : null;
+  if (!entry || entry.enabled === false) {
+    return omitUndef({
+      available: false,
+      standId: "",
+      reason: activeEnv === "DEV" ? "DEV_DATA_NOT_CONFIGURED" : "ENV_NOT_CONFIGURED",
+      webBaseUrl,
+      mcpServerName,
+      defaultTeamSlug,
+    }) as unknown as SapTaskContextDatagen;
+  }
+
+  const profileLabel = bnd(profile?.label, 120);
+  if (isPrdSystemHint(bnd(entry.system, 32), profileLabel)) {
+    return omitUndef({
+      available: false,
+      standId: "",
+      reason: "PRD_FORBIDDEN",
+      webBaseUrl,
+      mcpServerName,
+      defaultTeamSlug,
+    }) as unknown as SapTaskContextDatagen;
+  }
+
+  const standId = resolveStandIdFromEnvRecord(entry);
+  if (!standId) {
+    return omitUndef({
+      available: false,
+      standId: "",
+      reason: activeEnv === "DEV" ? "DEV_DATA_NOT_CONFIGURED" : "STAND_ID_UNRESOLVED",
+      webBaseUrl,
+      mcpServerName,
+      defaultTeamSlug,
+    }) as unknown as SapTaskContextDatagen;
+  }
+
+  return omitUndef({
+    available: true,
+    standId,
+    sapTargetEnv: targetContour,
+    webBaseUrl,
+    mcpServerName,
+    defaultTeamSlug,
+  }) as unknown as SapTaskContextDatagen;
+}
+
 export function enrichSapTaskContextMcpResponse(
   response: unknown,
   uiContext: SapUiContextRecord | null,
+  datagenOptions?: SapTaskContextDatagenOptions,
 ): unknown {
   if (
-    !uiContext ||
     !isRec(response) ||
     response.error !== undefined ||
     !isRec(response.result) ||
     response.result.isError === true
   )
     return response;
+  const basePayload = extractSapTaskContextPayload(response);
+  const datagen = resolveDatagenTaskContext(basePayload, uiContext, datagenOptions);
+  if (!uiContext && !datagen) return response;
+
+  const mergePayload = (target: Record<string, unknown>): Record<string, unknown> => ({
+    ...target,
+    ...(uiContext ? { uiContext: reconcileUiContextWithTaskContext(uiContext, target) } : {}),
+    ...(datagen ? { datagen } : {}),
+  });
+
   const result = response.result;
   const structuredContent = isRec(result.structuredContent)
-    ? {
-        ...result.structuredContent,
-        uiContext: reconcileUiContextWithTaskContext(uiContext, result.structuredContent),
-      }
+    ? mergePayload(result.structuredContent)
     : result.structuredContent;
   let content = result.content;
   const first = Array.isArray(result.content) ? result.content[0] : null;
@@ -226,10 +397,7 @@ export function enrichSapTaskContextMcpResponse(
         content = [
           {
             ...first,
-            text: JSON.stringify({
-              ...parsed,
-              uiContext: reconcileUiContextWithTaskContext(uiContext, parsed),
-            }),
+            text: JSON.stringify(mergePayload(parsed)),
           },
           ...(result.content as unknown[]).slice(1),
         ];

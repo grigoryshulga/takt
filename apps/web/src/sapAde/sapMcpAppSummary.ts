@@ -6,6 +6,7 @@ import {
   parseSapAppResult,
   type SapMcpAppMetadata,
 } from "./sapMcpApps";
+import { standIdToSapTargetEnv } from "./sapLinks";
 
 export type SapMcpAppEnv = "DEV" | "DEV_DATA" | "TEST" | "PRD";
 export type SapMcpAppStmsEnv = "DEV" | "TEST" | "PRD";
@@ -96,6 +97,12 @@ export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): Sa
   if (!parsed) {
     return { ...base, tone: "neutral", status: { kind: "ready", label: "Готово" } };
   }
+
+  const resolveDatagenEnv = (standId?: string): SapMcpAppEnv | undefined => {
+    const mapped = standIdToSapTargetEnv(standId);
+    if (mapped === "DEV_DATA" || mapped === "TEST") return mapped;
+    return env;
+  };
 
   switch (parsed.kind) {
     case "table-preview": {
@@ -243,6 +250,136 @@ export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): Sa
             : p.commit
               ? { kind: "warning", label }
               : { kind: "ready", label },
+      };
+    }
+    case "datagen-run": {
+      const p = parsed.payload;
+      const dgEnv = resolveDatagenEnv(p.standId);
+      const tone: SapMcpAppHeaderTone =
+        p.status === "failed" ? "error" : p.status === "running" ? "loading" : "neutral";
+      return {
+        ...base,
+        env: dgEnv,
+        showEnvBadge: dgEnv !== undefined,
+        title: p.scenarioId ?? meta.title,
+        subtitle: p.standId,
+        tone,
+        status:
+          p.status === "failed"
+            ? { kind: "error", label: "Ошибка" }
+            : p.status === "running"
+              ? { kind: "loading", label: "Выполняется" }
+              : p.status === "succeeded"
+                ? { kind: "faster", label: "Успешно" }
+                : { kind: "ready", label: "Готово" },
+      };
+    }
+    case "datagen-inspect": {
+      const p = parsed.payload;
+      const dgEnv = resolveDatagenEnv(p.standId);
+      const blockersCount = p.blockers.length;
+      const docsCount = p.documents.length;
+      return {
+        ...base,
+        env: dgEnv,
+        showEnvBadge: dgEnv !== undefined,
+        title: p.target ? `${p.target.type} ${p.target.number}` : meta.title,
+        subtitle: p.standId,
+        tone: blockersCount > 0 ? "error" : "neutral",
+        status:
+          blockersCount > 0
+            ? {
+                kind: "error",
+                label: `${formatIntRu(blockersCount)} ${pluralizeRu(blockersCount, "блокер", "блокера", "блокеров")}`,
+              }
+            : {
+                kind: "ready",
+                label: `${formatIntRu(docsCount)} ${pluralizeRu(docsCount, "документ", "документа", "документов")}`,
+              },
+      };
+    }
+    case "datagen-cleanup": {
+      const p = parsed.payload;
+      const dgEnv = resolveDatagenEnv(p.standId);
+      const tone: SapMcpAppHeaderTone =
+        p.summary.failed > 0 || p.status === "failed"
+          ? "error"
+          : p.dryRun || p.status === "partial"
+            ? "warning"
+            : "neutral";
+      return {
+        ...base,
+        env: dgEnv,
+        showEnvBadge: dgEnv !== undefined,
+        title: p.dryRun ? "План очистки Datagen" : "Очистка Datagen",
+        subtitle: p.standId,
+        tone,
+        status: p.dryRun
+          ? { kind: "warning", label: "План" }
+          : p.summary.failed > 0 || p.status === "failed"
+            ? {
+                kind: "error",
+                label: `${formatIntRu(p.summary.failed)} ${pluralizeRu(p.summary.failed, "ошибка", "ошибки", "ошибок")}`,
+              }
+            : p.status === "partial"
+              ? { kind: "warning", label: "Частично" }
+              : { kind: "faster", label: `Очищено ${formatIntRu(p.summary.cleaned)}` },
+      };
+    }
+    case "datagen-catalog": {
+      const p = parsed.payload;
+      if (p.mode === "stands") {
+        const enabled = p.stands.filter((s) => s.enabled).length;
+        return {
+          ...base,
+          showEnvBadge: false,
+          title: "Стенды Datagen",
+          tone: "neutral",
+          status: { kind: "ready", label: `${enabled} из ${p.stands.length}` },
+        };
+      }
+      const dgEnv = resolveDatagenEnv(p.standId);
+      return {
+        ...base,
+        env: dgEnv,
+        showEnvBadge: dgEnv !== undefined,
+        title: "Каталог стенда",
+        subtitle: p.standId,
+        tone: "neutral",
+        status: {
+          kind: "ready",
+          label: `${formatIntRu(p.operations.length)} ${pluralizeRu(p.operations.length, "операция", "операции", "операций")}`,
+        },
+      };
+    }
+    case "datagen-scenarios": {
+      const p = parsed.payload;
+      const dgEnv = resolveDatagenEnv(p.standId);
+      if (p.mode === "scenarios") {
+        return {
+          ...base,
+          env: dgEnv,
+          showEnvBadge: dgEnv !== undefined,
+          title: "Сценарии Datagen",
+          subtitle: p.standId,
+          tone: "neutral",
+          status: {
+            kind: "ready",
+            label: `${formatIntRu(p.scenarios.length)} ${pluralizeRu(p.scenarios.length, "сценарий", "сценария", "сценариев")}`,
+          },
+        };
+      }
+      return {
+        ...base,
+        env: dgEnv,
+        showEnvBadge: dgEnv !== undefined,
+        title: "Подбор данных",
+        subtitle: p.standId,
+        tone: "neutral",
+        status: {
+          kind: "ready",
+          label: `${formatIntRu(p.items.length)} ${pluralizeRu(p.items.length, "запись", "записи", "записей")}`,
+        },
       };
     }
     default:

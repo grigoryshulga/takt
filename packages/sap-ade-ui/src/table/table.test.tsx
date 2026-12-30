@@ -14,7 +14,13 @@ import type { SapApiClient } from "../core/sapApiClient";
 import { useSapStore } from "../core/sapStore";
 import { SapReadProfileSwitcher, matchSapProfileQuery } from "../core/ui/SapReadProfileSwitcher";
 import { TestSapHostProvider } from "../host/testHost.test-util";
-import { SapTablePane, documentKey, initialWhere, mergeQueryResult } from "./SapTablePane";
+import {
+  SapTablePane,
+  documentKey,
+  initialTargetEnv,
+  initialWhere,
+  mergeQueryResult,
+} from "./SapTablePane";
 import { TableRowDrawer, formatAbapWhereCondition } from "./TableGrids";
 
 const render = (node: React.ReactElement) =>
@@ -345,5 +351,20 @@ describe("table lane", () => {
       noDevDHtml.includes('data-active="true" data-env-option="DEV"') &&
         !noDevDHtml.includes('data-env-option="DEV_DATA"'),
     ).toBe(true);
+
+    const testEnvDoc: TableViewDocument = { ...tableDoc, targetEnv: "TEST" };
+    expect(initialTargetEnv(testEnvDoc)).toBe("TEST");
+    expect(documentKey(testEnvDoc)).not.toBe(documentKey({ ...tableDoc, targetEnv: "DEV_DATA" }));
+    const testEnvHtml = render(
+      <SapTablePane
+        client={stubClient()}
+        document={testEnvDoc}
+        nav={stubNav()}
+        workspace={withDevD}
+        workspaceId="ws-se16-target-test"
+      />,
+    );
+    expect(testEnvHtml).toContain('data-active="true" data-env-option="TEST"');
+    expect(testEnvHtml).toContain('data-sap-env-status="TEST"');
   });
 });

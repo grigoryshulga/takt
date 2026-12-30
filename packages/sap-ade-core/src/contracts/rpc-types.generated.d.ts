@@ -575,6 +575,7 @@ export interface PublicLandscapeEnvironment {
   readonly client: string;
   readonly baseUrl: string;
   readonly enabled: boolean;
+  readonly datagenStandId?: string;
   readonly accessMode: string;
   readonly writable: boolean;
   readonly userFile?: string;

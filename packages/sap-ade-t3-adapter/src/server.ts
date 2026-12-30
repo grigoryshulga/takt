@@ -2022,14 +2022,11 @@ const mcpRoute = (rt: SapAdeRuntime) =>
                 threadId: id.threadId,
                 workspaceId: ws?.id ?? workspaceIdForPath(id.worktreeRoot),
               });
-              if (uiCtx) {
-                const rec = reconcileUiContextWithTaskContext(
-                  uiCtx,
-                  extractSapTaskContextPayload(res),
-                );
-                if (rec !== uiCtx) rt.uiContext.set(rec);
-                return enrichSapTaskContextMcpResponse(res, rec);
-              }
+              const rec = uiCtx
+                ? reconcileUiContextWithTaskContext(uiCtx, extractSapTaskContextPayload(res))
+                : null;
+              if (rec && rec !== uiCtx) rt.uiContext.set(rec);
+              return enrichSapTaskContextMcpResponse(res, rec);
             } else if (msg.params.name === "sap_bind_transport") {
               const args = isRec(msg.params.arguments) ? msg.params.arguments : {};
               const payload = extractSapTaskContextPayload(res);

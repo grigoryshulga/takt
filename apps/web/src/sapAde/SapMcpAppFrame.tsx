@@ -19,8 +19,20 @@ import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import { useEffect, useState, type ComponentType } from "react";
 
 import { createSapLinkDispatchContext } from "~/sapAde";
+import {
+  DatagenCatalogCardWidget,
+  DatagenCleanupCardWidget,
+  DatagenInspectCardWidget,
+  DatagenRunCardWidget,
+  DatagenScenariosCardWidget,
+} from "~/sapAde/DatagenMcpWidgets";
 import { T3SapHostProvider } from "~/sapAde/host/T3SapHostProvider";
-import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "~/sapAde/sapLinks";
+import {
+  dispatchSapLink,
+  isSapMarkdownHref,
+  openExternalHttpUrl,
+  parseSapUri,
+} from "~/sapAde/sapLinks";
 import {
   isLatestCollapsibleSapMcpApp,
   makeSapMcpAppCollapseKey,
@@ -85,8 +97,13 @@ const asPosInt = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
 
 const dispatchSapHrefForProps = (props: SapMcpAppFrameProps) => (href: string) => {
-  if (!isSapMarkdownHref(href)) return;
-  const parsed = parseSapUri(href);
+  const trimmed = href.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    void openExternalHttpUrl(trimmed);
+    return;
+  }
+  if (!isSapMarkdownHref(trimmed)) return;
+  const parsed = parseSapUri(trimmed);
   if (!parsed) return;
   void dispatchSapLink(
     parsed,
@@ -316,6 +333,21 @@ const NATIVE_WIDGETS: Readonly<
     CommonWidgetProps & { readonly payload: never }
   >,
   "locks-queue": SapLocksQueueWidget as ComponentType<
+    CommonWidgetProps & { readonly payload: never }
+  >,
+  "datagen-run": DatagenRunCardWidget as ComponentType<
+    CommonWidgetProps & { readonly payload: never }
+  >,
+  "datagen-inspect": DatagenInspectCardWidget as ComponentType<
+    CommonWidgetProps & { readonly payload: never }
+  >,
+  "datagen-cleanup": DatagenCleanupCardWidget as ComponentType<
+    CommonWidgetProps & { readonly payload: never }
+  >,
+  "datagen-catalog": DatagenCatalogCardWidget as ComponentType<
+    CommonWidgetProps & { readonly payload: never }
+  >,
+  "datagen-scenarios": DatagenScenariosCardWidget as ComponentType<
     CommonWidgetProps & { readonly payload: never }
   >,
 };

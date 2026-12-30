@@ -585,6 +585,20 @@ func (b *engineMCPBackend) toolTaskContext(ctx context.Context, scope *agentmcp.
 	}
 	resolvedEnv := policy.ResolveSapEnvironment(prof)
 	snap["env"], snap["policy"] = resolvedEnv, map[string]any{"workspaceId": ws.ID, "env": resolvedEnv, "effectivePolicy": policy.DefaultEnvPolicy()}
+	if rc != nil && rc.Profile != nil {
+		dg := ResolveDatagenTarget(*rc.Profile, resolvedEnv)
+		dgMap := map[string]any{
+			"available": dg.Available,
+			"standId":   dg.StandID,
+		}
+		if dg.TargetEnv != "" {
+			dgMap["sapTargetEnv"] = dg.TargetEnv
+		}
+		if dg.Reason != "" {
+			dgMap["reason"] = dg.Reason
+		}
+		snap["datagen"] = dgMap
+	}
 	b.enrichTaskContextWithSapPr(ctx, ws.ID, snap)
 	return snap, nil
 }
