@@ -256,14 +256,20 @@ const hasPathTraversal = (v: string) =>
 const DATAGEN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATAGEN_SCENARIO_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const DATAGEN_STAND_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-const DATAGEN_PRD_STAND_RE = /(?:^|[-_./])(prd|prod|rp\d|ep\d|s4p)(?:$|[-_./])/i;
+const DATAGEN_PRD_STAND_RE =
+  /(?:^|[-_./])(prd|prod|production|прод|[a-z]\dp|[a-z]p\d|p\d{2})(?:$|[-_./])/i;
+
+export function isDatagenPrdStandId(standId: string | null | undefined): boolean {
+  const s = standId?.trim();
+  return Boolean(s && DATAGEN_PRD_STAND_RE.test(s));
+}
 
 export function parseTableTargetEnv(raw: string | null | undefined): SapTableTargetEnv | undefined {
   const s = raw?.trim().toUpperCase();
   if (!s) return undefined;
   if (s === "DEV_DATA" || s === "DEV-D") return "DEV_DATA";
   if (s === "DEV") return "DEV";
-  if (s === "TEST" || s === "QAS" || s === "QA" || s === "TST") return "TEST";
+  if (s === "TEST" || s === "QA" || s === "TST") return "TEST";
   if (s === "SAND" || s === "SANDBOX" || s === "SBX") return "SAND";
   if (s === "PRD" || s === "PROD") return "PRD";
   return undefined;
@@ -273,8 +279,8 @@ export function standIdToSapTargetEnv(
   standId: string | null | undefined,
 ): "DEV_DATA" | "TEST" | "SAND" | undefined {
   const s = standId?.trim().toLowerCase();
-  if (!s || DATAGEN_PRD_STAND_RE.test(s)) return undefined;
-  if (/^rt\d/.test(s) || /(?:^|[-_])(test|qas|qa|tst)(?:$|[-_])/.test(s)) return "TEST";
+  if (!s || isDatagenPrdStandId(s)) return undefined;
+  if (/^rt\d/.test(s) || /(?:^|[-_])(test|qa|tst)(?:$|[-_])/.test(s)) return "TEST";
   if (/^rs\d/.test(s) || /(?:^|[-_])(sand|sandbox|sbx)(?:$|[-_])/.test(s)) return "SAND";
   if (/^rd\d/.test(s) || /(?:^|[-_])dev(?:$|[-_])/.test(s)) return "DEV_DATA";
   return undefined;
@@ -413,13 +419,13 @@ export function formatDatagenWebUrl(
   switch (link.kind) {
     case "datagen-run": {
       const params = new URLSearchParams();
-      if (link.standId) params.set("stand", link.standId);
+      if (link.standId && !isDatagenPrdStandId(link.standId)) params.set("stand", link.standId);
       const qs = params.toString();
       return `${origin}/runs/${encodeURIComponent(link.runId)}${qs ? `?${qs}` : ""}`;
     }
     case "datagen-scenario": {
       const params = new URLSearchParams();
-      if (link.standId) params.set("stand", link.standId);
+      if (link.standId && !isDatagenPrdStandId(link.standId)) params.set("stand", link.standId);
       if (link.team) params.set("team", link.team);
       if (link.taskId) params.set("task", link.taskId);
       if (link.version !== undefined) params.set("version", String(link.version));

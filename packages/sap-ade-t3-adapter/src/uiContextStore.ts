@@ -215,13 +215,15 @@ export function extractSapTaskContextPayload(response: unknown): Record<string, 
   return null;
 }
 
-const PRD_SYSTEM_RE = /^(?:[A-Z][0-9]P|[A-Z]P[0-9]|P[0-9]{2})$/i;
-const PRD_ENV_HINT_RE = /(?:^|[\s\-_./])(prd|prod|production|прод)(?:$|[\s\-_./])/i;
+const DATAGEN_PRD_STAND_RE =
+  /(?:^|[-_./])(prd|prod|production|прод|[a-z]\dp|[a-z]p\d|p\d{2})(?:$|[-_./])/i;
+const DATAGEN_CLIENT_100_RE = /-100$/i;
 
-function isPrdSystemHint(system: string | undefined, label?: string | undefined): boolean {
+function isPrdSystemOrStand(system: string | undefined, standId?: string | undefined): boolean {
   const sys = system?.trim() ?? "";
-  if (sys && (PRD_SYSTEM_RE.test(sys) || PRD_ENV_HINT_RE.test(sys))) return true;
-  if (label && PRD_ENV_HINT_RE.test(label)) return true;
+  if (sys && DATAGEN_PRD_STAND_RE.test(sys)) return true;
+  const stand = standId?.trim() ?? "";
+  if (stand && DATAGEN_PRD_STAND_RE.test(stand)) return true;
   return false;
 }
 
@@ -232,7 +234,7 @@ function normalizeDatagenContour(
   if (!s) return null;
   if (s === "PRD" || s === "PROD" || s === "PRODUCTION") return "PRD";
   if (s === "DEV_DATA" || s === "DEV-D") return "DEV_DATA";
-  if (s === "TEST" || s === "QAS" || s === "QA" || s === "TST") return "TEST";
+  if (s === "TEST" || s === "QA" || s === "TST") return "TEST";
   if (s === "SAND" || s === "SANDBOX" || s === "SBX") return "SAND";
   if (s === "DEV") return "DEV";
   return null;
@@ -287,15 +289,35 @@ export function resolveDatagenTaskContext(
   const canUseSidecarDatagen = existing !== null && (uiEnv === null || uiEnv === payloadEnv);
   if (canUseSidecarDatagen) {
     const available = existing.available === true;
-    const standId = available ? (bnd(existing.standId, 64) ?? "") : "";
+    const rawStandId = available ? (bnd(existing.standId, 64) ?? "") : "";
     const sapTargetEnv = normalizeDatagenContour(existing.sapTargetEnv ?? existing.targetEnv);
+    if (available && isPrdSystemOrStand(undefined, rawStandId)) {
+      return omitUndef({
+        available: false,
+        standId: "",
+        reason: "PRD_FORBIDDEN",
+        webBaseUrl,
+        mcpServerName,
+        defaultTeamSlug: bnd(existing.defaultTeamSlug, 64) ?? defaultTeamSlug,
+      }) as unknown as SapTaskContextDatagen;
+    }
+    if (available && sapTargetEnv === "DEV_DATA" && DATAGEN_CLIENT_100_RE.test(rawStandId)) {
+      return omitUndef({
+        available: false,
+        standId: "",
+        reason: "DEV_DATA_NOT_CONFIGURED",
+        webBaseUrl,
+        mcpServerName,
+        defaultTeamSlug: bnd(existing.defaultTeamSlug, 64) ?? defaultTeamSlug,
+      }) as unknown as SapTaskContextDatagen;
+    }
     const safeTargetEnv =
       sapTargetEnv === "DEV_DATA" || sapTargetEnv === "TEST" || sapTargetEnv === "SAND"
         ? sapTargetEnv
         : undefined;
     return omitUndef({
-      available: available && standId.length > 0,
-      standId: available ? standId : "",
+      available: available && rawStandId.length > 0,
+      standId: available ? rawStandId : "",
       sapTargetEnv: available ? safeTargetEnv : undefined,
       reason: available ? undefined : (bnd(existing.reason, 64) ?? "UNAVAILABLE"),
       webBaseUrl,
@@ -328,8 +350,8 @@ export function resolveDatagenTaskContext(
     }) as unknown as SapTaskContextDatagen;
   }
 
-  const profileLabel = bnd(profile?.label, 120);
-  if (isPrdSystemHint(bnd(entry.system, 32), profileLabel)) {
+  const standId = resolveStandIdFromEnvRecord(entry);
+  if (isPrdSystemOrStand(bnd(entry.system, 32), standId)) {
     return omitUndef({
       available: false,
       standId: "",
@@ -340,12 +362,14 @@ export function resolveDatagenTaskContext(
     }) as unknown as SapTaskContextDatagen;
   }
 
-  const standId = resolveStandIdFromEnvRecord(entry);
-  if (!standId) {
+  if (!standId || (targetContour === "DEV_DATA" && DATAGEN_CLIENT_100_RE.test(standId))) {
     return omitUndef({
       available: false,
       standId: "",
-      reason: activeEnv === "DEV" ? "DEV_DATA_NOT_CONFIGURED" : "STAND_ID_UNRESOLVED",
+      reason:
+        activeEnv === "DEV" || targetContour === "DEV_DATA"
+          ? "DEV_DATA_NOT_CONFIGURED"
+          : "STAND_ID_UNRESOLVED",
       webBaseUrl,
       mcpServerName,
       defaultTeamSlug,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"sap-ade-sidecar/internal/canonical"
@@ -459,13 +460,19 @@ func (t *ResolvedLandscapeTarget) toOperationsContext(rc *ResolvedContext) *oper
 	return opCtx
 }
 
-func isDatagenForbiddenPRDSystem(system, label string) bool {
-	trimmedSys := strings.TrimSpace(system)
-	if trimmedSys != "" && policy.ResolveSapEnvironment(&policy.ProfileInfo{System: trimmedSys}) == policy.EnvPRD {
-		return true
+var (
+	datagenPrdStandRe  = regexp.MustCompile(`(?i)(?:^|[-_./])(prd|prod|production|прод|[a-z][0-9]p|[a-z]p[0-9]|p[0-9]{2})(?:$|[-_./])`)
+	datagenClient100Re = regexp.MustCompile(`(?i)-100$`)
+)
+
+func isDatagenForbiddenPRDSystem(system, standID string) bool {
+	if trimmedSys := strings.TrimSpace(system); trimmedSys != "" {
+		if policy.ResolveSapEnvironment(&policy.ProfileInfo{System: trimmedSys}) == policy.EnvPRD ||
+			datagenPrdStandRe.MatchString(trimmedSys) {
+			return true
+		}
 	}
-	if trimmedSys != "" && strings.TrimSpace(label) != "" &&
-		policy.ResolveSapEnvironment(&policy.ProfileInfo{System: trimmedSys, Label: label}) == policy.EnvPRD {
+	if trimmedStand := strings.TrimSpace(standID); trimmedStand != "" && datagenPrdStandRe.MatchString(trimmedStand) {
 		return true
 	}
 	return false
@@ -484,7 +491,7 @@ func resolveDatagenStandIDFromEntry(entry LandscapeEnvironment) string {
 }
 
 // ResolveDatagenTarget maps a Takt SAP landscape profile and active environment to a Datagen standId.
-// PRD contours and PRD-identified systems fail closed; DEV always routes to DEV_DATA and never to code client 100.
+// PRD contours and PRD-identified systems/stand overrides fail closed; DEV always routes to DEV_DATA and never to code client 100.
 func ResolveDatagenTarget(prof ProfileRecord, activeEnv policy.Environment) DatagenTarget {
 	norm := normalizeLandscapeProfile(prof)
 	env := activeEnv
@@ -516,12 +523,12 @@ func ResolveDatagenTarget(prof ProfileRecord, activeEnv policy.Environment) Data
 		}
 		return DatagenTarget{Available: false, Reason: "ENV_NOT_CONFIGURED"}
 	}
-	if isDatagenForbiddenPRDSystem(entry.System, norm.Label) {
+	standID := resolveDatagenStandIDFromEntry(entry)
+	if isDatagenForbiddenPRDSystem(entry.System, standID) {
 		return DatagenTarget{Available: false, Reason: "PRD_FORBIDDEN"}
 	}
-	standID := resolveDatagenStandIDFromEntry(entry)
-	if standID == "" {
-		if env == policy.EnvDEV {
+	if standID == "" || (targetEnv == policy.EnvDevData && datagenClient100Re.MatchString(standID)) {
+		if env == policy.EnvDEV || targetEnv == policy.EnvDevData {
 			return DatagenTarget{Available: false, Reason: "DEV_DATA_NOT_CONFIGURED"}
 		}
 		return DatagenTarget{Available: false, Reason: "STAND_ID_UNRESOLVED"}

@@ -10,10 +10,12 @@ import {
   setSapBindingsStoreDepsForTests,
 } from "./sapBindingsStore";
 import {
+  DEFAULT_DATAGEN_WEB_BASE_URL,
   dispatchSapLink,
   formatDatagenWebUrl,
   formatSapDocumentTableUri,
   invalidateVerifiedProfilesCache,
+  isDatagenPrdStandId,
   isSapMarkdownHref,
   mapWhereUsedRpcHits,
   parseDatagenUri,
@@ -374,7 +376,7 @@ describe("sapLinks", () => {
     const parsedRun = parseDatagenUri(`datagen://run/${runUuid}?stand=rd0-800`);
     expect(parsedRun).toEqual({ kind: "datagen-run", runId: runUuid, standId: "rd0-800" });
     expect(formatDatagenWebUrl(parsedRun!)).toBe(
-      `https://datagen.sklad.itlabs.io/runs/${runUuid}?stand=rd0-800`,
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${runUuid}?stand=rd0-800`,
     );
 
     const parsedScenario = parseDatagenUri(
@@ -388,13 +390,20 @@ describe("sapLinks", () => {
       team: "team-logistics",
     });
     expect(formatDatagenWebUrl(parsedScenario!)).toBe(
-      "https://datagen.sklad.itlabs.io/scenarios/paid-pickup?stand=rt0-800&team=team-logistics&version=2&launch=1",
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/scenarios/paid-pickup?stand=rt0-800&team=team-logistics&version=2&launch=1`,
     );
 
     const parsedStand = parseDatagenUri("datagen://stand/rt0-800");
     expect(parsedStand).toEqual({ kind: "datagen-stand", standId: "rt0-800" });
     expect(formatDatagenWebUrl(parsedStand!)).toBe(
-      "https://datagen.sklad.itlabs.io/stands/rt0-800",
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/stands/rt0-800`,
+    );
+
+    expect(isDatagenPrdStandId("rp0-800")).toBe(true);
+    expect(isDatagenPrdStandId("p01-800")).toBe(true);
+    expect(isDatagenPrdStandId("ewm-lab-01")).toBe(false);
+    expect(formatDatagenWebUrl({ kind: "datagen-run", runId: runUuid, standId: "rp0-800" })).toBe(
+      `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${runUuid}`,
     );
   });
 

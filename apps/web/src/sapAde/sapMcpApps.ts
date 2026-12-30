@@ -13,7 +13,7 @@ import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
   DEFAULT_DATAGEN_WEB_BASE_URL,
   formatSapDocumentTableUri,
-  standIdToSapTargetEnv,
+  isDatagenPrdStandId,
 } from "./sapLinks";
 
 export const SAP_ADE_MCP_APP_URI_PREFIX = "ui://sap-ade/" as const;
@@ -1144,8 +1144,9 @@ export function parseDatagenRunCardPayload(
   if (!runId && !sapRunId && !scenarioId && steps.length === 0 && documents.length === 0) {
     return null;
   }
+  const safeStandId = standId && !isDatagenPrdStandId(standId) ? standId : undefined;
   const webUrl = runId
-    ? `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${encodeURIComponent(runId)}${standId ? `?stand=${encodeURIComponent(standId)}` : ""}`
+    ? `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${encodeURIComponent(runId)}${safeStandId ? `?stand=${encodeURIComponent(safeStandId)}` : ""}`
     : undefined;
   return {
     runId,
@@ -1251,9 +1252,10 @@ export function parseDatagenInspectCardPayload(
   ) {
     return null;
   }
+  const safeStandId = standId && !isDatagenPrdStandId(standId) ? standId : undefined;
   const inspectorParams = new URLSearchParams();
-  if (standId && standIdToSapTargetEnv(standId) !== undefined) {
-    inspectorParams.set("stand", standId);
+  if (safeStandId) {
+    inspectorParams.set("stand", safeStandId);
   }
   if (target) {
     inspectorParams.set("type", target.type);
@@ -1262,10 +1264,9 @@ export function parseDatagenInspectCardPayload(
     inspectorParams.set("runId", runId);
   }
   inspectorParams.set("autorun", "1");
-  const inspectorUrl =
-    standId && standIdToSapTargetEnv(standId) !== undefined
-      ? `${DEFAULT_DATAGEN_WEB_BASE_URL}/inspector?${inspectorParams.toString()}`
-      : undefined;
+  const inspectorUrl = safeStandId
+    ? `${DEFAULT_DATAGEN_WEB_BASE_URL}/inspector?${inspectorParams.toString()}`
+    : undefined;
   return {
     runId,
     standId,
@@ -1407,13 +1408,14 @@ export function parseDatagenScenariosCardPayload(
   if (!data) return null;
   const args = unwrapSapToolInputRecord(toolInput);
   const standId = inferDatagenStandId(data, args);
+  const safeStandId = standId && !isDatagenPrdStandId(standId) ? standId : undefined;
   if (Array.isArray(data.scenarios)) {
     const scenarios: DatagenScenarioItem[] = data.scenarios
       .filter(isRec)
       .map((s) => {
         const scenarioId = pickStr(s, "scenarioId", "id") ?? "";
         const params = new URLSearchParams();
-        if (standId) params.set("stand", standId);
+        if (safeStandId) params.set("stand", safeStandId);
         params.set("launch", "1");
         return {
           scenarioId,

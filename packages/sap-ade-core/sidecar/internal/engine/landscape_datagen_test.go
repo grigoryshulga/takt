@@ -176,4 +176,66 @@ func TestResolveDatagenTarget(t *testing.T) {
 			t.Fatalf("expected primary DEV to route to rd0-800, got %+v", got)
 		}
 	})
+
+	t.Run("PRD datagenStandId override fails closed even on non-PRD system", func(t *testing.T) {
+		for _, badStand := range []string{"rp0-800", "erp-prd-800", "s4p-800", "prod-main"} {
+			rec := ProfileRecord{
+				ID:         "sand-bad-override",
+				Label:      "Sandbox",
+				DefaultEnv: "SAND",
+				Environments: map[string]LandscapeEnvironment{
+					"SAND": {
+						Env:            "SAND",
+						System:         "RS0",
+						Client:         "800",
+						BaseURL:        "https://rs0.example.invalid",
+						Enabled:        true,
+						DatagenStandID: badStand,
+					},
+				},
+			}
+			got := ResolveDatagenTarget(rec, policy.EnvSAND)
+			if got.Available || got.StandID != "" || got.Reason != "PRD_FORBIDDEN" {
+				t.Fatalf("stand %q: expected PRD_FORBIDDEN, got %+v", badStand, got)
+			}
+		}
+	})
+
+	t.Run("misconfigured DEV_DATA pointing at client 100 fails closed", func(t *testing.T) {
+		for _, envEntry := range []LandscapeEnvironment{
+			{Env: "DEV_DATA", System: "RD0", Client: "100", BaseURL: "https://rd0.example.invalid", Enabled: true},
+			{Env: "DEV_DATA", System: "RD0", Client: "800", BaseURL: "https://rd0.example.invalid", Enabled: true, DatagenStandID: "rd0-100"},
+		} {
+			rec := ProfileRecord{
+				ID:         "dev-client-100",
+				Label:      "ERP DEV",
+				DefaultEnv: "DEV",
+				Environments: map[string]LandscapeEnvironment{
+					"DEV":      baseLandscape.Environments["DEV"],
+					"DEV_DATA": envEntry,
+				},
+			}
+			got := ResolveDatagenTarget(rec, policy.EnvDEV)
+			if got.Available || got.StandID != "" || got.Reason != "DEV_DATA_NOT_CONFIGURED" {
+				t.Fatalf("entry %+v: expected DEV_DATA_NOT_CONFIGURED, got %+v", envEntry, got)
+			}
+		}
+	})
+
+	t.Run("shared multi-contour label mentioning PRD does not block DEV or TEST", func(t *testing.T) {
+		labeled := baseLandscape
+		labeled.Label = "ERP DEV / TEST / PRD"
+		devGot := ResolveDatagenTarget(labeled, policy.EnvDEV)
+		if !devGot.Available || devGot.StandID != "rd0-800" || devGot.TargetEnv != "DEV_DATA" {
+			t.Fatalf("expected rd0-800 on DEV, got %+v", devGot)
+		}
+		testGot := ResolveDatagenTarget(labeled, policy.EnvTEST)
+		if !testGot.Available || testGot.StandID != "rt0-800" || testGot.TargetEnv != "TEST" {
+			t.Fatalf("expected rt0-800 on TEST, got %+v", testGot)
+		}
+		prdGot := ResolveDatagenTarget(labeled, policy.EnvPRD)
+		if prdGot.Available || prdGot.Reason != "PRD_FORBIDDEN" {
+			t.Fatalf("expected PRD_FORBIDDEN on PRD, got %+v", prdGot)
+		}
+	})
 }

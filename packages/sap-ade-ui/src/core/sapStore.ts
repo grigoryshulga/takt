@@ -691,9 +691,15 @@ function resolveOpenedView(
       if (!d) return null;
       const doc: TableViewDocument = { ...norm, tableName: d.tableName };
       const ex = slice.openViews[d.viewKey];
-      const has = [doc.data, doc.definition, doc.viewId, doc.where, doc.mode, doc.kind].some(
-        (v) => v !== undefined,
-      );
+      const has = [
+        doc.data,
+        doc.definition,
+        doc.viewId,
+        doc.where,
+        doc.targetEnv,
+        doc.mode,
+        doc.kind,
+      ].some((v) => v !== undefined);
       return upsertView(
         ex,
         ex?.kind === "table" && (!has || JSON.stringify(ex.document) === JSON.stringify(doc)),

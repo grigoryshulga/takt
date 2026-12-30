@@ -101,7 +101,7 @@ export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): Sa
   const resolveDatagenEnv = (standId?: string): SapMcpAppEnv | undefined => {
     const mapped = standIdToSapTargetEnv(standId);
     if (mapped === "DEV_DATA" || mapped === "TEST") return mapped;
-    return env;
+    return standId ? undefined : env;
   };
 
   switch (parsed.kind) {

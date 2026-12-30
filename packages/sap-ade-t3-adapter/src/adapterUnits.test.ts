@@ -243,6 +243,83 @@ describe("adapter core units", () => {
       standId: "",
       reason: "PRD_FORBIDDEN",
     });
+
+    const prdOverrideResp = enrichSapTaskContextMcpResponse(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        result: {
+          structuredContent: {
+            bound: true,
+            env: "TEST",
+            profile: { label: "ERP DEV / TEST / PRD" },
+            environments: {
+              TEST: {
+                env: "TEST",
+                system: "RT0",
+                client: "800",
+                enabled: true,
+                datagenStandId: "rp0-800",
+              },
+            },
+          },
+        },
+      },
+      null,
+    ) as { result: { structuredContent: { datagen: Record<string, unknown> } } };
+    expect(prdOverrideResp.result.structuredContent.datagen).toMatchObject({
+      available: false,
+      standId: "",
+      reason: "PRD_FORBIDDEN",
+    });
+
+    const client100Resp = enrichSapTaskContextMcpResponse(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        result: {
+          structuredContent: {
+            bound: true,
+            env: "DEV",
+            profile: { label: "ERP DEV / TEST / PRD" },
+            environments: {
+              DEV: { env: "DEV", system: "RD0", client: "100", enabled: true },
+              DEV_DATA: { env: "DEV_DATA", system: "RD0", client: "100", enabled: true },
+            },
+          },
+        },
+      },
+      null,
+    ) as { result: { structuredContent: { datagen: Record<string, unknown> } } };
+    expect(client100Resp.result.structuredContent.datagen).toMatchObject({
+      available: false,
+      standId: "",
+      reason: "DEV_DATA_NOT_CONFIGURED",
+    });
+
+    const multiLabelResp = enrichSapTaskContextMcpResponse(
+      {
+        jsonrpc: "2.0",
+        id: 6,
+        result: {
+          structuredContent: {
+            bound: true,
+            env: "DEV",
+            profile: { label: "ERP DEV / TEST / PRD" },
+            environments: {
+              DEV: { env: "DEV", system: "RD0", client: "100", enabled: true },
+              DEV_DATA: { env: "DEV_DATA", system: "RD0", client: "800", enabled: true },
+            },
+          },
+        },
+      },
+      null,
+    ) as { result: { structuredContent: { datagen: Record<string, unknown> } } };
+    expect(multiLabelResp.result.structuredContent.datagen).toMatchObject({
+      available: true,
+      standId: "rd0-800",
+      sapTargetEnv: "DEV_DATA",
+    });
   });
 
   it("resolves configured sidecar executable or reports unavailable", () => {

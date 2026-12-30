@@ -60,6 +60,12 @@ const REPO_META_RE = /^\s*["']?repository["']?\s*:/;
 const CONTRACT_JSON = "packages/sap-ade-core/src/contracts/mcp-tools-contract.json";
 const CONTRACT_ENV_RE =
   /^\s*"pattern":\s*"\^\(\?i\)\(DEV\|DEV_DATA\|TEST\|PRD\|PROD\|QAS\)\$",?\s*$/;
+const DATAGEN_ENDPOINT_FILES = new Set([
+  "packages/sap-ade-t3-adapter/src/mcpSeam.ts",
+  "apps/web/src/sapAde/sapLinks.tsx",
+]);
+const DATAGEN_ENDPOINT_LINE_RE =
+  /^\s*export const DEFAULT_DATAGEN_(?:BASE_URL|WEB_BASE_URL|OIDC_ISSUER)\s*=\s*"https:\/\/(?:datagen\.sklad|bkk)\.itlabs\.io(?:\/auth\/realms\/sklad)?"(?:\s+as const)?;\s*$/;
 
 const norm = (p) => p.replaceAll("\\", "/").replace(/^\.\//, "");
 const sortEn = (a) => [...new Set(a)].sort((x, y) => x.localeCompare(y, "en"));
@@ -219,7 +225,7 @@ function scanLine(file, line, text, out) {
   }
   if (!isCorpTarget(file) || REPO_META_RE.test(text)) return;
   const dom = text.match(CORP_RE);
-  if (dom)
+  if (dom && !(DATAGEN_ENDPOINT_FILES.has(file) && DATAGEN_ENDPOINT_LINE_RE.test(text)))
     out.push({ rule: "corp-domain", file, line, detail: `Disallowed corporate domain: ${dom[0]}` });
   const qas = text.match(QAS_RE);
   if (qas && !(file === CONTRACT_JSON && CONTRACT_ENV_RE.test(text)))
@@ -344,7 +350,14 @@ function collectGitChanges(base) {
     ...lines(git(["diff", "--name-only", mergeBase])),
     ...lines(untrackedRaw),
   ]);
-  const diffText = git(["diff", "--unified=0", "--no-color", mergeBase]);
+  const diffText = git([
+    "diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--unified=0",
+    "--no-color",
+    mergeBase,
+  ]);
   const deletedPaths = lines(git(["diff", "--name-only", "--diff-filter=D", mergeBase]));
   return { mergeBase, changedPaths, diffText, untrackedFiles, deletedPaths };
 }

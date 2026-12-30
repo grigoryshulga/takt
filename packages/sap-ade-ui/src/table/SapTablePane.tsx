@@ -12,6 +12,7 @@ import {
   initialLimit,
   initialMode,
   keyFieldNames,
+  normalizeSapEnvironment,
   queryFields,
   returnedFields,
   rowLimits,
@@ -83,16 +84,8 @@ const STRUCT_TONES: Readonly<Record<Exclude<StructureColumnId, "keyflag">, strin
   description: "text-muted-foreground",
 };
 
-const VALID_TABLE_TARGET_ENVS = new Set<SapEnvironment>(["DEV", "DEV_DATA", "SAND", "TEST", "PRD"]);
-
 export function initialTargetEnv(doc: TableViewDocument): SapEnvironment | null {
-  const raw = doc.targetEnv?.trim().toUpperCase();
-  if (!raw) return null;
-  if (raw === "DEV-D") return "DEV_DATA";
-  if (raw === "QAS" || raw === "QA" || raw === "TST") return "TEST";
-  if (raw === "SANDBOX" || raw === "SBX") return "SAND";
-  if (raw === "PROD") return "PRD";
-  return VALID_TABLE_TARGET_ENVS.has(raw as SapEnvironment) ? (raw as SapEnvironment) : null;
+  return doc.targetEnv ? normalizeSapEnvironment(doc.targetEnv) : null;
 }
 
 export function initialWhere(doc: TableViewDocument): string {

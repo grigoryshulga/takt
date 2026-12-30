@@ -101,5 +101,27 @@ describe("sapMcpAppSummary", () => {
     expect(cleanup.tone).toBe("warning");
     expect(cleanup.title).toBe("План очистки Datagen");
     expect(cleanup.status).toEqual({ kind: "warning", label: "План" });
+
+    const sandRun = extractSapMcpAppSummary({
+      meta: getSapMcpAppMetadata({
+        resourceUri: "ui://datagen/run-card",
+        server: "datagen",
+        tool: "datagen_scenario_run",
+      }),
+      toolResult: {
+        content: [],
+        structuredContent: {
+          id: "019412f0-9900-7000-8000-000000000778",
+          standId: "rs0-800",
+          scenarioId: "sand-case",
+          status: "SUCCEEDED",
+          steps: [],
+          documents: [],
+        },
+      },
+      fallbackEnv: "DEV",
+    });
+    expect(sandRun.env).toBeUndefined();
+    expect(sandRun.showEnvBadge).toBe(false);
   });
 });

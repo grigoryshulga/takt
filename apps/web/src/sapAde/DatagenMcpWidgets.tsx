@@ -16,6 +16,7 @@ import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 import { SapChatWidgetCard } from "./SapChatWidgetCard";
+import { isDatagenPrdStandId } from "./sapLinks";
 import {
   SapDeclarativeListWidget,
   type CommonWidgetProps,
@@ -205,7 +206,12 @@ export function DatagenRunCardWidget(
   const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
   const [inspectSnapshot, setInspectSnapshot] = useState<DatagenInspectCardPayload | null>(null);
 
-  const canCallRunTools = Boolean(props.callAppTool && payload?.runId && payload?.standId);
+  const canCallRunTools = Boolean(
+    props.callAppTool &&
+    payload?.runId &&
+    payload?.standId &&
+    !isDatagenPrdStandId(payload.standId),
+  );
 
   const handleCleanup = async () => {
     if (!props.callAppTool || !payload?.runId || !payload.standId) return;
@@ -596,7 +602,11 @@ export function DatagenCleanupCardWidget(
   const payload = livePayload ?? props.payload;
 
   const canExecute = Boolean(
-    payload?.dryRun && payload.runId && payload.standId && props.callAppTool,
+    payload?.dryRun &&
+    payload.runId &&
+    payload.standId &&
+    !isDatagenPrdStandId(payload.standId) &&
+    props.callAppTool,
   );
 
   const handleExecuteCleanup = async () => {
@@ -924,18 +934,28 @@ export function DatagenScenariosCardWidget(
     }
   };
 
+  const canRunOnStand = Boolean(
+    props.callAppTool &&
+    scenariosPayload?.standId &&
+    !isDatagenPrdStandId(scenariosPayload.standId),
+  );
+  const safeScenarioStandId =
+    scenariosPayload?.standId && !isDatagenPrdStandId(scenariosPayload.standId)
+      ? scenariosPayload.standId
+      : undefined;
+
   const rows: SapDeclarativeListRow[] = (scenariosPayload?.scenarios ?? []).map((sc) => ({
     key: `${sc.scenarioId}@${sc.version}`,
     badge: sc.domain ? { text: sc.domain } : undefined,
     title: sc.scenarioId,
-    titleHref: `datagen://scenario/${encodeURIComponent(sc.scenarioId)}@${sc.version}${scenariosPayload?.standId ? `?stand=${encodeURIComponent(scenariosPayload.standId)}` : ""}`,
+    titleHref: `datagen://scenario/${encodeURIComponent(sc.scenarioId)}@${sc.version}${safeScenarioStandId ? `?stand=${encodeURIComponent(safeScenarioStandId)}` : ""}`,
     inlineMeta: sc.title !== sc.scenarioId ? sc.title : undefined,
     subtext: sc.description,
     searchText: `${sc.scenarioId} ${sc.title} ${sc.domain ?? ""} ${sc.ownerTeam ?? ""} ${sc.description ?? ""}`,
     right: (
       <div className="flex shrink-0 items-center gap-1">
         <CopyCodeButton ariaLabel="Копировать код сценария" value={sc.scenarioId} />
-        {props.callAppTool && scenariosPayload?.standId ? (
+        {canRunOnStand ? (
           <Button
             aria-label={`Запустить ${sc.scenarioId}`}
             disabled={runningSlug !== null}

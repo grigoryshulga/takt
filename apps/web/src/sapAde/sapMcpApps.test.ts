@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { DEFAULT_DATAGEN_WEB_BASE_URL } from "./sapLinks";
 import {
   formatSapTableCsv,
   getSapMcpAppMetadata,
@@ -147,7 +148,7 @@ describe("sapMcpApps", () => {
         "sap://table/VBAK?where=VBELN+%3D+%270020030068%27&targetEnv=TEST",
       );
       expect(run.payload.webUrl).toBe(
-        `https://datagen.sklad.itlabs.io/runs/${runId}?stand=rt0-800`,
+        `${DEFAULT_DATAGEN_WEB_BASE_URL}/runs/${runId}?stand=rt0-800`,
       );
     }
 
@@ -164,15 +165,28 @@ describe("sapMcpApps", () => {
           availableTransitions: ["ewm.trigger_distribution"],
         },
       },
-      { standId: "rd0-800", target: { type: "delivery", number: "80014520" } },
+      { standId: "ewm-lab-01", target: { type: "delivery", number: "80014520" } },
     );
     expect(inspect?.kind).toBe("datagen-inspect");
     if (inspect?.kind === "datagen-inspect") {
       expect(inspect.payload.markingSummary?.totalCodes).toBe(12);
       expect(inspect.payload.inspectorUrl).toContain(
-        "https://datagen.sklad.itlabs.io/inspector?stand=rd0-800",
+        `${DEFAULT_DATAGEN_WEB_BASE_URL}/inspector?stand=ewm-lab-01`,
       );
       expect(inspect.payload.inspectorUrl).toContain("autorun=1");
+    }
+
+    const prdInspect = parseSapAppResult(
+      "datagen-inspect",
+      {
+        content: [],
+        structuredContent: { stateHash: "prdhash", blockers: [], availableTransitions: [] },
+      },
+      { standId: "rp0-800", target: { type: "delivery", number: "80014520" } },
+    );
+    expect(prdInspect?.kind).toBe("datagen-inspect");
+    if (prdInspect?.kind === "datagen-inspect") {
+      expect(prdInspect.payload.inspectorUrl).toBeUndefined();
     }
 
     const cleanup = parseSapAppResult(
