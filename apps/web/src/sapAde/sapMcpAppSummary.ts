@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Russian SAP ADE MCP App header summaries are domain copy outside T3Code's English i18n catalog */
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 
+import { getDatagenScenarioTitle } from "./datagenScenarioTitles";
 import {
   extractSapToolResultMetaEnv,
   parseSapAppResult,
@@ -261,7 +262,11 @@ export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): Sa
         ...base,
         env: dgEnv,
         showEnvBadge: dgEnv !== undefined,
-        title: p.scenarioId ?? meta.title,
+        title:
+          p.scenarioTitle ??
+          (p.scenarioId ? getDatagenScenarioTitle(p.scenarioId) : undefined) ??
+          p.scenarioId ??
+          meta.title,
         subtitle: p.standId,
         tone,
         status:
@@ -339,6 +344,7 @@ export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): Sa
         };
       }
       const dgEnv = resolveDatagenEnv(p.standId);
+      const enabledFlags = p.flags.filter((f) => f.enabled).length;
       return {
         ...base,
         env: dgEnv,
@@ -348,7 +354,12 @@ export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): Sa
         tone: "neutral",
         status: {
           kind: "ready",
-          label: `${formatIntRu(p.operations.length)} ${pluralizeRu(p.operations.length, "операция", "операции", "операций")}`,
+          label:
+            p.operations.length > 0
+              ? `${formatIntRu(p.operations.length)} ${pluralizeRu(p.operations.length, "операция", "операции", "операций")}`
+              : p.flags.length > 0
+                ? `${formatIntRu(enabledFlags)}/${formatIntRu(p.flags.length)} флагов`
+                : "0 операций",
         },
       };
     }

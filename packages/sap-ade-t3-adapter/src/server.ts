@@ -33,6 +33,10 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as NetAddress from "effect/net/NetAddress";
 
 import {
+  isAntigravitySpilloverFileUri,
+  readAntigravitySpilloverJson,
+} from "./antigravitySpillover.ts";
+import {
   cleanupAntigravitySapAdeMcpPlugins,
   syncAntigravitySapAdeMcpPlugins,
 } from "./antigravityPluginMaterializer.ts";
@@ -1263,6 +1267,11 @@ const invokeSapAdeRpc = async (
         code: "THREAD_SCOPE_MISMATCH",
         error: "Тред недоступен в этой сессии. Откройте его заново.",
       };
+  }
+
+  if (method === "sap.context.read" && isAntigravitySpilloverFileUri(str(params.filePath))) {
+    const res = readAntigravitySpilloverJson(rt.host.stateDir, str(params.filePath)!);
+    return res.ok ? { data: res.data } : { error: res.error };
   }
 
   if (method === "sap.projectSettings.get") {

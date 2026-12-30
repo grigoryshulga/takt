@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Russian Datagen native MCP App widget copy is domain copy outside T3Code's English i18n catalog */
+import { useDatagenScenarioTitle } from "./datagenScenarioTitles";
 import { SapBadge } from "@sap-ade/ui/ui";
 import {
   AlertTriangle,
@@ -201,6 +202,12 @@ export function DatagenRunCardWidget(
   props: CommonWidgetProps & { readonly payload: DatagenRunCardPayload | null },
 ) {
   const payload = props.payload;
+  const resolvedScenarioTitle = useDatagenScenarioTitle(payload?.scenarioId, props.callAppTool);
+  const effectiveTitle = payload?.scenarioTitle ?? resolvedScenarioTitle;
+  const effectiveSummary =
+    effectiveTitle && effectiveTitle !== props.summary.title
+      ? { ...props.summary, title: effectiveTitle }
+      : props.summary;
   const [busyAction, setBusyAction] = useState<"cleanup" | "inspect" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
@@ -288,7 +295,7 @@ export function DatagenRunCardWidget(
       notice={props.notice}
       onToggle={props.onToggle}
       state={props.state}
-      summary={props.summary}
+      summary={effectiveSummary}
     >
       {payload ? (
         <div className="space-y-2 text-2xs" data-slot="datagen-run-card">
@@ -301,6 +308,11 @@ export function DatagenRunCardWidget(
               >
                 {payload.standId}
               </SapBadge>
+            ) : null}
+            {payload.scenarioId && effectiveTitle && effectiveTitle !== payload.scenarioId ? (
+              <span className="font-mono text-muted-foreground" data-slot="datagen-scenario-id">
+                {payload.scenarioId}
+              </span>
             ) : null}
             {payload.runId ? (
               <span className="font-mono text-foreground">{payload.runId.slice(0, 8)}</span>
@@ -832,6 +844,16 @@ export function DatagenCatalogCardWidget(
                   <span>Изолированная среда</span>
                 </span>
               ) : null}
+              {catalogPayload.scenariosCount ? (
+                <span className="tabular-nums">
+                  Сценариев: {formatIntRu(catalogPayload.scenariosCount)}
+                </span>
+              ) : null}
+              {catalogPayload.ddicExtensionsCount ? (
+                <span className="tabular-nums">
+                  DDIC: {formatIntRu(catalogPayload.ddicExtensionsCount)}
+                </span>
+              ) : null}
             </div>
             <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
               {catalogPayload.flags.map((flag) => (
@@ -851,6 +873,11 @@ export function DatagenCatalogCardWidget(
                 </div>
               ))}
             </div>
+            {rows.length === 0 && catalogPayload.includeOps === false ? (
+              <div className="pt-0.5 text-2xs text-muted-foreground">
+                Операции каталога не запрашивались.
+              </div>
+            ) : null}
           </div>
         ) : null
       }
