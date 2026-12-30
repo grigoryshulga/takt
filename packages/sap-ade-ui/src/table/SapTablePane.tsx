@@ -609,9 +609,6 @@ function TableSession({
           <span className="text-muted-foreground">
             {sortedRows.length} {pluralizeRu(sortedRows.length, "строка", "строки", "строк")}
           </span>
-          {targetEnv === "TEST" &&
-            !evaluateSapEnvAvailability({ env: "PRD", environments: envs, capability: "se16Read" })
-              .available && <span className="text-muted-foreground">SE16 в PRD отключён</span>}
         </div>
       )}
 
