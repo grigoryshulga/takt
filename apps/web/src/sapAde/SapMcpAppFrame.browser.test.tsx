@@ -6,7 +6,6 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { resetDatagenScenarioTitleCache } from "./datagenScenarioTitles";
 import { sapMcpAppCollapseStore } from "./sapMcpAppCollapseStore";
 import { clearHydratedSapToolResultCache } from "./useHydratedSapToolResult";
 
@@ -34,7 +33,6 @@ const mocks = vi.hoisted(() => ({
 const resetMocks = () => {
   sapMcpAppCollapseStore.clear();
   clearHydratedSapToolResultCache();
-  resetDatagenScenarioTitleCache();
   mocks.toolCalls = [];
   mocks.dispatchedLinks = [];
   mocks.turnItemDetailById = {};
@@ -640,26 +638,6 @@ describe("SapMcpAppFrame native React widgets (0 iframes)", () => {
     expect(spilledCatalogScreen.container.textContent).toContain("Каталог стенда");
     expect(spilledCatalogScreen.container.textContent).toContain("1 операция");
 
-    mocks.callToolResponder = async (name) => {
-      expect(name).toBe("datagen_scenario_list");
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              scenarios: [
-                {
-                  scenarioId: "imkc-pvz-order-to-delivery",
-                  title: "Заказ интернет-магазина с выдачей в пункте самовывоза",
-                  version: 1,
-                },
-              ],
-            }),
-          },
-        ],
-      };
-    };
-
     await using runScreen = await mountApp(
       "item-dg-run-title",
       "ui://datagen/run-card",
@@ -668,16 +646,16 @@ describe("SapMcpAppFrame native React widgets (0 iframes)", () => {
         id: "32df2d88-23a0-4627-8baa-d5c4543228b4",
         standId: "rt0-800",
         scenarioId: "imkc-pvz-order-to-delivery",
+        scenarioTitle: "Заказ интернет-магазина с выдачей в пункте самовывоза",
         status: "FAILED",
         steps: [{ id: "order_imkc", op: "sd.create_order", state: "FAILED" }],
       },
       { input: { standId: "rt0-800", scenarioId: "imkc-pvz-order-to-delivery" } },
     );
-    await vi.waitFor(() => {
-      expect(runScreen.container.textContent).toContain(
-        "Заказ интернет-магазина с выдачей в пункте самовывоза",
-      );
-    });
+    expect(runScreen.container.textContent).toContain(
+      "Заказ интернет-магазина с выдачей в пункте самовывоза",
+    );
     expect(runScreen.container.textContent).toContain("imkc-pvz-order-to-delivery");
+    expect(mocks.toolCalls).toHaveLength(0);
   });
 });

@@ -10,7 +10,6 @@ import type { SapAtcCheckResult } from "@sap-ade/ui/rpc-types";
 import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 
-import { rememberDatagenScenarios, rememberDatagenScenarioTitle } from "./datagenScenarioTitles";
 import {
   DEFAULT_DATAGEN_WEB_BASE_URL,
   formatSapDocumentTableUri,
@@ -1117,7 +1116,6 @@ export function parseDatagenRunCardPayload(
   const sapRunId = pickStr(data, "sapRunId");
   const scenarioId = pickStr(data, "scenarioId") ?? pickStr(args, "scenarioId");
   const scenarioTitle = pickStr(data, "scenarioTitle", "scenarioName", "title", "name");
-  if (scenarioId && scenarioTitle) rememberDatagenScenarioTitle(scenarioId, scenarioTitle);
   const rawSteps = firstArr(data, "steps");
   const steps: DatagenRunStepItem[] = rawSteps.filter(isRec).map((s, idx) => {
     const errObj = isRec(s.error) ? s.error : undefined;
@@ -1400,14 +1398,6 @@ export function parseDatagenCatalogCardPayload(
     }))
     .filter((op) => op.id.length > 0);
   const rawScenarios = firstArr(data, "scenarios").filter(isRec);
-  if (rawScenarios.length > 0) {
-    rememberDatagenScenarios(
-      rawScenarios.map((s) => ({
-        scenarioId: pickStr(s, "scenarioId", "id"),
-        title: pickStr(s, "title", "scenarioName", "name"),
-      })),
-    );
-  }
   const rawDdicExtensions = firstArr(data, "ddicExtensions");
   return {
     mode: "catalog",
@@ -1451,7 +1441,6 @@ export function parseDatagenScenariosCardPayload(
         };
       })
       .filter((s) => s.scenarioId.length > 0);
-    rememberDatagenScenarios(scenarios);
     return { mode: "scenarios", standId, scenarios };
   }
   if (Array.isArray(data.items) || asStr(data.kind)) {
