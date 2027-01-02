@@ -38,6 +38,7 @@ import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
 import { useEnvironments } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
 import { T3SapHostProvider } from "./host/T3SapHostProvider";
+import { setCachedIsSapRepository } from "./sapProjectRepositoryState";
 
 const SETTINGS_CALLER = {
   surface: "settings",
@@ -112,6 +113,11 @@ export function SapProjectSettingsCard({
     ])
       .then(([projectSettings, sapSettings]) => {
         if (controller.signal.aborted) return;
+        setCachedIsSapRepository(
+          member.environmentId,
+          member.id,
+          projectSettings.isSapRepository === true,
+        );
         setLoadState({
           key: requestKey,
           settings: projectSettings,
@@ -142,6 +148,7 @@ export function SapProjectSettingsCard({
         ),
         { caller: SETTINGS_CALLER },
       );
+      setCachedIsSapRepository(member.environmentId, member.id, saved.isSapRepository === true);
       setLoadState((current) =>
         current.key === requestKey ? { ...current, settings: saved } : current,
       );

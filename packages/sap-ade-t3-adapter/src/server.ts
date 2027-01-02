@@ -57,6 +57,7 @@ import {
   getActiveSapAdeMcpBridge,
   isSapAdeMcpEnabled,
   registerActiveSapAdeMcpBridge,
+  registerSapRepositoryResolver,
   setSapAdeMcpEnabled,
   type SapAdeMcpBridgeDescriptor,
 } from "./mcpSeam.ts";
@@ -944,6 +945,9 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
+      registerSapRepositoryResolver(
+        (projectId) => projectSettings.get({ projectId }).isSapRepository,
+      );
       syncMcpPlugins(host.stateDir, isSapAdeMcpEnabled());
       registerActiveSapTransportTrackerBridge(trackerBridge);
       registerActiveSapPrBridge(prBridge);
@@ -956,6 +960,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       Effect.sync(() => {
         refreshBridge = undefined;
         registerActiveSapAdeMcpBridge(undefined);
+        registerSapRepositoryResolver(undefined);
         registerActiveSapTransportTrackerBridge(null);
         registerActiveSapPrBridge(null);
         disposed = true;
@@ -1608,8 +1613,11 @@ const invokeSapAdeRpc = async (
     const ws = await resolveWorkspaceRef(rt, rawWs);
     if (ws) {
       rt.projectSettings.clearWorktreeDetached(ws.id, ws.path);
-      if (ws.path && isMaterializableWorkspace(ws))
-        await materializeTaktWorktreeSkills(ws.path).catch(() => {});
+      if (ws.path && isMaterializableWorkspace(ws)) {
+        const identity = await resolveProjectIdentity(rt.host, ws.projectId, ws.path);
+        if (rt.projectSettings.get(identity).isSapRepository)
+          await materializeTaktWorktreeSkills(ws.path).catch(() => {});
+      }
     } else if (rawWs) rt.projectSettings.clearWorktreeDetached(rawWs);
   } else if (method === "sap.settingsDetach") {
     const rawWs = str(params.workspaceId) ?? caller.workspaceId;
@@ -1658,8 +1666,15 @@ const invokeSapAdeRpc = async (
       classifySapContextBinding(data) === "bound" &&
       effPath &&
       isMaterializableSapContextWorkspace(ws, wsData)
-    )
-      await materializeTaktWorktreeSkills(effPath).catch(() => {});
+    ) {
+      const identity = await resolveProjectIdentity(
+        rt.host,
+        str(params.projectId) ?? ws?.projectId,
+        effPath,
+      );
+      if (rt.projectSettings.get(identity).isSapRepository)
+        await materializeTaktWorktreeSkills(effPath).catch(() => {});
+    }
     const thread = callerThreadId
       ? await runSafe(rt.host.findThread(callerThreadId as ThreadId), null)
       : null;

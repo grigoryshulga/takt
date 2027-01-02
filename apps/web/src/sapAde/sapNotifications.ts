@@ -23,6 +23,8 @@ import type {
 } from "@sap-ade/ui/rpc-types";
 import { useSapStore } from "@sap-ade/ui/store";
 import type { AnyRouter } from "@tanstack/react-router";
+
+import { invalidateCachedIsSapRepository } from "./sapProjectRepositoryState";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { AtomRegistry } from "effect/reactivity";
@@ -368,6 +370,7 @@ export function startSapNotificationsWithAdapter(
       return;
     }
     if (event.topic === "sap.settings.changed") {
+      invalidateCachedIsSapRepository(environmentId);
       const c = adapter.readConnection(environmentId);
       if (c) hydrateBugReports(environmentId, c);
       return;

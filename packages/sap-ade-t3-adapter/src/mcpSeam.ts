@@ -35,13 +35,22 @@ export interface SapAdeMcpBridgeDescriptor {
   readonly roleProfile?: SapAdeMcpRoleProfile | undefined;
 }
 
+export const SAP_ADE_MANAGED_SKILL_SLUGS = ["takt-worktree", "takt-abap-coding"] as const;
+
 let activeBridge: SapAdeMcpBridgeDescriptor | undefined;
 let agentMcpEnabled = true;
+let sapRepositoryResolver: ((projectId: ProjectId) => boolean) | undefined;
 
 export const registerActiveSapAdeMcpBridge = (
   bridge: SapAdeMcpBridgeDescriptor | undefined,
 ): void => {
   activeBridge = bridge;
+};
+
+export const registerSapRepositoryResolver = (
+  resolver: ((projectId: ProjectId) => boolean) | undefined,
+): void => {
+  sapRepositoryResolver = resolver;
 };
 
 export const getActiveSapAdeMcpBridge = (): SapAdeMcpBridgeDescriptor | undefined => activeBridge;
@@ -136,10 +145,16 @@ export function withSapAdeMcpServers(
 
 export const resolveProjectSettings = (settings: ServerSettings, projectId: ProjectId | null) => {
   const resolved = resolveBaseProjectSettings(settings, projectId);
+  const disableSapSkills =
+    projectId !== null && sapRepositoryResolver !== undefined && !sapRepositoryResolver(projectId);
+  const disabledSkills = disableSapSkills
+    ? [...new Set([...resolved.settings.disabledSkills, ...SAP_ADE_MANAGED_SKILL_SLUGS])]
+    : resolved.settings.disabledSkills;
   return {
     ...resolved,
     settings: {
       ...resolved.settings,
+      disabledSkills,
       mcpServers: withSapAdeMcpServers(resolved.settings.mcpServers, projectId),
     },
   };
