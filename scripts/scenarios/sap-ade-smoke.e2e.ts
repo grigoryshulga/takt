@@ -76,6 +76,12 @@ test(
       const thread = await createWorktreeThread(projectPath, "Orders SAP Workbench");
       savedThreadId = thread.threadId;
       savedWorkspaceId = thread.worktreePath;
+      await sapRpc("sap.projectSettings.set", {
+        workspaceRoot: projectPath,
+        isSapRepository: true,
+        defaultProfileId: null,
+        autoAttachWorktrees: false,
+      });
       await t3.open(thread);
 
       const trigger = browser.locator('[data-slot="sap-profile-trigger"]');
