@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type AnyRouter, useNavigate } from "@tanstack/react-router";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useSapStore } from "@sap-ade/ui/store";
@@ -66,8 +66,10 @@ import { registerSapPrWorkspaceRenderer } from "./sapAde/prRendererBoundary";
 import { SapPrWorkspaceHost } from "./sapAde/sapPrWorkspaceHost";
 import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
 import { SapProfileSlot, type SapProfileContext } from "./sapAde/SapProfileSlot";
+import { useIsSapRepository } from "./sapAde/sapProjectRepositoryState";
 import { SapSidebarHoverRowsContent } from "./sapAde/sapSidebarBadge";
 import { SapSubagentBadgeContent } from "./sapAde/sapSubagentBadge";
+import { useProject } from "./state/entities";
 import { environmentAtomList, environmentIdsKey } from "./state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "./state/environments";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
@@ -714,7 +716,14 @@ export function startSapNotifications(
 function SapProfileSlotHost(props: SapProfileContext) {
   const availability = useSapAdeAvailability(props.environmentId);
   const connection = useSapAdeConnection(props.environmentId);
-  if (availability !== "enabled" || connection === null) return null;
+  const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+  const isSapRepo = useIsSapRepository(
+    props.environmentId,
+    props.projectId,
+    project?.cwd ?? props.worktreePath ?? undefined,
+    availability === "enabled" ? connection : null,
+  );
+  if (availability !== "enabled" || connection === null || !isSapRepo) return null;
   return (
     <SapProfileSlot
       connection={connection}

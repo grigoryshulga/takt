@@ -441,6 +441,9 @@ export function createSapTransportTrackerBridge(
       const ctx = await callAs("sap.context", { workspaceId, worktreePath: canonicalPath });
       if (!ctx.ok) return { status: "skipped_error" };
 
+      const isSapRepo = deps.projectSettings.get(
+        omitUndef({ projectId: input.projectId, workspaceRoot: canonicalPath }),
+      ).isSapRepository;
       let attachedProfileId: string | undefined;
       const binding = classifySapContextBinding(ctx.data);
       if (binding === "unbound") {
@@ -449,14 +452,14 @@ export function createSapTransportTrackerBridge(
         if (!(await callAs("sap.attach", { workspaceId, profileId: scopeInfo.profileId })).ok)
           return { status: "skipped_error" };
         attachedProfileId = scopeInfo.profileId;
-        await materializeTaktWorktreeSkills(canonicalPath).catch(() => {});
+        if (isSapRepo) await materializeTaktWorktreeSkills(canonicalPath).catch(() => {});
         deps.publish("sap.binding.changed", {
           workspaceId,
           worktreePath: canonicalPath,
           threadId: input.threadId,
           profileId: scopeInfo.profileId,
         });
-      } else if (binding === "bound")
+      } else if (binding === "bound" && isSapRepo)
         await materializeTaktWorktreeSkills(canonicalPath).catch(() => {});
 
       const rawTrs = isRec(ctx.data)

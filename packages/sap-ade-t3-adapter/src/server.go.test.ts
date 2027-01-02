@@ -195,6 +195,17 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     };
 
     expect(
+      await rpcJson(built, "sap.projectSettings.set", {
+        params: {
+          workspaceRoot: worktreeDir,
+          isSapRepository: true,
+          defaultProfileId: "prof-dev-100",
+          autoAttachWorktrees: false,
+        },
+        caller,
+      }),
+    ).toMatchObject({ ok: true, data: { isSapRepository: true } });
+    expect(
       (
         await built.handler(
           rpcReq("sap.attach", {
@@ -363,6 +374,28 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         caller: wtCaller,
       }),
     ).toMatchObject({ ok: true, data: { workspaceId: wtWsId } });
+    // Non-SAP repository must NOT materialize SAP ADE skills on attach.
+    expect(NodeFS.existsSync(abapSkill)).toBe(false);
+    expect(
+      await rpcJson(built, "sap.projectSettings.set", {
+        params: {
+          workspaceRoot: projectRoot,
+          isSapRepository: true,
+          defaultProfileId: "prof-dev-100",
+          autoAttachWorktrees: false,
+        },
+        caller: wtCaller,
+      }),
+    ).toMatchObject({ ok: true, data: { isSapRepository: true } });
+    expect(
+      await rpcJson(built, "sap.context", {
+        params: { workspaceRoot: worktreeDir, threadId: "thread-wt" },
+        caller: wtCaller,
+      }),
+    ).toMatchObject({
+      ok: true,
+      data: { workspaceId: wtWsId, issues: [{ displayKey: "LT-100" }] },
+    });
     expect(NodeFS.existsSync(abapSkill)).toBe(true);
     NodeFS.unlinkSync(abapSkill);
     expect(

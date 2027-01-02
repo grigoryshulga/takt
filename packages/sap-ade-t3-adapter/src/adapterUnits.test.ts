@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- temp fixture files in adapter unit tests
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { normalizeSyncAtcGatePolicy, resolveSapAtcGatePolicy } from "./atcGatePolicy.ts";
 import {
@@ -11,7 +12,9 @@ import {
   getActiveSapAdeMcpBridge,
   isSapAdeMcpEnabled,
   registerActiveSapAdeMcpBridge,
+  registerSapRepositoryResolver,
   resolveProjectSettings,
+  SAP_ADE_MANAGED_SKILL_SLUGS,
   setSapAdeMcpEnabled,
 } from "./mcpSeam.ts";
 import { redactSapPayload, redactSapSecrets } from "./ports/eventBus.ts";
@@ -162,6 +165,32 @@ describe("adapter core units", () => {
       null,
     );
     expect(optedOut.settings.mcpServers[DATAGEN_MCP_SERVER_NAME]?.enabled).toBe(false);
+
+    registerSapRepositoryResolver((pid) => pid === ("proj-sap" as ProjectId));
+    try {
+      const nonSapResolved = resolveProjectSettings(
+        {
+          mcpServers: {},
+          disabledSkills: [],
+          projectSettingsOverrides: {},
+        } as unknown as Parameters<typeof resolveProjectSettings>[0],
+        "proj-non-sap" as ProjectId,
+      );
+      expect(nonSapResolved.settings.disabledSkills).toEqual([...SAP_ADE_MANAGED_SKILL_SLUGS]);
+
+      const sapResolved = resolveProjectSettings(
+        {
+          mcpServers: {},
+          disabledSkills: [],
+          projectSettingsOverrides: {},
+        } as unknown as Parameters<typeof resolveProjectSettings>[0],
+        "proj-sap" as ProjectId,
+      );
+      expect(sapResolved.settings.disabledSkills).toEqual([]);
+    } finally {
+      registerSapRepositoryResolver(undefined);
+    }
+
     setSapAdeMcpEnabled(false);
     expect(
       resolveProjectSettings(
